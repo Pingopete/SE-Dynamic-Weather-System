@@ -1143,7 +1143,7 @@ namespace WeatherSurfaces
                     int many = 0;
                     DropSim.Plane plane = DropSim.Main.Planes[3];
                     for (int i = 0; i < plane.Used; i++)
-                        many += plane.R[i] > 0f && Math.Abs(plane.X[i] * DropSim.Scales[1] - y) < 0.35f && Math.Abs(plane.Y[i] * DropSim.Scales[1] - z) < 0.35f ? 1 : 0;
+                        many += plane.Sitting[i].R > 0f && Math.Abs(plane.Sitting[i].X * DropSim.Scales[1] - y) < 0.35f && Math.Abs(plane.Sitting[i].Y * DropSim.Scales[1] - z) < 0.35f ? 1 : 0;
                     said.Append(number((texel & 255) / 255f)).Append('/').Append(number((texel >> 8 & 255) / 255f)).Append('/').Append(number((texel >> 24) / 255f)).Append(' ').Append((int)(many / 0.49f)).Append("  ");
                 }
             }

@@ -199,7 +199,11 @@ float WS_CornerLeft(float occluded)
 float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 position, float3 view, float occluded, float kind)
 {
     WS_AskSky(position, normal, view, kind);
-    float3 all = AmbientDiffuse(normal, farFactor);
+    // The sky mix is uniform across the screen. At full replacement the
+    // old environment probes have exactly zero weight, even on wet glass.
+    float3 all = 0.0;
+    [branch] if (wsSky.a <= 0.5 || wsSky.a > 1.001)
+        all = AmbientDiffuse(normal, farFactor);
     if (wsSky.a > 0.5)
         all = (wsSky.a > 1.001 ? min(all, 1000.0) * (wsSky.a - 1.0) : 0.0)
             + (max(wsSky.rgb, 0.0) * wsShare + wsNight) / max(frame_.Light.ambientDiffuseFactor, 1e-3);
@@ -290,6 +294,11 @@ float WS_GridInWay(float3 from, float3 facing, float3 way)
         cell += float3(dot(r0.xyz, facing), dot(r1.xyz, facing), dot(r2.xyz, facing)) / max(length(r0.xyz), 1e-6) * 0.6;
         float3 along = float3(dot(r0.xyz, way), dot(r1.xyz, way), dot(r2.xyz, way));
         along /= max(max(abs(along.x), max(abs(along.y), abs(along.z))), 1e-4);
+        // The entire segment misses if it stays on one side of a box face.
+        // Keep a margin at the ends so rounding cannot lose a boundary hit.
+        float3 endCell = cell + along * 25.0;
+        [branch] if (any(max(cell, endCell) < -0.001) || any(min(cell, endCell) > box.xyz + 0.001))
+            continue;
         [loop] for (int j = 0; j < 24; j++)
         {
             float3 c = cell + along * (1.5 + j);
@@ -304,7 +313,9 @@ float WS_GridInWay(float3 from, float3 facing, float3 way)
 float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farFactor, float3 position, float occluded, float kind)
 {
     WS_AskSky(position, N, V, kind);
-    float3 all = AmbientSpecular(f0, gloss, N, V, farFactor);
+    float3 all = 0.0;
+    [branch] if (wsSky.a <= 0.5 || wsSky.a > 1.001)
+        all = AmbientSpecular(f0, gloss, N, V, farFactor);
     if (wsSky.a > 0.5)
     {
         float3 mirrored = reflect(-V, N);
@@ -315,15 +326,6 @@ float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farF
         float water = smoothstep(0.88, 0.95, gloss);
         float sharp = saturate(pow(max(gloss, 1e-3), 2.0 / max(lerp(1.0, mirror.y, water), 0.05)));
         mirror.x = lerp(mirror.z, mirror.x, water);
-        float3 far3 = WS_SkySeenAt(mirrored, false);
-        // Only a sharp water reflection needs the grid walk. The legacy
-        // shader evaluates both operands of &&, even for dry rock.
-        [branch] if (water > 0.01)
-        {
-            if (WS_GridInWay(position, N, mirrored) > 0.5)
-                far3 = WS_SkyLightAt(-mirrored).rgb / max(WS_SkySeenScale(), 1e-5) * 0.35;
-        }
-        float3 skyOnly = far3;
         float4 screen = 0.0;
         uint shownW, shownH;
         WS_SkyShown.GetDimensions(shownW, shownH);
@@ -338,18 +340,28 @@ float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farF
                 if (on > 0.0)
                 {
                     screen = float4(min(max(WS_SkyShown.SampleLevel(DefaultSampler, at, 0).rgb, 0.0), 1e4), on);
-                    far3 = lerp(far3, screen.rgb, on);
                 }
             }
         }
 
+        // Both reflection paths completely replace the offscreen grid walk
+        // in the interior of the screen. Keep the full walk across the fade.
+        float3 skyOnly = WS_SkySeenAt(mirrored, false);
+        [branch] if (water > 0.01 && screen.w < 1.0)
+        {
+            if (WS_GridInWay(position, N, mirrored) > 0.5)
+                skyOnly = WS_SkyLightAt(-mirrored).rgb / max(WS_SkySeenScale(), 1e-5) * 0.35;
+        }
         float3 rough = wsLocal ? WS_FacingSky(mirrored) : 0.0;
-        float3 soft = wsLocal ? rough * WS_SkySeenScale() + wsFlash : WS_SkyLightAt(mirrored).rgb;
-        float3 seen = lerp(soft, far3 * (WS_SkySeenScale() * mirror.x), sharp);
         float3 bodies = WS_SkySeenAt(mirrored, true) * (sharp * wsMoon);
-        seen = max(seen, bodies);
         float2 brdf = AmbientBRDFTex.Sample(DefaultSampler, float2(gloss, saturate(dot(N, V))));
-        all = (wsSky.a > 1.001 ? min(all, 1000.0) * (wsSky.a - 1.0) : 0.0) + max(seen, 0.0) * wsShare * (f0 * brdf.x + brdf.y) / max(frame_.Light.ambientSpecularFactor, 1e-3);
+        [branch] if (llHead.x <= 0.5 || llHead.y != 1.0)
+        {
+            float3 far3 = lerp(skyOnly, screen.rgb, screen.w);
+            float3 soft = wsLocal ? rough * WS_SkySeenScale() + wsFlash : WS_SkyLightAt(mirrored).rgb;
+            float3 seen = max(lerp(soft, far3 * (WS_SkySeenScale() * mirror.x), sharp), bodies);
+            all = (wsSky.a > 1.001 ? min(all, 1000.0) * (wsSky.a - 1.0) : 0.0) + max(seen, 0.0) * wsShare * (f0 * brdf.x + brdf.y) / max(frame_.Light.ambientSpecularFactor, 1e-3);
+        }
         // With the lattices: the sky the way it mirrors, by how much of it gets here from that way. Bare metal shows it as bright as it is; water and wet things as
         // their two sliders have it, which here no longer hang on how much of the sky's light is in use.
         [branch] if (llHead.x > 0.5)

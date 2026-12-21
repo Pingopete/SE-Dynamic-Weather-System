@@ -491,7 +491,7 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
 
         // Puts the questions (a place and a way out for each, nought for a place in the air) to the shader's text as the sky has it, with a state handed over as the game's would be.
         // `ms`: how long that took, from the first being asked to the last being done.
-        private static Vector4[] Put(Device device, FallShadow.State state, Vector4[] places, int rounds, out double ms, string question = Question, int timedPaths = 0)
+        private static Vector4[] Put(Device device, FallShadow.State state, Vector4[] places, int rounds, out double ms, string question = Question, int timedPaths = 0, bool mapFaces = false, bool project = false)
         {
             DeviceContext context = device.ImmediateContext;
             string text = Sky.NewText + question;
@@ -533,6 +533,20 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
             using (var askView = new ShaderResourceView(device, ask))
             using (var saysView = new UnorderedAccessView(device, says))
             {
+                if (mapFaces)
+                {
+                    RainFaces.Observe(state);
+                    RainFaces.Prepare(device);
+                    RainFaces.Bake(context);
+                    RainFaces.Bind(context.ComputeShader);
+                }
+                if (project)
+                {
+                    RainDirections.Bake(device, state, state.Count);
+                    if (RainDirections.Bake(device, state, state.Count) != 0)
+                        throw new InvalidOperationException("Reprojected unchanged grid");
+                    RainDirections.BindMaps(context.ComputeShader);
+                }
                 context.ComputeShader.Set(shader);
                 FallShadow.Bind(context.ComputeShader);
                 context.ComputeShader.SetShaderResource(70, askView);
@@ -560,6 +574,12 @@ void CSShadowCheck(uint3 id : SV_DispatchThreadID)
                 context.ComputeShader.SetUnorderedAccessView(0, null);
                 context.ComputeShader.SetShaderResource(70, null);
                 FallShadow.Unbind(context.ComputeShader);
+                if (project) RainDirections.Unbind(context.ComputeShader);
+                if (mapFaces)
+                {
+                    RainFaces.Release();
+                    RainFaces.Bind(context.ComputeShader);
+                }
                 context.ComputeShader.Set(null);
                 shader.Dispose();
                 ask.Dispose();

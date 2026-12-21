@@ -294,7 +294,10 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
 
                 bool markTerrain = CanMarkTerrain(vanillaShadersDir);
                 if (markTerrain)
+                {
                     patched += MarkFoliage;
+                    patched += RainPixelOutput;
+                }
                 string patchedTerrain = PatchTerrain(File.ReadAllText(terrainPath), markTerrain, out patchError);
                 if (patchedTerrain == null)
                 {
@@ -556,6 +559,35 @@ void WS_WritePlant(out GbufferOutput output, float3 color, float metal, float gl
         output.gbuffer1.a = 1.0 / 3.0;
 }
 #define GbufferWrite WS_WritePlant
+#endif
+";
+
+        // The game binds three colour targets. The fourth is discarded unless
+        // the user is taking a snapshot. Keep the existing writer, including
+        // the foliage marker. No UAV writes, changes to depth tests or clips.
+        private const string RainPixelOutput = @"
+#if defined(WS_FACE_TEST) && defined(WS_OPAQUE_PASS) && !defined(CUSTOM_DEPTH) && !defined(STATIC_DECAL) && !defined(USE_VOXEL_DATA)
+#include <GBuffer/GBufferWrite.hlsli>
+struct WS_PixelOutput
+{
+    float4 gbuffer0 : SV_Target0;
+    float4 gbuffer1 : SV_Target1;
+    float4 gbuffer2 : SV_Target2;
+    float reason : SV_Target3;
+};
+void WS_WritePixel(out WS_PixelOutput result, float3 color, float metal, float gloss, float3 normal,
+                   float ao, float emissive, uint coverage, uint lod)
+{
+    GbufferOutput original;
+    GbufferWrite(original, color, metal, gloss, normal, ao, emissive, coverage, lod);
+    result.gbuffer0 = original.gbuffer0;
+    result.gbuffer1 = original.gbuffer1;
+    result.gbuffer2 = original.gbuffer2;
+    result.reason = (wsFaceReason | wsFaceRays) / 255.0;
+}
+#undef GbufferWrite
+#define GbufferWrite WS_WritePixel
+#define GbufferOutput WS_PixelOutput
 #endif
 ";
 

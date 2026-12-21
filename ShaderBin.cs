@@ -130,6 +130,9 @@ namespace WeatherSurfaces
             Sky.Shaders(wanted);
             Visor.Shaders(wanted);
             DropSim.Shaders(wanted);
+            string projection = ShaderText.Get("RainProject.hlsl");
+            wanted.Add(new[] { projection, "CSClearProjection", "cs_5_0" });
+            wanted.Add(new[] { projection, "CSProjectRain", "cs_5_0" });
             Folder();       // (found here, on this thread, before the others start: finding it can ask for one of the game's assemblies)
             string failed = CompileEach(wanted);
 

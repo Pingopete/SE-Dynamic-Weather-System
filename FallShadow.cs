@@ -59,6 +59,9 @@ namespace WeatherSurfaces
             public Vector3I Min, Dims;
             public int AtX;                         // where it starts in the picture
             public uint[] Paths;                   // directional visibility in local cells, null until RainPaths finishes
+            public int[] Occupied;                 // immutable cell addresses for the opt-in projection
+            public bool Mobile, Surveying, Guard;
+            public Vector3 CoverMin, CoverMax;
             public Vector3 Velocity;
             public Vector3 Slowly;                  // a slow mean of that while something falls: how it stood to what a fall has left on it
             public float Stands;                    // how long it has stood where it stands: 0 under way or just come to rest, 1 a minute and a half and more
@@ -314,6 +317,9 @@ namespace WeatherSurfaces
                 }
 
                 Send(device, device.ImmediateContext, Mine);
+                RainDirections.Observe(Mine);
+                if (PerfTrace.TestingFaces)
+                    RainFaces.Observe(Mine);
                 Perf.Took("draw: what keeps the rain off, to the graphics card", started, 2.0);
             }
             catch (Exception ex)
@@ -589,6 +595,8 @@ namespace WeatherSurfaces
         /// <summary>Everything of it on the card, with the rest of the plugin's pictures. (Made again with the next frame that wants it.)</summary>
         public static void Release()
         {
+            RainFaces.Release();
+            RainDirections.Release();
             _pathsFailed = false;
             GridsNow = 0;
             GroundNow = false;

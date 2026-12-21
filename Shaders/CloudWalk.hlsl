@@ -269,10 +269,10 @@
                     inVolume = known > 0.5;
                 }
 
-                float ridged;
+                float ridged = 0.0;
                 [branch] if (inVolume)
                     ridged = stored.b;
-                else
+                else if (gameShadow != 0.0)
                     ridged = Ridge(p, 12);
                 float sunShows = (1.0 - ridged) * gameShadow;
 

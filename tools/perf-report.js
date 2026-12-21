@@ -37,6 +37,7 @@ function summary(values) {
 async function analyse(read) {
     const frames = new Map(), marks = [], groups = [], seen = new Map();
     const material = new Map();
+    const shots = new Map(), pixelErrors = new Set();
     const result = { groups, end: null, bad: 0, start: false, unpaired: 0 };
     let lines = 0;
     await read(line => {
@@ -48,6 +49,11 @@ async function analyse(read) {
         if (row.length !== 11 || !count(id) || !kind) { result.bad++; return; }
         const a = numeric(row[5]);
         if (kind === "start") result.start = true;
+        if (kind === "pixel_error") pixelErrors.add(safe(row[4]));
+        if (kind === "pixel_capture") {
+            if (shots.has(id)) shots.get(id).invalid = true;
+            else shots.set(id, {size:[a,numeric(row[6])],bins:new Map()});
+        }
         if (kind === "end" && count(a)) result.end = { reason: safe(row[4]), dropped: a };
         if (kind === "mark") marks.push({ id, name: safe(row[4]) });
         if (kind === "material" && count(a) && a <= 32) {
@@ -120,9 +126,29 @@ async function analyse(read) {
         }
         const a = numeric(row[5]), b = numeric(row[6]), c = numeric(row[7]);
         const test = material.get(id);
+        const shot = shots.get(id);
+        if (shot) {
+            if (kind === "rain_faces" && a === 1 && count(b) && count(c) && c > 0) shot.map = b + "/" + c;
+            if (kind === "pixel_result") {
+                if (shot.result) shot.invalid = true;
+                shot.result = [a,b,c,numeric(row[8])];
+            }
+            if (kind === "pixel_bins") {
+                const key = row[4]+"/"+a, reason = a & 15;
+                if (!["legacy","instanced"].includes(row[4]) || !count(a) || a >= 48 ||
+                    !reason || reason > 14 || (a >= 16 && (reason < 4 || reason === 14)) ||
+                    !count(b) || !b || shot.bins.has(key)) shot.invalid = true;
+                else shot.bins.set(key,b);
+            }
+        }
         if (test) {
             if (kind === "missing") test.missing = true;
             if (kind === "rain_cache") test.cache = { count:a, mask:b, strength:numeric(row[10]) };
+            if (kind === "rain_faces") test.faces = { active:a, grid:b, pages:c };
+            if (kind === "rain_directions") test.projection = { active:a, layout:b, grids:c,
+                mobile:numeric(row[8]), pending:numeric(row[9]), jobs:numeric(row[10]) };
+            if (kind === "gpu" && row[4] === "rain projection" && a >= 0) test.build = a;
+            if (kind === "gpu" && row[4] === "block rain map" && a >= 0) test.build = a;
             if (kind === "stage" && a >= 0 && (row[4] === "instanced geometry and materials" || row[4] === "legacy geometry and materials"))
                 test.pass.set(row[4], a);
             if (kind === "pass" && a >= 0) test.pass.set(row[4], (test.pass.get(row[4]) || 0) + a);
@@ -145,6 +171,51 @@ async function analyse(read) {
                 if (kind === "gpu") g.gpu.add(id);
                 break;
             }
+            case "rain_directions":
+                sample(g, "Count  rain: projected grids", a === 1 ? c : 0);
+                sample(g, "Count  rain: pending or surveying", numeric(row[9]));
+                sample(g, "Count  rain: maps rebuilt", numeric(row[10]));
+                break;
+            case "rain_shape":
+                sample(g, "Call   grid shape worker", b);
+                sample(g, "Count  shape capture slices", c);
+                break;
+            case "rain_slice":
+                sample(g, "Call   rain survey game thread per tick", a);
+                break;
+            case "rain_survey":
+                sample(g, "Call   rain survey total on game thread", c);
+                break;
+            case "dome_cache":
+                sample(g, "Count  reused dome layers", (b >>> 0).toString(2).split("1").length - 1);
+                break;
+            case "drop_upload": {
+                const who = numeric(row[10]) === 1 ? "glass" : "visor";
+                const tag = "Call   " + who + " " + safe(row[4]) + " buffer ";
+                sample(g, tag + "map", a);
+                sample(g, tag + "copy", b);
+                sample(g, tag + "unmap", c);
+                break;
+            }
+            case "drop_start": {
+                const reason = ["unknown", "new or back in range", "dried while hidden", "large move", "refill after motion"][a];
+                sample(g, "Count  " + safe(row[4]) + " starts: " + reason, 1);
+                break;
+            }
+            case "drop_contacts":
+                if (b > 0 && c >= b)
+                    sample(g, "Call   " + safe(row[4]) + " estimated contacts within moving work", a * c / b);
+                break;
+            case "drop_batch":
+                sample(g, "Call   " + safe(row[4]) + " simulation wall time", a);
+                sample(g, "Count  " + safe(row[4]) + " parallel batches", b);
+                break;
+            case "drop_view":
+                sample(g, "Count  glass: maps in view", b);
+                sample(g, "Count  glass: maps paused", c);
+                sample(g, "Count  glass: maps resumed", numeric(row[8]));
+                sample(g, "Count  glass: stale on return", numeric(row[9]));
+                break;
             case "drop_maps":
             case "drop_cpu": {
                 const counts = kind === "drop_maps";
@@ -272,7 +343,66 @@ async function analyse(read) {
         for (const [name, values] of g.samples) g.samples.set(name, summary(values));
     }
     if (material.size) result.materials = compareMaterials([...material.values()]);
+    if (shots.size || pixelErrors.size || result.end?.reason === "pixels complete")
+        result.pixels = rainPixels(shots,pixelErrors);
     return result;
+}
+
+// Count only complete, matched snapshots. Timers are independent of these
+// counts, and deferred results can arrive after several newer frames.
+function rainPixels(shots, errors) {
+    const labels = ["", "No wetness query", "Exposure skipped", "No grid / inactive fall", "Beyond 150 m",
+        "Other grid", "Outside grid", "Normal or facing", "Recessed / off plane", "No page", "Cell seam",
+        "Invalid tap", "Wet/dry edge", "Large exposure jump", "Map hit"];
+    const tally = { legacy: Array(64).fill(0), instanced: Array(64).fill(0) };
+    let used = 0, overlap = 0, area = 0;
+    const layouts = new Set();
+    for (const s of shots.values()) {
+        if (!s.size || !s.result || !s.map || s.invalid) continue;
+        const [w,h] = s.size, [empty,covered,left,right] = s.result;
+        if (![w,h,empty,covered,left,right].every(count) || !w || !h || !left || !right) continue;
+        let total = empty, instances = 0;
+        for (const [key,n] of s.bins) {
+            total += n;
+            if (key.startsWith("instanced")) instances += n;
+        }
+        if (total !== w*h || covered > instances || total === empty) continue;
+        used++;
+        overlap += covered;
+        area += w*h;
+        layouts.add(s.map + "/" + w + "x" + h);
+        for (const [key,n] of s.bins) {
+            const [pass,code] = key.split("/");
+            tally[pass][code] += n;
+        }
+    }
+    const lines = ["Rain map pixel diagnostic. " + used + " of " + shots.size + " snapshots usable. Ignore FPS during capture."];
+    if (errors.size) lines.push("Warning - " + [...errors].join(", "));
+    if (!used) return [...lines, "No valid masks. Check for a loaded shader, a stationary grid and active rain. No hit rate available."];
+    if (used < shots.size || used < 12) lines.push("Warning - partial capture. Only complete, matched snapshots counted.");
+    if (layouts.size !== 1) lines.push("Warning - grid, page count or resolution changed between snapshots.");
+    const pct = (n,d) => d ? (100*n/d).toFixed(2) + "%" : "n/a";
+    lines.push("Mean pixels per snapshot. Instanced draws covered " + Math.round(overlap/used) + " tagged legacy pixels, excluded from legacy.");
+    for (const [pass,bins] of Object.entries(tally)) {
+        const byReason = labels.map((_,i) => bins[i]+bins[i+16]+bins[i+32]);
+        const sum = a => a.reduce((n,v) => n+v,0);
+        const mapped = byReason[14], near = sum(byReason.slice(5)), known = near + byReason[4];
+        const walking = sum(bins.slice(16)), extra = sum(bins.slice(32));
+        lines.push(pass + "    " + Math.round(sum(byReason)/used) + " tagged (" + pct(sum(byReason),area) + " of view), " +
+            Math.round(known/used) + " known receivers, " + Math.round(near/used) + " near");
+        lines.push("  Hit rate " + pct(mapped,near) + " of near lookups, " + pct(mapped,known) + " of all known receivers");
+        lines.push("  " + Math.round(walking/used) + " pixels traced at least one ray, " + Math.round(extra/used) + " reached nine");
+        if (!known) lines.push("  No known receivers. Check pass coverage before drawing conclusions.");
+        lines.push("  Reason                       pixels   % near   traced     nine");
+        for (let i=1; i<labels.length; i++) {
+            if (!byReason[i]) continue;
+            const avg = n => String(Math.round(n/used)).padStart(9);
+            lines.push("  " + labels[i].padEnd(26) + avg(byReason[i]) + (i>=5 ? pct(byReason[i],near) : "-").padStart(9)
+                + avg(bins[i+16]+bins[i+32]) + avg(bins[i+32]));
+        }
+    }
+    lines.push("Near includes other grids and rejected lookups. Counts describe tagged surfaces after depth tests, not GPU time.");
+    return lines;
 }
 
 // Delayed timestamps have already been joined by source frame. Use the two
@@ -290,6 +420,57 @@ function compareMaterials(rows) {
         output.push("Warning - camera movement, resolution change or missing view data. Repeat with a fixed camera.");
     if (valid.some(f => f.speed !== 0) || rain.length !== valid.length || Math.max(...rain)-Math.min(...rain) > 0.01)
         output.push("Warning - weather may have changed. Check rain and the weather clock.");
+    const projected = rows.some(f => f.name === "wind projection" || f.name === "trace reference");
+    if (projected || rows.some(f => f.name === "surface map" || f.name === "pixel reference")) {
+        output.splice(0, 2, projected ?
+            "Wind projection comparison in ms. Positive savings favour the projection. Frame time includes map generation." :
+            "Block wetness comparison in ms. Positive savings favour surface maps. Frame time includes map generation.");
+        const usable = f => projected ?
+            f.projection?.grids > 0 && Number.isFinite(f.projection.layout) && f.projection.pending === 0 &&
+                f.projection.active === (f.mode ? 1 : 0) && count(f.projection.jobs) &&
+                (!f.projection.jobs || Number.isFinite(f.build)) :
+            f.faces?.pages > 0 && f.faces.active === (f.mode ? 1 : 0) && (!f.mode || Number.isFinite(f.build));
+        const trials = valid.filter(f => f.mode);
+        const active = trials.filter(usable);
+        output.push("Map active and timed on " + active.length + " of " + trials.length + " settled trial frames.");
+        if (projected && active.length) {
+            const cold = active.filter(f => f.projection.jobs);
+            output.push("Depth map reused on " + (active.length-cold.length) + " trial frames, rebuilt on " + cold.length +
+                ". Peak mobile grid count " + Math.max(...active.map(f => f.projection.mobile)) + ".");
+            if (cold.length) output.push("Median GPU cost on refresh frames " + summary(cold.map(f=>f.build)).p50.toFixed(3) + " ms.");
+        }
+        if (!active.length || active.length !== trials.length)
+            output.push("Warning - inactive or untimed trials excluded. Check nearby stationary grids and shader readiness.");
+        const med = values => values.length ? summary(values).p50 : NaN;
+        const phases = holds.map(hold => {
+            const complete = hold.filter(usable);
+            const layouts = new Set(complete.map(f => projected ? f.projection.layout + "/" + f.projection.grids + "/" +
+                f.projection.mobile : f.faces.grid + "/" + f.faces.pages));
+            if (complete.length < 8 || layouts.size !== 1) return null;
+            const geometry = complete.map(f => f.pass.get("instanced geometry and materials") +
+                f.pass.get("legacy geometry and materials")).filter(Number.isFinite);
+            return { layout:[...layouts][0], frame:med(complete.map(f => f.ms)),
+                geometry:geometry.length >= 8 ? med(geometry) : NaN,
+                build:med(complete.map(f => f.build ?? 0)) };
+        });
+        const pairs = [];
+        for (let i = 1; i < 32; i += 2) {
+            const [a,b,c] = phases.slice(i-1,i+2);
+            if (!a || !b || !c || a.layout !== b.layout || b.layout !== c.layout) continue;
+            const frame = (a.frame + c.frame) / 2;
+            pairs.push([frame,b.frame,frame-b.frame,(a.geometry+c.geometry)/2-b.geometry,b.build]);
+        }
+        output.push(pairs.length + " of 16 trials with matching " + (projected ? "grid layouts" : "grid slots and page counts") +
+            " in adjacent reference holds.");
+        if (!pairs.length) return output.concat("Insufficient paired data.");
+        const field = n => Number.isFinite(n) ? n.toFixed(3) : "-";
+        const m = k => field(med(pairs.map(p => p[k]).filter(Number.isFinite)));
+        output.push("Median frame    pixel " + m(0) + (projected ? "    projection " : "    surface ") + m(1) + "    paired saving " + m(2),
+            "Median geometry saving " + m(3) + "    map generation cost " + m(4),
+            projected ? "Frames with pending repairs or missing projection timings are excluded." :
+            "Map readiness counts builds. Unsupported surfaces still use pixel traces.");
+        return output;
+    }
     const shelter = rows.some(f => f.cache || f.name === "previous cache");
     if (shelter) {
         output[0] = "Rain shelter comparison in ms. Full minus trial. Negative values for previous cache or uncached mean the new cache helped.";
@@ -353,6 +534,8 @@ function format(current, before) {
     notes(current, before ? "Candidate" : "Flight");
     if (before?.materials) out.push("Reference test", ...before.materials);
     if (current.materials) out.push(...current.materials);
+    if (before?.pixels) out.push("Reference test", ...before.pixels);
+    if (current.pixels) out.push(...current.pixels);
     out.push("Times in ms. Parts are inside GPU passes. CPU calls may overlap. Missing rows stay unknown.",
              "GPU samples count frames reporting each pass. Call and update samples count individual events.");
     out.push("Windows and stages include GPU work and waits. Stages subdivide windows. Both overlap plugin passes.");

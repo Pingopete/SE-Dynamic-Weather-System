@@ -399,9 +399,12 @@ namespace WeatherSurfaces
                 if (ask.Linking)
                 {
                     // (Looking at what lies between the points costs about an eighth of asking them.)
-                    int slice = ask.Size.X * ask.Size.Y, slices = Math.Max(Math.Min(left * 8 / slice, ask.Size.Z + 1 - ask.At), 1);
-                    Link(bestF, best, ask, ask.At, slices);
-                    left -= slices * slice / 8 + 64;
+                    int slice = ask.Size.X * ask.Size.Y, slices = Math.Min(Math.Max(left * 8 / slice, 1), ask.Size.Z + 1 - ask.At);
+                    if (slices > 0)
+                    {
+                        Link(bestF, best, ask, ask.At, slices);
+                        left -= slices * slice / 8 + 64;
+                    }
                     ask.At += slices;
                     if (ask.At > ask.Size.Z)
                     {
@@ -414,8 +417,11 @@ namespace WeatherSurfaces
                 {
                     // (Again: never the go that is without what is thrown on, and not the lines of the last time.)
                     int count = Math.Min(Math.Max(available, 64) + 63 & ~63, ask.Count - ask.At);
-                    Sweep(bestF, best, ask, ask.At, count, ask.Again ? 100 + best.Turns % 1000 : ask.Sweep);
-                    left -= count + 64;
+                    if (count > 0)
+                    {
+                        Sweep(bestF, best, ask, ask.At, count, ask.Again ? 100 + best.Turns % 1000 : ask.Sweep);
+                        left -= count + 64;
+                    }
                     ask.At += count;
                     if (ask.At >= ask.Count)
                     {

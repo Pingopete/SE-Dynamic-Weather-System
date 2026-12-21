@@ -793,6 +793,7 @@ namespace WeatherSurfaces
                 card.SetSampler(3, _smooth);
                 card.SetShaderResource(1, depth);
                 FallShadow.Bind(card);          // (what keeps them off, blocks and ground)
+                RainDirections.Bind(card);
                 card.SetShaderResource(15, _rainMapView);
                 card.SetShaderResource(22, _rainMostView);
                 for (int n = 0; n < 3; n++)
@@ -834,6 +835,7 @@ namespace WeatherSurfaces
                     card.SetUnorderedAccessView(n, null);
                 card.SetConstantBuffer(4, null);
                 FallShadow.Unbind(card);
+                RainDirections.Unbind(card);
                 card.Set(null);
                 context.PixelShader.SetShaderResource(13, null);
                 context.VertexShader.Set(_vs);

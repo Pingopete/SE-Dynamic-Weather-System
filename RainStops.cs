@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Threading.Tasks;
 using HarmonyLib;
 using Sandbox.Definitions;
 using Sandbox.Game.Entities;
@@ -46,13 +47,18 @@ namespace WeatherSurfaces
         private const long MostCellsEach = 1L << 20;
         private static readonly long Slice = Stopwatch.Frequency / 1000;        // a thousandth of a second an update
         private static readonly long Rest = Stopwatch.Frequency / 5;            // between one picture of a grid and the next, while it goes on changing
-        private static readonly long Anyway = Stopwatch.Frequency * 60;         // made again after so long, though nothing was said to have changed
+        private static readonly long Anyway = Stopwatch.Frequency * 60;         // retry an incomplete survey
 
         // One grid. The game's thread's own, but for what is copied out under the lock.
         private sealed class One
         {
             public MyCubeGrid Grid;
             public ulong[] Cells;                       // two words a cell (BlockCover.Put), x fastest, then y; null until it has been looked at for the first time. Without its doors.
+            public byte[] Footprint;                    // full occupied cells, even if the model is a grate or frame
+            public int[] Occupied;
+            public bool Surveying, Cropped;
+            public readonly RainEdits Edits = new RainEdits();
+            public RainEdits.Batch Applying;
             public Vector3I Min, Dims;
             public int AtX = -1;                        // where it starts in the picture of all of them, -1: not in it
             public ulong[] Light;                       // the same as light sees them (panes let most of it through), and the colour of each cell; null: nobody goes by it
@@ -60,15 +66,27 @@ namespace WeatherSurfaces
             public RainPaths Paths;
             public long Made;
             public volatile bool Changed = true;
-            public bool Hooked;
+            public bool Hooked, Incomplete;
             public readonly List<Door> Doors = new List<Door>();
-            public readonly Action<MySlimBlock> OnBlock;
+            public readonly Action<MySlimBlock> OnBlock, OnAdded;
             public readonly Action<MyCubeGrid, MyCubeGrid> OnGrids;
 
             public One()
             {
-                OnBlock = block => Changed = true;
-                OnGrids = (one, other) => Changed = true;
+                OnBlock = block => Mark(block, false);
+                OnAdded = block => Mark(block, true);
+                OnGrids = (one, other) => Edits.Topology(Stopwatch.GetTimestamp());
+            }
+
+            private void Mark(MySlimBlock block, bool added)
+            {
+                if (block == null)
+                {
+                    Changed = true;
+                    return;
+                }
+                try { Edits.Mark(block.Min, block.Max, added, Stopwatch.GetTimestamp()); }
+                catch { Changed = true; }
             }
         }
 
@@ -82,6 +100,7 @@ namespace WeatherSurfaces
         // What the drawing thread needs of a grid.
         private struct Handed
         {
+            public One Source;
             public MyCubeGrid Grid;
             public FallShadow.Grid Is;
         }
@@ -93,6 +112,10 @@ namespace WeatherSurfaces
         private static Vector3D _cameraThen;
 
         private static readonly List<One> Grids = new List<One>();
+        // Keep a small number of surveyed bases just outside the active set.
+        // They keep their edit subscriptions, but consume no atlas space or per-frame walks.
+        private static readonly List<One> Parked = new List<One>();
+        private const int ParkedCells = 512 * 1024;
         private static readonly List<MyEntity> Near = new List<MyEntity>();
         private static readonly List<KeyValuePair<double, MyCubeGrid>> Order = new List<KeyValuePair<double, MyCubeGrid>>();
         private static int _tick, _idle;
@@ -120,8 +143,12 @@ namespace WeatherSurfaces
 
                 if (session == null || MySector.MainCamera == null || !FallShadow.WantedAtAll || !WeatherState.ShelterEnabled)
                 {
-                    if (Grids.Count > 0 && (++_idle > 600 || !WeatherState.ShelterEnabled))
+                    if (!WeatherState.ShelterEnabled && (Grids.Count > 0 || Parked.Count > 0))
                         Let();
+                    else if (Grids.Count > 0 && ++_idle > 600)
+                        Let(true);
+                    else if (Parked.Count > 0)
+                        TrimParked();
                     return;
                 }
 
@@ -140,8 +167,11 @@ namespace WeatherSurfaces
 
                 if (_tick++ % 30 == 0)
                     Find(camera);
+                long surveyStart = PerfTrace.On ? Stopwatch.GetTimestamp() : 0;
                 Step(camera, now);
-                if (_tick % 5 == 0)
+                if (surveyStart != 0)
+                    PerfTrace.Put("rain_slice", "game_ms", PerfTrace.Ms(Stopwatch.GetTimestamp() - surveyStart));
+                if (_tick % 5 == 0 || _repack)
                     LookAtDoors();
                 if (_repack)
                     Pack();
@@ -160,6 +190,7 @@ namespace WeatherSurfaces
 
         private static void Find(Vector3D camera)
         {
+            TrimParked();
             Near.Clear();
             Order.Clear();
             var sphere = new BoundingSphereD(camera, Reach);
@@ -187,13 +218,26 @@ namespace WeatherSurfaces
             {
                 MyCubeGrid grid = Grids[n].Grid;
                 if (!Order.Exists(o => ReferenceEquals(o.Value, grid)))
-                    Drop(n);
+                    Drop(n, true);
             }
 
             foreach (KeyValuePair<double, MyCubeGrid> one in Order)
             {
                 if (Grids.Exists(g => ReferenceEquals(g.Grid, one.Value)))
                     continue;
+                int known = Parked.FindIndex(g => ReferenceEquals(g.Grid, one.Value));
+                if (known >= 0)
+                {
+                    One ready = Parked[known];
+                    Parked.RemoveAt(known);
+                    if (!ready.Changed && !Off(ready, camera))
+                    {
+                        Grids.Add(ready);
+                        _repack = true; // also check door states before publishing
+                        continue;
+                    }
+                    Unhook(ready);
+                }
                 var added = new One { Grid = one.Value };
                 Grids.Add(added);
                 Hook(added);
@@ -219,27 +263,67 @@ namespace WeatherSurfaces
         {
             one.Hooked = true;      // (first: whichever are given are taken back, should one of them fail)
             MyCubeGrid grid = one.Grid;
-            grid.OnBlockAdded += one.OnBlock;
+            grid.OnBlockAdded += one.OnAdded;
             grid.OnBlockRemoved += one.OnBlock;
             grid.OnBlockIntegrityChanged += one.OnBlock;
             grid.OnGridSplit += one.OnGrids;
             grid.OnGridMerge += one.OnGrids;
         }
 
-        private static void Drop(int n)
+        private static void TrimParked()
+        {
+            int cells = 0;
+            for (int n = Parked.Count - 1; n >= 0; n--)
+            {
+                One one = Parked[n];
+                if (!one.Changed && !one.Grid.Closed && !one.Grid.MarkedForClose && one.Grid.IsStatic
+                    && Parked.Count - n <= Most && cells + one.Cells.Length / 2 <= ParkedCells)
+                {
+                    cells += one.Cells.Length / 2;
+                    continue;
+                }
+                Parked.RemoveAt(n);
+                Unhook(one);
+            }
+        }
+
+        private static void Drop(int n, bool retain = false)
         {
             One one = Grids[n];
             Grids.RemoveAt(n);
             if (one.AtX >= 0)
                 _repack = true;
             if (ReferenceEquals(_making, one))
+            {
+                CancelShape();
                 _making = null;
+                _changedCells?.Dispose();
+                _changedCells = null;
+                Touched.Clear();
+                Blocks.Clear();
+                Doors.Clear();
+                _footprint = null;
+                one.Changed = true;
+            }
+            if (retain && one.Cells != null && !one.Changed && one.Hooked && !one.Grid.Closed
+                && !one.Grid.MarkedForClose && one.Grid.IsStatic && one.Cells.Length / 2 <= ParkedCells)
+            {
+                one.AtX = -1;
+                Parked.Add(one);
+                TrimParked();
+                return;
+            }
+            Unhook(one);
+        }
+
+        private static void Unhook(One one)
+        {
             if (!one.Hooked)
                 return;
 
             one.Hooked = false;
             MyCubeGrid grid = one.Grid;
-            try { grid.OnBlockAdded -= one.OnBlock; } catch { }
+            try { grid.OnBlockAdded -= one.OnAdded; } catch { }
             try { grid.OnBlockRemoved -= one.OnBlock; } catch { }
             try { grid.OnBlockIntegrityChanged -= one.OnBlock; } catch { }
             try { grid.OnGridSplit -= one.OnGrids; } catch { }
@@ -253,6 +337,10 @@ namespace WeatherSurfaces
         private static ulong[] _cells, _spare;      // (the spare: of the last picture that was no different or has been replaced, to work the next one out in. What is handed over is a copy.)
         private static ulong[] _light;
         private static uint[] _bright;
+        private static byte[] _footprint;
+        private static bool _repairing;
+        private static IEnumerator<Vector3I> _changedCells;
+        private static readonly HashSet<MySlimBlock> Touched = new HashSet<MySlimBlock>();
         private static Vector3I _min, _dims;
         private static int _block;
         private static double _tookMs;
@@ -260,66 +348,166 @@ namespace WeatherSurfaces
         private static void Step(Vector3D camera, long now)
         {
             long began = Stopwatch.GetTimestamp();
+            // A slow model on one grid must not hold up the first roof on another.
+            // Publish at most one waiting footprint per update, independently of the
+            // detailed survey's scratch arrays and enumerator.
+            if (_making != null)
+            {
+                foreach (One waiting in Grids)
+                {
+                    if (waiting.Cells != null) continue;
+                    Box(waiting.Grid, camera, out Vector3I min, out Vector3I dims);
+                    PublishCoarse(waiting, min, dims, waiting.Grid.GetBlocks());
+                    if (Stopwatch.GetTimestamp() - began >= Slice) return;
+                    break;
+                }
+            }
             if (_making == null)
             {
                 // One not looked at yet before any other, in their order; then the one that has waited longest among those that changed.
                 One next = null;
                 foreach (One one in Grids)
                 {
-                    if (one.Cells == null)
+                    if (one.Cells == null || one.Surveying)
                     {
                         next = one;
                         break;
                     }
 
                     long since = now - one.Made;
-                    if ((one.Changed && since > Rest || since > Anyway || (one.Light != null) != LightLattice.Wanted || Off(one, camera)) && (next == null || one.Made < next.Made))
+                    if ((one.Changed && since > Rest || one.Edits.Ready(now) ||
+                         since > Anyway && one.Incomplete ||
+                         (one.Light != null) != LightLattice.Wanted || Off(one, camera)) && (next == null || one.Made < next.Made))
                         next = one;
                 }
 
                 if (next == null)
                     return;
 
+                bool repair = next.Cells != null && !next.Surveying && !next.Changed && !next.Incomplete &&
+                    (next.Light != null) == LightLattice.Wanted && !Off(next, camera) && next.Edits.Ready(now);
                 next.Changed = false;
+                next.Applying = next.Edits.Take();
+                repair = repair && next.Applying != null && !next.Applying.Topology;
+                next.Incomplete = false;
                 _making = next;
                 _tookMs = 0.0;
                 Box(next.Grid, camera, out _min, out _dims);
+                // Cropped windows can acquire cells without a block event.
+                if (repair && (_min != next.Min || _dims != next.Dims) &&
+                    (_min != next.Grid.Min || _min + _dims - 1 != next.Grid.Max || next.Cropped))
+                    repair = false;
+                _repairing = repair;
                 _cells = _spare != null && _spare.Length == 2 * _dims.X * _dims.Y * _dims.Z ? _spare : new ulong[2 * _dims.X * _dims.Y * _dims.Z];
                 if (ReferenceEquals(_cells, _spare))
                     Array.Clear(_cells, 0, _cells.Length);
                 _spare = null;
                 _light = LightLattice.Wanted ? new ulong[_cells.Length] : null;
                 _bright = _light != null ? new uint[_cells.Length / 2] : null;
+                _footprint = new byte[_cells.Length / 2];
                 _block = 0;
                 Doors.Clear();
                 Blocks.Clear();
-                Blocks.AddRange(next.Grid.GetBlocks());
+                Touched.Clear();
+                _changedCells = null;
+                if (repair)
+                {
+                    CopyRegion(next.Cells, _cells, 2, next.Min, next.Dims, _min, _dims);
+                    CopyRegion(next.Footprint, _footprint, 1, next.Min, next.Dims, _min, _dims);
+                    if (_light != null)
+                    {
+                        CopyRegion(next.Light, _light, 2, next.Min, next.Dims, _min, _dims);
+                        CopyRegion(next.Bright, _bright, 1, next.Min, next.Dims, _min, _dims);
+                    }
+                    foreach (Door d in next.Doors)
+                        if (!next.Applying.Cells.Contains(d.Min)) Doors.Add(d);
+                    _changedCells = next.Applying.Cells.GetEnumerator();
+                }
+                else
+                {
+                    Blocks.AddRange(next.Grid.GetBlocks());
+                    if (next.Cells == null)
+                        PublishCoarse(next, _min, _dims, Blocks);
+                }
+            }
+
+            if (_changedCells != null)
+            {
+                int n = 0;
+                while (_changedCells.MoveNext())
+                {
+                    Vector3I pos = _changedCells.Current;
+                    int at = Index(pos, _min, _dims);
+                    if (at >= 0)
+                    {
+                        _cells[2 * at] = _cells[2 * at + 1] = 0;
+                        _footprint[at] = 0;
+                        if (_light != null)
+                        {
+                            _light[2 * at] = _light[2 * at + 1] = 0;
+                            _bright[at] = 0;
+                        }
+                        try
+                        {
+                            MySlimBlock current = _making.Grid.GetCubeBlock(pos);
+                            if (current != null && Touched.Add(current)) Blocks.Add(current);
+                        }
+                        catch
+                        {
+                            _making.Incomplete = true;
+                            _cells[2 * at] = _cells[2 * at + 1] = ulong.MaxValue;
+                            _footprint[at] = 1;
+                        }
+                    }
+                    if ((++n & 15) == 0 && Stopwatch.GetTimestamp() - began > Slice)
+                    {
+                        _tookMs += PerfTrace.Ms(Stopwatch.GetTimestamp() - began);
+                        return;
+                    }
+                }
+                _changedCells.Dispose();
+                _changedCells = null;
+                Touched.Clear();
             }
 
             while (_block < Blocks.Count)
             {
-                MySlimBlock block = Blocks[_block++];
+                if (Stopwatch.GetTimestamp() - began >= Slice) break;
+                MySlimBlock block = Blocks[_block];
                 try
                 {
-                    Add(block);
+                    if (!Add(block, began + Slice)) break;
                 }
                 catch
                 {
                     // (A block that has gone since the list was made: its going has marked the grid as changed, and it is looked at again.)
+                    _making.Incomplete = true; // Also retry unreadable blocks without polling a broken model every 0.2 s.
+                    if (block != null)
+                    {
+                        // A disappearing or unreadable model must not punch
+                        // through an otherwise solid roof while it is pending.
+                        try { MarkFootprint(_footprint, block.Min, block.Max, _cells); }
+                        catch { _making.Changed = true; }
+                    }
                 }
 
-                if ((_block & 7) == 0 && Stopwatch.GetTimestamp() - began > Slice)
-                {
-                    _tookMs += (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
-                    return;
-                }
+                CancelShape();
+                _block++;
+            }
+            if (_block < Blocks.Count)
+            {
+                _tookMs += PerfTrace.Ms(Stopwatch.GetTimestamp() - began);
+                return;
             }
 
             One done = _making;
             _making = null;
             Blocks.Clear();
             done.Made = now;
-            bool sameCover = done.Cells != null && done.Min == _min && done.Dims == _dims && Same(done.Cells, _cells) && Same(done.Doors, Doors);
+            done.Cropped = _min != done.Grid.Min || _min + _dims - 1 != done.Grid.Max;
+            bool sameCover = done.Cells != null && !done.Surveying && done.Min == _min && done.Dims == _dims &&
+                Same(done.Cells, _cells) && Same(done.Doors, Doors) && SameFootprint(done.Footprint, _footprint);
+            done.Surveying = false;
             if (!sameCover)
                 done.Paths = null;
             bool same = sameCover && (done.Light == null) == (_light == null) && (_light == null || Same(done.Light, _light) && Same(done.Bright, _bright));
@@ -327,6 +515,8 @@ namespace WeatherSurfaces
             if (!same)
             {
                 done.Cells = _cells;
+                done.Footprint = _footprint;
+                if (!sameCover) done.Occupied = null;
                 done.Light = _light;
                 done.Bright = _bright;
                 done.Min = _min;
@@ -337,8 +527,99 @@ namespace WeatherSurfaces
             }
 
             _cells = _light = null;
+            _footprint = null;
             _bright = null;
             _tookMs += (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
+            if (PerfTrace.On)
+                PerfTrace.Put("rain_survey", "local,cells,ms,changed", done.Applying == null || !_repairing ? 0 : 1,
+                    done.Applying?.Cells.Count ?? 0, _tookMs, sameCover ? 0 : 1);
+            done.Applying = null;
+        }
+
+        internal static int Index(Vector3I pos, Vector3I min, Vector3I size)
+        {
+            Vector3I a = pos - min;
+            if ((uint)a.X >= (uint)size.X || (uint)a.Y >= (uint)size.Y || (uint)a.Z >= (uint)size.Z) return -1;
+            return a.X + size.X * (a.Y + size.Y * a.Z);
+        }
+
+        // Growing or shrinking a grid moves the array origin. Reuse the entire
+        // overlap without visiting its blocks or extracting their shapes again.
+        internal static void CopyRegion(Array source, Array target, int stride, Vector3I from, Vector3I size, Vector3I to, Vector3I dims)
+        {
+            if (from == to && size == dims)
+            {
+                Array.Copy(source, target, source.Length);
+                return;
+            }
+            Vector3I lo = Vector3I.Max(from, to), end = Vector3I.Min(from + size, to + dims);
+            if (lo.X >= end.X) return;
+            for (int z = lo.Z; z < end.Z; z++)
+                for (int y = lo.Y; y < end.Y; y++)
+                {
+                    var first = new Vector3I(lo.X, y, z);
+                    Array.Copy(source, stride * Index(first, from, size), target, stride * Index(first, to, dims), stride * (end.X - lo.X));
+                }
+        }
+
+        private static bool SameFootprint(byte[] a, byte[] b)
+        {
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        private static void MarkFootprint(byte[] data, Vector3I min, Vector3I max, ulong[] solid = null) =>
+            MarkFootprint(data, min, max, solid, _min, _dims);
+
+        private static void MarkFootprint(byte[] data, Vector3I min, Vector3I max, ulong[] solid, Vector3I origin, Vector3I dims)
+        {
+            Vector3I a = Vector3I.Max(min - origin, Vector3I.Zero);
+            Vector3I b = Vector3I.Min(max - origin, dims - 1);
+            for (int z = a.Z; z <= b.Z; z++)
+                for (int y = a.Y; y <= b.Y; y++)
+                    for (int x = a.X; x <= b.X; x++)
+                    {
+                        int i = x + dims.X * (y + dims.Y * z);
+                        data[i] = 1;
+                        if (solid != null) solid[2 * i] = solid[2 * i + 1] = ulong.MaxValue;
+                    }
+        }
+
+        private static void PublishCoarse(One one, Vector3I origin, Vector3I dims, IEnumerable<MySlimBlock> blocks)
+        {
+            // No model lookup is needed for this mask.
+            one.Min = origin;
+            one.Dims = dims;
+            one.Surveying = true;
+            one.Footprint = new byte[dims.X * dims.Y * dims.Z];
+            one.Cells = new ulong[2 * one.Footprint.Length];
+            foreach (MySlimBlock block in blocks)
+            {
+                try { MarkFootprint(one.Footprint, block.Min, block.Max, one.Cells, origin, dims); }
+                catch { one.Incomplete = true; }
+            }
+            _repack = true;
+        }
+
+        private static int[] Occupied(One one)
+        {
+            // Only the packed list is handed to rendering. Never mutate a
+            // published list even if the next edit fills the same address.
+            var list = new List<int>();
+            for (int i = 0; i < one.Footprint.Length; ++i)
+                if (one.Footprint[i] != 0) list.Add(i);
+            foreach (Door door in one.Doors)
+            {
+                if (!door.Shut) continue;
+                for (int z = door.Min.Z; z <= door.Max.Z; z++)
+                    for (int y = door.Min.Y; y <= door.Max.Y; y++)
+                        for (int x = door.Min.X; x <= door.Max.X; x++)
+                        {
+                            int at = Index(new Vector3I(x, y, z), one.Min, one.Dims);
+                            if (at >= 0) list.Add(at);
+                        }
+            }
+            return list.ToArray();
         }
 
         private static bool Same(uint[] one, uint[] two)
@@ -401,7 +682,7 @@ namespace WeatherSurfaces
             return (min - one.Min).AbsMax() > 16 || (min + dims - one.Min - one.Dims).AbsMax() > 16;
         }
 
-        private static void Add(MySlimBlock block)
+        private static bool Add(MySlimBlock block, long until)
         {
             // (Every block is measured, open work too: what it covers of each part is what it keeps off. The surface effects' list of
             // open blocks, Scene.KeepsWeatherOff, said all or nothing by name: a catwalk kept nothing off and a girder everything.)
@@ -410,12 +691,13 @@ namespace WeatherSurfaces
             {
                 // (Doors are kept apart, and put in as the picture is packed, so that one that opens does not have the whole grid looked at again.)
                 Doors.Add(new Door { What = door, Min = min, Max = max, Shut = door.OpenRatio < 0.5f });
-                return;
+                return true;
             }
 
-            ulong[] shape = Shape(block, out ulong[] light);
+            MarkFootprint(_footprint, min, max);
+            ulong[] shape = Shape(block, until, out ulong[] light);
             if (shape == null)
-                return;
+                return _pendingShape == null;
             uint colour = _light != null ? ColourOf(block) : 0;
             int n = 0;
             for (int z = min.Z; z <= max.Z; z++)
@@ -436,6 +718,7 @@ namespace WeatherSurfaces
                             }
                         }
                     }
+            return true;
         }
 
         // What share of light a block's paint throws back, as the cell's colour in the picture. (Armour is its paint; other blocks are part paint, part bare grey metal.)
@@ -474,6 +757,7 @@ namespace WeatherSurfaces
                         continue;
                     door.Shut = shut;
                     one.Doors[n] = door;
+                    one.Occupied = null;
                     one.Paths = null;
                     _repack = true;
                 }
@@ -557,6 +841,7 @@ namespace WeatherSurfaces
         // (Under the lock: the list of grids as the picture has them.)
         private static void Fill()
         {
+            Array.Clear(Out, 0, _out);
             _out = 0;
             foreach (One one in Grids)
             {
@@ -564,6 +849,7 @@ namespace WeatherSurfaces
                     continue;
                 Out[_out++] = new Handed
                 {
+                    Source = one,
                     Grid = one.Grid,
                     Is = new FallShadow.Grid
                     {
@@ -603,12 +889,23 @@ namespace WeatherSurfaces
 
         private static void HandOut(Vector3D camera)
         {
+            foreach (One one in Grids)
+                if (one.AtX >= 0 && one.Occupied == null)
+                    one.Occupied = Occupied(one);
             lock (Gate)
             {
                 if (_cameraThen == Vector3D.Zero || !Scene.CameraHooked)
                     Place(camera);
                 for (int n = 0; n < _out; n++)
-                    Out[n].Is.Velocity = Out[n].Grid.Physics?.LinearVelocity ?? Vector3.Zero;
+                {
+                    ref FallShadow.Grid g = ref Out[n].Is;
+                    One one = Out[n].Source;
+                    g.Velocity = one.Grid.Physics?.LinearVelocity ?? Vector3.Zero;
+                    g.Occupied = one.Occupied;
+                    g.Mobile = !one.Grid.IsStatic;
+                    g.Surveying = one.Surveying;
+                    one.Edits.Cover(one.Applying, one.Min, out g.Guard, out g.CoverMin, out g.CoverMax);
+                }
             }
         }
 
@@ -630,10 +927,16 @@ namespace WeatherSurfaces
                 Place(camera);
         }
 
-        private static void Let()
+        private static void Let(bool retain = false)
         {
             for (int n = Grids.Count - 1; n >= 0; n--)
-                Drop(n);
+                Drop(n, retain);
+            if (!retain)
+            {
+                foreach (One one in Parked)
+                    Unhook(one);
+                Parked.Clear();
+            }
             _making = null;
             _cells = _spare = null;
             Blocks.Clear();
@@ -656,6 +959,7 @@ namespace WeatherSurfaces
         {
             Let();
             Shapes.Clear();
+            Lights.Clear();
             Masks.Clear();
             Unread.Clear();
             _session = null;
@@ -679,7 +983,7 @@ namespace WeatherSurfaces
 
         // The cells of a block, two words each (BlockCover.Put), from its own lowest one on, x fastest: the same for every block of the kind that is turned the same way. Null: it keeps nothing off.
         // `light`: as light sees it, where a part that only a pane stands in lets most of it through.
-        private static ulong[] Shape(MySlimBlock block, out ulong[] light)
+        private static ulong[] Shape(MySlimBlock block, long until, out ulong[] light)
         {
             light = null;
             MyCubeBlockDefinition definition = block.BlockDefinition;
@@ -690,8 +994,10 @@ namespace WeatherSurfaces
             // (Armour that is shown as armour, with no model of its own, is past all its stages: the game shows it so only then.)
             MyCubeBlockDefinition.BuildProgressModel[] stages = definition.BuildProgressModels;
             if (!armour && stages != null && stages.Length > 1 && block.BuildLevelRatio < stages[stages.Length - 2].BuildRatioUpperBound)
+            {
+                CancelShape();
                 return null;
-
+            }
 
             VRage.Game.Models.MyModel model = block.FatBlock?.Model;
             // (Kept by the way its model is turned, which is not always the block's: the game turns some stages of building at random, block by
@@ -722,7 +1028,24 @@ namespace WeatherSurfaces
                 shape = new[] { low, high };
             }
             else if (!armour && model != null && model.GetTrianglesCount() > 0)
-                shape = Faces(model, (Matrix)block.FatBlock.PositionComp.LocalMatrixRef, block.Min, dims, block.CubeGrid.GridSize, out panes);
+            {
+                if (_pendingShape == null || !_pendingShape.Key.Equals(key))
+                {
+                    CancelShape();
+                    _pendingShape = new PendingShape { Key = key };
+                    _pendingShape.Capture = Capture(_pendingShape, model, (Matrix)block.FatBlock.PositionComp.LocalMatrixRef,
+                        block.Min, dims, block.CubeGrid.GridSize);
+                }
+                PendingShape job = _pendingShape;
+                job.Until = until;
+                if (job.Work == null && job.Capture.MoveNext()) return null;
+                if (!job.Work.IsCompleted) return null;
+                FaceBatch batch = job.Work.GetAwaiter().GetResult();
+                shape = batch.All;
+                panes = batch.Light;
+                if (PerfTrace.On)
+                    PerfTrace.Put("rain_shape", "triangles,worker_ms,capture_slices", batch.Faces.Length, batch.Ms, job.Slices);
+            }
             else
             {
                 shape = new ulong[cells * 2];
@@ -795,9 +1118,78 @@ namespace WeatherSurfaces
         // What a block's model covers of each part of its cells (BlockCover). A face of a material that is cut out by a mask (grating, lattice,
         // mesh: the game's alpha-masked kinds, and the cut-out kind its blocks are mostly made of) covers as much as its mask is solid where it lies;
         // decals laid over other faces, holograms and the like cover nothing. A mask that cannot be read counts as solid, as everything used to.
-        private static ulong[] Faces(VRage.Game.Models.MyModel model, Matrix toGrid, Vector3I min, Vector3I dims, float size, out ulong[] light)
+        // Only the game thread touches a model. The worker owns a detached copy
+        // of its triangles and read-only masks. No task waits on a game or render lock.
+        private sealed class PendingShape
         {
-            light = null;
+            public ShapeKey Key;
+            public IEnumerator<bool> Capture;
+            public long Until;
+            public int Slices = 1;
+            public Task<FaceBatch> Work;
+            public FaceBatch Batch;
+        }
+
+        private static PendingShape _pendingShape;
+        private static void CancelShape()
+        {
+            PendingShape job = _pendingShape;
+            if (job == null) return;
+            _pendingShape = null;
+            job.Capture.Dispose();
+            if (job.Batch != null) job.Batch.Cancelled = true;
+        }
+
+        internal struct Face
+        {
+            internal Vector3 A, B, C;
+            internal Vector2 U, V, W;
+            internal BlockCover.Mask Mask;
+            internal bool Glass, Skip;
+        }
+
+        internal sealed class FaceBatch
+        {
+            internal Vector3I Dims;
+            internal Face[] Faces;
+            internal bool HasGlass;
+            internal volatile bool Cancelled;
+            internal double Ms;
+            internal ulong[] All, Light;
+
+            internal FaceBatch Measure()
+            {
+                long start = Stopwatch.GetTimestamp();
+                var measure = new BlockCover.Measure(Dims);
+                var without = HasGlass ? new BlockCover.Measure(Dims) : null;
+                for (int t = 0; t < Faces.Length; t++)
+                {
+                    if (Cancelled) return this;
+                    ref Face f = ref Faces[t];
+                    if (f.Skip) continue;
+                    measure.Add(f.A, f.B, f.C, f.Mask, f.U, f.V, f.W);
+                    if (without != null && !f.Glass)
+                        without.Add(f.A, f.B, f.C, f.Mask, f.U, f.V, f.W);
+                }
+                ulong[] all = measure.Cells();
+                if (without != null)
+                {
+                    // (A part with nothing but a pane in it lets most of the Light by; one with a frame in it as well is what the frame makes of it.)
+                    Light = without.Cells();
+                    for (int n = 0; n < all.Length / 2; n++)
+                        for (int part = 0; part < 64; part++)
+                            if (BlockCover.Get(all, n, part) > 0 && BlockCover.Get(Light, n, part) == 0)
+                                BlockCover.Put(Light, n, part, 1);
+                }
+
+                All = all;
+                Ms = PerfTrace.Ms(Stopwatch.GetTimestamp() - start);
+                return this;
+            }
+        }
+
+        private static IEnumerator<bool> Capture(PendingShape job, VRage.Game.Models.MyModel model, Matrix toGrid, Vector3I min, Vector3I dims, float size)
+        {
             int count = model.GetTrianglesCount();
             bool[] pane = null;
             var masks = new BlockCover.Mask[count];
@@ -805,6 +1197,7 @@ namespace WeatherSurfaces
             bool masked = false;
             foreach (VRageRender.Models.MyMesh mesh in model.GetMeshList())
             {
+                if (Stopwatch.GetTimestamp() >= job.Until) { job.Slices++; yield return true; }
                 VRageRender.Import.MyMeshDrawTechnique kind = mesh.Material?.DrawTechnique ?? VRageRender.Import.MyMeshDrawTechnique.MESH;
                 BlockCover.Mask mask = null;
                 bool none = false, glass = kind == VRageRender.Import.MyMeshDrawTechnique.GLASS;
@@ -845,43 +1238,28 @@ namespace WeatherSurfaces
             VRageMath.PackedVector.HalfVector2[] uvs = null;
             if (masked && model.LoadTexCoordData())
                 uvs = model.TexCoords;
-            var measure = new BlockCover.Measure(dims);
-            BlockCover.Measure without = pane != null ? new BlockCover.Measure(dims) : null;     // (and without its panes)
+            var batch = new FaceBatch { Faces = new Face[count], Dims = dims, HasGlass = pane != null };
             Vector3 low = (Vector3)min - 0.5f;
             for (int t = 0; t < count; t++)
             {
-                if (skip[t])
-                    continue;
+                if ((t & 127) == 0 && Stopwatch.GetTimestamp() >= job.Until) { job.Slices++; yield return true; }
+                if (skip[t]) { batch.Faces[t].Skip = true; continue; }
                 VRage.Game.Models.MyTriangleVertexIndices at = model.GetTriangle(t);
                 Vector3 a = (Vector3.Transform(model.GetVertex(at.I0), toGrid) / size - low) * Parts, b = (Vector3.Transform(model.GetVertex(at.I1), toGrid) / size - low) * Parts,
                     c = (Vector3.Transform(model.GetVertex(at.I2), toGrid) / size - low) * Parts;
                 BlockCover.Mask mask = masks[t];
+                Face f = new Face { A = a, B = b, C = c, Glass = pane != null && pane[t] };
                 if (mask != null && uvs != null && at.I0 < uvs.Length && at.I1 < uvs.Length && at.I2 < uvs.Length)
                 {
-                    measure.Add(a, b, c, mask, uvs[at.I0].ToVector2(), uvs[at.I1].ToVector2(), uvs[at.I2].ToVector2());
-                    if (without != null && !pane[t])
-                        without.Add(a, b, c, mask, uvs[at.I0].ToVector2(), uvs[at.I1].ToVector2(), uvs[at.I2].ToVector2());
+                    f.Mask = mask;
+                    f.U = uvs[at.I0].ToVector2();
+                    f.V = uvs[at.I1].ToVector2();
+                    f.W = uvs[at.I2].ToVector2();
                 }
-                else
-                {
-                    measure.Add(a, b, c, null, default, default, default);
-                    if (without != null && !pane[t])
-                        without.Add(a, b, c, null, default, default, default);
-                }
+                batch.Faces[t] = f;
             }
-
-            ulong[] all = measure.Cells();
-            if (without != null)
-            {
-                // (A part with nothing but a pane in it lets most of the light by; one with a frame in it as well is what the frame makes of it.)
-                light = without.Cells();
-                for (int n = 0; n < all.Length / 2; n++)
-                    for (int part = 0; part < 64; part++)
-                        if (BlockCover.Get(all, n, part) > 0 && BlockCover.Get(light, n, part) == 0)
-                            BlockCover.Put(light, n, part, 1);
-            }
-
-            return all;
+            job.Batch = batch;
+            job.Work = Task.Run(batch.Measure);
         }
 
         // The masks read so far, by the path the material gives; and those that could not be (null), so that each is tried once.

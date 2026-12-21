@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using SharpDX.D3DCompiler;
 using SharpDX.Direct3D;
@@ -73,6 +74,7 @@ namespace WeatherSurfaces
 
         private const int Maps = Levels * 3;
 
+        private const float HeavyShare = 0.01f;
         private const int MaxSitting = 120000;      // per map
         private const int MaxMoving = 6000;
         private const float MinRadius = 0.0011f;
@@ -106,6 +108,7 @@ namespace WeatherSurfaces
             // facing this way and that: as long as the map had to say how much rain fell there, one pane's answer held for all of them.
             public bool Even;
             public bool[] Wanted;           // per map (level * 3 + axis), whether anything near reads it; null = all. What is not wanted is not worked out.
+            public int Hidden;              // in reach but every pane using this map is outside the padded render view
             public PaneShadow Kept;         // what keeps the rain off the glass behind each place of the maps; null: nothing does
             public float Soaked;            // how much rain has fallen on what is out in it, as DropSim.Soaking adds it up: a map that begins anew begins as wet as that has made it
         }
@@ -120,15 +123,24 @@ namespace WeatherSurfaces
             public float Grip;      // how firmly it holds, against the others
         }
 
+        // A contact lookup visits these four values together at a random
+        // index. Keep them in a single 16-byte record, with grip separate.
+        internal struct Bead
+        {
+            public float X, Y, R;
+            public int Next; // next in the same bucket, +1. Zero ends the chain.
+        }
+
         internal sealed class Plane
         {
             // Sitting drops: a pool, with the free places kept on a stack.
-            public readonly float[] X = new float[MaxSitting], Y = new float[MaxSitting], R = new float[MaxSitting], Grip = new float[MaxSitting];
-            public readonly int[] Next = new int[MaxSitting];           // next in the same bucket, +1; 0 ends the chain
+            public readonly Bead[] Sitting = new Bead[MaxSitting];
+            public readonly float[] Grip = new float[MaxSitting];
             public readonly int[] Free = new int[MaxSitting];
             public readonly int[] Buckets = new int[HashSide * HashSide];
             public int Used, FreeCount, Count, Cursor;
             public float Landing;       // rain that has arrived but not yet come to a whole drop
+            public float HiddenSeconds;
             public bool Placed;         // LastX and LastY hold where the square was last step
             public float LastX, LastY, Seeding, SeedingRuns;
             public float Dense, DenseRuns;      // drops sitting, and running, to a square metre (in its own lengths) where nothing keeps the rain off, as last known
@@ -140,10 +152,19 @@ namespace WeatherSurfaces
 
             public void Clear()
             {
-                Array.Clear(R, 0, R.Length);
+                // Bucket heads and Used delimit live beads. AddSitting fully
+                // initializes a reused slot before publishing it.
                 Array.Clear(Buckets, 0, Buckets.Length);
+                Retire();
+            }
+
+            // No bucket access while unplaced. The one map that starts each
+            // frame clears its heads in Clear() immediately before seeding.
+            public void Retire()
+            {
                 Used = FreeCount = Count = Cursor = MovingCount = 0;
                 Landing = 0f;
+                HiddenSeconds = 0f;
                 Placed = Thin = false;
                 Seeding = SeedingRuns = Dense = DenseRuns = 0f;
                 SizesKnown = 0;
@@ -192,6 +213,7 @@ namespace WeatherSurfaces
             public readonly float InversePeriod, HashScale;
             public readonly int OnlyAxis;           // -1: a map for each axis; otherwise only that axis has one
             public readonly Plane[] Planes;
+            internal readonly MapStep[] Jobs;
             public readonly Faults.Part Fault;      // what stops when an error comes out of a step of it
             public Texture2D Maps;
             public RenderTargetView[] Targets;
@@ -212,8 +234,13 @@ namespace WeatherSurfaces
                 HashScale = hashSide / period;
                 Name = name; Period = period; Reach = reach; Resolution = resolution; HashSide = hashSide; Levels = levels; OnlyAxis = onlyAxis;
                 Planes = new Plane[levels * 3];
+                Jobs = new MapStep[Planes.Length];
                 for (int i = 0; i < Planes.Length; i++)
-                    Planes[i] = onlyAxis < 0 || i % 3 == onlyAxis ? new Plane() : null;
+                    if (onlyAxis < 0 || i % 3 == onlyAxis)
+                    {
+                        Planes[i] = new Plane();
+                        Jobs[i] = new MapStep(12345 + i * 1031 + (onlyAxis < 0 ? 0 : 98017));
+                    }
                 FadeDebt = new float[levels * 4];
                 Waited = new float[levels];
                 StepSeconds = new float[levels];
@@ -266,12 +293,16 @@ namespace WeatherSurfaces
         public static Set Visor => _visor ?? (_visor = new Set("visor", 1.2f, 0.52f, 2048, 64, 1, 2, Faults.VisorDrops));
 
         private static Set _set;
-        private static readonly Random Rng = new Random(12345);
 
         private static Device _device;
         private static DeviceContext _context;
         private static SamplerState _sampler;
-        private static Buffer _flatBuffer, _instanceBuffer;
+        // Avoid asking the driver to rename the maximum-size allocation twice
+        // per frame. Three ordinary uploads per set, plus the full cold path.
+        private const int StreamCount = 3, Ordinary = 49152, VisorCount = 16384;
+        private static readonly Buffer[] Flats = new Buffer[2 * StreamCount], Streams = new Buffer[2 * StreamCount];
+        private static int _glassSlot, _visorSlot;
+        private static Buffer _large;
         private static VertexShader _vsFlat, _vsDrop;
         private static PixelShader _psMoving, _psSitting, _psRub, _psFlat;
         private static InputLayout _flatLayout, _dropLayout;
@@ -363,22 +394,10 @@ float4 PSRub(DropOut i) : SV_Target
                 into.Add(new[] { ShaderSource, one.Split(':')[0], one.Split(':')[1] });
         }
 
-        private static float _falling;
-        private static float _downX, _downY, _airX, _airY, _shearPerSize, _seconds, _wander, _vary, _boil, _dry, _maxR = 0.0048f, _smallGrip = 1f, _jag = 1f, _rain = 1f;
-        private static Vector3 _down3, _air3;
-        private static int _axis, _surfaceN;
-        private static float _gravityK, _windK, _shearK, _surfaceInv;
-        private static float _axialShear;
-        private static Vector3[] _surface;
-        private static Vector2 _centre;
-        private static Vector3 _fall3;      // unit; zero when rain lands evenly
-        private static float _lee;
+        private static float _falling, _wander, _vary, _boil, _dry, _maxR = 0.0048f, _smallGrip = 1f, _jag = 1f, _rain = 1f;
+        private static Vector3 _fall3;
+        private static float _lee, _soaked;
         private static bool _even;
-        private static float[] _shade, _shadeLate;      // with _even: what of that gets past whatever stands over the glass, place by place, now and lately (PaneShadow.cs); null: all of it
-        private static float _shadeK, _shadeOpen;
-        private static float _evenAll, _evenDirect;     // with _even: what Exposure answers everywhere on this map
-        private static float _pace = 1f;    // 1 / the level's scale: a drop's real speed, in the level's own lengths
-
         /// <summary>The same for either body of water: the grid's, or the visor's.</summary>
         public static bool Step(Set set, Device device, ref Inputs input)
         {
@@ -457,9 +476,9 @@ float4 PSRub(DropOut i) : SV_Target
                 set.FadeSteps[level * 4 + 3] = Owed(level * 4 + 3, waited / 12f);
             }
 
-            int flat = 0, begun = 0;
+            int flat = 0, begun = 0, work = 0;
             bool trace = PerfTrace.On;
-            int wanted = 0, stepped = 0, starts = 0;
+            int wanted = 0, stepped = 0, starts = 0, paused = 0, resumed = 0, stale = 0;
             long moving = 0, sitting = 0, seeding = 0, arrivals = 0, packing = 0;
             _drawn = 0;
             for (int map = 0; map < set.MapCount; map++)
@@ -474,10 +493,21 @@ float4 PSRub(DropOut i) : SV_Target
                     set.Stepped[map] = false;
                     if (plane.Placed)
                     {
-                        plane.Clear();
+                        plane.Retire();
                         set.Wipe[map] = true;
                     }
 
+                    continue;
+                }
+
+                // Leave both the detailed state and its texture in place. The
+                // compact pane history still tracks exposure in PaneShadow.
+                wanted++;
+                if ((input.Hidden & (1 << map)) != 0)
+                {
+                    set.Stepped[map] = false;
+                    plane.HiddenSeconds += seconds;
+                    paused++;
                     continue;
                 }
 
@@ -485,14 +515,20 @@ float4 PSRub(DropOut i) : SV_Target
                 // those lengths every level is the same size and holds drops of the same sizes,
                 // so one set of rules serves them all.
                 int level = map / 3, axis = map % 3;
-                wanted++;
-                OnMap(ref input, level, axis);
+                Vector2 centre = Across(input.Camera, axis) / Scales[level];
 
                 // It begins anew when something near comes to read it, and when the camera has gone further than the square is wide at one go (into a
                 // seat, to another camera, out of the ship in third person): there it is given all the drops that the rain has put on things by now.
                 // (And when it has come to rest after going faster than the strip it newly takes in could be filled: see SeedEntered.)
-                float wentX = Math.Abs(_centre.X - plane.LastX), wentY = Math.Abs(_centre.Y - plane.LastY);
-                bool begins = !plane.Placed || wentX > set.Reach || wentY > set.Reach || plane.Thin && Math.Max(wentX, wentY) < 0.01f * set.Reach;
+                float wentX = Math.Abs(centre.X - plane.LastX), wentY = Math.Abs(centre.Y - plane.LastY);
+                bool expired = plane.HiddenSeconds >= PaneShadow.Dries;
+                bool begins = !plane.Placed || expired || wentX > set.Reach || wentY > set.Reach || plane.Thin && Math.Max(wentX, wentY) < 0.01f * set.Reach;
+                if (plane.HiddenSeconds > 0f)
+                {
+                    if (!begins) resumed++;
+                    else if (plane.Placed) stale++;
+                    plane.HiddenSeconds = 0f;
+                }
                 if (!set.Stepped[map] && !begins)
                     continue;
 
@@ -502,72 +538,76 @@ float4 PSRub(DropOut i) : SV_Target
                     set.Stepped[map] = false;
                     if (plane.Placed)
                     {
-                        plane.Clear();
+                        plane.Retire();
                         set.Wipe[map] = true;
                     }
 
                     continue;
                 }
 
-                _seconds = set.Stepped[map] ? set.StepSeconds[level] : 0f;
+                float elapsed = set.Stepped[map] ? set.StepSeconds[level] : 0f;
                 set.Stepped[map] = true;
-
-                // Order matters for what is drawn: sitting drops first, then moving ones.
-                FirstSitting[map] = _drawn;
-                long stamp = trace ? Perf.Now() : 0;
-                stepped++;
                 if (begins)
                 {
-                    plane.Clear();
                     set.Wipe[map] = true;
-                    plane.Placed = true;
-                    plane.LastX = _centre.X;
-                    plane.LastY = _centre.Y;
-                    Soak(plane, input.Soaked, drawn);
                     starts++;
-                    if (trace) Charge(ref stamp, ref seeding);
+                    if (trace)
+                        PerfTrace.Put("drop_start", set.Name, !plane.Placed ? 1 : expired ? 2 :
+                            wentX > set.Reach || wentY > set.Reach ? 3 : 4, map);
                 }
-                else
-                {
-                    StepMoving(plane);
-                    if (trace) Charge(ref stamp, ref moving);
-                    StepSitting(plane, drawn);
-                    if (trace) Charge(ref stamp, ref sitting);
-                    SeedEntered(plane, drawn);
-                    if (trace) Charge(ref stamp, ref seeding);
-                    Arrive(plane, drawn);
-                    if (trace) Charge(ref stamp, ref arrivals);
-                }
+                MapStep job = set.Jobs[map];
+                job.Prepare(plane, map, ref input, begins, elapsed, drawn, trace);
+                Steps[stepped++] = job;
+                if (!begins) work += plane.MovingCount + plane.Used / Slices;
+            }
 
-                OverEdges(FirstSitting[map]);
-                SittingDrawn[map] = _drawn - FirstSitting[map];
+            // Parallel.For participates on the calling thread. Keep small jobs,
+            // paused maps and visor-only steps off the task scheduler.
+            long batch = trace ? Perf.Now() : 0;
+            bool parallel = stepped > 1 && work >= 4000 && MapOptions.MaxDegreeOfParallelism > 1;
+            if (parallel) Parallel.For(0, stepped, MapOptions, RunStep);
+            else for (int i = 0; i < stepped; i++) Steps[i].Run();
+            long stamp = trace ? Perf.Now() : 0;
+            if (trace) PerfTrace.Put("drop_batch", set.Name, PerfTrace.Ms(stamp - batch), parallel ? 1 : 0, stepped, work);
 
-                FirstMoving[map] = _drawn;
-                for (int i = 0; i < plane.MovingCount && _drawn < MaxInstances; i++)
-                    Describe(ref plane.Moving[i], ref Instances[_drawn++], _seconds, drawn);
-                if (begins)
-                    for (int i = 0; i < _laidCount && _drawn < MaxInstances; i++)
-                        Instances[_drawn++] = _laid[i];
-                OverEdges(FirstMoving[map]);
-                MovingDrawn[map] = _drawn - FirstMoving[map];
+            long contactTicks = 0;
+            int contactSamples = 0, movingSteps = 0;
+            // Preserve the original priority and draw order even at the instance limit.
+            for (int i = 0; i < stepped; i++)
+            {
+                MapStep job = Steps[i];
+                int map = job.Map, level = map / 3;
+                Vector2 centre = Across(input.Camera, map % 3) / Scales[level];
+                job.Pack();
+                moving += job.Moving;
+                contactTicks += job.ContactTicks;
+                contactSamples += job.ContactSamples;
+                movingSteps += job.MovingSteps;
+                sitting += job.Sitting;
+                seeding += job.Seeding;
+                arrivals += job.Arrivals;
 
                 FirstFlat[map] = flat;
                 Quad(ref flat, 0f, 0f, 1f, 1f, set.FadeSteps[level * 4], set.FadeSteps[level * 4 + 1], set.FadeSteps[level * 4 + 2], set.FadeSteps[level * 4 + 3]);
 
                 int bandStart = flat;
                 float edge = set.Period * 0.5f;
-                Wipe(ref flat, _centre.X - edge, _centre.Y - edge, _centre.X - set.Reach, _centre.Y + edge);
-                Wipe(ref flat, _centre.X + set.Reach, _centre.Y - edge, _centre.X + edge, _centre.Y + edge);
-                Wipe(ref flat, _centre.X - set.Reach, _centre.Y - edge, _centre.X + set.Reach, _centre.Y - set.Reach);
-                Wipe(ref flat, _centre.X - set.Reach, _centre.Y + set.Reach, _centre.X + set.Reach, _centre.Y + edge);
+                Wipe(ref flat, centre.X - edge, centre.Y - edge, centre.X - set.Reach, centre.Y + edge);
+                Wipe(ref flat, centre.X + set.Reach, centre.Y - edge, centre.X + edge, centre.Y + edge);
+                Wipe(ref flat, centre.X - set.Reach, centre.Y - edge, centre.X + set.Reach, centre.Y - set.Reach);
+                Wipe(ref flat, centre.X - set.Reach, centre.Y + set.Reach, centre.X + set.Reach, centre.Y + edge);
                 BandVertices[map] = flat - bandStart;
                 if (trace) Charge(ref stamp, ref packing);
             }
 
-            // Two rows per update, never per drop. Timings are inside Move.
+            // Per-stage times sum worker durations. drop_batch measures the wall interval.
             if (trace)
             {
                 PerfTrace.Put("drop_maps", set.Name, wanted, stepped, starts, set.DropCount, set.MovingCount, _drawn);
+                if (set == _main) PerfTrace.Put("drop_view", set.Name, wanted, wanted - paused, paused, resumed, stale, input.Hidden);
+                // The estimate is part of summed moving work. Never add it to wall time.
+                if (contactSamples != 0)
+                    PerfTrace.Put("drop_contacts", set.Name, PerfTrace.Ms(contactTicks), contactSamples, movingSteps);
                 PerfTrace.Put("drop_cpu", set.Name, PerfTrace.Ms(moving), PerfTrace.Ms(sitting), PerfTrace.Ms(seeding), PerfTrace.Ms(arrivals), PerfTrace.Ms(packing));
             }
 
@@ -637,60 +677,6 @@ float4 PSRub(DropOut i) : SV_Target
             }
         }
 
-        // And what is the same for every drop on one map.
-        private static void OnMap(ref Inputs input, int level, int axis)
-        {
-            float scale = Scales[level];
-            _centre = Across(input.Camera, axis) / scale;
-            int map = level * 3 + axis;
-            bool kept = input.Even && input.Kept != null && input.Kept.Now(map) != null;
-            _shade = kept ? input.Kept.Now(map) : null;
-            _shadeLate = kept ? input.Kept.Late(map) : null;
-            _shadeOpen = kept ? input.Kept.Open(map) : 1f;
-            _shadeK = scale / PaneShadow.Cell;
-            _pace = 1f / scale;
-            _axis = axis;
-
-            // A map stands for surfaces facing along its axis, so where nothing better is known a drop on it gets
-            // the part of gravity and of the wind that lies in the map's plane.
-            Vector2 down2 = Across(-input.Up, axis), air2 = Across(input.Air, axis);
-            float density = MathHelper.Clamp(WeatherState.WeatherDensity, 0f, 2f);
-            float slip = input.Slip > 0f ? input.Slip : 1f;
-            float gravity = WeatherState.GravityPace * MathHelper.Clamp(WeatherState.Gravity, 0f, 1.5f) * slip;
-            float wind = input.Air.Length() * WeatherState.WindPace * density * WeatherState.RainWindPush * slip;
-            _downX = down2.X * gravity;
-            _downY = down2.Y * gravity;
-            _airX = air2.X * wind;
-            _airY = air2.Y * wind;
-
-            // Shear: how hard the air crossing this surface pulls at a drop, against the surface
-            // tension holding the drop together. It grows with the square of the air's speed,
-            // with the air's density and with the drop's size. Everything a wind does to a drop
-            // follows from this one number, smoothly: there are no speed bands.
-            _shearPerSize = (air2.X * air2.X + air2.Y * air2.Y) * density / 400f;
-
-            // With a surface map, each drop is driven along the surface it is really on (see Drive).
-            _down3 = -input.Up;
-            _air3 = input.Air;
-            _gravityK = gravity;
-            _windK = wind;
-            _shearK = density / 400f;
-            // A known pane uses a different rounding order from the fallback.
-            _axialShear = (air2.X * air2.X + air2.Y * air2.Y) * _shearK;
-            Scene.SurfaceMap surface = input.Surfaces != null && level < input.Surfaces.Length ? input.Surfaces[level] : null;
-            _surface = surface != null && surface.Grid == input.Grid ? surface.Normals[axis] : null;
-            _surfaceN = surface != null ? surface.N : 1;
-            _surfaceInv = surface != null ? scale / surface.Cell : 1f;
-
-            // Drops are kept over the whole square whether or not there is glass at a place of it. They were once
-            // thrown away wherever the map of surfaces did not show glass, to save work. But a map of drops is flat: a
-            // drop at a place on it shows on whatever faces that way at that place, near or far. Kept everywhere, a window
-            // that comes into a square finds the drops already there, as glass that has been out in the rain should.
-            if (_even)
-                _evenAll = Meets(_fall3.X == 0f && _fall3.Y == 0f && _fall3.Z == 0f ? 1f : Math.Abs(axis == 0 ? _fall3.X : axis == 1 ? _fall3.Y : _fall3.Z), out _evenDirect);
-        }
-
-        // Plays what Move has listed into the maps.
         private static void Render(Device device)
         {
             Set set = _set;
@@ -711,8 +697,14 @@ float4 PSRub(DropOut i) : SV_Target
 
             bool grid = ReferenceEquals(set, _main);
             long step = PerfTrace.On ? Perf.Now() : 0;
-            Upload(_flatBuffer, Flat, _flatUsed * sizeof(Vertex));
-            Upload(_instanceBuffer, Instances, _drawn * sizeof(Instance));
+            int slot = grid ? _glassSlot : StreamCount + _visorSlot;
+            if (grid) _glassSlot = (_glassSlot + 1) % StreamCount;
+            else _visorSlot = (_visorSlot + 1) % StreamCount;
+            Buffer flat = Flats[slot];
+            bool large = _drawn > (grid ? Ordinary : VisorCount);
+            Buffer instances = large ? _large : Streams[slot];
+            Upload(flat, Flat, _flatUsed * sizeof(Vertex), "flat", slot);
+            Upload(instances, Instances, _drawn * sizeof(Instance), "instances", large ? -1 : slot);
             PerfTrace.Leg(ref step, grid ? "windows: buffers" : "visor: water buffers");
 
             GpuTime.Open(_context);
@@ -732,7 +724,7 @@ float4 PSRub(DropOut i) : SV_Target
                 if (!wiped)
                 {
                     _context.InputAssembler.InputLayout = _flatLayout;
-                    _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(_flatBuffer, sizeof(Vertex), 0));
+                    _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(flat, sizeof(Vertex), 0));
                     _context.VertexShader.Set(_vsFlat);
                     _context.PixelShader.Set(_psFlat);
                     _context.OutputMerger.SetBlendState(_blendFade);
@@ -746,7 +738,7 @@ float4 PSRub(DropOut i) : SV_Target
                 }
 
                 _context.InputAssembler.InputLayout = _dropLayout;
-                _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(_instanceBuffer, sizeof(Instance), 0));
+                _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(instances, sizeof(Instance), 0));
                 _context.VertexShader.Set(_vsDrop);
 
                 // Moving drops rub out the sitting water under them; then the sitting drops looked
@@ -838,565 +830,13 @@ float4 PSRub(DropOut i) : SV_Target
             return t * t * (3f - 2f * t);
         }
 
-        // What a drop of radius `r` would do here if nothing held it: its velocity, and how flat the
-        // air smears it (0 a bead, towards 1 a streak) and how far it is torn off (0 through the
-        // whole range where drops are streaks, rising only in air fast enough to strip those too).
-        // Gravity's pull grows with a drop's volume and its grip with its width, so speed down a
-        // wall goes with the square of its size; the wind's push grows with its face, and levels off
-        // at a top speed that rises as the drop flattens.
-        private static void Drive(float x, float y, float r, out float wantX, out float wantY, out float flat, out float torn)
-        {
-            float size = r / _maxR;
-            if (size > 1.2f)
-                size = 1.2f;
-
-            // By default a drop gets the part of gravity and wind lying in its map's plane. Where the
-            // surface map knows which way the surface under the drop really faces, it gets the part
-            // lying along that surface instead: down the slope of a slanted pane, and up it in a
-            // head wind.
-            float downX = _downX, downY = _downY, airX = _airX, airY = _airY, shearPerSize = _shearPerSize;
-            if (_surface != null)
-            {
-                Vector3 n = NormalAt(x, y);
-                // On an axis-aligned pane projecting onto the face only changes
-                // the component that Across discards. Keep sloped panes exact.
-                if (_axis == 0 ? n.Y != 0f || n.Z != 0f : _axis == 1 ? n.X != 0f || n.Z != 0f : n.X != 0f || n.Y != 0f)
-                {
-                    Vector2 d2 = Across(_down3 - n * Vector3.Dot(_down3, n), _axis);
-                    Vector2 a2 = Across(_air3 - n * Vector3.Dot(_air3, n), _axis);
-                    downX = d2.X * _gravityK;
-                    downY = d2.Y * _gravityK;
-                    airX = a2.X * _windK;
-                    airY = a2.Y * _windK;
-                    shearPerSize = (a2.X * a2.X + a2.Y * a2.Y) * _shearK;
-                }
-                else if (n.X != 0f || n.Y != 0f || n.Z != 0f)
-                    shearPerSize = _axialShear;
-            }
-
-            float shear = shearPerSize * size;
-            flat = shear * shear / (1f + shear * shear);
-            torn = shear * shear / (shear * shear + 36f);
-
-            float blownX = airX * size, blownY = airY * size;
-            float top = WeatherState.MaxWindPace + 3.5f * flat;
-            float ease = top / (float)Math.Sqrt(blownX * blownX + blownY * blownY + top * top);
-            wantX = downX * size * size + blownX * ease;
-            wantY = downY * size * size + blownY * ease;
-        }
-
-        // How much of the rain reaches the surface at this spot, 0 to 1, and how much of that is
-        // rain falling straight onto it (the rest is spray).
-        //
-        // Rain falling onto a surface: in proportion to how squarely the surface faces the way the
-        // rain is coming from. Full when square on, none when the rain runs parallel to it or it
-        // faces away. Spray: a small share carried round by the air to every surface, most to one
-        // side-on to the rain and least to one facing straight away. One rule for every surface;
-        // there is no separate lee side.
-        //
-        // Where the surface map does not say which way the surface faces (plain armour, or no
-        // surface at all), the better of the two ways it could face along this map's axis is taken.
-        private static float Exposure(float x, float y, out float direct)
-        {
-            if (_even)
-            {
-                direct = _evenDirect;
-                return _shade == null ? _evenAll : _evenAll * Shade(_shade, x, y);
-            }
-
-            direct = 1f;
-            if (_fall3.X == 0f && _fall3.Y == 0f && _fall3.Z == 0f)
-                return 1f;
-
-            float facing;
-            Vector3 n = Vector3.Zero;
-            if (_surface != null)
-                n = NormalAt(x, y);
-
-            if (n.X != 0f || n.Y != 0f || n.Z != 0f)
-                facing = -Vector3.Dot(n, _fall3);
-            else
-                facing = Math.Abs(_axis == 0 ? _fall3.X : _axis == 1 ? _fall3.Y : _fall3.Z);
-
-            return Meets(facing, out direct);
-        }
-
-        // How much of it gets past what stands over the glass there, 0 to 1: between the middles of the four cells of the net round about.
-        private static float Shade(float[] shade, float x, float y)
-        {
-            const int last = PaneShadow.Side - 1;
-            float ax = x * _shadeK - 0.5f, ay = y * _shadeK - 0.5f;
-            int ix = FloorCell(ax), iy = FloorCell(ay);
-            ax -= ix;
-            ay -= iy;
-            int x0 = ix & last, x1 = (ix + 1) & last, y0 = (iy & last) * PaneShadow.Side, y1 = ((iy + 1) & last) * PaneShadow.Side;
-            return (shade[x0 + y0] * (1f - ax) + shade[x1 + y0] * ax) * (1f - ay) + (shade[x0 + y1] * (1f - ax) + shade[x1 + y1] * ax) * ay;
-        }
-
-        // How much a drop loses to the air in a second where so much of the rain gets to it: out of the rain it dries as it does when the rain is over.
-        private static float DriesAt(float shade) => shade >= 0.2f ? _dry : Math.Max(_dry, 0.00025f * (1f - shade * 5f));
-
-        // The same for a face that meets the fall at this angle (1 square on, 0 side on, -1 turned away). The shader has the same sum (WS_Meets in Overlay.hlsli): keep the two alike.
-        private static float Meets(float facing, out float direct)
-        {
-            direct = facing > 0f ? facing : 0f;
-            float spray = _lee * (0.35f + 0.325f * (facing + 1f));
-            float all = direct + spray * (1f - direct);
-            if (all > 1f) all = 1f;
-            direct = all > 1e-5f ? direct / all : 0f;
-            return all;
-        }
-
-        // The speed below which a drop of this size stays put. `hold` is the drop's own grip
-        // against the others, so that drops of one size do not all let go together.
-        private static float GripSpeed(float r, float hold)
-        {
-            // A large drop lets go at 0.04 m/s. A smaller one holds harder, by an amount the "small
-            // drop grip" setting scales: at 0 every drop lets go as easily as the largest.
-            return (0.04f + 0.15f * _smallGrip * (1f - Math.Min(r / _maxR, 1f))) * hold;
-        }
-
-        // ---- moving drops: stepped every frame ---------------------------------------------------------------------
-
-        private static void StepMoving(Plane plane)
-        {
-            Drop[] drops = plane.Moving;
-            float seconds = _seconds;
-            float rootSeconds = (float)Math.Sqrt(seconds);
-            float ease = Math.Min(1f, seconds / 0.025f);     // quick enough that a kink stays a kink
-
-            for (int i = plane.MovingCount - 1; i >= 0; i--)
-            {
-                ref Drop d = ref drops[i];
-                Drive(d.X, d.Y, d.R, out float wantX, out float wantY, out d.Flat, out d.Torn);
-
-                float wantSpeed = (float)Math.Sqrt(wantX * wantX + wantY * wantY);
-                float grip = GripSpeed(d.R, d.Grip);
-                float free = Smooth(grip * 0.8f, grip * 1.25f, wantSpeed) * d.Pace;
-                wantX *= free;
-                wantY *= free;
-                wantSpeed *= free;
-
-                // A heading of its own: it drifts to one side and back. Wind straightens it, but
-                // never quite.
-                d.Wander += ((float)Rng.NextDouble() - 0.5f) * 2f * rootSeconds * 1.8f - d.Wander * seconds * 0.9f;
-                // And it kinks. A real drop does not sweep a smooth curve: it catches on the surface
-                // every centimetre or so and goes off at a new angle, so its trail is a run of short
-                // straight pieces. Each piece is a few millimetres to a couple of centimetres long.
-                d.KinkLeft -= wantSpeed * seconds * _pace;
-                if (d.KinkLeft <= 0f)
-                {
-                    d.Kink = ((float)Rng.NextDouble() - 0.5f) * 1.8f * _jag;
-                    d.KinkLeft = 0.003f + 0.018f * (float)Rng.NextDouble();
-                }
-
-                float straighten = 1f - 0.7f * Smooth(0.35f, 0.9f, wantSpeed);
-                float angle = (d.Wander * 0.4f * _wander * d.Sway + d.Kink) * straighten;
-                float cos = (float)Math.Cos(angle), sin = (float)Math.Sin(angle);
-                float turnedX = wantX * cos - wantY * sin;
-                wantY = wantX * sin + wantY * cos;
-                wantX = turnedX;
-
-                // A speed of its own: it hangs, lets go, runs at up to three times its pace, and
-                // catches again, on its own rhythm.
-                d.Phase += wantSpeed * seconds * _pace / d.Stride;
-                float f = d.Phase - (float)Math.Floor(d.Phase);
-                float surge = Math.Max(0f, 1f + (3f * f * f - 1f) * Math.Min(_vary, 1.5f));
-                wantX *= surge;
-                wantY *= surge;
-
-                d.VX += (wantX - d.VX) * ease;
-                d.VY += (wantY - d.VY) * ease;
-                d.X += d.VX * seconds * _pace;
-                d.Y += d.VY * seconds * _pace;
-
-                float speed = (float)Math.Sqrt(d.VX * d.VX + d.VY * d.VY);
-
-                // It leaves water behind in its trail and shrinks; thin air boils it off; fast air
-                // tears it off.
-                d.R -= seconds * (speed * 0.0008f + (_shade == null ? _dry : DriesAt(Shade(_shade, d.X, d.Y))) + _boil + 0.03f * d.Torn * d.Torn);
-
-                // It takes up every sitting drop it touches.
-                for (int guard = 0; guard < 4; guard++)
-                {
-                    int hit = Touching(plane, d.X, d.Y, d.R);
-                    if (hit < 0)
-                        break;
-
-                    d.R = Math.Min(_maxR, Cbrt(Cube(d.R) + Cube(plane.R[hit])));
-                    RemoveSitting(plane, hit);
-                }
-
-                bool gone = d.R < MinRadius || Math.Abs(d.X - _centre.X) > _set.Reach || Math.Abs(d.Y - _centre.Y) > _set.Reach;
-
-                // Nothing moving it any more and it has come to rest: it is a sitting drop again.
-                if (!gone && wantSpeed < 0.002f && speed < 0.004f)
-                {
-                    AddSitting(plane, d.X, d.Y, d.R, d.Grip);
-                    gone = true;
-                }
-
-                if (gone)
-                    drops[i] = drops[--plane.MovingCount];
-            }
-        }
-
-        // ---- sitting drops: a fifteenth of them looked at each frame -----------------------------------------------
-
-        private static void StepSitting(Plane plane, float drawn)
-        {
-            if (plane.Used == 0)
-                return;
-
-            int visit = plane.Used / Slices + 1;
-            float since = _seconds * Slices;        // about how long since each of these was last looked at
-            // It swells at a rate set against the size ceiling: at a rain rate of 1, about a minute of
-            // the heaviest rain takes a newly landed drop to the size that lets go on a wall. This is
-            // the rain that falls straight onto the drop, so it goes with the rain rate too.
-            // (How much of that rain reaches this drop goes by the surface it is on: see Exposure.)
-            float swell = since * 0.003f * _maxR * _falling * _rain;
-            float loss = since * (_dry + _boil);
-            bool shaded = _shade != null && _shadeOpen < 0.9999f;
-
-            for (int n = 0; n < visit; n++)
-            {
-                int i = plane.Cursor;
-                plane.Cursor = plane.Cursor + 1 >= plane.Used ? 0 : plane.Cursor + 1;
-
-                float r = plane.R[i];
-                if (r <= 0f)
-                    continue;
-
-                float x = plane.X[i], y = plane.Y[i];
-
-                // It swells while it rains and dries when it does not.
-                // And it loses a little to the air all the time, the more the smaller it is: in light
-                // rain the smallest drops dwindle and go while the larger ones still grow.
-                // (And where something keeps the rain off, it does not swell and dries.)
-                float gets = Exposure(x, y, out _);
-                if (shaded)
-                    loss = since * (DriesAt(gets / Math.Max(_evenAll, 1e-3f)) + _boil);
-                r = Math.Min(_maxR, r + swell * gets - loss - since * 0.000003f * (0.0015f / r));
-
-                if (r < MinRadius || Math.Abs(x - _centre.X) > _set.Reach || Math.Abs(y - _centre.Y) > _set.Reach)
-                {
-                    RemoveSitting(plane, i);
-                    continue;
-                }
-
-                plane.R[i] = r;
-                // Drive has no side effects. At capacity this drop can only stay put.
-                if (plane.MovingCount == MaxMoving)
-                {
-                    Sit(x, y, r, drawn);
-                    continue;
-                }
-
-                // Heavy enough, or blown hard enough, to break its grip: it lets go.
-                Drive(x, y, r, out float wantX, out float wantY, out float flat, out float torn);
-                float grip = GripSpeed(r, plane.Grip[i]);
-                if (wantX * wantX + wantY * wantY > grip * grip)
-                {
-                    plane.Moving[plane.MovingCount++] = new Drop
-                    {
-                        X = x, Y = y, R = r, Flat = flat, Torn = torn,
-                        Grip = plane.Grip[i],
-                        Pace = 1f + ((float)Rng.NextDouble() - 0.5f) * 0.7f * Math.Min(_vary, 1.5f),
-                        Sway = 0.4f + 1.2f * (float)Rng.NextDouble(),
-                        Stride = 0.015f + 0.06f * (float)Rng.NextDouble(),
-                        Phase = (float)Rng.NextDouble(),
-                    };
-                    RemoveSitting(plane, i);
-                    continue;
-                }
-
-                Sit(x, y, r, drawn);
-            }
-        }
-
-        // The square a map covers moves with the camera. The strip it newly takes in has just been
-        // wiped and holds nothing, and left to the rain alone it took seconds to fill: walking up
-        // to a row of windows, the leading edge of each level showed bare glass for a moment. But
-        // that glass has been out in the same rain as the rest. So the strip is given drops at once,
-        // as many to the square metre as the rest of the square holds, each the size of a drop
-        // picked from those already there. They are ordinary drops from then on.
-        private const int MostSeeded = 4000;
-
-        private static void SeedEntered(Plane plane, float drawn)
-        {
-            float reach = _set.Reach, side = 2f * reach;
-            float dx = _centre.X - plane.LastX, dy = _centre.Y - plane.LastY;
-            plane.LastX = _centre.X;
-            plane.LastY = _centre.Y;
-
-            // Two strips: one along the edge the square moved towards in x, the full height; one
-            // along the edge it moved towards in y, across what the first does not cover.
-            float ax = Math.Min(Math.Abs(dx), side), ay = Math.Min(Math.Abs(dy), side);
-            float areaX = ax * side, areaY = (side - ax) * ay, area = areaX + areaY;
-            // (As many as where nothing keeps the rain off, and then each only with the chance that the rain has had there: the rest of the square may lie
-            // under a roof and hold hardly any, and the glass that comes into it be out in the rain, or the other way about.)
-            if (_shade == null)
-            {
-                plane.Dense = plane.Count / (side * side);
-                plane.DenseRuns = plane.MovingCount / (side * side);
-            }
-            else if (_shadeOpen > 0.3f && plane.Count > 200)
-            {
-                plane.Dense = plane.Count / (side * side * _shadeOpen);
-                plane.DenseRuns = plane.MovingCount / (side * side * _shadeOpen);
-                for (int n = 0; n < 2; n++)
-                {
-                    float one = plane.R[Rng.Next(plane.Used)];
-                    if (one > 0f)
-                        plane.Sizes[plane.SizesKnown < plane.Sizes.Length ? plane.SizesKnown++ : Rng.Next(plane.Sizes.Length)] = one;
-                }
-            }
-
-            if (area <= 0f)
-                return;
-
-            // (With nearly all of the square under a roof there is nothing to count: it is reckoned, now and then.)
-            if (_shade != null && _shadeOpen <= 0.3f && (plane.Dense <= 0f || (_set.Frame & 63) < 2))
-                Reckon(plane);
-            if (plane.Dense <= 0f)
-                return;
-
-            plane.Seeding += plane.Dense * area;
-            int seed = (int)plane.Seeding;
-            plane.Seeding -= seed;
-            if (seed > MostSeeded)
-            {
-                seed = MostSeeded;
-                plane.Thin = true;
-            }
-
-            for (int n = 0; n < seed; n++)
-            {
-                InStrip(ax, ay, areaX, area, dx, dy, out float x, out float y);
-                if (_shadeLate != null && Rng.NextDouble() >= Shade(_shadeLate, x, y))
-                    continue;
-
-                float r = 0f;
-                for (int tries = 0; tries < 4 && r <= 0f && (_shade == null || plane.Count > 200); tries++)
-                    r = plane.R[Rng.Next(plane.Used)];
-                if (r <= 0f && _shade != null && plane.SizesKnown > 0)
-                    r = plane.Sizes[Rng.Next(plane.SizesKnown)];
-                if (r <= 0f || Touching(plane, x, y, r) >= 0)
-                    continue;
-
-                if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
-                    Sit(x, y, r, drawn);
-            }
-
-            // And its share of running ones. (With sitting drops alone nothing cleared the new glass until some of its own had let go: walking along a
-            // row of windows one saw half as many drops again as standing before them, and hardly a drip.)
-            plane.SeedingRuns += plane.DenseRuns * area;
-            int runs = Math.Min((int)plane.SeedingRuns, 400);
-            plane.SeedingRuns -= (int)plane.SeedingRuns;
-            for (int n = 0, had = plane.MovingCount; n < runs && had > 0 && plane.MovingCount < MaxMoving; n++)
-            {
-                Drop d = plane.Moving[Rng.Next(had)];
-                InStrip(ax, ay, areaX, area, dx, dy, out d.X, out d.Y);
-                if (_shadeLate != null && Rng.NextDouble() >= Shade(_shadeLate, d.X, d.Y))
-                    continue;
-                d.Phase = (float)Rng.NextDouble();
-                d.KinkLeft = 0f;
-                plane.Moving[plane.MovingCount++] = d;
-            }
-        }
-
-        // Somewhere in the strips a map has newly taken in.
-        private static void InStrip(float ax, float ay, float areaX, float area, float dx, float dy, out float x, out float y)
-        {
-            float reach = _set.Reach, side = 2f * reach;
-            if (Rng.NextDouble() * area < areaX)
-            {
-                float into = (float)Rng.NextDouble() * ax;
-                x = dx > 0f ? _centre.X + reach - into : _centre.X - reach + into;
-                y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * reach;
-            }
-            else
-            {
-                float into = (float)Rng.NextDouble() * ay;
-                y = dy > 0f ? _centre.Y + reach - into : _centre.Y - reach + into;
-                x = (dx > 0f ? _centre.X - reach : _centre.X - reach + ax) + (float)Rng.NextDouble() * (side - ax);
-            }
-        }
-
-        // New rain. The number of drops follows how hard it is raining. One that lands on another
-        // joins it.
-        private const float HeavyShare = 0.01f;
-
-        private static void Arrive(Plane plane, float drawn)
-        {
-            // Rain lands at a rate: so many drops a square metre a second, set by how hard it is
-            // raining and by the rain rate setting. Nothing sets how many drops there are. That comes
-            // out of the balance between rain landing and drops joining, running off and drying.
-            // (It used to be a quota that was topped up, so rain stopped landing once the quota was
-            // full and fell fastest where most had just been swept away.)
-            float area = 4f * _set.Reach * _set.Reach;
-            plane.Landing += 30f * area * _falling * _rain * _seconds;
-            int arrive = (int)plane.Landing;
-            plane.Landing -= arrive;
-            arrive = Math.Min(arrive, 6000);
-
-            for (int n = 0; n < arrive; n++)
-            {
-                float x = _centre.X + ((float)Rng.NextDouble() * 2f - 1f) * _set.Reach;
-                float y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * _set.Reach;
-
-                // Less lands where the surface is turned from the rain; and what gets there as
-                // spray lands as fine drops.
-                float reaches = Exposure(x, y, out float direct);
-                if (reaches < 1f && Rng.NextDouble() >= reaches)
-                    continue;
-
-                float pick = (float)Rng.NextDouble();
-                pick *= pick;
-                float largest = Rng.NextDouble() < direct ? 0.42f : 0.2f;
-                float r = 0.0012f + Math.Max(0f, largest * _maxR - 0.0012f) * pick * pick;
-
-                // Now and then one comes that is heavy enough to run at once, or very nearly. (Without those a pane stood in the rain with not one drip on it until
-                // the first of the fine ones had grown to that size: three quarters of a minute beside the heaviest rain, and three minutes in an ordinary
-                // shower, and then they all went at once. A drip that starts early takes up what is in its way and draws the first streaks.)
-                if (_even && Rng.NextDouble() < HeavyShare)
-                    r = _maxR * (0.5f + 0.25f * (float)Rng.NextDouble());
-
-                int hit = Touching(plane, x, y, r);
-                if (hit >= 0)
-                {
-                    r = Math.Min(_maxR, Cbrt(Cube(plane.R[hit]) + Cube(r)));
-                    plane.R[hit] = r;
-                    Sit(plane.X[hit], plane.Y[hit], r, drawn);
-                }
-                else if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
-                {
-                    Sit(x, y, r, drawn);
-                }
-            }
-        }
-
-        private static bool AddSitting(Plane plane, float x, float y, float r, float grip)
-        {
-            int i;
-            if (plane.FreeCount > 0)
-                i = plane.Free[--plane.FreeCount];
-            else if (plane.Used < MaxSitting)
-                i = plane.Used++;
-            else
-                return false;
-
-            plane.X[i] = x;
-            plane.Y[i] = y;
-            plane.R[i] = r;
-            plane.Grip[i] = grip;
-
-            int bucket = Bucket(x, y);
-            plane.Next[i] = plane.Buckets[bucket];
-            plane.Buckets[bucket] = i + 1;
-            plane.Count++;
-            return true;
-        }
-
-        private static void RemoveSitting(Plane plane, int i)
-        {
-            int bucket = Bucket(plane.X[i], plane.Y[i]);
-            int at = plane.Buckets[bucket] - 1;
-            if (at == i)
-            {
-                plane.Buckets[bucket] = plane.Next[i];
-            }
-            else
-            {
-                while (at >= 0)
-                {
-                    int next = plane.Next[at] - 1;
-                    if (next == i)
-                    {
-                        plane.Next[at] = plane.Next[i];
-                        break;
-                    }
-
-                    at = next;
-                }
-            }
-
-            plane.R[i] = 0f;
-            plane.Free[plane.FreeCount++] = i;
-            plane.Count--;
-        }
-
-        private static float Cube(float x)
-        {
-            return x * x * x;
-        }
-
-        private static float Cbrt(float x)
-        {
-            return (float)Math.Pow(x, 1.0 / 3.0);
-        }
-
-        // Coordinates are in the grid's local frame. Keep floor semantics on the
-        // negative side of the wrap without round-tripping through a double.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int FloorCell(float value)
-        {
-            int cell = (int)value;
-            return value < cell ? cell - 1 : cell;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static Vector3 NormalAt(float x, float y)
-        {
-            int mask = _surfaceN - 1;
-            return _surface[(FloorCell(x * _surfaceInv) & mask) + (FloorCell(y * _surfaceInv) & mask) * _surfaceN];
-        }
-
-        private static int Bucket(float x, float y)
-        {
-            float scale = _set.HashScale;
-            int bx = FloorCell(x * scale) & (_set.HashSide - 1);
-            int by = FloorCell(y * scale) & (_set.HashSide - 1);
-            return bx + by * _set.HashSide;
-        }
-
-        // The first sitting drop overlapping a circle.
-        private static int Touching(Plane plane, float x, float y, float r)
-        {
-            if (plane.Count == 0) return -1;
-            int side = _set.HashSide, mask = side - 1;
-            float scale = _set.HashScale;
-            int cx = FloorCell(x * scale), cy = FloorCell(y * scale);
-            // Preserve first-hit order, including across a wrap. Most buckets are empty.
-            int left = (cx - 1) & mask, mid = cx & mask, right = (cx + 1) & mask;
-            int[] buckets = plane.Buckets;
-            for (int oy = -1; oy <= 1; oy++)
-            {
-                int row = ((cy + oy) & mask) * side;
-                int a = buckets[row + left], b = buckets[row + mid], c = buckets[row + right];
-                if ((a | b | c) == 0) continue;
-                for (int col = 0; col < 3; col++)
-                {
-                    int first = col == 0 ? a : col == 1 ? b : c;
-                    for (int j = first - 1; j >= 0; j = plane.Next[j] - 1)
-                    {
-                        float dx = plane.X[j] - x, dy = plane.Y[j] - y, reach = (plane.R[j] + r) * 0.8f;
-                        if (dx * dx + dy * dy < reach * reach)
-                            return j;
-                    }
-                }
-            }
-            return -1;
-        }
-
-        /// <summary>What is on a map now, in a line, for the check: drops sitting and moving, their sizes, the water to the square metre and the share of the glass under drops.</summary>
         internal static string Sizes(Plane plane)
         {
             double water = 0, under = 0;
             int big = 0;
             for (int i = 0; i < plane.Used; i++)
             {
-                float r = plane.R[i];
+                float r = plane.Sitting[i].R;
                 if (r <= 0f) continue;
                 water += r * r * r;
                 under += Math.PI * r * r;
@@ -1404,74 +844,834 @@ float4 PSRub(DropOut i) : SV_Target
             }
 
             double area = 4.0 * _set.Reach * _set.Reach;
-            return plane.Count + " sitting, " + big + " of them over 2 mm, " + plane.MovingCount + " moving; " + (water * 2.094 / area * 1e6).ToString("0.0") + " g/m2, " + (under / area * 100).ToString("0.0") + " % covered, one of " + (LetsGo(_centre.X, _centre.Y, 1f) * 2000f).ToString("0.0") + " mm lets go (the largest there is: " + (_maxR * 2000f).ToString("0.0") + ")";
+            return plane.Count + " sitting, " + big + " of them over 2 mm, " + plane.MovingCount + " moving; " + (water * 2.094 / area * 1e6).ToString("0.0") + " g/m2, " + (under / area * 100).ToString("0.0") + " % covered, one of " + (_set.Jobs[Array.IndexOf(_set.Planes, plane)].ReleaseRadius * 2000f).ToString("0.0") + " mm lets go (the largest there is: " + (_maxR * 2000f).ToString("0.0") + ")";
+        }
+
+        // Each map has one writer. All camera, exposure and surface inputs are
+        // captured by the render thread before dispatch. No D3D calls on workers.
+        private static readonly ParallelOptions MapOptions = new ParallelOptions {
+            MaxDegreeOfParallelism = Math.Min(3, Math.Max(1, Environment.ProcessorCount / 3)),
+            TaskScheduler = TaskScheduler.Default
+        };
+        private static readonly MapStep[] Steps = new MapStep[Maps];
+        private static readonly Action<int> RunStep = i => Steps[i].Run();
+
+        internal sealed partial class MapStep
+        {
+            internal int Map;
+            internal float ReleaseRadius => LetsGo(_centre.X, _centre.Y, 1f);
+            private readonly Random Rng;
+            private Plane _plane;
+            private bool _begin, _trace;
+            private float _drawSize;
+            private Instance[] _stamps;
+            private int _stampCount;
+            internal long Moving, Sitting, Seeding, Arrivals, ContactTicks;
+            internal int ContactSamples, MovingSteps;
+            private int _samplePhase;
+
+            // At most one map begins in Move. Its much larger scratch buffers
+            // are shared across frames and never accessed by ongoing maps.
+            private static Instance[] _cold;
+            internal MapStep(int seed)
+            {
+                Rng = new Random(seed);
+                _next ^= unchecked((uint)seed * 2654435761u);
+            }
+
+            internal void Prepare(Plane plane, int map, ref Inputs input, bool begins, float seconds, float drawn, bool trace)
+            {
+                Map = map;
+                OnMap(ref input, map / 3, map % 3);
+                _plane = plane;
+                _begin = begins;
+                _seconds = seconds;
+                _drawSize = drawn;
+                _trace = trace;
+                Moving = Sitting = Seeding = Arrivals = ContactTicks = 0;
+                ContactSamples = MovingSteps = 0;
+                _stampCount = 0;
+            }
+
+            internal void Run()
+            {
+                Plane plane = _plane;
+                long stamp = _trace ? Perf.Now() : 0;
+                if (_begin)
+                {
+                    if (_cold == null) _cold = new Instance[MaxSitting];
+                    plane.Clear();
+                    plane.Placed = true;
+                    plane.LastX = _centre.X;
+                    plane.LastY = _centre.Y;
+                    Soak(plane, _soaked, _drawSize);
+                    if (_trace) Charge(ref stamp, ref Seeding);
+                }
+                else
+                {
+                    StepMoving(plane);
+                    if (_trace) Charge(ref stamp, ref Moving);
+                    StepSitting(plane, _drawSize);
+                    if (_trace) Charge(ref stamp, ref Sitting);
+                    SeedEntered(plane, _drawSize);
+                    if (_trace) Charge(ref stamp, ref Seeding);
+                    Arrive(plane, _drawSize);
+                    if (_trace) Charge(ref stamp, ref Arrivals);
+                }
+            }
+
+            internal void Pack()
+            {
+                int map = Map;
+                FirstSitting[map] = _drawn;
+                int take = Math.Min(_stampCount, MaxInstances - MaxMoving - _drawn);
+                if (take > 0)
+                {
+                    Array.Copy(_begin ? _cold : _stamps, 0, Instances, _drawn, take);
+                    _drawn += take;
+                }
+                OverEdges(FirstSitting[map]);
+                SittingDrawn[map] = _drawn - FirstSitting[map];
+                FirstMoving[map] = _drawn;
+                for (int i = 0; i < _plane.MovingCount && _drawn < MaxInstances; i++)
+                    Describe(ref _plane.Moving[i], ref Instances[_drawn++], _seconds, _drawSize);
+                if (_begin)
+                    for (int i = 0; i < _laidCount && _drawn < MaxInstances; i++)
+                        Instances[_drawn++] = _laid[i];
+                OverEdges(FirstMoving[map]);
+                MovingDrawn[map] = _drawn - FirstMoving[map];
+                _surface = null;
+                _shade = _shadeLate = _soakMask = null;
+            }
+
+            internal static void ReleaseScratch()
+            {
+                _cold = _laid = null;
+                _passed = null;
+            }
+            private float _downX, _downY, _airX, _airY, _shearPerSize, _seconds;
+            private Vector3 _down3, _air3;
+            private int _axis, _surfaceN;
+            private float _gravityK, _windK, _shearK, _surfaceInv;
+            private float _axialShear;
+            private Vector3[] _surface;
+            private Vector2 _centre;
+            private float[] _shade, _shadeLate;      // with _even: what of that gets past whatever stands over the glass, place by place, now and lately (PaneShadow.cs); null: all of it
+            private float _shadeK, _shadeOpen;
+            private float[] _soakMask;
+            private int _movingLimit;
+            private float _evenAll, _evenDirect;     // with _even: what Exposure answers everywhere on this map
+            private float _pace = 1f;    // 1 / the level's scale: a drop's real speed, in the level's own lengths
+
+            // And what is the same for every drop on one map.
+            private void OnMap(ref Inputs input, int level, int axis)
+            {
+                float scale = Scales[level];
+                _centre = Across(input.Camera, axis) / scale;
+                int map = level * 3 + axis;
+                bool kept = input.Even && input.Kept != null && input.Kept.Now(map) != null;
+                _shade = kept ? input.Kept.Now(map) : null;
+                _shadeLate = kept ? input.Kept.Late(map) : null;
+                _shadeOpen = kept ? input.Kept.Open(map) : 1f;
+                _soakMask = kept ? input.Kept.SoakMask(map) : null;
+                // Do not concentrate the whole square's runoff budget on one pane.
+                // Existing drops finish their paths when the footprint shrinks.
+                _movingLimit = kept ? Math.Max(1, (int)(MaxMoving * input.Kept.RunoffShare(map))) : MaxMoving;
+                _shadeK = scale / PaneShadow.Cell;
+                _pace = 1f / scale;
+                _axis = axis;
+
+                // A map stands for surfaces facing along its axis, so where nothing better is known a drop on it gets
+                // the part of gravity and of the wind that lies in the map's plane.
+                Vector2 down2 = Across(-input.Up, axis), air2 = Across(input.Air, axis);
+                float density = MathHelper.Clamp(WeatherState.WeatherDensity, 0f, 2f);
+                float slip = input.Slip > 0f ? input.Slip : 1f;
+                float gravity = WeatherState.GravityPace * MathHelper.Clamp(WeatherState.Gravity, 0f, 1.5f) * slip;
+                float wind = input.Air.Length() * WeatherState.WindPace * density * WeatherState.RainWindPush * slip;
+                _downX = down2.X * gravity;
+                _downY = down2.Y * gravity;
+                _airX = air2.X * wind;
+                _airY = air2.Y * wind;
+
+                // Shear: how hard the air crossing this surface pulls at a drop, against the surface
+                // tension holding the drop together. It grows with the square of the air's speed,
+                // with the air's density and with the drop's size. Everything a wind does to a drop
+                // follows from this one number, smoothly: there are no speed bands.
+                _shearPerSize = (air2.X * air2.X + air2.Y * air2.Y) * density / 400f;
+
+                // With a surface map, each drop is driven along the surface it is really on (see Drive).
+                _down3 = -input.Up;
+                _air3 = input.Air;
+                _gravityK = gravity;
+                _windK = wind;
+                _shearK = density / 400f;
+                // A known pane uses a different rounding order from the fallback.
+                _axialShear = (air2.X * air2.X + air2.Y * air2.Y) * _shearK;
+                Scene.SurfaceMap surface = input.Surfaces != null && level < input.Surfaces.Length ? input.Surfaces[level] : null;
+                _surface = surface != null && surface.Grid == input.Grid ? surface.Normals[axis] : null;
+                _surfaceN = surface != null ? surface.N : 1;
+                _surfaceInv = surface != null ? scale / surface.Cell : 1f;
+
+                // The local surface map cannot tell us where to skip drops. A pane far behind
+                // this one can read the same spot. Only PaneShadow sees the full set of panes.
+                if (_even)
+                    _evenAll = Meets(_fall3.X == 0f && _fall3.Y == 0f && _fall3.Z == 0f ? 1f : Math.Abs(axis == 0 ? _fall3.X : axis == 1 ? _fall3.Y : _fall3.Z), out _evenDirect);
+            }
+
+            // Plays what Move has listed into the maps.
+            // What a drop of radius `r` would do here if nothing held it: its velocity, and how flat the
+            // air smears it (0 a bead, towards 1 a streak) and how far it is torn off (0 through the
+            // whole range where drops are streaks, rising only in air fast enough to strip those too).
+            // Gravity's pull grows with a drop's volume and its grip with its width, so speed down a
+            // wall goes with the square of its size; the wind's push grows with its face, and levels off
+            // at a top speed that rises as the drop flattens.
+            private void Drive(float x, float y, float r, out float wantX, out float wantY, out float flat, out float torn)
+            {
+                float size = r / _maxR;
+                if (size > 1.2f)
+                    size = 1.2f;
+
+                // By default a drop gets the part of gravity and wind lying in its map's plane. Where the
+                // surface map knows which way the surface under the drop really faces, it gets the part
+                // lying along that surface instead: down the slope of a slanted pane, and up it in a
+                // head wind.
+                float downX = _downX, downY = _downY, airX = _airX, airY = _airY, shearPerSize = _shearPerSize;
+                if (_surface != null)
+                {
+                    Vector3 n = NormalAt(x, y);
+                    // On an axis-aligned pane projecting onto the face only changes
+                    // the component that Across discards. Keep sloped panes exact.
+                    if (_axis == 0 ? n.Y != 0f || n.Z != 0f : _axis == 1 ? n.X != 0f || n.Z != 0f : n.X != 0f || n.Y != 0f)
+                    {
+                        Vector2 d2 = Across(_down3 - n * Vector3.Dot(_down3, n), _axis);
+                        Vector2 a2 = Across(_air3 - n * Vector3.Dot(_air3, n), _axis);
+                        downX = d2.X * _gravityK;
+                        downY = d2.Y * _gravityK;
+                        airX = a2.X * _windK;
+                        airY = a2.Y * _windK;
+                        shearPerSize = (a2.X * a2.X + a2.Y * a2.Y) * _shearK;
+                    }
+                    else if (n.X != 0f || n.Y != 0f || n.Z != 0f)
+                        shearPerSize = _axialShear;
+                }
+
+                float shear = shearPerSize * size;
+                flat = shear * shear / (1f + shear * shear);
+                torn = shear * shear / (shear * shear + 36f);
+
+                float blownX = airX * size, blownY = airY * size;
+                float top = WeatherState.MaxWindPace + 3.5f * flat;
+                float ease = top / (float)Math.Sqrt(blownX * blownX + blownY * blownY + top * top);
+                wantX = downX * size * size + blownX * ease;
+                wantY = downY * size * size + blownY * ease;
+            }
+
+            // How much of the rain reaches the surface at this spot, 0 to 1, and how much of that is
+            // rain falling straight onto it (the rest is spray).
+            //
+            // Rain falling onto a surface: in proportion to how squarely the surface faces the way the
+            // rain is coming from. Full when square on, none when the rain runs parallel to it or it
+            // faces away. Spray: a small share carried round by the air to every surface, most to one
+            // side-on to the rain and least to one facing straight away. One rule for every surface;
+            // there is no separate lee side.
+            //
+            // Where the surface map does not say which way the surface faces (plain armour, or no
+            // surface at all), the better of the two ways it could face along this map's axis is taken.
+            private float Exposure(float x, float y, out float direct)
+            {
+                if (_even)
+                {
+                    direct = _evenDirect;
+                    return _shade == null ? _evenAll : _evenAll * Shade(_shade, x, y);
+                }
+
+                direct = 1f;
+                if (_fall3.X == 0f && _fall3.Y == 0f && _fall3.Z == 0f)
+                    return 1f;
+
+                float facing;
+                Vector3 n = Vector3.Zero;
+                if (_surface != null)
+                    n = NormalAt(x, y);
+
+                if (n.X != 0f || n.Y != 0f || n.Z != 0f)
+                    facing = -Vector3.Dot(n, _fall3);
+                else
+                    facing = Math.Abs(_axis == 0 ? _fall3.X : _axis == 1 ? _fall3.Y : _fall3.Z);
+
+                return Meets(facing, out direct);
+            }
+
+            // How much of it gets past what stands over the glass there, 0 to 1: between the middles of the four cells of the net round about.
+            private float Shade(float[] shade, float x, float y)
+            {
+                const int last = PaneShadow.Side - 1;
+                float ax = x * _shadeK - 0.5f, ay = y * _shadeK - 0.5f;
+                int ix = FloorCell(ax), iy = FloorCell(ay);
+                ax -= ix;
+                ay -= iy;
+                int x0 = ix & last, x1 = (ix + 1) & last, y0 = (iy & last) * PaneShadow.Side, y1 = ((iy + 1) & last) * PaneShadow.Side;
+                return (shade[x0 + y0] * (1f - ax) + shade[x1 + y0] * ax) * (1f - ay) + (shade[x0 + y1] * (1f - ax) + shade[x1 + y1] * ax) * ay;
+            }
+
+            // How much a drop loses to the air in a second where so much of the rain gets to it: out of the rain it dries as it does when the rain is over.
+            private float DriesAt(float shade) => shade >= 0.2f ? _dry : Math.Max(_dry, 0.00025f * (1f - shade * 5f));
+
+            // The same for a face that meets the fall at this angle (1 square on, 0 side on, -1 turned away). The shader has the same sum (WS_Meets in Overlay.hlsli): keep the two alike.
+            private float Meets(float facing, out float direct)
+            {
+                direct = facing > 0f ? facing : 0f;
+                float spray = _lee * (0.35f + 0.325f * (facing + 1f));
+                float all = direct + spray * (1f - direct);
+                if (all > 1f) all = 1f;
+                direct = all > 1e-5f ? direct / all : 0f;
+                return all;
+            }
+
+            // The speed below which a drop of this size stays put. `hold` is the drop's own grip
+            // against the others, so that drops of one size do not all let go together.
+            private float GripSpeed(float r, float hold)
+            {
+                // A large drop lets go at 0.04 m/s. A smaller one holds harder, by an amount the "small
+                // drop grip" setting scales: at 0 every drop lets go as easily as the largest.
+                return (0.04f + 0.15f * _smallGrip * (1f - Math.Min(r / _maxR, 1f))) * hold;
+            }
+
+            // ---- moving drops: stepped every frame ---------------------------------------------------------------------
+
+            private void StepMoving(Plane plane)
+            {
+                Drop[] drops = plane.Moving;
+                float seconds = _seconds;
+                float rootSeconds = (float)Math.Sqrt(seconds);
+                float ease = Math.Min(1f, seconds / 0.025f);     // quick enough that a kink stays a kink
+
+                MovingSteps = plane.MovingCount;
+                int sampleAt = _trace ? ((_samplePhase++ + Map * 17) & 63) : -1;
+                for (int i = plane.MovingCount - 1; i >= 0; i--)
+                {
+                    ref Drop d = ref drops[i];
+                    Drive(d.X, d.Y, d.R, out float wantX, out float wantY, out d.Flat, out d.Torn);
+
+                    float wantSpeed = (float)Math.Sqrt(wantX * wantX + wantY * wantY);
+                    float grip = GripSpeed(d.R, d.Grip);
+                    float free = Smooth(grip * 0.8f, grip * 1.25f, wantSpeed) * d.Pace;
+                    wantX *= free;
+                    wantY *= free;
+                    wantSpeed *= free;
+
+                    // A heading of its own: it drifts to one side and back. Wind straightens it, but
+                    // never quite.
+                    d.Wander += ((float)Rng.NextDouble() - 0.5f) * 2f * rootSeconds * 1.8f - d.Wander * seconds * 0.9f;
+                    // And it kinks. A real drop does not sweep a smooth curve: it catches on the surface
+                    // every centimetre or so and goes off at a new angle, so its trail is a run of short
+                    // straight pieces. Each piece is a few millimetres to a couple of centimetres long.
+                    d.KinkLeft -= wantSpeed * seconds * _pace;
+                    if (d.KinkLeft <= 0f)
+                    {
+                        d.Kink = ((float)Rng.NextDouble() - 0.5f) * 1.8f * _jag;
+                        d.KinkLeft = 0.003f + 0.018f * (float)Rng.NextDouble();
+                    }
+
+                    float straighten = 1f - 0.7f * Smooth(0.35f, 0.9f, wantSpeed);
+                    float angle = (d.Wander * 0.4f * _wander * d.Sway + d.Kink) * straighten;
+                    float cos = (float)Math.Cos(angle), sin = (float)Math.Sin(angle);
+                    float turnedX = wantX * cos - wantY * sin;
+                    wantY = wantX * sin + wantY * cos;
+                    wantX = turnedX;
+
+                    // A speed of its own: it hangs, lets go, runs at up to three times its pace, and
+                    // catches again, on its own rhythm.
+                    d.Phase += wantSpeed * seconds * _pace / d.Stride;
+                    float f = d.Phase - (float)Math.Floor(d.Phase);
+                    float surge = Math.Max(0f, 1f + (3f * f * f - 1f) * Math.Min(_vary, 1.5f));
+                    wantX *= surge;
+                    wantY *= surge;
+
+                    d.VX += (wantX - d.VX) * ease;
+                    d.VY += (wantY - d.VY) * ease;
+                    d.X += d.VX * seconds * _pace;
+                    d.Y += d.VY * seconds * _pace;
+
+                    float speed = (float)Math.Sqrt(d.VX * d.VX + d.VY * d.VY);
+
+                    // It leaves water behind in its trail and shrinks; thin air boils it off; fast air
+                    // tears it off.
+                    d.R -= seconds * (speed * 0.0008f + (_shade == null ? _dry : DriesAt(Shade(_shade, d.X, d.Y))) + _boil + 0.03f * d.Torn * d.Torn);
+
+                    // Rotate through one in 64 moving drops when recording.
+                    long contactStart = (i & 63) == sampleAt ? Perf.Now() : 0;
+                    // It takes up every sitting drop it touches.
+                    for (int guard = 0; guard < 4; guard++)
+                    {
+                        int hit = Touching(plane, d.X, d.Y, d.R, true);
+                        if (hit < 0)
+                            break;
+
+                        d.R = Math.Min(_maxR, Cbrt(Cube(d.R) + Cube(plane.Sitting[hit].R)));
+                        FreeSitting(plane, hit);
+                    }
+                    if (contactStart != 0)
+                    {
+                        ContactTicks += Perf.Now() - contactStart;
+                        ContactSamples++;
+                    }
+
+                    bool gone = d.R < MinRadius || Math.Abs(d.X - _centre.X) > _set.Reach || Math.Abs(d.Y - _centre.Y) > _set.Reach;
+
+                    // Nothing moving it any more and it has come to rest: it is a sitting drop again.
+                    if (!gone && wantSpeed < 0.002f && speed < 0.004f)
+                    {
+                        AddSitting(plane, d.X, d.Y, d.R, d.Grip);
+                        gone = true;
+                    }
+
+                    if (gone)
+                        drops[i] = drops[--plane.MovingCount];
+                }
+            }
+
+            // ---- sitting drops: a fifteenth of them looked at each frame -----------------------------------------------
+
+            private void StepSitting(Plane plane, float drawn)
+            {
+                if (plane.Used == 0)
+                    return;
+
+                int visit = plane.Used / Slices + 1;
+                float since = _seconds * Slices;        // about how long since each of these was last looked at
+                // It swells at a rate set against the size ceiling: at a rain rate of 1, about a minute of
+                // the heaviest rain takes a newly landed drop to the size that lets go on a wall. This is
+                // the rain that falls straight onto the drop, so it goes with the rain rate too.
+                // (How much of that rain reaches this drop goes by the surface it is on: see Exposure.)
+                float swell = since * 0.003f * _maxR * _falling * _rain;
+                float loss = since * (_dry + _boil);
+                bool shaded = _shade != null && _shadeOpen < 0.9999f;
+
+                for (int n = 0; n < visit; n++)
+                {
+                    int i = plane.Cursor;
+                    plane.Cursor = plane.Cursor + 1 >= plane.Used ? 0 : plane.Cursor + 1;
+
+                    float r = plane.Sitting[i].R;
+                    if (r <= 0f)
+                        continue;
+
+                    float x = plane.Sitting[i].X, y = plane.Sitting[i].Y;
+
+                    // It swells while it rains and dries when it does not.
+                    // And it loses a little to the air all the time, the more the smaller it is: in light
+                    // rain the smallest drops dwindle and go while the larger ones still grow.
+                    // (And where something keeps the rain off, it does not swell and dries.)
+                    float gets = Exposure(x, y, out _);
+                    if (shaded)
+                        loss = since * (DriesAt(gets / Math.Max(_evenAll, 1e-3f)) + _boil);
+                    r = Math.Min(_maxR, r + swell * gets - loss - since * 0.000003f * (0.0015f / r));
+
+                    if (r < MinRadius || Math.Abs(x - _centre.X) > _set.Reach || Math.Abs(y - _centre.Y) > _set.Reach)
+                    {
+                        RemoveSitting(plane, i);
+                        continue;
+                    }
+
+                    plane.Sitting[i].R = r;
+                    // Drive has no side effects. At capacity this drop can only stay put.
+                    if (plane.MovingCount >= _movingLimit)
+                    {
+                        Sit(x, y, r, drawn);
+                        continue;
+                    }
+
+                    // Heavy enough, or blown hard enough, to break its grip: it lets go.
+                    Drive(x, y, r, out float wantX, out float wantY, out float flat, out float torn);
+                    float grip = GripSpeed(r, plane.Grip[i]);
+                    if (wantX * wantX + wantY * wantY > grip * grip)
+                    {
+                        plane.Moving[plane.MovingCount++] = new Drop
+                        {
+                            X = x, Y = y, R = r, Flat = flat, Torn = torn,
+                            Grip = plane.Grip[i],
+                            Pace = 1f + ((float)Rng.NextDouble() - 0.5f) * 0.7f * Math.Min(_vary, 1.5f),
+                            Sway = 0.4f + 1.2f * (float)Rng.NextDouble(),
+                            Stride = 0.015f + 0.06f * (float)Rng.NextDouble(),
+                            Phase = (float)Rng.NextDouble(),
+                        };
+                        RemoveSitting(plane, i);
+                        continue;
+                    }
+
+                    Sit(x, y, r, drawn);
+                }
+            }
+
+            // The square a map covers moves with the camera. The strip it newly takes in has just been
+            // wiped and holds nothing, and left to the rain alone it took seconds to fill: walking up
+            // to a row of windows, the leading edge of each level showed bare glass for a moment. But
+            // that glass has been out in the same rain as the rest. So the strip is given drops at once,
+            // as many to the square metre as the rest of the square holds, each the size of a drop
+            // picked from those already there. They are ordinary drops from then on.
+            private const int MostSeeded = 4000;
+
+            private void SeedEntered(Plane plane, float drawn)
+            {
+                float reach = _set.Reach, side = 2f * reach;
+                float dx = _centre.X - plane.LastX, dy = _centre.Y - plane.LastY;
+                plane.LastX = _centre.X;
+                plane.LastY = _centre.Y;
+
+                // Two strips: one along the edge the square moved towards in x, the full height; one
+                // along the edge it moved towards in y, across what the first does not cover.
+                float ax = Math.Min(Math.Abs(dx), side), ay = Math.Min(Math.Abs(dy), side);
+                float areaX = ax * side, areaY = (side - ax) * ay, area = areaX + areaY;
+                // (As many as where nothing keeps the rain off, and then each only with the chance that the rain has had there: the rest of the square may lie
+                // under a roof and hold hardly any, and the glass that comes into it be out in the rain, or the other way about.)
+                if (_shade == null)
+                {
+                    plane.Dense = plane.Count / (side * side);
+                    plane.DenseRuns = plane.MovingCount / (side * side);
+                }
+                else if (_shadeOpen > 0.3f && plane.Count > 200)
+                {
+                    plane.Dense = plane.Count / (side * side * _shadeOpen);
+                    plane.DenseRuns = plane.MovingCount / (side * side * _shadeOpen);
+                    for (int n = 0; n < 2; n++)
+                    {
+                        float one = plane.Sitting[Rng.Next(plane.Used)].R;
+                        if (one > 0f)
+                            plane.Sizes[plane.SizesKnown < plane.Sizes.Length ? plane.SizesKnown++ : Rng.Next(plane.Sizes.Length)] = one;
+                    }
+                }
+
+                if (area <= 0f)
+                    return;
+
+                // (With nearly all of the square under a roof there is nothing to count: it is reckoned, now and then.)
+                if (_shade != null && _shadeOpen <= 0.3f && (plane.Dense <= 0f || (_set.Frame & 63) < 2))
+                    Reckon(plane);
+                if (plane.Dense <= 0f)
+                    return;
+
+                plane.Seeding += plane.Dense * area;
+                int seed = (int)plane.Seeding;
+                plane.Seeding -= seed;
+                if (seed > MostSeeded)
+                {
+                    seed = MostSeeded;
+                    plane.Thin = true;
+                }
+
+                for (int n = 0; n < seed; n++)
+                {
+                    InStrip(ax, ay, areaX, area, dx, dy, out float x, out float y);
+                    if (_shadeLate != null && Rng.NextDouble() >= Shade(_shadeLate, x, y))
+                        continue;
+
+                    float r = 0f;
+                    for (int tries = 0; tries < 4 && r <= 0f && (_shade == null || plane.Count > 200); tries++)
+                        r = plane.Sitting[Rng.Next(plane.Used)].R;
+                    if (r <= 0f && _shade != null && plane.SizesKnown > 0)
+                        r = plane.Sizes[Rng.Next(plane.SizesKnown)];
+                    if (r <= 0f || Touching(plane, x, y, r) >= 0)
+                        continue;
+
+                    if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
+                        Sit(x, y, r, drawn);
+                }
+
+                // And its share of running ones. (With sitting drops alone nothing cleared the new glass until some of its own had let go: walking along a
+                // row of windows one saw half as many drops again as standing before them, and hardly a drip.)
+                plane.SeedingRuns += plane.DenseRuns * area;
+                int runs = Math.Min((int)plane.SeedingRuns, 400);
+                plane.SeedingRuns -= (int)plane.SeedingRuns;
+                for (int n = 0, had = plane.MovingCount; n < runs && had > 0 && plane.MovingCount < _movingLimit; n++)
+                {
+                    Drop d = plane.Moving[Rng.Next(had)];
+                    InStrip(ax, ay, areaX, area, dx, dy, out d.X, out d.Y);
+                    if (_shadeLate != null && Rng.NextDouble() >= Shade(_shadeLate, d.X, d.Y))
+                        continue;
+                    d.Phase = (float)Rng.NextDouble();
+                    d.KinkLeft = 0f;
+                    plane.Moving[plane.MovingCount++] = d;
+                }
+            }
+
+            // Somewhere in the strips a map has newly taken in.
+            private void InStrip(float ax, float ay, float areaX, float area, float dx, float dy, out float x, out float y)
+            {
+                float reach = _set.Reach, side = 2f * reach;
+                if (Rng.NextDouble() * area < areaX)
+                {
+                    float into = (float)Rng.NextDouble() * ax;
+                    x = dx > 0f ? _centre.X + reach - into : _centre.X - reach + into;
+                    y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * reach;
+                }
+                else
+                {
+                    float into = (float)Rng.NextDouble() * ay;
+                    y = dy > 0f ? _centre.Y + reach - into : _centre.Y - reach + into;
+                    x = (dx > 0f ? _centre.X - reach : _centre.X - reach + ax) + (float)Rng.NextDouble() * (side - ax);
+                }
+            }
+
+            // New rain. The number of drops follows how hard it is raining. One that lands on another
+            // joins it.
+
+            private void Arrive(Plane plane, float drawn)
+            {
+                // Rain lands at a rate: so many drops a square metre a second, set by how hard it is
+                // raining and by the rain rate setting. Nothing sets how many drops there are. That comes
+                // out of the balance between rain landing and drops joining, running off and drying.
+                // (It used to be a quota that was topped up, so rain stopped landing once the quota was
+                // full and fell fastest where most had just been swept away.)
+                float area = 4f * _set.Reach * _set.Reach;
+                plane.Landing += 30f * area * _falling * _rain * _seconds;
+                int arrive = (int)plane.Landing;
+                plane.Landing -= arrive;
+                arrive = Math.Min(arrive, 6000);
+
+                for (int n = 0; n < arrive; n++)
+                {
+                    float x = _centre.X + ((float)Rng.NextDouble() * 2f - 1f) * _set.Reach;
+                    float y = _centre.Y + ((float)Rng.NextDouble() * 2f - 1f) * _set.Reach;
+
+                    // Less lands where the surface is turned from the rain; and what gets there as
+                    // spray lands as fine drops.
+                    float reaches = Exposure(x, y, out float direct);
+                    if (reaches < 1f && Rng.NextDouble() >= reaches)
+                        continue;
+
+                    float pick = (float)Rng.NextDouble();
+                    pick *= pick;
+                    float largest = Rng.NextDouble() < direct ? 0.42f : 0.2f;
+                    float r = 0.0012f + Math.Max(0f, largest * _maxR - 0.0012f) * pick * pick;
+
+                    // Now and then one comes that is heavy enough to run at once, or very nearly. (Without those a pane stood in the rain with not one drip on it until
+                    // the first of the fine ones had grown to that size: three quarters of a minute beside the heaviest rain, and three minutes in an ordinary
+                    // shower, and then they all went at once. A drip that starts early takes up what is in its way and draws the first streaks.)
+                    if (_even && Rng.NextDouble() < HeavyShare)
+                        r = _maxR * (0.5f + 0.25f * (float)Rng.NextDouble());
+
+                    int hit = Touching(plane, x, y, r);
+                    if (hit >= 0)
+                    {
+                        r = Math.Min(_maxR, Cbrt(Cube(plane.Sitting[hit].R) + Cube(r)));
+                        plane.Sitting[hit].R = r;
+                        Sit(plane.Sitting[hit].X, plane.Sitting[hit].Y, r, drawn);
+                    }
+                    else if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
+                    {
+                        Sit(x, y, r, drawn);
+                    }
+                }
+            }
+
+            private bool AddSitting(Plane plane, float x, float y, float r, float grip)
+            {
+                int i;
+                if (plane.FreeCount > 0)
+                    i = plane.Free[--plane.FreeCount];
+                else if (plane.Used < MaxSitting)
+                    i = plane.Used++;
+                else
+                    return false;
+
+                plane.Sitting[i].X = x;
+                plane.Sitting[i].Y = y;
+                plane.Sitting[i].R = r;
+                plane.Grip[i] = grip;
+
+                int bucket = Bucket(x, y);
+                plane.Sitting[i].Next = plane.Buckets[bucket];
+                plane.Buckets[bucket] = i + 1;
+                plane.Count++;
+                return true;
+            }
+
+            private void RemoveSitting(Plane plane, int i)
+            {
+                int bucket = Bucket(plane.Sitting[i].X, plane.Sitting[i].Y);
+                int at = plane.Buckets[bucket] - 1;
+                if (at == i)
+                {
+                    plane.Buckets[bucket] = plane.Sitting[i].Next;
+                }
+                else
+                {
+                    while (at >= 0)
+                    {
+                        int next = plane.Sitting[at].Next - 1;
+                        if (next == i)
+                        {
+                            plane.Sitting[at].Next = plane.Sitting[i].Next;
+                            break;
+                        }
+
+                        at = next;
+                    }
+                }
+
+                FreeSitting(plane, i);
+            }
+
+            private static void FreeSitting(Plane plane, int i)
+            {
+                plane.Sitting[i].R = 0f;
+                plane.Free[plane.FreeCount++] = i;
+                plane.Count--;
+            }
+
+            private static float Cube(float x)
+            {
+                return x * x * x;
+            }
+
+            private static float Cbrt(float x)
+            {
+                return (float)Math.Pow(x, 1.0 / 3.0);
+            }
+
+            // Coordinates are in the grid's local frame. Keep floor semantics on the
+            // negative side of the wrap without round-tripping through a double.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static int FloorCell(float value)
+            {
+                int cell = (int)value;
+                return value < cell ? cell - 1 : cell;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private Vector3 NormalAt(float x, float y)
+            {
+                int mask = _surfaceN - 1;
+                return _surface[(FloorCell(x * _surfaceInv) & mask) + (FloorCell(y * _surfaceInv) & mask) * _surfaceN];
+            }
+
+            private int Bucket(float x, float y)
+            {
+                float scale = _set.HashScale;
+                int bx = FloorCell(x * scale) & (_set.HashSide - 1);
+                int by = FloorCell(y * scale) & (_set.HashSide - 1);
+                return bx + by * _set.HashSide;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static int Contact(Bead[] beads, int head, float x, float y, float r, int[] buckets, int bucket, bool take)
+            {
+                int previous = 0;
+                while (head != 0)
+                {
+                    ref Bead bead = ref beads[head - 1];
+                    float dx = bead.X - x, dy = bead.Y - y, reach = (bead.R + r) * 0.8f;
+                    if (dx * dx + dy * dy < reach * reach)
+                    {
+                        // Moving water consumes this bead. Unlink at the point of
+                        // contact instead of hashing and searching the chain again.
+                        if (take)
+                        {
+                            if (previous == 0) buckets[bucket] = bead.Next;
+                            else beads[previous - 1].Next = bead.Next;
+                        }
+                        return head - 1;
+                    }
+                    previous = head;
+                    head = bead.Next;
+                }
+                return -1;
+            }
+
+            // The first sitting drop overlapping a circle.
+            private int Touching(Plane plane, float x, float y, float r, bool take = false)
+            {
+                if (plane.Count == 0) return -1;
+                int side = _set.HashSide, mask = side - 1;
+                float scale = _set.HashScale;
+                int cx = FloorCell(x * scale), cy = FloorCell(y * scale);
+                // Preserve first-hit order, including across a wrap. Most buckets are empty.
+                int left = (cx - 1) & mask, mid = cx & mask, right = (cx + 1) & mask;
+                int[] buckets = plane.Buckets;
+                Bead[] beads = plane.Sitting;
+                for (int oy = -1; oy <= 1; oy++)
+                {
+                    int row = ((cy + oy) & mask) * side;
+                    int a = buckets[row + left], b = buckets[row + mid], c = buckets[row + right];
+                    if ((a | b | c) == 0) continue;
+                    int hit;
+                    if (a != 0 && (hit = Contact(beads, a, x, y, r, buckets, row + left, take)) >= 0) return hit;
+                    if (b != 0 && (hit = Contact(beads, b, x, y, r, buckets, row + mid, take)) >= 0) return hit;
+                    if (c != 0 && (hit = Contact(beads, c, x, y, r, buckets, row + right, take)) >= 0) return hit;
+                }
+                return -1;
+            }
+
+            /// <summary>What is on a map now, in a line, for the check: drops sitting and moving, their sizes, the water to the square metre and the share of the glass under drops.</summary>
+            // A sitting drop as a round stamp.
+            private void Sit(float x, float y, float r, float drawn)
+            {
+                if (!_begin)
+                {
+                    if (_stamps == null) _stamps = new Instance[MaxSitting / Slices + 4096];
+                    if (_stampCount == _stamps.Length) Array.Resize(ref _stamps, _stampCount * 2);
+                }
+                ref Instance o = ref (_begin ? _cold : _stamps)[_stampCount++];
+                float u = x * _set.InversePeriod, v = y * _set.InversePeriod;
+                o.U = u - FloorCell(u);
+                o.V = v - FloorCell(v);
+                o.AX = 1f;
+                o.AY = 0f;
+                o.Long = r * drawn * _set.InversePeriod;
+                o.Wide = o.Long;
+                o.LocX = 1f;
+                o.LocY = 1f;
+                o.Height = Math.Min(1f, r * (1f / FullRadius));
+                o.BackRatio = 1f;
+                o.Trail = 0f;
+                o.Pad = 0f;
+            }
+
+            // A moving drop as a rectangle along its travel.
+            private void Describe(ref Drop d, ref Instance o, float seconds, float drawn)
+            {
+                float speed = (float)Math.Sqrt(d.VX * d.VX + d.VY * d.VY);
+                float moving = Math.Min(1f, speed * 20f);
+
+                // A running drop is a teardrop: longer the faster it goes, its back drawn out further
+                // than its front. Flattened by the air it is also lower and longer, until only its
+                // streak is left. The back reaches at least as far as the drop moves in a frame, so
+                // the trail it lays has no gaps.
+                float ax = 1f, ay = 0f;
+                if (speed > 1e-4f)
+                {
+                    ax = d.VX / speed;
+                    ay = d.VY / speed;
+                }
+
+                float flat = d.Flat;
+                float front = d.R * drawn * (1f + moving * (0.3f + Math.Min(speed * 0.8f, 1.2f)) + 2f * flat);
+                float back = Math.Max(front * (1f + 0.8f * moving), speed * seconds * _pace * 1.5f);
+
+                float u = d.X * _set.InversePeriod, v = d.Y * _set.InversePeriod;
+                o.U = u - FloorCell(u);
+                o.V = v - FloorCell(v);
+                o.AX = ax;
+                o.AY = ay;
+                o.Long = back * _set.InversePeriod;
+                o.Wide = d.R * drawn * 1.15f * _set.InversePeriod;
+                o.LocX = back / front;
+                o.LocY = 1.15f;
+
+                float full = Math.Min(1f, d.R * (1f / FullRadius));
+                o.Height = full * (1f - flat);
+                o.BackRatio = o.LocX;
+
+                // What the head loses, the streak gains: a flattened drop lays a strong trail whatever
+                // its size, so at speed the surface fills with streaks. Only air fast enough to tear
+                // the streaks off as well thins them again.
+                o.Trail = moving * (0.6f * full + (0.55f - 0.6f * full) * flat) * (1f - d.Torn);
+                o.Pad = 0f;
+            }
         }
 
         // ---- drawing -----------------------------------------------------------------------------------------------
-
-        // A sitting drop as a round stamp.
-        private static void Sit(float x, float y, float r, float drawn)
-        {
-            if (_drawn >= MaxInstances - MaxMoving)
-                return;
-
-            ref Instance o = ref Instances[_drawn++];
-            float u = x * _set.InversePeriod, v = y * _set.InversePeriod;
-            o.U = u - FloorCell(u);
-            o.V = v - FloorCell(v);
-            o.AX = 1f;
-            o.AY = 0f;
-            o.Long = r * drawn * _set.InversePeriod;
-            o.Wide = o.Long;
-            o.LocX = 1f;
-            o.LocY = 1f;
-            o.Height = Math.Min(1f, r * (1f / FullRadius));
-            o.BackRatio = 1f;
-            o.Trail = 0f;
-            o.Pad = 0f;
-        }
-
-        // A moving drop as a rectangle along its travel.
-        private static void Describe(ref Drop d, ref Instance o, float seconds, float drawn)
-        {
-            float speed = (float)Math.Sqrt(d.VX * d.VX + d.VY * d.VY);
-            float moving = Math.Min(1f, speed * 20f);
-
-            // A running drop is a teardrop: longer the faster it goes, its back drawn out further
-            // than its front. Flattened by the air it is also lower and longer, until only its
-            // streak is left. The back reaches at least as far as the drop moves in a frame, so
-            // the trail it lays has no gaps.
-            float ax = 1f, ay = 0f;
-            if (speed > 1e-4f)
-            {
-                ax = d.VX / speed;
-                ay = d.VY / speed;
-            }
-
-            float flat = d.Flat;
-            float front = d.R * drawn * (1f + moving * (0.3f + Math.Min(speed * 0.8f, 1.2f)) + 2f * flat);
-            float back = Math.Max(front * (1f + 0.8f * moving), speed * seconds * _pace * 1.5f);
-
-            float u = d.X * _set.InversePeriod, v = d.Y * _set.InversePeriod;
-            o.U = u - FloorCell(u);
-            o.V = v - FloorCell(v);
-            o.AX = ax;
-            o.AY = ay;
-            o.Long = back * _set.InversePeriod;
-            o.Wide = d.R * drawn * 1.15f * _set.InversePeriod;
-            o.LocX = back / front;
-            o.LocY = 1.15f;
-
-            float full = Math.Min(1f, d.R * (1f / FullRadius));
-            o.Height = full * (1f - flat);
-            o.BackRatio = o.LocX;
-
-            // What the head loses, the streak gains: a flattened drop lays a strong trail whatever
-            // its size, so at speed the surface fills with streaks. Only air fast enough to tear
-            // the streaks off as well thins them again.
-            o.Trail = moving * (0.6f * full + (0.55f - 0.6f * full) * flat) * (1f - d.Torn);
-            o.Pad = 0f;
-        }
 
         private static void Put(ref int used, float px, float py, float a, float b, float c, float d)
         {
@@ -1505,16 +1705,23 @@ float4 PSRub(DropOut i) : SV_Target
                 Quad(ref used, Math.Max(0f, u0 - su), Math.Max(0f, w0 - sw), Math.Min(1f, u1 - su), Math.Min(1f, w1 - sw), 0f, 0f, 0f, 0f);
         }
 
-        private static void Upload<T>(Buffer buffer, T[] data, int bytes) where T : unmanaged
+        private static void Upload<T>(Buffer buffer, T[] data, int bytes, string kind, int slot) where T : unmanaged
         {
+            if (bytes == 0) return;
+            bool trace = PerfTrace.On;
+            long begin = trace ? Perf.Now() : 0, mapped = 0, copied = 0;
             SharpDX.DataBox box = _context.MapSubresource(buffer, 0, MapMode.WriteDiscard, MapFlags.None);
-            if (bytes > 0)
+            try
             {
+                if (trace) mapped = Perf.Now();
                 fixed (T* from = data)
                     System.Buffer.MemoryCopy(from, (void*)box.DataPointer, bytes, bytes);
+                if (trace) copied = Perf.Now();
             }
-
-            _context.UnmapSubresource(buffer, 0);
+            finally { _context.UnmapSubresource(buffer, 0); }
+            if (trace)
+                PerfTrace.Put("drop_upload", kind, PerfTrace.Ms(mapped - begin), PerfTrace.Ms(copied - mapped),
+                    PerfTrace.Ms(Perf.Now() - copied), bytes, slot, _set == _main ? 1 : 0);
         }
 
         // ---- Direct3D objects --------------------------------------------------------------------------------------
@@ -1569,9 +1776,15 @@ float4 PSRub(DropOut i) : SV_Target
                 MaximumLod = float.MaxValue,
             });
 
-            _flatBuffer = GpuMemory.Made(new Buffer(device, new BufferDescription(
-                MaxFlat * sizeof(Vertex), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.flatBuffer");
-            _instanceBuffer = GpuMemory.Made(new Buffer(device, new BufferDescription(
+            for (int i = 0; i < Streams.Length; i++)
+            {
+                Flats[i] = GpuMemory.Made(new Buffer(device, new BufferDescription(
+                    MaxFlat * sizeof(Vertex), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.flatBuffer");
+                int count = i < StreamCount ? Ordinary : VisorCount;
+                Streams[i] = GpuMemory.Made(new Buffer(device, new BufferDescription(
+                    count * sizeof(Instance), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.stream");
+            }
+            _large = GpuMemory.Made(new Buffer(device, new BufferDescription(
                 MaxInstances * sizeof(Instance), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.instanceBuffer");
 
             using (ShaderBin.Built vsFlat = ShaderBin.Compile(ShaderSource, "VSFlat", "vs_5_0"))
@@ -1691,8 +1904,12 @@ float4 PSRub(DropOut i) : SV_Target
             ReleaseMaps(_visor);
             if (_set != _main && _set != _visor) ReleaseMaps(_set);
             Dispose(ref _sampler);
-            Dispose(ref _flatBuffer);
-            Dispose(ref _instanceBuffer);
+            for (int i = 0; i < Streams.Length; i++)
+            {
+                Dispose(ref Flats[i]);
+                Dispose(ref Streams[i]);
+            }
+            Dispose(ref _large);
             Dispose(ref _vsFlat);
             Dispose(ref _vsDrop);
             Dispose(ref _psMoving);
@@ -1718,9 +1935,9 @@ float4 PSRub(DropOut i) : SV_Target
             _main = null;
             _visor = null;
             _set = null;
-            _instances = _laid = null;
-            _passed = null;
-            _shade = _shadeLate = null;
+            _instances = null;
+            Array.Clear(Steps, 0, Steps.Length);
+            MapStep.ReleaseScratch();
             _flat = null;
         }
 

@@ -52,10 +52,8 @@ namespace WeatherSurfaces
         private static readonly long StepBudget = Stopwatch.Frequency / 1000;   // 1 ms of flood per frame
         private static readonly long RefreshDelay = Stopwatch.Frequency * 3;    // rest before a grid that has changed is mapped again
 
-        // A grid is mapped again only when something its map depends on has changed (see TrackedGrid.Changed); and,
-        // in case a change was ever missed, once in this long whether or not anything has. (Every grid used to be
-        // mapped again three seconds after its last map was done, for ever: about a millisecond of every update, and
-        // the result thrown away because nothing was different.)
+        // A fallback for mobile grids and incomplete surveys. Static grids with
+        // working block hooks also check their doors, bounds and roof orientation.
         private static readonly long SafetyDelay = Stopwatch.Frequency * 60;
         private const int ChangeTicks = 10;     // how often the doors and the rest are looked at for changes, in updates
 
@@ -189,6 +187,7 @@ namespace WeatherSurfaces
             public GlassList Glass;
             public long GlassMade;
             public volatile bool GlassChanged = true;
+            public bool WatchesBlocks, IncompleteFlood;
 
             /// <summary>The grid's doors as they were when the map was last begun, and what they and the rest came to then (see <see cref="Fingerprint"/>).</summary>
             public readonly List<Sandbox.ModAPI.IMyDoor> Doors = new List<Sandbox.ModAPI.IMyDoor>();
@@ -230,6 +229,8 @@ namespace WeatherSurfaces
 
             // (Marked first: if one of these were ever to fail, Unhook still takes back whichever were given.)
             tracked.Hooked = true;
+            tracked.GlassChanged = true;
+            tracked.WatchesBlocks = false;
             tracked.Changed = true;     // whatever happened while nothing was listening
             try
             {
@@ -239,6 +240,7 @@ namespace WeatherSurfaces
                 grid.OnBlockIntegrityChanged += tracked.OnBlock;
                 grid.OnGridSplit += tracked.OnGrids;
                 grid.OnGridMerge += tracked.OnGrids;
+                tracked.WatchesBlocks = true;
             }
             catch (Exception ex)
             {
@@ -1311,7 +1313,7 @@ namespace WeatherSurfaces
                 }
 
                 // Which grid next: one with no map yet before any other; then the one mapped longest ago among those
-                // that have changed and have had their rest, or that have gone a minute without being looked at.
+                // that have changed and have had their rest, or are due a fallback survey.
                 // (It used to be any grid at all whose last map was three seconds old: every grid, over and over.)
                 TrackedGrid next = null;
                 foreach (TrackedGrid tracked in Tracked)
@@ -1323,7 +1325,8 @@ namespace WeatherSurfaces
                     }
 
                     long since = now - tracked.LastFlood;
-                    bool due = (tracked.Changed && since > RefreshDelay) || since > SafetyDelay;
+                    bool due = (tracked.Changed && since > RefreshDelay) ||
+                        (since > SafetyDelay && (!tracked.WatchesBlocks || tracked.IncompleteFlood || !tracked.Grid.IsStatic));
                     if (due && (next == null || tracked.LastFlood < next.LastFlood))
                         next = tracked;
                 }
@@ -1394,7 +1397,10 @@ namespace WeatherSurfaces
                     return;
 
                 FloodBox(grid, cameraPosition, out Vector3I min, out Vector3I dims);
-                if (min != tracked.MapMin || dims != tracked.MapDims || Fingerprint(tracked) != tracked.Print)
+                bool moved = Fingerprint(tracked) != tracked.Print;
+                if (moved && tracked.Doors.Count != 0)
+                    tracked.GlassChanged = true;
+                if (min != tracked.MapMin || dims != tracked.MapDims || moved)
                     tracked.Changed = true;
             }
             catch
@@ -1412,6 +1418,7 @@ namespace WeatherSurfaces
             // What this map is made from, noted before it is begun: anything that changes from here on (the map takes
             // several updates to make) marks the grid as changed again, and it is mapped once more after its rest.
             target.Changed = false;
+            target.IncompleteFlood = false;
             target.Doors.Clear();
             try
             {
@@ -1421,7 +1428,10 @@ namespace WeatherSurfaces
                         target.Doors.Add(door);
                 }
 
-                target.Print = Fingerprint(target);
+                long print = Fingerprint(target);
+                if (target.Print != print && target.Doors.Count != 0)
+                    target.GlassChanged = true;
+                target.Print = print;
             }
             catch
             {
@@ -1558,7 +1568,9 @@ namespace WeatherSurfaces
                 }
                 catch
                 {
-                    // A block that went away mid-pass: leave its cells as air.
+                    // A disappearing block also sends an edit. Retry if a model
+                    // was temporarily unreadable and no edit arrives.
+                    _floodTarget.IncompleteFlood = true;
                 }
 
                 if ((_classifyIndex & 15) == 0 && Stopwatch.GetTimestamp() - start > StepBudget)
@@ -1937,6 +1949,8 @@ namespace WeatherSurfaces
             catch
             {
                 // An unusual block the pressurisation tables do not cover: treat it as open.
+                if (_floodTarget != null)
+                    _floodTarget.IncompleteFlood = true;
                 return false;
             }
         }

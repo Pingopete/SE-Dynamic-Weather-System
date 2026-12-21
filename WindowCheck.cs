@@ -64,6 +64,7 @@ namespace WeatherSurfaces
                     Adds();
                     Shadows();
                     SeenThrough();
+                    GlassTurns();
                     Blocks(false);
                 }
                 catch (Exception ex)
@@ -134,7 +135,7 @@ namespace WeatherSurfaces
         {
             double sum = 0;
             for (int i = 0; i < plane.Used; i++)
-                sum += plane.R[i] * (double)plane.R[i] * plane.R[i];
+                sum += plane.Sitting[i].R * (double)plane.Sitting[i].R * plane.Sitting[i].R;
             sitting = plane.Count;
             water = (float)(sum * 1e9);
         }
@@ -219,9 +220,9 @@ namespace WeatherSurfaces
                 float half = DropSim.Period * 0.5f;
                 for (int i = 0; i < Wall.Used; i++)
                 {
-                    if (Wall.R[i] <= 0f)
+                    if (Wall.Sitting[i].R <= 0f)
                         continue;
-                    float y = Wall.Y[i] / DropSim.Period;
+                    float y = Wall.Sitting[i].Y / DropSim.Period;
                     if (y - Math.Floor(y) < 0.5) one++; else other++;
                 }
 
@@ -302,6 +303,63 @@ namespace WeatherSurfaces
             input.Wanted = WallOnly;
             DropSim.Move(DropSim.Main, ref input);
             Judge(Wall.Count > 5000, "and the moment a window comes into reach: " + Wall.Count + " drops");
+        }
+
+        private static void GlassTurns()
+        {
+            Matrix lens = Matrix.Identity;
+            lens.M44 = 0f;
+            lens.M34 = -1f;
+            lens.M22 = 2f;
+            var view = new Scene.GlassView(Matrix.Identity, lens, MatrixD.Identity);
+            Judge(view.Sees(new Vector3(0, 0, -8), 1) && !view.Sees(new Vector3(0, 0, 8), 1), "glass in front stays live and glass behind pauses");
+            Judge(!view.Sees(new Vector3(0, 9, -8), 0.2f) && !view.Sees(new Vector3(14, 0, -8), 0.2f), "separate vertical and horizontal field of view");
+            Judge(view.Sees(new Vector3(11, 0, -8), 2) && view.Sees(Vector3.Zero, 1), "edge of a large window and the canopy around the eye stay live");
+            var rotated = new Scene.GlassView(Matrix.Identity, lens, MatrixD.CreateRotationY(Math.PI));
+            Judge(rotated.Sees(new Vector3(0, 0, 8), 1) && !rotated.Sees(new Vector3(0, 0, -8), 1), "the render view turns into the grid's frame");
+            var frame = new Scene.Frame { Count = 1 };
+            frame.Entries[0].Id = 123;
+            var rear = Pane(new Vector3(0, 0, 8), Vector3.Left, 0.2f);
+            var front = Pane(new Vector3(0, 0, -8), Vector3.Right, 0.2f);
+            var list = new Scene.GlassList { Grid = 123, Items = new[] { rear } };
+            frame.Glass = new[] { list };
+            var wanted = new bool[9];
+            bool any = Scene.GlassNear(frame, 0, Vector3.Zero, wanted, view, out int hidden);
+            Judge(any && hidden == (1 << 6) && wanted[6], "rear window stays in range without stepping");
+            Scene.GlassNear(frame, 0, Vector3.Zero, wanted, default, out hidden);
+            Judge(hidden == 0, "missing camera keeps all in-range glass active");
+            list.Items = new[] { rear, front };
+            Scene.GlassNear(frame, 0, Vector3.Zero, wanted, view, out hidden);
+            Judge(hidden == 0 && wanted[6], "a visible pane overrides a hidden pane on the same water map");
+            list.Items = new[] { Pane(new Vector3(0, 0, -16), Vector3.Right, 0.2f) };
+            Scene.GlassNear(frame, 0, Vector3.Zero, wanted, view, out hidden);
+            Judge(hidden == (1 << 6), "no simulation beyond the outer fade despite range hysteresis");
+            list.Unknown = true;
+            Scene.GlassNear(frame, 0, Vector3.Zero, wanted, view, out hidden);
+            Judge(hidden == 0 && Array.TrueForAll(wanted, x => x), "unknown models keep all maps active");
+
+            DropSim.Main.Clear();
+            DropSim.Inputs input = Owner(1f, Onto(4f));
+            input.Soaked = 4000f;
+            Rain(ref input, 1f);
+            int count = Wall.Count, running = Wall.MovingCount, cursor = Wall.Cursor;
+            DropSim.Main.Wipe[0] = false; // Render normally consumes this after seeding.
+            input.Hidden = 1;
+            Rain(ref input, 2f);
+            Judge(!DropSim.Main.Stepped[0] && !DropSim.Main.Wipe[0] && count > 0 && Wall.Count == count &&
+                Wall.MovingCount == running && Wall.Cursor == cursor, "turning away retains the drops and texture without advancing");
+            input.Hidden = 0;
+            DropSim.Move(DropSim.Main, ref input);
+            Judge(DropSim.Main.Stepped[0] && !DropSim.Main.Wipe[0] && Wall.Cursor != cursor, "turning back resumes without re-seeding");
+            input.Hidden = 1;
+            Rain(ref input, PaneShadow.Dries + 0.1f);
+            input.Hidden = 0;
+            DropSim.Move(DropSim.Main, ref input);
+            Judge(DropSim.Main.Wipe[0] && Wall.Count > 0, "stale details rebuild from the current water supply");
+            input.Wanted = new bool[9];
+            input.Hidden = 1;
+            DropSim.Move(DropSim.Main, ref input);
+            Judge(!Wall.Placed && Wall.Count == 0 && Wall.MovingCount == 0, "leaving range retires detailed drops even when facing away");
         }
 
         // ---- moving about -------------------------------------------------------------------------------------------------------

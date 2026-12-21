@@ -128,6 +128,10 @@ LLLight LLAsk(float3 p, float3 n, float3 r)
         [branch] if (in1 > 0.0)
         {
             float w = saturate(in1 / llMany[f].w) * llPlace[f].w;
+            // An inactive lattice contributes no samples. A fully blended
+            // moving grid also has no share left for its wider field.
+            [branch] if (w <= 0.0 || (away && g == was && flying == 1.0))
+                continue;
             if (g != was)
             {
                 gn = LLTurnInto(g, n);
@@ -138,7 +142,7 @@ LLLight LLAsk(float3 p, float3 n, float3 r)
             }
 
             float3 v, vr;
-            if (w > 0.0 && LLField(f, q, gn, gr, v, vr))
+            if (LLField(f, q, gn, gr, v, vr))
             {
                 float3 open = LLOpenAt(g, gn), openR = LLOpenAt(g, gr);
                 if (away)

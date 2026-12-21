@@ -23,6 +23,7 @@ namespace WeatherSurfaces
         /// <summary>One block's glass, or one of its moving parts': a ball round it, and the ways its panes face. In the metres of the grid it is on.</summary>
         internal struct GlassItem
         {
+            public PaneWater Water;     // the same physical glass, even across surveys and changes of the camera grid
             public Vector3 Centre;
             public float Radius;
             public Vector3[] Faces;     // unit; one of each pair of opposite ways is enough
@@ -55,6 +56,10 @@ namespace WeatherSurfaces
         }
 
         private static readonly Dictionary<MyModel, ModelGlass> GlassOfModels = new Dictionary<MyModel, ModelGlass>();
+        // Weak keys keep the small coverage record alive while the real window exists.
+        // A replacement block at the same coordinates starts with its own record.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MyEntity, PaneWater> PaneWaterByPart
+            = new System.Runtime.CompilerServices.ConditionalWeakTable<MyEntity, PaneWater>();
 
         // A model's glass, or null if it has none.
         private static ModelGlass GlassOf(MyModel model)
@@ -193,7 +198,8 @@ namespace WeatherSurfaces
         /// <summary>What the menu says of it.</summary>
         public static string GlassStatus = "";
 
-        // Made when a grid comes to be followed, when its blocks have changed, and once a minute (nothing says when a block takes another model).
+        // Stationary glass is surveyed on edits and door movement. Keep the timed
+        // recovery for moving grids, failed reads and missing change notifications.
         private static void UpdateGlass(long now)
         {
             if (_glassFor != null && (_glassFor.Grid == null || _glassFor.Grid.Closed || !Tracked.Contains(_glassFor)))
@@ -206,7 +212,8 @@ namespace WeatherSurfaces
                     if (tracked.Grid == null || tracked.Grid.Closed)
                         continue;
                     long since = now - tracked.GlassMade;
-                    if (tracked.Glass == null || tracked.GlassChanged && since > Stopwatch.Frequency / 2 || since > 60 * Stopwatch.Frequency)
+                    if (tracked.Glass == null || tracked.GlassChanged && since > Stopwatch.Frequency / 2 ||
+                        since > SafetyDelay && (!tracked.WatchesBlocks || !tracked.Grid.IsStatic || tracked.Glass.Unknown))
                     {
                         _glassFor = tracked;
                         break;
@@ -301,7 +308,7 @@ namespace WeatherSurfaces
                 var faces = new Vector3[glass.Faces.Length];
                 for (int i = 0; i < faces.Length; i++)
                     faces[i] = Vector3.TransformNormal(glass.Faces[i], at);
-                GlassFound.Add(new GlassItem { Centre = Vector3.Transform(glass.Centre, at), Radius = glass.Radius, Faces = faces, Places = glass.Places, At = at });
+                GlassFound.Add(new GlassItem { Water = PaneWaterByPart.GetOrCreateValue(entity), Centre = Vector3.Transform(glass.Centre, at), Radius = glass.Radius, Faces = faces, Places = glass.Places, At = at });
             }
 
             // (A door's panes are in its moving parts, models of their own hung in the door's.)
@@ -321,15 +328,55 @@ namespace WeatherSurfaces
         private static GlassList[] _warmLists;
         private static readonly MatrixD[] GlassToSim = new MatrixD[MaxEntries];
 
+        // Test a whole model sphere against the four sides of the current render
+        // view in the drop grid's axes. Include a warm border for head turns and
+        // the motion of doors and ships between game and render updates.
+        internal readonly struct GlassView
+        {
+            private readonly Vector3 _ahead, _right, _up;
+            private readonly float _x, _y, _side, _top;
+
+            internal GlassView(Matrix view, Matrix lens, MatrixD worldInv)
+            {
+                this = default;
+                // Missing, non-perspective or unsupported matrices keep every map.
+                if (!(lens.M11 > 0.0001f && lens.M22 > 0.0001f && Math.Abs(lens.M34 + 1f) < 0.001f &&
+                    Math.Abs(lens.M44) < 0.001f && Math.Abs(lens.M12) + Math.Abs(lens.M21) < 0.001f))
+                    return;
+                Matrix grid = (Matrix)worldInv;
+                _ahead = Vector3.TransformNormal(new Vector3(-view.M13, -view.M23, -view.M33), grid);
+                _right = Vector3.TransformNormal(new Vector3(view.M11, view.M21, view.M31), grid);
+                _up = Vector3.TransformNormal(new Vector3(view.M12, view.M22, view.M32), grid);
+                if (!(Math.Abs(_ahead.LengthSquared() - 1f) < 0.01f &&
+                    Math.Abs(_right.LengthSquared() - 1f) < 0.01f && Math.Abs(_up.LengthSquared() - 1f) < 0.01f))
+                    return;
+                _x = (1f + Math.Abs(lens.M31)) / lens.M11 + 0.20f;
+                _y = (1f + Math.Abs(lens.M32)) / lens.M22 + 0.20f;
+                _side = (float)Math.Sqrt(1f + _x * _x);
+                _top = (float)Math.Sqrt(1f + _y * _y);
+            }
+
+            internal bool Sees(Vector3 offset, float radius)
+            {
+                if (_side == 0f) return true;
+                float depth = Vector3.Dot(_ahead, offset);
+                radius += 0.4f;
+                return !(depth < -radius ||
+                    Math.Abs(Vector3.Dot(_right, offset)) > depth * _x + radius * _side ||
+                    Math.Abs(Vector3.Dot(_up, offset)) > depth * _y + radius * _top);
+            }
+        }
+
         /// <summary>
         /// Which of the maps of drops anything near the camera reads: one of them covers so far round the camera and lies along one axis of
         /// the grid the maps belong to, and counts if there is a pane in it that faces along that axis. Say which were wanted at the last frame
         /// and the same array is written over: a map is taken up a little before its first pane is in it and left off a little after its last one
         /// is out, so that standing at the edge does not take it up and leave it off by turns. True if any is wanted.
         /// </summary>
-        internal static bool GlassNear(Frame frame, int sim, Vector3 eye, bool[] wanted)
+        internal static bool GlassNear(Frame frame, int sim, Vector3 eye, bool[] wanted, in GlassView view, out int hidden)
         {
             GlassList[] lists = frame.Glass;
+            int visible = 0;
             for (int map = 0; map < wanted.Length; map++)
                 Want[map] = false;
 
@@ -340,6 +387,7 @@ namespace WeatherSurfaces
                     GlassList list = lists[l];
                     if (list.Unknown)
                     {
+                        visible = (1 << wanted.Length) - 1;
                         for (int map = 0; map < wanted.Length; map++)
                             Want[map] = true;
                         break;
@@ -358,21 +406,27 @@ namespace WeatherSurfaces
                         toSim = (Matrix)(MatrixD.Invert(frame.Entries[entry].WorldInv) * frame.Entries[sim].WorldInv);
                     }
 
-                    GlassIn(list.Items, own, ref toSim, eye, wanted, Want);
+                    visible |= GlassIn(list.Items, own, ref toSim, eye, wanted, Want, view);
                 }
             }
 
             bool any = false;
+            hidden = 0;
             for (int map = 0; map < wanted.Length; map++)
+            {
                 any |= wanted[map] = Want[map];
+                if (wanted[map] && (visible & (1 << map)) == 0)
+                    hidden |= 1 << map;
+            }
             return any;
         }
 
         private static readonly bool[] Want = new bool[9];
 
         /// <summary>The sum of it, for one grid's glass: marks in `want` the maps it is in; `had` are the ones wanted until now.</summary>
-        internal static void GlassIn(GlassItem[] items, bool own, ref Matrix toSim, Vector3 eye, bool[] had, bool[] want)
+        internal static int GlassIn(GlassItem[] items, bool own, ref Matrix toSim, Vector3 eye, bool[] had, bool[] want, in GlassView view = default)
         {
+            int visible = 0;
             float most = DropSim.FarReach * 1.4f;
             for (int i = 0; i < items.Length; i++)
             {
@@ -385,6 +439,11 @@ namespace WeatherSurfaces
                 if (far - radius > most || (centre - eye).LengthSquared() > (most + radius) * (most + radius))
                     continue;
 
+                // The range hysteresis can keep a previously used map in
+                // memory, but a sphere beyond the last rendered drop (15 m)
+                // cannot demand a simulation step.
+                float limit = 15f + radius; // WS_RAIN_RANGE (the square itself reaches 15.0035 m)
+                bool seen = (centre - eye).LengthSquared() <= limit * limit && view.Sees(centre - eye, radius);
                 foreach (Vector3 face in items[i].Faces)
                 {
                     Vector3 n = own ? face : Vector3.TransformNormal(face, toSim);
@@ -400,14 +459,19 @@ namespace WeatherSurfaces
                             if ((axis == 0 ? x : axis == 1 ? y : z) < top)
                                 continue;
                             int map = level * 3 + axis;
-                            if (want[map])
+                            if (want[map] && (!seen || (visible & (1 << map)) != 0))
                                 continue;
                             bool on = had[map];
-                            want[map] = far - radius < reach * (on ? 1.4f : 1.15f) && far + radius > from * (on ? 0.7f : 0.85f);
+                            if (far - radius < reach * (on ? 1.4f : 1.15f) && far + radius > from * (on ? 0.7f : 0.85f))
+                            {
+                                want[map] = true;
+                                if (seen) visible |= 1 << map;
+                            }
                         }
                     }
                 }
             }
+            return visible;
         }
 
         // ---- glass the weather is behind --------------------------------------------------------------------------------

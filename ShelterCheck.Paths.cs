@@ -72,6 +72,7 @@ namespace WeatherSurfaces
             Say("Grid-local rain paths, compared with full walks:");
             using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, SharpDX.Direct3D11.DeviceCreationFlags.None))
             {
+                CheckDirections(device);
                 const int width = 512, rows = 256;
                 var ask = new Vector4[width * rows * 2];
                 var deck = New("base", BlocksCamera, Vector3.Zero, 2.5, new Vector3I(48, 20, 48), Vector3.Zero);
@@ -119,6 +120,46 @@ namespace WeatherSurfaces
                 state.Grids[3].Stands = 0f;
                 state.Goes[FallShadow.Lasting] = new Vector3(-10f, -4f, 1.3f);
                 ComparePaths(device, state, ask, previous, hardware, "wind turned, moving and recently docked grids", 8192);
+                CheckRainFaces(device);
+            }
+        }
+
+        private static void CheckRainFaces(Device device)
+        {
+            // Sample the centre of the floor under two continuous roofs, then
+            // remove the roof. Read the actual map too, so a disabled shortcut
+            // cannot pass the check just by falling back to the reference.
+            var floor = new Vector4[2 * 64 * 64];
+            for (int i = 0; i < floor.Length / 2; i++)
+            {
+                floor[2*i] = new Vector4(((i%64 + 0.5f) / 64f - 0.5f) * 5, -1.25f,
+                    ((i/64 + 0.5f) / 64f - 0.5f) * 5, 0);
+                floor[2*i+1] = new Vector4(Vector3.Up, 0);
+            }
+            string shader = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 15") +
+                LeftQuestion.Replace("0.0, 0.0);", "FallReadFace(0, place.xyz, ShadowAsk[id.x * 2 + 1].xyz), 0.0);");
+            foreach (ulong roof in new[] { ulong.MaxValue, TopLayer(), 0UL })
+            {
+                var g = New("floor", BlocksCamera - Vector3D.Up * 2.5, Vector3.Zero, 2.5,
+                    new Vector3I(8, 4, 8), Vector3.Zero);
+                g.Fill(Vector3I.Zero, new Vector3I(7, 0, 7));
+                g.Fill(new Vector3I(0, 3, 0), new Vector3I(7, 3, 7), roof);
+                var packed = new FallShadow.Blocks { Cells = g.Cells, X = 8, Y = 4, Z = 8 };
+                var state = StateOf(new[] { g }, packed, BlocksCamera, BlocksFalls);
+                var paths = new RainPaths(g.Dims);
+                paths.Step(packed, 0, long.MaxValue);
+                state.Grids[0].Paths = paths.Ready;
+                var map = Put(device, state, floor, 1, out _, shader, mapFaces:true);
+                int invalid = 0, hits = 0;
+                float expected = roof == 0 ? 1f : 0f;
+                foreach (var pixel in map)
+                {
+                    if (pixel.Z >= 0f) hits++;
+                    if (pixel.X != expected || pixel.Y != 1f || !(pixel.Z == -1f || pixel.Z == expected)) invalid++;
+                }
+                string name = roof == 0 ? "roof removed" : roof == ulong.MaxValue ? "solid roof" : "thin panel roof";
+                Judge(invalid == 0 && hits > 3500, "surface map, " + name + ": " + hits + " mapped, " +
+                    invalid + " incorrect out of " + map.Length + " floor samples");
             }
         }
 

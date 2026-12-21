@@ -170,6 +170,26 @@ namespace WeatherSurfaces
         }
 
         private static readonly Square[] Squares = new Square[Levels];
+
+        // The geometry pass has no view-direction input. The camera's height
+        // affects only FarAll(Away(...)), which is zero with the fade disabled.
+        // Keep updating the view-dependent sheets, spans and wind as usual.
+        private struct DomeStamp
+        {
+            public Square Grid;
+            public long Interval;
+            public float Half, Radius, Depth, Outward, Above, Since;
+            public Vector2 Fade;
+
+            public bool Matches(Square grid, ConditionsView view, float half, float since, Vector2 fade) =>
+                Grid.Good && Interval == _shown.Number && Grid.Drawn == grid.Drawn &&
+                Half == half && Radius == view.LowGround && Depth == view.Depth && Outward == _outward &&
+                Since == since && Grid.Top == grid.Top && Grid.Middle == grid.Middle &&
+                Grid.East == grid.East && Grid.North == grid.North && Fade == fade &&
+                (_mapEye.W > 0f || Above == _above);
+        }
+
+        private static readonly DomeStamp[] DomesDrawn = new DomeStamp[Levels];
         private static readonly Vector4[] Nest = new Vector4[NestNumbers];
         private static Sent _shown, _next;
         private static Layers _slices, _floor, _high, _highSum, _swell, _span, _spanWork;
@@ -406,6 +426,7 @@ namespace WeatherSurfaces
                     PerfTrace.Put("map_bounds", "sheet_m,edge_m,resize,stage,publish,owner",
                         view.MaxSheet, _outward, other ? 1 : 0, stage ? 1 : 0, publish ? 1 : 0, Generation);
                 _resizeHalf = 0f;
+                if (all) Array.Clear(DomesDrawn, 0, Levels);
                 bool reused = false, prepare = false, finish = false;
                 int next = (_turn + 1) % (2 * (Levels - 1));
                 _nextLoad = next == 1 ? Load.Second : Load.Normal;
@@ -436,6 +457,11 @@ namespace WeatherSurfaces
                             (foot - _preparedFoot).LengthSquared() * view.LowGround * view.LowGround, height - _preparedHeight, half) &&
                         SameGrid(_prepared, foot, half, view);
                 }
+                // Do not start a scratch half for unchanged geometry. A snap,
+                // clock advance or changed input on the next frame still draws in full.
+                if (prepare && !stage && DomesDrawn[0].Matches(Squares[0], view, half, since, fade)
+                    && Squares[0].Drawn == _clock && SameGrid(Squares[0], foot, half, view))
+                    prepare = false;
                 // Back off for a cycle rather than repeatedly wasting halves during erratic motion.
                 bool abandoned = _pending && !finish;
                 finish |= publish;
@@ -510,7 +536,7 @@ namespace WeatherSurfaces
                     }
                 }
                 PutNest(context, view, big, before, fade);
-                Draw(context, view, since, draw, ground, groundLift, trail, finish, publish);
+                Draw(context, view, since, draw, ground, groundLift, trail, finish, publish, fade);
                 if (PerfTrace.On)
                     PerfTrace.Put("map_schedule", "turn,next_load,abandoned,dt_s,cooldown", _turn, (int)_nextLoad,
                         abandoned ? 1 : 0, _clock - before, _cooldown);
@@ -836,7 +862,7 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(59, _veilView);
         }
 
-        private static void Draw(DeviceContext context, ConditionsView view, float now, uint draw, ShaderResourceView ground, float groundLift, float trail, bool finish, bool publish)
+        private static void Draw(DeviceContext context, ConditionsView view, float now, uint draw, ShaderResourceView ground, float groundLift, float trail, bool finish, bool publish, Vector2 fade)
         {
             if (PerfTrace.On)
             {
@@ -844,6 +870,7 @@ namespace WeatherSurfaces
                     _shown.SwellCount, _shown.AnvilCount, _half, CloudCells.TookMs);
                 GpuTime.Detail(context, "map inputs");
             }
+            uint reusedDomes = 0;
             BindMapInputs(context, ground);
             for (int level = 0; level < Levels; level++)
             {
@@ -851,10 +878,22 @@ namespace WeatherSurfaces
                     continue;
                 bool completing = level == 0 && finish;
                 float since = completing ? _preparedSince : now;
-                if (completing && publish)
-                    _fineWork.PublishFine(context, _slices);
+                ref DomeStamp stamp = ref DomesDrawn[level];
+                if (!completing && stamp.Matches(Squares[level], view, _half, since, fade))
+                    reusedDomes |= 1u << level;
                 else
-                    DrawDomes(context, view, level, since, groundLift, trail, completing ? 2 : 0);
+                {
+                    stamp = default;
+                    if (completing && publish)
+                        _fineWork.PublishFine(context, _slices);
+                    else
+                        DrawDomes(context, view, level, since, groundLift, trail, completing ? 2 : 0);
+                    stamp = new DomeStamp {
+                        Grid = Squares[level], Interval = _shown.Number, Half = _half,
+                        Radius = view.LowGround, Depth = view.Depth, Outward = _outward, Since = since,
+                        Fade = fade, Above = completing ? _preparedAbove : _above
+                    };
+                }
 
                 GpuTime.Detail(context, DomeLabels[level]);
                 // The swells of the even sheet, and where the base hangs lower: added up.
@@ -923,6 +962,7 @@ namespace WeatherSurfaces
                 context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                 context.PixelShader.SetShaderResource(63, null);
             }
+            if (PerfTrace.On) PerfTrace.Put("dome_cache", "due,reused", draw, reusedDomes);
         }
 
         /// <summary>Puts the maps where CloudShape.hlsl reads them, with the conditions' own. For the walk, the light volume, the shadow on the ground, the rain, the sky's light: everything that asks Cloud.</summary>

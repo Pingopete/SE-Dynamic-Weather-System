@@ -285,6 +285,25 @@ namespace WeatherSurfaces
             return Math.Max(Math.Min(first, high - many), Math.Min(low, high - many));
         }
 
+        // Number of already processed samples retained by a clipped box.
+        // The shader walks X first, then Y and Z. The intersection with its
+        // processed prefix is still a prefix, even when several sides move.
+        internal static int Retained(Vector3I oldLow, Vector3I size, int at, Vector3I low, Vector3I keep, bool links)
+        {
+            if (at <= 0) return 0;
+            Vector3I skip = low - oldLow;
+            if (links) return Math.Max(0, Math.Min(keep.Z + 1, at - skip.Z));
+            int layer = size.X * size.Y;
+            int z = at / layer - skip.Z;
+            if (z < 0) return 0;
+            if (z >= keep.Z) return keep.X * keep.Y * keep.Z;
+            int y = (at % layer) / size.X - skip.Y;
+            int rows = z * keep.Y;
+            if (y < 0) return rows * keep.X;
+            if (y >= keep.Y) return (rows + keep.Y) * keep.X;
+            return (rows + y) * keep.X + Math.Max(0, Math.Min(keep.X, at % size.X - skip.X));
+        }
+
         // A lattice goes on to begin at another point: what comes in at its sides is not known yet, and is asked first.
         private static void Move(Field field, Vector3I to)
         {
@@ -295,7 +314,7 @@ namespace WeatherSurfaces
             Vector3I end = to + field.Many;
             for (int n = field.Asks.Count - 1; n >= 0; n--)
             {
-                // (What was being asked and is still in it goes on; what has gone is dropped. One that has lost a side begins its go again, for its points are numbered within it.)
+                // Preserve only progress on points still in this field.
                 Asked ask = field.Asks[n];
                 Vector3I low = Vector3I.Max(ask.Low, to), high = Vector3I.Min(ask.Low + ask.Size, end);
                 if (low.X >= high.X || low.Y >= high.Y || low.Z >= high.Z)
@@ -306,9 +325,12 @@ namespace WeatherSurfaces
 
                 if (low != ask.Low || high - low != ask.Size)
                 {
+                    int retained = Retained(ask.Low, ask.Size, ask.At, low, high - low, ask.Linking);
                     ask.Low = low;
                     ask.Size = high - low;
-                    ask.At = 0;
+                    ask.At = retained;
+                    // Let the normal scheduler finish a clipped sweep. It handles
+                    // the transition to links and the final bookkeeping.
                 }
 
                 field.Asks[n] = ask;

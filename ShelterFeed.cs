@@ -209,6 +209,7 @@ namespace WeatherSurfaces
                 harmony.Patch(begin, postfix: new HarmonyMethod(typeof(ShelterFeed), nameof(PassBeginPostfix)));
                 // New pipeline: the G-buffer pass sets up its context in BeginDraw.
                 harmony.Patch(beginDraw, postfix: new HarmonyMethod(typeof(ShelterFeed), nameof(Stage2BeginPostfix)));
+                RainPixels.Install(harmony, stage2Pass, _contextFromPass, _contextFromRc);
 
                 // New pipeline, transparent pass: where glass panes are drawn.
                 Type transparentPass = AccessTools.TypeByName("VRage.Render11.GeometryStage2.RenderPass.MyTransparentRenderPass");
@@ -387,8 +388,11 @@ namespace WeatherSurfaces
                 }
 
                 RoomCount = rooms;
-                // Zero restores all materials on the next frame after an early stop.
-                data.Data[LandIndex] = PerfTrace.MaterialMode();
+                // Keep the ordinary projection and the optional bypass on the same frame.
+                int trial = PerfTrace.MaterialMode();
+                if (PerfTrace.TestingFaces || RainFaces.Allocated)
+                    trial = RainFaces.Frame(device, trial);
+                data.Data[LandIndex] = RainDirections.Frame(device, trial);
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
             catch (Exception ex)
@@ -646,10 +650,10 @@ namespace WeatherSurfaces
                 DropSim.Main.Clear();
 
             _simEntry = -1;
-            if (_dropLevel <= 0f && DropSim.DropCount == 0)
+            if (_dropLevel <= 0f && DropSim.DropCount == 0 && _soaked <= 0.5f)
             {
                 DropSim.RestMain(seconds);
-                PaneShadow.Rest();
+                PaneShadow.Rest(seconds);
                 return;
             }
 
@@ -705,7 +709,11 @@ namespace WeatherSurfaces
                 // with no glass within reach.
                 bool any = true;
                 if (WeatherState.RainGlassOnly)
-                    any = Scene.GlassNear(Frame, i, (Vector3)local, MapsWanted);
+                {
+                    Scene.GlassView view = Visor.Camera(out Matrix renderView, out Matrix lens)
+                        ? new Scene.GlassView(renderView, lens, entry.WorldInv) : default;
+                    any = Scene.GlassNear(Frame, i, (Vector3)local, MapsWanted, view, out input.Hidden);
+                }
                 else
                     for (int map = 0; map < MapsWanted.Length; map++)
                         MapsWanted[map] = true;
@@ -714,10 +722,11 @@ namespace WeatherSurfaces
                 if (!any)
                 {
                     // (And nothing is looked up by the surfaces drawn, as no entry of the table is said to have drops.)
-                    PaneShadow.Rest();
+                    PaneShadow.Rest(seconds);
                     if (DropSim.DropCount > 0)
                         DropSim.Main.Clear();
                     DropSim.RestMain(seconds);
+                    _simStepped = 0;
                     break;
                 }
 
@@ -755,13 +764,13 @@ namespace WeatherSurfaces
                 break;
             }
 
-            // No grid within reach: nothing is worked out, and nothing need be remembered but how much rain has fallen (above). The next glass to come
-            // within reach begins as wet as that has made it. (The drops were left as they were for half a minute, then thrown away, and the next
-            // window began dry and filled while one looked at it.)
-            if (!found) DropSim.RestMain(seconds);
-            if (!found && DropSim.Main.Grid != 0)
+            // Age the compact pane history even after the detailed maps have gone.
+            if (!found)
             {
-                PaneShadow.Rest();
+                DropSim.RestMain(seconds);
+                PaneShadow.Rest(seconds);
+                if (DropSim.Main.Grid == 0)
+                    return;
                 DropSim.Main.Clear();
                 DropSim.Main.Grid = 0;
                 _simStepped = 0;
@@ -1189,6 +1198,10 @@ namespace WeatherSurfaces
         private static void BindNow(DeviceContext context)
         {
             FallShadow.Bind(context.PixelShader);
+            if (RainFaces.Ready)
+                RainFaces.Bind(context.PixelShader);
+            if (RainDirections.Ready)
+                RainDirections.Bind(context.PixelShader);
             Buffer constants = _constants;
             if (constants == null)
                 return;

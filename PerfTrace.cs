@@ -36,12 +36,18 @@ namespace WeatherSurfaces
                 case "start":
                     if (s != null) return "Already recording " + s.Name;
                     return Start(Path.Combine(DataFolder.Weather, "perf"));
+                case "directions":
+                case "pixels":
+                case "faces":
                 case "shelter":
                 case "materials":
                     if (s != null) return "Already recording. Use /ws perf stop first.";
                     if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
                         return "Wait for the built-in overlay and shader reload to finish before testing materials.";
-                    return Begin(Path.Combine(DataFolder.Weather, "perf"), true, option == "shelter");
+                    if (option == "pixels" && !RainPixels.Supported)
+                        return "Pixel capture unavailable. See the Weather Surfaces log for the missing render hooks.";
+                    return Begin(Path.Combine(DataFolder.Weather, "perf"), true, option == "shelter",
+                        option == "faces" || option == "pixels", option == "pixels", option == "directions");
                 case "mark":
                     if (s == null) return "Start with /ws perf start.";
                     string label = args.Length > 2 ? string.Join(" ", args, 2, args.Length - 2) : "mark";
@@ -53,20 +59,26 @@ namespace WeatherSurfaces
                 case "stop":
                     return Stop("stop");
                 default:
-                    return "Use /ws perf start, materials, shelter, mark <text>, status, stop, on or off.";
+                    return "Use /ws perf start, materials, shelter, faces, pixels, directions, mark <text>, status, stop, on or off.";
             }
         }
 
         internal static string Start(string directory) => Begin(directory, false);
 
-        private static string Begin(string directory, bool materials, bool shelter = false)
+        private static string Begin(string directory, bool materials, bool shelter = false, bool faces = false, bool pixels = false, bool directions = false)
         {
-            var s = new Session { Materials = materials, Shelter = shelter };
+            var s = new Session { Materials = materials, Shelter = shelter, Faces = faces, Pixels = pixels, Directions = directions };
             if (Interlocked.CompareExchange(ref _active, s, null) != null) return "Already recording.";
             try
             {
                 Perf.Enabled = true;
                 s.Begin(directory);
+                if (directions)
+                    return "Comparing rain shadows with normal rendering for 59 seconds. Keep this view still. Cancel with /ws perf stop.";
+                if (pixels)
+                    return "Counting rain map hits and fallback reasons. Hold this view for 9 seconds. Cancel with /ws perf stop.";
+                if (faces)
+                    return "Block wetness test started. Hold this view for 59 seconds. Surface maps alternate with normal rendering. Cancel with /ws perf stop.";
                 if (materials)
                     return (shelter ? "Shelter" : "Material") + " test started. Hold this view for 59 seconds. Effects switch off briefly and return automatically. Cancel with /ws perf stop.";
                 return "Recording to WeatherSurfaces\\perf\\" + s.Name + ". Use /ws perf stop to finish.";
@@ -81,16 +93,32 @@ namespace WeatherSurfaces
         // The test belongs to this recording alone. Nothing is written to
         // settings or carried across stop, writer failure or hot reload.
         internal static bool TestingShelter => Volatile.Read(ref _active)?.Shelter == true;
+        internal static bool TestingFaces => Volatile.Read(ref _active)?.Faces == true;
+        internal static bool TestingDirections => Volatile.Read(ref _active)?.Directions == true;
+        internal static long PixelSession
+        {
+            get
+            {
+                var s = Volatile.Read(ref _active);
+                return s != null && s.Pixels && Frame >= s.FirstFrame ? s.Started : 0;
+            }
+        }
 
         internal static int MaterialMode()
         {
             var s = Volatile.Read(ref _active);
-            if (s == null || !s.Materials || Frame < s.FirstFrame) return 0;
+            // Bit 4 selects projection, independent of the low four material switches.
+            // Only explicit comparisons with the old trace need its original path.
+            if (s == null || !s.Materials || Frame < s.FirstFrame) return RainDirections.Selector;
             double elapsed = Ms(Stopwatch.GetTimestamp() - s.Started);
+            if (s.Pixels) return elapsed >= 500 && elapsed < 7000 ? RainFaces.Selector : 0;
             int mode = MaterialTest.At(elapsed, out int phase);
-            s.Add(new Entry { Frame = Frame, Kind = "material", Name = (s.Shelter ? MaterialTest.ShelterNames : MaterialTest.Names)[mode],
+            s.Add(new Entry { Frame = Frame, Kind = "material", Name = s.Directions ? (mode == 0 ? "trace reference" : "wind projection") :
+                s.Faces ? (mode == 0 ? "pixel reference" : "surface map") : (s.Shelter ? MaterialTest.ShelterNames : MaterialTest.Names)[mode],
                 A = phase, B = mode, C = elapsed - phase * MaterialTest.HoldMs });
-            return s.Shelter ? MaterialTest.ShelterMode(mode) : mode;
+            if (s.Faces) return mode == 0 ? 0 : RainFaces.Selector;
+            if (s.Directions) return mode == 0 ? 0 : RainDirections.Selector;
+            return s.Shelter ? MaterialTest.ShelterMode(mode) : (RainDirections.Selector | mode);
         }
 
         internal static string CheckMaterialTest()
@@ -99,8 +127,10 @@ namespace WeatherSurfaces
             if (s == null || !s.Materials) return null;
             if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
                 return Finish(s, "material test interrupted");
-            if (Ms(Stopwatch.GetTimestamp() - s.Started) < MaterialTest.DurationMs) return null;
-            return Finish(s, s.Shelter ? "shelter complete" : "materials complete");
+            if (Ms(Stopwatch.GetTimestamp() - s.Started) < (s.Pixels ? 9000 : MaterialTest.DurationMs)) return null;
+            if (s.Pixels) return Finish(s, "pixels complete");
+            if (s.Directions) return Finish(s, "directions complete");
+            return Finish(s, s.Faces ? "faces complete" : s.Shelter ? "shelter complete" : "materials complete");
         }
 
         internal static string Stop(string reason) => Finish(Volatile.Read(ref _active), reason);
@@ -144,7 +174,7 @@ namespace WeatherSurfaces
 
         private sealed class Session
         {
-            internal bool Materials, Shelter;
+            internal bool Materials, Shelter, Faces, Pixels, Directions;
             internal readonly long Started = Stopwatch.GetTimestamp(), FirstFrame = Frame + 1;
             internal readonly bool WasEnabled = Perf.Enabled;
             internal readonly string Name = "flight-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)

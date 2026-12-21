@@ -1,4 +1,5 @@
 // Falling rain and snow close to the camera, drawn as things.
+#include "RainDirections.hlsl"
 //
 // (This text comes after the whole of the sky's own, of either weather: it goes by the sky's constants and uses a few of
 // its sums. It is built apart from it, so that a change here builds none of the sky's shaders again. RainDrops.cs runs it.)
@@ -564,7 +565,12 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     // it is solid. Which drops get by goes by a number of each drop's own, so they are spread evenly and the same ones stay seen as they fall.
     [branch] if (fallHead.x > 0.5)
     {
-        if (1.0 - FallPastBlocks(at, fallGoes[FALL_NOW].xyz) > ((more.w & 255) + 0.5) / 256.0)
+        float reaches;
+        [branch] if (FallProjection[0].x != 0.0)
+            reaches = FallProjectedDrops(at);
+        else
+            reaches = FallPastBlocks(at, fallGoes[FALL_NOW].xyz);
+        if (1.0 - reaches > ((more.w & 255) + 0.5) / 256.0)
         {
             if (!view)
                 return false;

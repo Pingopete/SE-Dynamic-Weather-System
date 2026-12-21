@@ -15,6 +15,13 @@ async function test() {
         row(3, "sky_history", "classic", 5, 1, 0, 0, 0, 0),
         row(4, "light_schedule", "light", 1, 14336, 0, 7168, 7168, 60000),
         row(4, "drop_maps", "grid", 9, 6, 1, 100, 20, 34),
+        row(4, "drop_batch", "grid", 1.5, 1, 6, 9100),
+        row(4, "drop_upload", "instances", 0.3, 0.1, 0.2, 1024, 2, 1),
+        row(4, "drop_contacts", "grid", 0.01, 2, 128),
+        row(4, "drop_start", "grid", 4, 2),
+        row(4, "rain_shape", "shape", 4500, 12, 3),
+        row(4, "rain_slice", "game_ms", 0.7),
+        row(4, "dome_cache", "layers", 7, 5),
         row(4, "drop_cpu", "grid", 1, 2, 0.25, 0.3, 0.125),
         row(4, "map_schedule", "schedule", 0, 3, 1, 0.017, 8),
         row(4, "cpu", "rain", 2), row(4, "cpu", "rain", 3), row(4, "planner", "p", 1, 2, 3, 4, 51, 6),
@@ -42,6 +49,11 @@ async function test() {
     check(metric("Window sky end to next frame").sum === 12 && flight.gpu.size === 2 &&
         format(result).includes("shadow 1920x1080, volume used 0, sharp requested 1"), "GPU windows stay separate from passes");
     check(metric("Part   light").sum === 3 && metric("Call   rain").n === 2, "detail and CPU calls");
+    check(metric("Call   grid simulation wall time").max === 1.5 && metric("Call   glass instances buffer map").max === 0.3 &&
+        metric("Call   grid estimated contacts within moving work").max === 0.64 &&
+        metric("Count  grid starts: refill after motion").n === 1, "wall time, instance uploads, contact sampling and restart reason");
+    check(metric("Count  reused dome layers").max === 2 && metric("Call   grid shape worker").max === 12 &&
+        metric("Call   rain survey game thread per tick").max === 0.7, "dome bit count and survey timings");
     check(metric("Count  grid water: stepped maps").max === 6 && metric("Count  grid water: instances").max === 34 &&
         metric("Call   grid water: sitting and releases").max === 2 && metric("Call   grid water: packing and edge copies").max === 0.125, "water maps and phases");
     check(metric("Count  peak batch requests").max === 524390 && metric("Count  discarded ray requests").sum === 102, "per-batch limit");
@@ -121,6 +133,31 @@ async function test() {
             row(n,"stage","instanced geometry and materials",10-mode), row(n,"stage","legacy geometry and materials",2));
     }
     const shelter = (await run(shelterRows)).materials;
+    const faces = series.map(line => line.replace(/omit (\d)/, (_, mode) => Number(mode) ? "surface map" : "pixel reference"));
+    for (let n = 1; n <= id; n++) {
+        const active = Math.floor((n-1)/19) % 2;
+        faces.push(row(n, "rain_faces", "data", active, 0, 540, 37, 18, 48),
+            row(n, "stage", "instanced geometry and materials", 10 - active),
+            row(n, "stage", "legacy geometry and materials", 2));
+        if (active) faces.push(row(n, "gpu", "block rain map", 0.25));
+    }
+    const mapped = (await run(faces)).materials;
+    const projected = faces.filter(line => !line.includes("block rain map")).map(line =>
+        line.replace("pixel reference","trace reference").replace("surface map","wind projection")
+            .replace("rain_faces","rain_directions").replace("0\t540\t37\t18\t48","32\t2\t1\t0\t0"));
+    const winds = (await run(projected)).materials;
+    check(winds.some(s => s.includes("16 of 16 trials")) && winds.some(s => s.includes("reused on 144")) &&
+        winds.some(s => s.includes("paired saving 4.500")), "cached projections count without a refresh");
+    for (const replacement of ["32\t2\t1\t1\t0","32\t2\t1\t0\t1"]) {
+        const incomplete = await run(projected.map(s => s.replace("32\t2\t1\t0\t0",replacement)));
+        check(incomplete.materials.some(s => s.includes("Insufficient paired data")), "pending or untimed projection rejected");
+    }
+    check(mapped.some(s => s.includes("16 of 16 trials")) &&
+        mapped.some(s => s.includes("geometry saving 1.000") && s.includes("cost 0.250")) &&
+        mapped.some(s => s.includes("paired saving 4.500")), "surface map costs and paired savings");
+    const unavailable = (await run(faces.filter(s => !s.includes("block rain map")))).materials;
+    check(unavailable.some(s => s.includes("Insufficient paired data")) &&
+        unavailable.some(s => s.includes("Warning")), "untimed maps cannot count as trial wins");
     check(shelter.filter(s=>s.includes("87.5%")).length === 2 &&
         !shelter.some(s=>s.includes("Warning")), "shelter geometry ratio, paired trials and grid readiness");
     const cold = (await run(shelterRows.map(line=>line.replace("data\t6\t63","data\t6\t31")))).materials;
@@ -130,6 +167,19 @@ async function test() {
     let rejected = false;
     try { await run(["wrong file"]); } catch { rejected = true; }
     check(rejected, "header validation");
+    const shot = [header, row(1,"start","test"), row(1,"rain_faces","active",1,0,920),
+        row(1,"pixel_capture","size",10,10), row(1,"frame","f",25), row(2,"frame","f",26),
+        row(1,"pixel_bins","legacy",14,30), row(1,"pixel_bins","legacy",39,10),
+        row(1,"pixel_bins","instanced",14,10), row(1,"pixel_bins","instanced",24,30),
+        row(1,"pixel_bins","instanced",4,10), row(1,"pixel_result","result",10,3,1,2),
+        row(3,"end","pixels complete",0)];
+    const pixels = format(await run(shot));
+    check(pixels.includes("75.00% of near") && pixels.includes("25.00% of near") &&
+        pixels.includes("20.00% of all known") && pixels.includes("10 reached nine") &&
+        pixels.includes("covered 3 tagged legacy"), "pixel masks, reasons, pass and source frame attribution");
+    for (const damaged of [shot.filter(s=>!s.includes("rain_faces")), shot.filter(s=>!s.includes("pixel_result")),
+        shot.filter(s=>!s.includes("legacy")), [...shot,shot[6]], [...shot,row(1,"pixel_bins","legacy",63,4)]])
+        check(format(await run(damaged)).includes("No valid masks"), "must reject incomplete or corrupt masks");
     console.log("PERFORMANCE REPORT CHECK PASSED");
 }
 

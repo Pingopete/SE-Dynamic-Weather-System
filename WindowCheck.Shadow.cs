@@ -51,7 +51,7 @@ namespace WeatherSurfaces
                 for (int y = 1; y < 5; y++)
                 {
                     var middle = new Vector3(WallAt, (float)(y * Block), (float)(z * Block));
-                    items.Add(new Scene.GlassItem { Centre = middle, Radius = 1.8f, Faces = new[] { Vector3.Right }, Places = places, At = Matrix.CreateTranslation(middle) });
+                    items.Add(new Scene.GlassItem { Water = new PaneWater(), Centre = middle, Radius = 1.8f, Faces = new[] { Vector3.Right }, Places = places, At = Matrix.CreateTranslation(middle) });
                 }
 
             return new List<PaneShadow.Panes> { new PaneShadow.Panes { Grid = 5, Items = items.ToArray(), Own = true } };
@@ -158,6 +158,8 @@ namespace WeatherSurfaces
                 Judge(before == 0u && !early && anew && under < 0.05f && open > 0.95f && stays && !again && gone, "the blocks known half a second late: nothing said till then, and then at once " + N(under) + " under the roof and " + N(open) + " beside it, the drops laid again" + (anew ? "" : " (NOT)") + "; the blocks gone for two seconds: " + (stays && !again ? "it stays" : "it does NOT stay") + "; for good: " + (gone ? "nothing is said any more" : "it goes on"));
             }
 
+            ReturnsToGlass(eye);
+            EmptyGlassSpace();
             OnTheDrops(windows, eye);
             Dries(windows);
             Walks(windows);
@@ -190,7 +192,7 @@ namespace WeatherSurfaces
             many = water = 0f;
             for (int i = 0; i < plane.Used; i++)
             {
-                float r = plane.R[i], y = plane.X[i] * scale, z = plane.Y[i] * scale;
+                float r = plane.Sitting[i].R, y = plane.Sitting[i].X * scale, z = plane.Sitting[i].Y * scale;
                 if (r <= 0f || y < y0 || y >= y1 || z < z0 || z >= z1)
                     continue;
                 many++;
@@ -200,6 +202,125 @@ namespace WeatherSurfaces
             float area = (y1 - y0) * (z1 - z0);
             many /= area;
             water /= area;
+        }
+
+        private static void ReturnsToGlass(Vector3 eye)
+        {
+            var glass = Windows();
+            var net = new PaneShadow();
+            var rain = new Vector3(0, -8, 0);
+            var open = House(rain, Vector3.Zero, 0f);
+            var shut = House(rain, Vector3.Zero, 1f);
+            var paths = new RainPaths(HouseDims);
+            while (!paths.Step(shut.Blocks, 0, long.MaxValue)) { }
+            var reference = FallShadow.Ask(shut, MatrixD.Identity, FallShadow.Falling, 5);
+            shut.Grids[0].Paths = paths.Ready;
+            var cached = FallShadow.Ask(shut, MatrixD.Identity, FallShadow.Falling, 5);
+            int differences = 0;
+            for (int i = 0; i < 8192; i++)
+            {
+                var p = new Vector3(WallAt, 1.5f + (i % 70) * 0.13f, 0.01f + (i % 300) * 0.15f);
+                var way = new Vector3(i % 23 - 11, -8, i % 9 - 4);
+                if (reference.ReachesBy(p, Vector3.Right, way, false) != cached.ReachesBy(p, Vector3.Right, way, false))
+                    differences++;
+            }
+            Judge(differences == 0, "window exposure in 8192 winds and positions matches uncached checks, differences " + differences);
+            net.Follow(5, glass, eye, true);
+            Goes(net, open, 1f);
+            net.Follow(5, glass, eye + Vector3.Right * 70f, true);
+            Goes(net, shut, 3f);
+            net.Follow(5, glass, eye, true);
+            Goes(net, shut, 0f);
+            float left = Shown(net, 5f, 15f).Y;
+            int column = 10 + 30 * PaneShadow.Side;
+            Judge(left > 0.68f && left < 0.9f && net.Late(6)[column] > 0.68f && net.Now(6)[column] == 0f,
+                "return under a solid roof keeps " + N(left) + " of the old water but admits no new drops");
+            DropSim.Main.Clear();
+            DropSim.Inputs input = Owner(1f, rain);
+            input.Camera = eye;
+            input.Wanted = WideWall;
+            input.Kept = net;
+            input.Soaked = 900f;
+            for (int i = 0; i < 4; i++)
+                DropSim.Move(DropSim.Main, ref input);
+            Part(DropSim.Main.Planes[6], 4f, 6f, 14f, 16f, DropSim.Scales[2], out float carried, out _);
+            Judge(carried > 0, "wet pane back inside the hangar is seeded with physical drops, per square metre " + N(carried));
+            DropSim.Main.Clear();
+            net.Follow(5, Windows(), eye, true);
+            Goes(net, shut, 0f);
+            Judge(Shown(net, 5f, 15f).Y == 0f, "replacement glass at the same location does not inherit old water");
+            net.Follow(5, glass, eye + Vector3.Right * 70f);
+            Goes(net, shut, 75f);
+            net.Follow(5, glass, eye);
+            Goes(net, shut, 0f);
+            Judge(Shown(net, 5f, 15f).Y == 0f && Shown(net, 5f, 32f).Y > 0.95f,
+                "long absences recover local exposure, dry below the roof and wet outside");
+        }
+
+        private static void EmptyGlassSpace()
+        {
+            // One pane straddling the 32 m wrap. Compare masks including its
+            // filtering ring, then simulate a sustained storm on the far map.
+            var pane = Windows()[0].Items[53];
+            var glass = new List<PaneShadow.Panes> { new PaneShadow.Panes { Grid = 5, Own = true, Items = new[] { pane } } };
+            Vector3 eye = pane.Centre + Vector3.Right * 8f, fall = new Vector3(-6f, -8f, 2f);
+            var state = House(fall, Vector3.Zero, 0f);
+            var wanted = new bool[9];
+            wanted[6] = true;
+            var nets = new[] { new PaneShadow(), new PaneShadow() };
+            var times = new double[2];
+            var counts = new int[2];
+            var density = new float[2];
+            var coverage = new float[2];
+            const int storms = 8;
+            for (int pass = 0; pass < nets.Length; pass++)
+            {
+                PaneShadow net = nets[pass];
+                net.Follow(5, glass, eye, pass == 1);
+                Goes(net, state, 0f);
+                DropSim.Inputs input = Owner(1f, fall);
+                input.Camera = eye;
+                input.Wanted = wanted;
+                input.Kept = net;
+                input.Soaked = 900f;
+                // A single run can sweep much of this small pane. Sample a
+                // number of independent initial distributions and their runoff.
+                var watch = new Stopwatch();
+                for (int storm = 0; storm < storms; storm++)
+                {
+                    DropSim.Main.Clear();
+                    for (int i = 0; i < 120; i++)
+                        DropSim.Move(DropSim.Main, ref input);
+                    for (int sample = 0; sample < 12; sample++)
+                    {
+                        watch.Start();
+                        for (int i = 0; i < 30; i++)
+                            DropSim.Move(DropSim.Main, ref input);
+                        watch.Stop();
+                        Part(DropSim.Main.Planes[6], 4f, 6f, 31.5f, 33.5f, DropSim.Scales[2], out float beads, out float water);
+                        density[pass] += beads / (12 * storms);
+                        coverage[pass] += water / (12 * storms);
+                    }
+                    counts[pass] += DropSim.DropCount;
+                }
+                times[pass] = watch.Elapsed.TotalMilliseconds / (360 * storms);
+                counts[pass] /= storms;
+            }
+            DropSim.Main.Clear();
+            int changed = 0;
+            for (int i = 0; i < PaneShadow.Side * PaneShadow.Side; i++)
+            {
+                bool near = Math.Abs(i % 64 - 10) <= 4 && (i / 64 <= 5 || i / 64 >= 61);
+                for (int map = 0; map <= 6; map += 3)
+                    if ((near || map == 0) && (nets[0].Now(map)[i] != nets[1].Now(map)[i] || nets[0].Late(map)[i] != nets[1].Late(map)[i]))
+                        changed++;
+            }
+            Judge(changed == 0 && nets[1].Open(6) < 0.15f && nets[0].Open(6) > 0.9f, "glass and interpolation ring across the map seam, plus the whole close map, changed samples " + changed);
+            Judge(counts[1] < counts[0] / 3 && density[0] > 0 && Math.Abs(density[1] / density[0] - 1f) < 0.2f && Math.Abs(coverage[1] / coverage[0] - 1f) < 0.2f,
+                "isolated window, far map, full / glass only: " + counts[0] + " / " + counts[1] + " drops, " + N(density[0]) + " / " + N(density[1]) + " per square metre on glass, relative water " + N(coverage[1] / coverage[0]) + ", " + N(times[0], "0.000") + " / " + N(times[1], "0.000") + " ms per step");
+            nets[1].Follow(5, glass, eye, false);
+            Goes(nets[1], state, 0f);
+            Judge(nets[1].Open(6) > 0.9f, "leaving glass-only mode restores the whole square");
         }
 
         // The same house, the drops themselves: on the second set of maps, which covers five metres each way.
@@ -285,8 +406,8 @@ namespace WeatherSurfaces
                     DropSim.Plane wall = DropSim.Main.Planes[3];
                     float scale = DropSim.Scales[1];
                     for (int i = 0; i < wall.Used; i++)
-                        if (wall.R[i] > 0f)
-                            to.WriteLine(which + " " + N(wall.Y[i] * scale, "0.0000") + " " + N(wall.X[i] * scale, "0.0000") + " " + N(wall.R[i] * scale, "0.00000"));
+                        if (wall.Sitting[i].R > 0f)
+                            to.WriteLine(which + " " + N(wall.Sitting[i].Y * scale, "0.0000") + " " + N(wall.Sitting[i].X * scale, "0.0000") + " " + N(wall.Sitting[i].R * scale, "0.00000"));
                     for (int i = 0; i < wall.MovingCount; i++)
                         to.WriteLine(which + " " + N(wall.Moving[i].Y * scale, "0.0000") + " " + N(wall.Moving[i].X * scale, "0.0000") + " " + N(wall.Moving[i].R * scale, "0.00000"));
                 }
@@ -425,14 +546,20 @@ namespace WeatherSurfaces
             var clear = new PaneShadow();
             clear.Follow(5, windows, eye);
             Goes(clear, House(new Vector3(-6f, -8f, 2f), Vector3.Zero, 0f), 0f);
-            double[] drops = new double[3];
-            for (int turn = 0; turn < 3; turn++)
+            var bounded = new PaneShadow();
+            bounded.Follow(5, windows, eye, true);
+            Goes(bounded, state, 0f);
+            Goes(bounded, state, 12f);
+            double[] drops = new double[4];
+            int[] counts = new int[4];
+            float[] wet = new float[4], dry = new float[4];
+            for (int turn = 0; turn < 4; turn++)
             {
                 DropSim.Main.Clear();
                 DropSim.Inputs input = Owner(1f, new Vector3(-6f, -8f, 2f));
                 input.Camera = eye;
                 input.Wanted = WideWall;
-                input.Kept = turn == 1 ? net : turn == 2 ? clear : null;
+                input.Kept = turn == 1 ? net : turn == 2 ? clear : turn == 3 ? bounded : null;
                 input.Soaked = 900f;
                 for (int i = 0; i < 120; i++)
                     DropSim.Move(DropSim.Main, ref input);
@@ -440,7 +567,13 @@ namespace WeatherSurfaces
                 for (int i = 0; i < 600; i++)
                     DropSim.Move(DropSim.Main, ref input);
                 drops[turn] = watch.Elapsed.TotalMilliseconds / 600;
+                counts[turn] = DropSim.DropCount;
+                Part(DropSim.Main.Planes[6], 3f, 10f, 31f, 37f, DropSim.Scales[2], out wet[turn], out _);
+                Part(DropSim.Main.Planes[6], 7f, 10f, 11f, 17f, DropSim.Scales[2], out dry[turn], out _);
             }
+
+            Judge(wet[1] > 0f && Math.Abs(wet[3] / wet[1] - 1f) < 0.2f && dry[3] < 0.05f * wet[3],
+                "80 panes under a partial roof, three maps, full / glass only: " + counts[1] + " / " + counts[3] + " drops, " + N(drops[1], "0.000") + " / " + N(drops[3], "0.000") + " ms per step, per square metre outside " + N(wet[1]) + " / " + N(wet[3]) + ", sheltered " + N(dry[1]) + " / " + N(dry[3]));
 
             Judge(step < 0.3 && first < 12.0, "cost, 80 windows and six grids: " + net.Count + " cells of glass; the net " + N(step, "0.000") + " ms a step, found " + N(follow, "0.0") + " ms and first asked " + N(first, "0.0") + " ms once; the drops of three maps " + N(drops[1], "0.00") + " ms a step under the overhang, " + N(drops[2], "0.00") + " with nothing kept off, " + N(drops[0], "0.00") + " without it");
             DropSim.Main.Clear();

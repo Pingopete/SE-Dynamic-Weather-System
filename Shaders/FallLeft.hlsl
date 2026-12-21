@@ -25,6 +25,67 @@ static const float2 FallLeftLines[9] = { float2(0.17, 0.98), float2(-0.94, -0.34
 // The spare w of the lasting fall marks the grids ready in this frame.
 Texture3D<uint> FallPaths : register(t86);
 
+#ifdef WS_FACE_TEST
+// Only /ws perf faces and pixels bind these. The first word identifies the owner,
+// followed by a dense cell-to-page index (zero means no page).
+StructuredBuffer<uint> FallPages : register(t87);
+StructuredBuffer<float> FallFaces : register(t89);
+
+// /ws perf pixels. Bits 0..3 record the first decision, bits 4..5 the
+// most detailed ray bundle actually used. Only the spare output reads
+// these, so compute, glass and terrain compile them out.
+static uint wsFaceReason = 1u; // opaque, no rain query
+static uint wsFaceRays = 0u;
+
+float FallReadFace(int e, float3 place, float3 normal)
+{
+    if (FallPages[0] != (uint)e + 1u)
+        return -5.0; // different grid
+    float3 n = FallTurned(e, normal) / fallSpeed[e].w;
+    float3 a = abs(n);
+    uint axis = a.x > a.y ? (a.x > a.z ? 0u : 2u) : (a.y > a.z ? 1u : 2u);
+    float3 at = FallInCells(e, place);
+    // Check both boundaries in floating point before conversion. On WARP
+    // the signed check could let a negative coordinate reach the page read.
+    float3 cell = at - n * 0.0625;
+    int3 dims = (int3)(fallBox[e].xyz + 0.5);
+    if (any(cell < 0.0) || any(cell >= dims))
+        return -6.0;
+    int3 c = (int3)cell;
+    float3 p = at - c;
+    float eye = fallRow[e * 3 + axis].w - c[axis];
+    float signFace = eye >= 0.5 ? 1.0 : -1.0;
+    // Only planes on a cell boundary, facing the camera. Bevels, slopes,
+    // recessed panels and the back side still use the individual rays.
+    if (signFace * n[axis] < 0.99999)
+        return -7.0;
+    if (abs(p[axis] - (0.5 + signFace * 0.5)) > 0.002)
+        return -8.0;
+    uint page = FallPages[1 + c.x + dims.x * (c.y + dims.y * c.z)];
+    if (page == 0u)
+        return -9.0;
+    float2 uv = axis == 0u ? p.yz : axis == 1u ? p.zx : p.xy;
+    // Fall back at a cell seam or a sharp wet/dry transition. A single
+    // averaged texel here could put a wet strip on the dry side of a wall.
+    if (any(abs(uv - 0.5) > 0.5 - 0.5 / 32.0))
+        return -10.0;
+    float2 uv32 = clamp(uv * 32.0 - 0.5, 0.0, 31.0);
+    uint2 ij = min((uint2)uv32, 30u);
+    uint first = ((page - 1u) * 3u + axis) * 1024u + ij.x + ij.y * 32u;
+    float4 taps = float4(FallFaces[first], FallFaces[first + 1u], FallFaces[first + 32u], FallFaces[first + 33u]);
+    float lo = min(min(taps.x, taps.y), min(taps.z, taps.w));
+    float hi = max(max(taps.x, taps.y), max(taps.z, taps.w));
+    if (lo < 0.0)
+        return -11.0;
+    if (lo == 0.0 && hi > 0.0)
+        return -12.0;
+    if (hi - lo > 0.4)
+        return -13.0;
+    float2 f = uv32 - ij;
+    return lerp(lerp(taps.x, taps.y, f.x), lerp(taps.z, taps.w, f.x), f.y);
+}
+#endif
+
 // The offset disk has radius extent. The difference of any two absolute
 // components changes by at most sqrt(2) * extent. Only reuse one answer
 // when every one of the nine rays stays inside the same cone.
@@ -127,8 +188,22 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
     }
 
     knows = lands || own >= 0;
+#ifdef WS_FACE_TEST
+    [branch] if (WS_SHELTER_TEST >= 16)
+        return FallProjectedExposure(place, normal, own, count);
+#endif
     if (!knows)
         return 1.0;
+#ifdef WS_FACE_TEST
+    wsFaceReason = 4u; // known receiver beyond the near radius
+    [branch] if (!lands && near && WS_SHELTER_TEST == 15)
+    {
+        float share = FallReadFace(own, place, normal);
+        wsFaceReason = share >= 0.0 ? 14u : (uint)abs(share);
+        if (share >= 0.0)
+            return share;
+    }
+#endif
     if (!lands && WS_SHELTER_TEST == 12)
         return 1.0;
     float stands = lands ? 1.0 : fallStands[max(own, 0)].w;
@@ -213,6 +288,10 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
                 if (n == 2 && (lands || WS_SHELTER_TEST != 14) && any(through < 0.98) && any(through > 0.02))
                     lines = 9;
             }
+#ifdef WS_FACE_TEST
+            // A rejected lookup can still be answered without walking any rays.
+            wsFaceRays = max(wsFaceRays, lines == 9 ? 32u : 16u);
+#endif
             // The primary rays determine whether the rest count. Once all are
             // blocked, subsequent grids cannot reopen them.
             if (through.x == 0.0 && (!near || all(through == 0.0)))

@@ -7,6 +7,13 @@ using Device = SharpDX.Direct3D11.Device;
 
 namespace WeatherSurfaces
 {
+    // Only for real glass, per model instance or moving glass subpart. The drawing
+    // thread owns the contents. No drop arrays or references back to game entities.
+    internal sealed class PaneWater
+    {
+        public ulong Packed;
+    }
+
     /// <summary>
     /// The rain shadow on windows: how much of what falls reaches each place of the glass near the camera.
     ///
@@ -27,7 +34,8 @@ namespace WeatherSurfaces
     ///     pane that gets less than another one that shares the place with it. It has this as a picture of the net.
     /// What is drawn goes by a share that follows slowly: it comes as fast as mist gathers and goes as fast as glass dries. A gust does not wipe a pane.
     ///
-    /// Glass seen for the first time begins with what the rain of the last while (FallShadow.Lasting) had let reach it.
+    /// New glass begins with the lasting fall. Returning glass can also have water
+    /// left from its last visit, including while it was brought under cover.
     ///
     /// Nothing in it is about rain: something else that falls gives a way of falling of its own. All of it runs on the drawing thread (ShelterFeed.RunDrops).
     /// With an error in it, it stops alone (Faults.GlassShadow), and windows are dry under any roof and wet everywhere else, as before there was this.
@@ -43,13 +51,15 @@ namespace WeatherSurfaces
         private const int Most = 8000;          // cells with glass: two thousand square metres of it
         private const float Every = 0.25f;      // seconds in which all of them have asked once
         private const int MostAStep = 500;      // but no more than so many at a time
-        private const float Dries = 12f;        // seconds in which the share that is shown goes two thirds of the way down, as drops and mist do once the rain is over
+        internal const float Dries = 12f;       // seconds in which the share that is shown goes two thirds of the way down, as drops and mist do once the rain is over
         private const float Wavers = 0.1f;      // how far the fall swings about its way
         private const float Inwards = 0.3f;     // how far spray comes towards the face it runs down along, against the fall
 
         // A cell that glass goes through, for one of the three axes.
         private struct Spot
         {
+            public PaneWater Water;
+            public bool Returning;
             public int Key;                     // which cell, and which axis
             public int X, Y, Z;                 // the cell itself, not gone round
             public Vector3 Place, Normal;       // the middle of the glass in it, and one way out of it; metres of the grid the net is of
@@ -75,6 +85,69 @@ namespace WeatherSurfaces
         private int _count, _next, _mark;
         private readonly Dictionary<int, int> _at = new Dictionary<int, int>();
         private readonly List<Panes> _had = new List<Panes>();
+        // Three projections of all nearby glass, one 64-bit row per half metre.
+        private readonly ulong[] _footprint = new ulong[3 * Side];
+        private bool _glassOnly, _bounded;
+        private struct Coverage
+        {
+            public int Count;
+            public float Direct, Total, Low, High;
+        }
+
+        private readonly Dictionary<PaneWater, Coverage> _seen = new Dictionary<PaneWater, Coverage>();
+        private static int _nextVisit;
+        private readonly uint _visit = (uint)(System.Threading.Interlocked.Increment(ref _nextVisit) % 32767 + 1);
+        private double _seconds;
+
+        // Store only on a change of the nearby net. A tick is 1/16 second.
+        // The visit tag discards old records after a reset, even for the same block.
+        private void Remember()
+        {
+            _seen.Clear();
+            for (int i = 0; i < _count; i++)
+            {
+                ref Spot s = ref _spots[i];
+                if (!s.Known || s.Water == null)
+                    continue;
+                if (!_seen.TryGetValue(s.Water, out Coverage c))
+                    c.Low = 1f;
+                c.Count++;
+                c.Direct += s.D;
+                c.Total += s.P;
+                c.Low = Math.Min(c.Low, s.P);
+                c.High = Math.Max(c.High, s.P);
+                _seen[s.Water] = c;
+            }
+
+            ulong stamp = ((ulong)_visit << 49) | ((ulong)(uint)(_seconds * 16) << 17);
+            foreach (var pair in _seen)
+            {
+                Coverage c = pair.Value;
+                pair.Key.Packed = stamp | (c.High - c.Low > 0.25f ? 65536u : 0u)
+                    | Byte(c.Direct / c.Count) | (Byte(c.Total / c.Count) << 8);
+            }
+        }
+
+        // A history sample is residual water, never permission for new impacts.
+        // Use the local mask at a mixed roof edge instead of spreading the wet
+        // half across the entire window. No off-screen steps or per-pane timers.
+        private void Restore(ref Spot spot, float gathers, ref float direct, ref float total)
+        {
+            ulong value = spot.Water.Packed;
+            if ((value >> 49) != _visit)
+                return;
+            double age = _seconds - (uint)(value >> 17) / 16.0;
+            if (age < 0 || age > 6 * Dries)
+                return;
+            float d = (value & 255) / 255f, p = ((value >> 8) & 255) / 255f;
+            if ((value & 65536) != 0)
+            {
+                d = Math.Min(d, direct);
+                p = Math.Min(p, total);
+            }
+            direct += (d - direct) * (float)Math.Exp(-age * (d > direct ? 1f / Dries : gathers));
+            total += (p - total) * (float)Math.Exp(-age * (p > total ? 1f / Dries : gathers));
+        }
         private long _grid;
         private Vector3 _eye, _builtAt;
         private float _clock, _waited, _laid;
@@ -88,6 +161,8 @@ namespace WeatherSurfaces
         // For each map of drops (level * 3 + axis), by the two ways across it: how much reaches the best reached pane there now, and that following slowly. Nothing known: 1.
         private readonly float[][] _now = new float[9][], _late = new float[9][];
         private readonly float[] _open = new float[9];
+        private readonly float[][] _uncut = new float[9][];
+        private readonly float[] _runoff = new float[9];
 
         private uint[] _texels;
         private readonly bool[] _dirty = new bool[Side * 3];
@@ -107,7 +182,7 @@ namespace WeatherSurfaces
         // ---- the glass that is about ----------------------------------------------------------------------------------
 
         /// <summary>Says which glass there is and where the camera is, in metres of the grid `grid`, whose axes the net lies along. What has not moved is left as it is.</summary>
-        public void Follow(long grid, List<Panes> panes, Vector3 eye)
+        public void Follow(long grid, List<Panes> panes, Vector3 eye, bool glassOnly = false)
         {
             _eye = eye;
             if (grid != _grid)
@@ -116,15 +191,21 @@ namespace WeatherSurfaces
                 _grid = grid;
             }
 
-            bool same = _had.Count == panes.Count && Vector3.DistanceSquared(eye, _builtAt) < 0.25f;
+            bool same = _glassOnly == glassOnly && _had.Count == panes.Count && Vector3.DistanceSquared(eye, _builtAt) < 0.25f;
             for (int i = 0; i < panes.Count && same; i++)
                 same = ReferenceEquals(_had[i].Items, panes[i].Items) && _had[i].Own == panes[i].Own && (panes[i].Own || Near(_had[i].ToNet, panes[i].ToNet));
             if (same)
                 return;
 
+            Remember();
             _had.Clear();
             _had.AddRange(panes);
             _builtAt = eye;
+            _new |= _glassOnly || glassOnly;
+            _glassOnly = glassOnly;
+            _bounded = glassOnly && panes.Count > 0;
+            if (_bounded)
+                Array.Clear(_footprint, 0, _footprint.Length);
             _mark++;
             foreach (Panes of in panes)
             {
@@ -132,14 +213,22 @@ namespace WeatherSurfaces
                 for (int i = 0; i < items.Length; i++)
                 {
                     Vector3 centre = of.Own ? items[i].Centre : Vector3.Transform(items[i].Centre, of.ToNet);
+                    if (_bounded && (centre - eye).AbsMax() - items[i].Radius <= DropSim.FarReach * 1.4f + 1f)
+                    {
+                        if (!(items[i].Radius > 0f) || items[i].Places == null || items[i].Places.Length == 0)
+                            _bounded = false;
+                        else
+                            IncludeGlass(centre, items[i].Radius);
+                    }
                     if ((centre - eye).AbsMax() - items[i].Radius > Range || items[i].Places == null)
                         continue;
                     Matrix at = of.Own ? items[i].At : items[i].At * of.ToNet;
                     foreach (Scene.GlassPlace place in items[i].Places)
-                        Add(Vector3.Transform(place.At, at), Vector3.TransformNormal(place.Normal, at), of.Grid);
+                        Add(Vector3.Transform(place.At, at), Vector3.TransformNormal(place.Normal, at), of.Grid, items[i].Water);
                 }
             }
 
+            _bounded &= _count > 0 && _count < Most;
             // What no longer has glass in it, or is too far off.
             for (int n = _count - 1; n >= 0; n--)
             {
@@ -152,6 +241,28 @@ namespace WeatherSurfaces
                     _spots[n] = _spots[_count];
                     _at[_spots[n].Key] = n;
                 }
+                _spots[_count] = default;
+                _new = true;
+            }
+            _seen.Clear();
+        }
+
+        // Bound the whole model on every axis. Even a pane several metres behind
+        // another can read the same drop. Keep 1.5 m for runoff and filtering,
+        // plus the normal pre-warm distance before a model enters the square.
+        private void IncludeGlass(Vector3 centre, float radius)
+        {
+            float pad = radius + 1.5f;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float u = axis == 0 ? centre.Y : centre.X, v = axis == 2 ? centre.Y : centre.Z;
+                int x0 = (int)Math.Floor((u - pad) / Cell), x1 = (int)Math.Floor((u + pad) / Cell);
+                int y0 = (int)Math.Floor((v - pad) / Cell), y1 = (int)Math.Floor((v + pad) / Cell);
+                ulong row = 0;
+                for (int x = x0; x <= x1 && x < x0 + Side; x++)
+                    row |= 1UL << (x & (Side - 1));
+                for (int y = y0; y <= y1 && y < y0 + Side; y++)
+                    _footprint[axis * Side + (y & (Side - 1))] |= row;
             }
         }
 
@@ -160,7 +271,7 @@ namespace WeatherSurfaces
             return Vector3.DistanceSquared(one.Translation, other.Translation) < 0.0025f && Vector3.DistanceSquared(one.Up, other.Up) < 1e-5f && Vector3.DistanceSquared(one.Right, other.Right) < 1e-5f;
         }
 
-        private void Add(Vector3 place, Vector3 normal, long grid)
+        private void Add(Vector3 place, Vector3 normal, long grid, PaneWater water)
         {
             if ((place - _eye).AbsMax() > Range)
                 return;
@@ -172,7 +283,8 @@ namespace WeatherSurfaces
             if (_at.TryGetValue(key, out int at))
             {
                 ref Spot had = ref _spots[at];
-                if (had.X == x && had.Y == y && had.Z == z)
+                if (had.X == x && had.Y == y && had.Z == z &&
+                    (had.Mark == _mark || (had.Grid == grid && ReferenceEquals(had.Water, water))))
                 {
                     if (had.Mark != _mark)
                     {
@@ -208,7 +320,8 @@ namespace WeatherSurfaces
                 _at[key] = at;
             }
 
-            _spots[at] = new Spot { Key = key, X = x, Y = y, Z = z, Place = place, Normal = normal, Grid = grid, Mark = _mark };
+            _spots[at] = new Spot { Key = key, X = x, Y = y, Z = z, Place = place, Normal = normal, Grid = grid, Mark = _mark,
+                Water = water, Returning = water != null && water.Packed != 0 && !_seen.ContainsKey(water) };
             _new = true;
         }
 
@@ -222,6 +335,7 @@ namespace WeatherSurfaces
         /// </summary>
         public void Step(FallShadow.Asker now, FallShadow.Asker lasting, float seconds, float gathers, bool[] wanted)
         {
+            _seconds += seconds;
             _clock += seconds;
             if (now.Knows(_grid))
             {
@@ -290,6 +404,11 @@ namespace WeatherSurfaces
 
                 if (p > 0f && !now.PastGround(spot.Place, spot.Normal) && !now.PastGround(spot.Place, -spot.Normal))
                     d = p = 0f;
+                if (spot.Returning)
+                {
+                    Restore(ref spot, gathers, ref d, ref p);
+                    spot.Returning = false;
+                }
                 spot.D = d;
                 spot.P = p;
                 spot.At = _clock;
@@ -355,6 +474,8 @@ namespace WeatherSurfaces
 
         /// <summary>The mean of it over the whole square of a map.</summary>
         public float Open(int map) => _now[map] == null ? 1f : _open[map];
+        public float[] SoakMask(int map) => _uncut[map] ?? _late[map];
+        public float RunoffShare(int map) => _runoff[map];
 
         private static float Furthest(Vector3 from, in Spot spot)
         {
@@ -370,7 +491,7 @@ namespace WeatherSurfaces
         {
             if (!wanted)
             {
-                _now[map] = _late[map] = null;
+                _now[map] = _late[map] = _uncut[map] = null;
                 return;
             }
 
@@ -393,13 +514,21 @@ namespace WeatherSurfaces
                 late[column] = Math.Max(late[column], spot.P);
             }
 
-            // Where there is no glass behind a place, it is as at the glass next to it, so that a pane is the same up to its rim; and further off all of it lands.
+            // Preserve all samples and their interpolation ring. On the wider
+            // glass-only maps, omit new drops where no pane can read them.
+            bool skipEmpty = _bounded && level != 0;
+            // Soak must estimate the same number of runs over a square metre
+            // as before culling. Only reject invisible drops after that estimate.
+            float[] uncut = _uncut[map] = skipEmpty ? (_uncut[map] ?? new float[Side * Side]) : null;
             int middleX = (int)Math.Floor((axis == 0 ? _eye.Y : _eye.X) / Cell), middleY = (int)Math.Floor((axis == 2 ? _eye.Y : _eye.Z) / Cell), wide = Math.Min((int)(reach / Cell) + 2, Side / 2 - 1);
-            double sum = 0.0;
+            double sum = 0.0, removed = 0.0, exposed = 0.0;
+            float u = (axis == 0 ? _eye.Y : _eye.X) / Cell - middleX;
+            float v = (axis == 2 ? _eye.Y : _eye.Z) / Cell - middleY;
             for (int y = -wide; y <= wide; y++)
                 for (int x = -wide; x <= wide; x++)
                 {
                     int at = (middleX + x & Side - 1) + Side * (middleY + y & Side - 1);
+                    bool cut = false;
                     if (now[at] < 0f)
                     {
                         float a = 0f, b = 0f;
@@ -415,11 +544,22 @@ namespace WeatherSurfaces
                         }
 
                         // (Two is added while this goes on, to tell what has been filled in from what is glass.)
-                        now[at] = 2f + (some > 0 ? a / some : 1f);
-                        late[at] = some > 0 ? b / some : 1f;
+                        cut = skipEmpty && some == 0 && (_footprint[axis * Side + at / Side] & (1UL << (at & (Side - 1)))) == 0;
+                        float empty = cut ? 0f : 1f;
+                        now[at] = 2f + (some > 0 ? a / some : empty);
+                        late[at] = some > 0 ? b / some : empty;
                     }
 
-                    sum += now[at] >= 2f ? now[at] - 2f : now[at];
+                    float wet = now[at] >= 2f ? now[at] - 2f : now[at];
+                    sum += wet;
+                    if (skipEmpty)
+                    {
+                        uncut[at] = cut ? 1f : late[at];
+                        float area = MathHelper.Clamp(reach / Cell + 0.5f - Math.Abs(x + 0.5f - u), 0f, 1f)
+                                   * MathHelper.Clamp(reach / Cell + 0.5f - Math.Abs(y + 0.5f - v), 0f, 1f);
+                        if (cut) removed += area;
+                        else exposed += Math.Max(wet, late[at]) * area;
+                    }
                 }
 
             for (int i = 0; i < now.Length; i++)
@@ -427,10 +567,14 @@ namespace WeatherSurfaces
                 if (now[i] >= 2f)
                     now[i] -= 2f;
                 else if (now[i] < 0f)
+                {
                     now[i] = late[i] = 1f;
+                    if (skipEmpty) uncut[i] = 1f;
+                }
             }
 
             _open[map] = (float)(sum / ((2 * wide + 1) * (2 * wide + 1)));
+            _runoff[map] = removed == 0 ? 1f : (float)(exposed / (exposed + removed));
         }
 
         private static readonly int[] RoundX = { -1, 0, 1, -1, 1, -1, 0, 1 }, RoundY = { -1, -1, -1, 0, 0, 1, 1, 1 };
@@ -515,8 +659,11 @@ namespace WeatherSurfaces
 
         private void Empty()
         {
+            Remember();
+            _seen.Clear();
             for (int n = 0; n < _count; n++)
                 Put(_spots[n], 0u);
+            Array.Clear(_spots, 0, _count);
             _count = _next = 0;
             _asked = Anew = false;
             _knewAt = -1e3f;
@@ -552,9 +699,15 @@ namespace WeatherSurfaces
                 long started = Perf.Now();
                 ref Scene.Entry on = ref frame.Entries[sim];
                 About.Clear();
+                bool glassOnly = WeatherState.RainGlassOnly;
                 foreach (Scene.GlassList list in frame.Glass)
                 {
-                    if (list.Unknown || list.Items.Length == 0)
+                    if (list.Unknown || list.Items == null)
+                    {
+                        glassOnly = false;
+                        continue;
+                    }
+                    if (list.Items.Length == 0)
                         continue;
                     if (list.Grid == on.Id)
                     {
@@ -572,7 +725,7 @@ namespace WeatherSurfaces
                 }
 
                 PaneShadow net = Main ?? (Main = new PaneShadow());
-                net.Follow(on.Id, About, eye);
+                net.Follow(on.Id, About, eye, glassOnly);
                 MatrixD toWorld = MatrixD.Invert(on.WorldInv);
                 net.Step(FallShadow.Ask(toWorld, FallShadow.Falling, on.Id), FallShadow.Ask(toWorld, FallShadow.Lasting, on.Id), seconds, gathers, wanted);
                 net.Send(device);
@@ -595,11 +748,14 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>No glass near, or no rain: nothing is kept but the picture itself, emptied.</summary>
-        public static void Rest()
+        /// <summary>Release detailed samples, aging the compact record even when no glass is nearby.</summary>
+        public static void Rest(float seconds = 0f)
         {
-            if (Main != null && Main._count > 0)
+            if (Main == null)
+                return;
+            if (Main._count > 0)
                 Main.Empty();
+            Main._seconds += seconds;
         }
 
         /// <summary>Lets go of everything, here and on the graphics card.</summary>

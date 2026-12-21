@@ -45,6 +45,7 @@ namespace WeatherSurfaces
                 public Vector3 Box, Up;             // how many cells it is each way; back up the fall, in its cells, the longest of the three 1
                 public Vector3 Past;                // how the fall comes past it, in the frame asked in
                 public int AtX, LastX, LastY, LastZ;
+                public uint[] Paths;
                 public long Id;
             }
 
@@ -89,6 +90,7 @@ namespace WeatherSurfaces
                     LayGrid(its ? MatrixD.Identity : toWorld * grid.WorldInv, grid, out one.X, out one.Y, out one.Z);
                     one.Box = new Vector3(grid.Dims.X, grid.Dims.Y, grid.Dims.Z);
                     one.AtX = grid.AtX;
+                    one.Paths = grid.Paths;
                     one.Id = grid.Id;
                     one.LastX = grid.Dims.X - 1;
                     one.LastY = grid.Dims.Y - 1;
@@ -328,13 +330,30 @@ namespace WeatherSurfaces
                     return 0f;
                 float through = 1f;
                 int hx = px > 0f ? 1 : 0, hy = py > 0f ? 1 : 0, hz = pz > 0f ? 1 : 0;
+                // The same immutable directional map as the material shader. Reuse
+                // only clear space and solid cells. A partial material must still
+                // attenuate the ray, including any spray reaching the other face.
+                uint[] paths = one.Paths;
+                uint clear = 1u << (16 + 2 * ((1 - hx) + 2 * (1 - hy) + 4 * (1 - hz)));
+                if (wx < 0 && hx != 0 || wy < 0 && hy != 0 || wz < 0 && hz != 0)
+                    paths = null;
                 for (int n = 0; n < 500 && t < end; n++)
                 {
                     float on = t + 5e-4f;
                     int cx = Held(x + wx * on, one.LastX), cy = Held(y + wy * on, one.LastY), cz = Held(z + wz * on, one.LastZ);
+                    uint path = paths == null ? 0u : paths[cx + (one.LastX + 1) * (cy + (one.LastY + 1) * cz)];
+                    if ((path & clear) != 0)
+                        break;
+                    float leaves = Math.Min((cx + hx - x) * px, Math.Min((cy + hy - y) * py, (cz + hz - z) * pz));
+                    if ((path & 4096u) != 0)
+                    {
+                        t = Math.Max(leaves, t + 1e-3f);
+                        continue;
+                    }
+                    if ((path & 8192u) != 0 && t < leaves)
+                        return 1f;
                     int at = 2 * (cx + one.AtX + _wide * (cy + _tall * cz));
                     ulong low = _cells[at], high = _cells[at + 1];
-                    float leaves = Math.Min((cx + hx - x) * px, Math.Min((cy + hy - y) * py, (cz + hz - z) * pz));
                     if ((low | high) != 0)
                     {
                         float stop = Math.Min(leaves, end);

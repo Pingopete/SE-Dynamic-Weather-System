@@ -116,15 +116,15 @@ cbuffer WS_Extra : register(b12)
     float4 ws_slopes;           // how steep ground can be that snow lies on (x, y) and dust (z, w): the cosine of the slope at which none does any more, and what brings the cosine from there to 1 where all of it does
 };
 
-// A uniform switch in spare space, shared by all material variants. Zero outside
-// a comparison. Keep in sync with MaterialTest.Names. No simulation state changes.
-#define WS_TEST_OBJECTS      (ws_landAt.x == 1 || ws_landAt.x == 8)
-#define WS_TEST_RAIN_PATHS   (ws_landAt.x == 2 || ws_landAt.x == 3)
-#define WS_TEST_ROOMS        (ws_landAt.x == 3)
-#define WS_TEST_WET_FINISH   (ws_landAt.x == 4)
-#define WS_TEST_LAYERS       (ws_landAt.x == 5)
-#define WS_TEST_TERRAIN      (ws_landAt.x == 6 || ws_landAt.x == 8)
-#define WS_TEST_GLASS        (ws_landAt.x == 7 || ws_landAt.x == 8)
+// Bit 4 enables projected shelter. The low bits select optional comparisons.
+#define WS_MATERIAL_MODE     ((uint)ws_landAt.x & 15u)
+#define WS_TEST_OBJECTS      (WS_MATERIAL_MODE == 1 || WS_MATERIAL_MODE == 8)
+#define WS_TEST_RAIN_PATHS   (WS_MATERIAL_MODE == 2 || WS_MATERIAL_MODE == 3)
+#define WS_TEST_ROOMS        (WS_MATERIAL_MODE == 3)
+#define WS_TEST_WET_FINISH   (WS_MATERIAL_MODE == 4)
+#define WS_TEST_LAYERS       (WS_MATERIAL_MODE == 5)
+#define WS_TEST_TERRAIN      (WS_MATERIAL_MODE == 6 || WS_MATERIAL_MODE == 8)
+#define WS_TEST_GLASS        (WS_MATERIAL_MODE == 7 || WS_MATERIAL_MODE == 8)
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
 // build-up is kept out (1 in a sealed room or a solid block, 0 in the open).
@@ -170,6 +170,8 @@ Texture2DArray<float4> WS_RecordNear : register(t44);
 
 // And how much of what has fallen landed on one place of a surface, which is asked of it: what the wet on floors and ground and the puddles go by.
 #define WS_SHELTER_TEST ws_landAt.x
+#define WS_FACE_TEST
+#include "RainDirections.hlsl"
 #include "FallLeft.hlsl"
 
 // The camera offset the plugin sends is wrapped to this many metres, so every noise
@@ -718,6 +720,7 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
 // is not kept out for that, but by where it lands. A room stays dry, and with nothing known of what stands there all is as the maps have it.
 float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
 {
+    wsFaceReason = 2u; // no active rain paths, skinned or sealed
     float open = 1.0 - shelter.x;
     [branch]
     if (fallHead.y > 0.5 && fallHead.w > 0.0 && !WS_SKINNED && ws_tune.w > 0.5 && (open > 0.002 || WS_onlyCovered > 0.5))
@@ -731,6 +734,7 @@ float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
         stray -= geomN * dot(stray, geomN);
 
         bool knows;
+        wsFaceReason = 3u; // no owning grid unless FallLeft finds one
         float left = FallLeft(camRel + stray, geomN, terrain, knows);
 
         // (It comes in ninths, which showed as fine lines along the edge like those of a map. Splashes are spots: so the edge is broken up by spots of a few centimetres, as strong as a ninth or two.)

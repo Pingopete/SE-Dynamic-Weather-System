@@ -1783,9 +1783,11 @@ Rained RainWalk(VOut i, float3 dir, float solid)
             float shade = ShadeAt(p, 6, false, grainToo);       // (six looks towards the sun: the edge of a shaft is the edge of a cloud, and wants finding; four missed too much cloud)
             // (What stands solid in the sun's way: hills, and near by, ships and slopes. Out to a kilometre and a half for
             // those, giving way to none over the last four hundred metres of that.)
-            float open = 1.0 - Ridge(p, 6);
+            float open = 1.0;
             if (tuneC.w > 0.5 && at < 1500.0)
-                open *= lerp(1.0, WeatherSun(p, at, dir, 2.0 * min(at - t, t + length1 - at)), saturate((1500.0 - at) / 400.0));
+                open = lerp(1.0, WeatherSun(p, at, dir, 2.0 * min(at - t, t + length1 - at)), saturate((1500.0 - at) / 400.0));
+            [branch] if (open != 0.0)
+                open *= 1.0 - Ridge(p, 6);
             float sunOn = exp(-shade) * open;
             float selfThick = drops * 385.0;
 
@@ -5364,6 +5366,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 var right = new Vector3(view.M11, view.M21, view.M31);
                 var up = new Vector3(view.M12, view.M22, view.M32);
                 var back = new Vector3(view.M13, view.M23, view.M33);
+                if (PerfTrace.TestingFaces)
+                    RainFaces.View(right, up, -back, 1f / Math.Abs(projection.M11), 1f / Math.Abs(projection.M22));
 
                 // The kept picture is only built on if it is of the frame before this, from near enough the same place.
                 Vector3D moved = _wasCamera - camera;
