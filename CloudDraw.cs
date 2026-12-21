@@ -28,6 +28,8 @@ namespace WeatherSurfaces
         /// <summary>For the checks (offline pictures): so many frames of the new drawing are drawn before the picture's own, the camera standing (the map's store fills
         /// in that time); and the work the map may spend a frame, in place of its share of the lid (0: its share). A small picture's lid buys less than one photograph.</summary>
         public static float TestDrawWarm = 0f, TestDrawWind = 0f, TestDrawWork = 0f, TestDrawWaits = 1f;
+        /// <summary>(Offline, Sky.TestFlickerSays: the near rays' and the map's work as the card last told it, not evened out.)</summary>
+        internal static double TestSawNear, TestSawMap;
 
         /// <summary>The map's places are walked so many times finer than the near rays (shorter steps, as many more of them allowed). A photograph is kept
         /// for many frames and each of its places is one line with nothing beside it to even it out: walked as coarsely as a near ray, far cloud came out
@@ -297,6 +299,7 @@ namespace WeatherSurfaces
                 double near, map;
                 if (_nearRays != null && _nearRays.Work(f.Device.ImmediateContext, out near, out map))
                 {
+                    TestSawNear = near; TestSawMap = map;      // (offline only: the raw counts of that frame, for the flicker runs' line a picture)
                     _nearWork = _nearWork <= 0.0 ? near : _nearWork + (near - _nearWork) * 0.25;
                     _mapWork = _mapWork <= 0.0 ? map : _mapWork + (map - _mapWork) * 0.25;
                     double took = MapTook[(int)((_frames + MapTook.Length - (_nearRays.Waits ? 1 : NearRays.Later)) % MapTook.Length)];

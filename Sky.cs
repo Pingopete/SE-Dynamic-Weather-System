@@ -6073,6 +6073,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestScreen = 0f;
         public static float TestSunUp = -999f, TestSunAside = 90f, TestRaw = 0f;
         public static float TestTerrain = 0f, TestRelief = 2000f, TestHillWide = 20000f, TestFlatten = 0f, TestAverage = 0f, TestShadow = 0f, TestTruthLooks = 256f, TestFarFrom = 40000f, TestFarTo = 150000f, TestFarWide = 0f, TestFarCover = 0.9f;
+        //   TestFlickerSays  1 (with TestFlicker and the new drawing): a line for every measured picture, of what the new drawing says of itself and the work the card last told.
+        public static float TestFlickerSays = 0f;
+        private static readonly System.Text.StringBuilder _flickerLines = new System.Text.StringBuilder();
         private static double _walkMs;
         private static string _tallySaid = "";
 
@@ -7293,6 +7296,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             CloudDraw.Marks = flicker && parts != null ? parts.Mark : (Action<string>)null;
                             drawnNew = CloudDraw.Frame(ref drawing, ref _testData);
                             CloudDraw.Marks = null;
+                            if (flicker && TestFlickerSays > 0.5f)
+                                _flickerLines.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "\n  shot {0}: saw near {1:0} map {2:0}; {3}", shot, TestSawNear, TestSawMap, CloudDraw.Said);
                             CloudDraw.Timing = false;
                             if (flicker)
                                 parts?.Mark("the map laid");
@@ -7608,7 +7613,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Release();
                 }
 
-                return "ok: " + path + _planetSaid + flickerSaid + partsSaid + _shadowSaid + _tallySaid + _shapeSaid + nearSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4}), the quickest {5:0.000}", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time", _walkLeast) : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
+                return "ok: " + path + _planetSaid + flickerSaid + _flickerLines + partsSaid + _shadowSaid + _tallySaid + _shapeSaid + nearSaid + (_walkTimed > 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the walk: {0:0.000} ms a frame for {1} x {2} lines of sight (mean of {3} frames{4}), the quickest {5:0.000}", _walkMs / _walkTimed, smallWide, smallTall, _walkTimed, TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time", _walkLeast) : "") + (TestProbe > 0.5f ? TestProbeSaid + "\n  (a white surface in the sun reads " + WeatherState.SunGives + ")" : "");
             }
             catch (Exception ex)
             {
