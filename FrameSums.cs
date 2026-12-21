@@ -54,6 +54,13 @@ namespace WeatherSurfaces
     /// hold in the middle, where nothing was left out, is noise: the largest but a twentieth of those is how far one trial can
     /// be out by chance, and two trials together by that over the root of two. The +/- is that, or half of what the two trials
     /// differ by, whichever is more. A saving no larger than its +/- is not called one.
+    ///
+    /// The sum is done three times over: on the time the card spent in the parts of the frame the trial's work is done in
+    /// (FrameTest.Trial.Card), on the whole frame's time, and on the drawing thread's own work. A trial is judged by the first.
+    /// In real recordings the whole frame's time sways by a millisecond and more from one hold to the next with nothing
+    /// changed, the card's time in one part by about a tenth of that, so most parts of ours would be lost in the whole frame's
+    /// noise. "Everything of ours" is judged by the whole frame, which is what it is there to say. The drawing thread's work
+    /// is given beside them: while the card holds the frame up, less of it cannot show in the frame's time at all.
     /// </summary>
     internal sealed class FrameSums
     {
@@ -67,7 +74,9 @@ namespace WeatherSurfaces
             public string Name, Why;
             public int Mode, Good;
             public Verdict Says;
+            public bool OnCard;         // judged by its own parts of the frame on the card (Saved, First, Second and Noise are then those), else by the whole frame
             public double Saved = double.NaN, First = double.NaN, Second = double.NaN, Noise = double.NaN, Ms = double.NaN, Waits = double.NaN;
+            public double Card = double.NaN, CardNoise = double.NaN, Frame = double.NaN, FrameNoise = double.NaN, Draw = double.NaN, DrawNoise = double.NaN;
             public readonly double[] Parts = new double[FrameLedger.Names.Length];
         }
 
@@ -86,7 +95,18 @@ namespace WeatherSurfaces
         private sealed class HoldSum
         {
             public readonly List<Frame> Frames = new List<Frame>();
-            public double Ms = double.NaN;
+            public double Ms = double.NaN, Draw = double.NaN;
+            public readonly double[] Parts = new double[FrameLedger.Names.Length];
+            public HoldSum() { for (int n = 0; n < Parts.Length; n++) Parts[n] = double.NaN; }
+
+            // The card's time in some parts of the frame together (a bit each).
+            public double On(int card)
+            {
+                double sum = 0.0;
+                for (int part = 0; part < Parts.Length; part++)
+                    if ((card & 1 << part) != 0) sum += Parts[part];
+                return card != 0 ? sum : double.NaN;
+            }
         }
 
         private struct Update { public long Frame; public double Every, Busy, Held; }
@@ -99,7 +119,7 @@ namespace WeatherSurfaces
 
         // ---- what came of it ----
         internal readonly List<Row> Rows = new List<Row>();
-        internal double FullMs = double.NaN, Null = double.NaN, Draw = double.NaN, Waits = double.NaN, Between = double.NaN, WaitShare = double.NaN, GameBusy = double.NaN, GameEvery = double.NaN;
+        internal double FullMs = double.NaN, Null = double.NaN, DrawNull = double.NaN, Paced = double.NaN, Draw = double.NaN, Waits = double.NaN, Between = double.NaN, WaitShare = double.NaN, GameBusy = double.NaN, GameEvery = double.NaN;
         internal readonly double[] Ledger = new double[FrameLedger.Names.Length];
         internal int Holds, FullFrames, Hitches;
         internal bool WeatherRan;
@@ -240,7 +260,15 @@ namespace WeatherSurfaces
                 double most = Middle(ms) * HitchTimes;
                 Hitches += hold.Frames.RemoveAll(frame => frame.Ms > most);
                 if (hold.Frames.Count >= Fewest)
+                {
                     hold.Ms = Mean(hold.Frames, frame => frame.Ms);
+                    hold.Draw = Mean(hold.Frames, frame => frame.Draw);
+                    for (int part = 0; part < hold.Parts.Length; part++)
+                    {
+                        int which = part;
+                        hold.Parts[part] = Mean(hold.Frames, frame => frame.Parts[which]);
+                    }
+                }
                 if (hold.Frames[0].Mode != 0) continue;
                 if (!double.IsNaN(hold.Ms)) fullMeans.Add(hold.Ms);
                 full.AddRange(hold.Frames);
@@ -250,13 +278,8 @@ namespace WeatherSurfaces
             double sum = 0.0;
             foreach (double ms in fullMeans) sum += ms;
             FullMs = fullMeans.Count > 0 ? sum / fullMeans.Count : double.NaN;
-            var nulls = new List<double>();
-            for (int n = 2; n + 2 < holds.Length; n += 2)
-            {
-                double off = holds[n].Ms - (holds[n - 2].Ms + holds[n + 2].Ms) / 2.0;
-                if (!double.IsNaN(off)) nulls.Add(Math.Abs(off));
-            }
-            Null = nulls.Count >= 4 ? Rank(nulls, 0.95) : double.NaN;
+            Null = NullOf(holds, hold => hold.Ms);
+            DrawNull = NullOf(holds, hold => hold.Draw);
 
             for (int part = 0; part < Ledger.Length; part++)
             {
@@ -266,6 +289,7 @@ namespace WeatherSurfaces
             Draw = Mean(full, frame => frame.Draw);
             Waits = Mean(full, frame => frame.Waits);
             Between = Mean(full, frame => frame.Between);
+            Paced = Mean(full, frame => double.IsNaN(frame.Draw + frame.Waits + frame.Between) ? double.NaN : frame.Ms);
             WaitShare = Mean(full, frame => double.IsNaN(frame.Waits) ? double.NaN : frame.Waits > 0.5 ? 1.0 : 0.0);
             var gameBusy = new List<double>();
             var gameEvery = new List<double>();
@@ -312,14 +336,38 @@ namespace WeatherSurfaces
             return values.Count > 0 ? sum / values.Count : double.NaN;
         }
 
+        // The noise of a sum: what it comes to with a full hold in the middle and the next full holds but one on either side, the largest but a twentieth.
+        private static double NullOf(HoldSum[] holds, Func<HoldSum, double> of)
+        {
+            var nulls = new List<double>();
+            for (int n = 2; n + 2 < holds.Length; n += 2)
+            {
+                double off = of(holds[n]) - (of(holds[n - 2]) + of(holds[n + 2])) / 2.0;
+                if (!double.IsNaN(off)) nulls.Add(Math.Abs(off));
+            }
+            return nulls.Count >= 4 ? Rank(nulls, 0.95) : double.NaN;
+        }
+
+        // Two trials of the same thing (or one, the other not a number) as one figure and how far it can be trusted.
+        private static void Both(double[] trial, double noise, out double saved, out double within)
+        {
+            bool first = !double.IsNaN(trial[0]), second = !double.IsNaN(trial[1]);
+            saved = within = double.NaN;
+            if (double.IsNaN(noise) || (!first && !second)) return;
+            saved = first && second ? (trial[0] + trial[1]) / 2.0 : first ? trial[0] : trial[1];
+            within = first && second ? Math.Max(noise / Math.Sqrt(2.0), Math.Abs(trial[0] - trial[1]) / 2.0) : noise;
+        }
+
         private Row Judge(int mode, HoldSum[] holds, int trials)
         {
-            var row = new Row { Mode = mode, Name = FrameTest.Trials[mode].Name };
+            FrameTest.Trial trial = FrameTest.Trials[mode];
+            var row = new Row { Mode = mode, Name = trial.Name };
             for (int n = 0; n < row.Parts.Length; n++) row.Parts[n] = double.NaN;
             int first = 2 * mode - 1, second = 4 * trials - first;
             double ms = 0.0, waits = 0.0;
             var parts = new double[row.Parts.Length];
             var partsOf = new int[row.Parts.Length];
+            double[] frame = { double.NaN, double.NaN }, card = { double.NaN, double.NaN }, draw = { double.NaN, double.NaN };
             for (int go = 0; go < 2; go++)
             {
                 int at = go == 0 ? first : second;
@@ -331,16 +379,15 @@ namespace WeatherSurfaces
                     continue;
                 }
 
-                double saved = (before.Ms + after.Ms) / 2.0 - off.Ms;
-                if (go == 0) row.First = saved;
-                else row.Second = saved;
+                frame[go] = (before.Ms + after.Ms) / 2.0 - off.Ms;
+                card[go] = (before.On(trial.Card) + after.On(trial.Card)) / 2.0 - off.On(trial.Card);
+                draw[go] = (before.Draw + after.Draw) / 2.0 - off.Draw;
                 row.Good++;
                 ms += off.Ms;
-                waits += Mean(off.Frames, frame => frame.Waits);
+                waits += Mean(off.Frames, f => f.Waits);
                 for (int part = 0; part < parts.Length; part++)
                 {
-                    int which = part;
-                    double less = (Mean(before.Frames, f => f.Parts[which]) + Mean(after.Frames, f => f.Parts[which])) / 2.0 - Mean(off.Frames, f => f.Parts[which]);
+                    double less = (before.Parts[part] + after.Parts[part]) / 2.0 - off.Parts[part];
                     if (double.IsNaN(less)) continue;
                     parts[part] += less;
                     partsOf[part]++;
@@ -354,17 +401,29 @@ namespace WeatherSurfaces
                 row.Why = "it could not be switched off here";
                 row.Good = 0;
             }
-            if (row.Good == 0 || double.IsNaN(Null))
+            if (row.Good > 0)
+            {
+                Both(frame, Null, out row.Frame, out row.FrameNoise);
+                Both(card, NullOf(holds, hold => hold.On(trial.Card)), out row.Card, out row.CardNoise);
+                Both(draw, DrawNull, out row.Draw, out row.DrawNoise);
+                // By the card's time in its own parts, if the card answered for them in every trial that counts; else by the whole frame.
+                row.OnCard = !trial.Whole && !double.IsNaN(row.Card) && double.IsNaN(card[0]) == double.IsNaN(frame[0]) && double.IsNaN(card[1]) == double.IsNaN(frame[1]);
+                row.Saved = row.OnCard ? row.Card : row.Frame;
+                row.Noise = row.OnCard ? row.CardNoise : row.FrameNoise;
+            }
+            if (row.Good == 0 || double.IsNaN(row.Noise))
             {
                 row.Says = Verdict.Invalid;
                 row.Why = row.Why ?? "too few holds to know the noise";
+                row.OnCard = false;
+                row.Saved = row.Noise = row.Card = row.CardNoise = row.Frame = row.FrameNoise = row.Draw = row.DrawNoise = double.NaN;
                 return row;
             }
 
+            row.First = (row.OnCard ? card : frame)[0];
+            row.Second = (row.OnCard ? card : frame)[1];
             row.Ms = ms / row.Good;
             row.Waits = waits / row.Good;
-            row.Saved = row.Good == 2 ? (row.First + row.Second) / 2.0 : double.IsNaN(row.First) ? row.Second : row.First;
-            row.Noise = row.Good == 2 ? Math.Max(Null / Math.Sqrt(2.0), Math.Abs(row.First - row.Second) / 2.0) : Null;
             row.Says = Math.Abs(row.Saved) <= row.Noise ? Verdict.None : row.Saved > 0.0 ? Verdict.Saves : Verdict.Slower;
             return row;
         }
@@ -445,29 +504,49 @@ namespace WeatherSurfaces
             bool whole = ended == "frame complete";
             said.Add("Frame test" + (whole ? "" : " (stopped early: " + ended + ")") + ": " + N(FullMs, "0.0") + " ms a frame, " + Fps(FullMs) + " FPS.");
             said.Add(LimitLine());
+            // Held up by anything but the card (a frame cap, the drawing or the game thread) or with VSync on, time saved on the card does not shorten the frame.
+            bool shows = Limit == "the card", known = !Limit.StartsWith("not known", StringComparison.Ordinal);
             var saves = Rows.FindAll(row => row.Says == Verdict.Saves);
             saves.Sort((x, y) => y.Saved.CompareTo(x.Saved));
             Row all = Rows[Rows.Count - 1];
+            bool allOnCard = false;
             if (saves.Remove(all))
-                said.Add("Everything of ours off saves " + N(all.Saved) + " +/- " + N(all.Noise) + " ms (" + Fps(all.Ms) + " FPS).");
+                said.Add("Everything of ours off saves " + N(all.Saved) + " +/- " + N(all.Noise) + " ms a frame (" + Fps(all.Ms) + " FPS).");
+            else if (!shows && known && all.Says == Verdict.None && all.Card > all.CardNoise)
+            {
+                allOnCard = true;
+                said.Add("Everything of ours off saves " + N(all.Card) + " +/- " + N(all.CardNoise) + " ms on the card. The frame does not show it here.");
+            }
+            if (saves.Count > 0)
+                said.Add(shows || !known ? "Each part, by the card's time where it works:" : "Each part, by the card's time where it works. The frame cannot show these while the card is not what holds it up:");
             for (int n = 0; n < saves.Count && n < MostSaid; n++)
-                said.Add("  " + N(saves[n].Saved) + " +/- " + N(saves[n].Noise) + " ms  " + saves[n].Name + (saves[n].Good < 2 ? " (one trial only)" : ""));
+                said.Add("  " + N(saves[n].Saved) + " +/- " + N(saves[n].Noise) + " ms  " + saves[n].Name + (saves[n].OnCard ? "" : " (by the whole frame)") + (saves[n].Good < 2 ? " (one trial only)" : ""));
             if (saves.Count > MostSaid)
                 said.Add("  and " + (saves.Count - MostSaid) + " smaller, in the file.");
-            List(said, "No clear difference: ", Verdict.None, false);
-            List(said, "Slower with it off: ", Verdict.Slower, false);
-            List(said, "Not counted: ", Verdict.Invalid, true);
+            // (A part judged by the whole frame that shows nothing, where the frame could not have shown it, is not said to cost nothing.)
+            Predicate<Row> blind = row => !shows && known && !row.OnCard && row.Says == Verdict.None;
+            List(said, "No clear difference: ", row => row.Says == Verdict.None && !blind(row), null);
+            List(said, "Cannot be told while the card is not what holds the frame up: ", row => blind(row) && !(allOnCard && row == all), null);
+            List(said, "Slower with it off: ", row => row.Says == Verdict.Slower, row => N(-row.Saved) + " +/- " + N(row.Noise) + " ms");
+            List(said, "Not counted: ", row => row.Says == Verdict.Invalid, row => row.Why);
+            // Less work for the drawing thread, which the frame's time cannot show while the thread only waits for the card the longer.
+            var lighter = Rows.FindAll(row => row.Says != Verdict.Invalid && row.Draw > row.DrawNoise);
+            lighter.Sort((x, y) => y.Draw.CompareTo(x.Draw));
+            if (lighter.Count > 3) lighter.RemoveRange(3, lighter.Count - 3);
+            if (lighter.Count > 0)
+                said.Add((Limit.StartsWith("the card", StringComparison.Ordinal) ? "Less work for the drawing thread, hidden while the card holds the frame up: " : "Less work for the drawing thread: ")
+                    + string.Join(", ", lighter.ConvertAll(row => row.Name + " " + N(row.Draw) + " +/- " + N(row.DrawNoise) + " ms")) + ".");
             if (WeatherRan) said.Add("The weather clock was running. Stop it (speed 0) for a steadier result.");
             if (file != null) said.Add("The savings overlap, so do not add them up. Full table in perf\\" + file + ".");
             return said.ToArray();
         }
 
-        private void List(List<string> said, string title, Verdict verdict, bool why)
+        private void List(List<string> said, string title, Predicate<Row> which, Func<Row, string> more)
         {
             var names = new List<string>();
             foreach (Row row in Rows)
-                if (row.Says == verdict)
-                    names.Add(row.Name + (why ? " (" + row.Why + ")" : verdict == Verdict.Slower ? " (" + N(-row.Saved) + " +/- " + N(row.Noise) + " ms)" : ""));
+                if (which(row))
+                    names.Add(row.Name + (more != null ? " (" + more(row) + ")" : ""));
             if (names.Count > 0) said.Add(title + string.Join(", ", names) + ".");
         }
 
@@ -481,6 +560,17 @@ namespace WeatherSurfaces
             text.AppendLine(LimitLine());
             if (!double.IsNaN(WaitShare))
                 text.Append("The drawing thread waited for the card for over half a millisecond in ").Append(N(100.0 * WaitShare, "0")).Append("% of frames. Other waits between frames: ").Append(N(Between)).AppendLine(" ms.");
+            if (!double.IsNaN(Paced))
+            {
+                // The game's own two times and our two clock reads round Present are to make up the frame between them.
+                double made = Draw + Waits + Between;
+                text.Append("Check of that: drawing ").Append(N(Draw)).Append(" + waiting for the card ").Append(N(Waits)).Append(" + other waits ").Append(N(Between)).Append(" = ").Append(N(made))
+                    .Append(" ms, and the frames themselves took ").Append(N(Paced)).Append(Math.Abs(made - Paced) <= 0.3 ? "." : ". THESE DO NOT AGREE: do not trust what is said above of what holds the frame up.");
+                Row last = Rows.Count > 0 ? Rows[Rows.Count - 1] : null;
+                if (last != null && !double.IsNaN(last.Waits))
+                    text.Append(" With everything of ours off the drawing thread still waited ").Append(N(last.Waits)).Append(" ms for the card.");
+                text.AppendLine();
+            }
             if (WeatherRan) text.AppendLine("The weather clock was running during the test.");
 
             text.AppendLine().AppendLine("WHERE THE FRAME GOES on the card, first to last (mean ms, full picture)");
@@ -493,24 +583,31 @@ namespace WeatherSurfaces
             text.Append(N(sum).PadLeft(8)).Append("        together. Not measured: ").Append(N(FullMs - sum)).AppendLine(" ms.");
             text.AppendLine("Time the card stands idle, waiting for work, is in the first or the last of these.");
 
-            text.AppendLine().AppendLine("WHAT EACH PART OF OURS COSTS (ms of a frame saved with it off, in two trials)");
-            text.AppendLine("   Saved     +/-   Trial 1   Trial 2     Frame     Waits  Left out");
+            text.AppendLine().AppendLine("WHAT EACH PART OF OURS COSTS (ms saved with it off, in two trials)");
+            text.AppendLine("   Saved     +/-   Trial 1   Trial 2  By     Frame     +/-  Frame ms     Waits   Drawing     +/-  Left out");
             var rows = new List<Row>(Rows);
             rows.Sort((x, y) => (double.IsNaN(y.Saved) ? double.MinValue : y.Saved).CompareTo(double.IsNaN(x.Saved) ? double.MinValue : x.Saved));
             foreach (Row row in rows)
             {
                 text.Append(Signed(row.Saved).PadLeft(8)).Append(N(row.Noise).PadLeft(8)).Append(Signed(row.First).PadLeft(10)).Append(Signed(row.Second).PadLeft(10))
-                    .Append(N(row.Ms).PadLeft(10)).Append(N(row.Waits).PadLeft(10)).Append("  ").Append(row.Name);
+                    .Append(row.Says == Verdict.Invalid ? "  -    " : row.OnCard ? "  card " : "  frame").Append(Signed(row.Frame).PadLeft(8)).Append(N(row.FrameNoise).PadLeft(8))
+                    .Append(N(row.Ms).PadLeft(10)).Append(N(row.Waits).PadLeft(10)).Append(Signed(row.Draw).PadLeft(10)).Append(N(row.DrawNoise).PadLeft(8)).Append("  ").Append(row.Name);
                 if (row.Says == Verdict.None) text.Append(": no clear difference");
                 else if (row.Says == Verdict.Invalid) text.Append(": not counted, ").Append(row.Why);
                 else if (row.Says == Verdict.Slower) text.Append(": slower with it off");
                 if (row.Says != Verdict.Invalid && row.Good < 2) text.Append(" (one trial only, ").Append(row.Why).Append(")");
                 text.AppendLine();
                 string from = From(row);
-                if (from.Length > 0) text.Append(' ', 60).AppendLine(from);
+                if (from.Length > 0) text.Append(' ', 101).AppendLine(from);
             }
+            text.AppendLine("Saved, by card: the card's time in the parts of the frame the part's work is done in, which is steady from hold to hold. By frame: the whole frame's time.");
+            text.AppendLine("Frame: what the whole frame's time fell by, as a cross-check. It sways far more from hold to hold, so a small part does not show in it.");
+            text.AppendLine("Drawing: how much less the drawing thread worked with the part off. While the card holds the frame up this cannot show in the frame's time: the thread only waits the longer.");
             text.AppendLine("Waits: how long the drawing thread still waited for the card with the part off. Near nought, something else holds the frame up by then and the card gained more than is shown.");
-            text.Append("Noise: the same sum with nothing left out comes to at most ").Append(N(Null)).AppendLine(" ms, nineteen times in twenty. A saving within its +/- is no clear difference.");
+            text.Append("Noise: the same sum with nothing left out comes to at most ").Append(N(Null)).Append(" ms for the whole frame and ").Append(N(DrawNull))
+                .AppendLine(" for the drawing thread, nineteen times in twenty; each part's +/- is from the same sum over its own parts of the frame. A saving within its +/- is no clear difference.");
+            if (Limit != "the card" && !Limit.StartsWith("not known", StringComparison.Ordinal))
+                text.AppendLine("The frame is not held up by the card alone here, so time saved on the card does not shorten it: read the savings as time on the card, not as frame rate.");
             text.AppendLine("The parts overlap, so they do not add up.");
 
             text.AppendLine().AppendLine("WHAT WAS LEFT OUT");

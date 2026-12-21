@@ -20,37 +20,47 @@ namespace WeatherSurfaces
         internal sealed class Trial
         {
             internal readonly string Name, Says;
-            internal readonly int Skip, CatchUpMs;
+            internal readonly int Skip, CatchUpMs, Card;
+            internal readonly bool Whole;
 
-            internal Trial(string name, int skip, int catchUpMs, string says)
+            internal Trial(string name, int skip, int catchUpMs, int card, string says, bool whole = false)
             {
                 Name = name;
                 Skip = skip;
                 CatchUpMs = catchUpMs;
+                Card = card;
                 Says = says;
+                Whole = whole;
             }
         }
+
+        // Card: the parts of the frame on the card (FrameLedger.Names, a bit each) in which the trial's work is done. Its saving is read there, where one
+        // hold differs from the next by a tenth of a millisecond and not by one, as the whole frame does. tools/perf-report.js has the same list.
+        // (Whole: judged by the whole frame all the same; its parts are the cross-check. What is done once a frame before the world is drawn falls in the
+        // first part or, begun before the frame is counted, in the last of the frame before: both are named for it.)
+        private const int Setup = 1 << 0, Older = 1 << 1, Newer = 1 << 2, Foliage = 1 << 4, Shadow = 1 << 6, Lighting = 1 << 7, OurSky = 1 << 9, End = 1 << 10;
+        internal const int Worked = (1 << 10) - 2;      // all but the first and the last, where the card's idle time is
 
         // (CatchUpMs: how much longer the full hold after it lasts, and how much more of that hold's start is thrown away. For the parts that keep
         // something from frame to frame and may do more for a moment when they go on.)
         private const int CatchUp = 500;
         internal static readonly Trial[] Trials =
         {
-            new Trial("full", 0, 0, "Everything drawn."),
-            new Trial("surface effects on objects", Objects, 0, "Wet, snow and dust on blocks and characters, with their rain shelter. The objects are still drawn."),
-            new Trial("surface effects on terrain", Terrain, 0, "Wet, snow and dust on the ground. The ground is still drawn."),
-            new Trial("lighting: sun colour by place", SunByPlace, 0, "The sun's colour worked out for each place. The sky light by place needs it and goes with it."),
-            new Trial("lighting: sky light by place", LocalSky, 0, "The sky's light worked out for each place on terrain and plants. The one sky light for all is read in its place."),
-            new Trial("lighting: bounce light read", LatticeRead, 0, "Reading the bounce light on every lit pixel."),
-            new Trial("lighting: all of ours", SunByPlace | LocalSky | LatticeRead | SkyLight, 0, "The three above and our sky light and mirrors. The game's own surrounding light is worked out in their place, so what is saved is the difference."),
-            new Trial("bounce light refresh", LatticeRun, CatchUp, "Bringing the bounce light up to date. The last one is still read."),
-            new Trial("cloud drawing", Clouds, CatchUp, "Near cloud rays, the far cloud map and the rain in the air. The last picture of them is still laid over the world."),
-            new Trial("cloud maps refresh", Maps, CatchUp, "Redrawing the cloud maps. The last ones are still read and still move with the wind."),
-            new Trial("air grid", Air, 0, "Working out haze and light shafts. The last ones are still read."),
-            new Trial("rain in the air", VolumeRain, 0, "Far rain, dust and drifting snow. It is part of cloud drawing too."),
-            new Trial("falling rain and snow", Falls, 0, "Drops and flakes close by, drips from edges, and the copy of the picture they bend on every second frame (wet floors still mirror it on the others)."),
-            new Trial("glass drops", Drops | Panes | VisorPicture, CatchUp, "Moving the drops on glass and visor (they stand still), their water maps, the effects on panes, and the visor's own picture."),
-            new Trial("everything of ours", Everything, CatchUp, "All of the above at once, with the cloud shadow on the ground and laying our sky over the world."),
+            new Trial("full", 0, 0, 0, "Everything drawn."),
+            new Trial("surface effects on objects", Objects, 0, Older | Newer, "Wet, snow and dust on blocks and characters, with their rain shelter. The objects are still drawn."),
+            new Trial("surface effects on terrain", Terrain, 0, Older | Foliage, "Wet, snow and dust on the ground. The ground is still drawn."),
+            new Trial("lighting: sun colour by place", SunByPlace, 0, Lighting, "The sun's colour worked out for each place. The sky light by place needs it and goes with it. Terrain and plants then read the one sky light for all and the plain daylight in their place, so what is saved is the difference."),
+            new Trial("lighting: sky light by place", LocalSky, 0, Lighting, "The sky's light worked out for each place on terrain and plants. The one sky light for all and the plain daylight are read in its place, so what is saved is the difference."),
+            new Trial("lighting: bounce light read", LatticeRead, 0, Lighting, "Reading the bounce light on every lit pixel. Mirrored light is then worked out the way it is without bounce light (five more reads of the sky's light), so what is saved is the difference."),
+            new Trial("lighting: all of ours", SunByPlace | LocalSky | LatticeRead | SkyLight, 0, Lighting, "The three above and our sky light and mirrors. The game's own surrounding light is worked out in their place, so what is saved is the difference."),
+            new Trial("bounce light refresh", LatticeRun, CatchUp, Setup | End, "Bringing the bounce light up to date. The last one is still read."),
+            new Trial("cloud drawing", Clouds, CatchUp, OurSky, "Near cloud rays, the far cloud map and the rain in the air. The last picture of them is still laid over the world."),
+            new Trial("cloud maps refresh", Maps, CatchUp, OurSky, "Redrawing the cloud maps. The last ones are still read and still move with the wind."),
+            new Trial("air grid", Air, 0, OurSky, "Working out haze and light shafts. The last ones are still read."),
+            new Trial("rain in the air", VolumeRain, 0, OurSky, "Far rain, dust and drifting snow. It is part of cloud drawing too."),
+            new Trial("falling rain and snow", Falls, 0, OurSky, "Drops and flakes close by, drips from edges, and the copy of the picture they bend on every second frame (wet floors still mirror it on the others)."),
+            new Trial("glass drops", Drops | Panes | VisorPicture, CatchUp, Setup | End, "Moving the drops on glass and visor (they stand still), their water maps, the effects on panes, and the visor's own picture. Much of it is the drawing thread's work: see the Drawing column."),
+            new Trial("everything of ours", Everything, CatchUp, Worked, "All of the above at once, with the cloud shadow on the ground and laying our sky over the world.", true),
         };
 
         /// <summary>What goes on running while "everything of ours" is off. Said under the table.</summary>

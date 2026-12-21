@@ -11,17 +11,30 @@ namespace WeatherSurfaces
     /// A part has got slower when its middle time over the last second is over 1.8 times its middle time over the 25 seconds
     /// before, and over 2 ms more, for two seconds on end. The quickest tenth of its frames must have gone up as well: a few
     /// long frames among ordinary ones are a hitch and not a state. Having said so of a part it says no more of it for two minutes.
+    ///
+    /// A turned view trips that rule by itself, so like is held against like: what the part took the last time the view pointed
+    /// within twelve degrees of where it points now, no more than fifty metres back along the way. If it took as much then, it
+    /// is the view and nothing is said. If it took less, the message says so; if there was no such view in the time kept, that
+    /// it may be the view.
+    ///
+    /// The first and the last part of the frame hold the time the card stands idle, waiting for the drawing thread. They count
+    /// only when the drawing thread's wait for the card went up with them, which is the card at work. A slower drawing thread
+    /// is said as that, by its own times.
     /// </summary>
     internal sealed class FrameWatch
     {
         internal const double RecentMs = 1000, BaseMs = 25000, LeastMs = 10000, StaysMs = 2000, QuietMs = 120000;
         internal const double Times = 1.8, More = 2.0, LowTimes = 1.4, LowMore = 1.0;
+        internal const double SameView = 12.0, SamePlace = 50.0, BeforeMs = 2000, ViewQuietMs = 10000;
         private const int Few = 10;
 
         // The parts of the frame, then the drawing thread's own work (it can be what is slow, and the card then only waits for it).
         private static readonly int Parts = FrameLedger.Names.Length;
         private readonly Series[] _series = new Series[FrameLedger.Names.Length + 1];
-        private readonly Series _whole = new Series();
+        private readonly Series _whole = new Series(), _waits = new Series();
+
+        /// <summary>How often a part was up and nothing was said, because the same view had cost as much before.</summary>
+        internal int ByView;
         private readonly List<double> _sort = new List<double>(8192);
         private readonly double[] _sum = new double[FrameLedger.Names.Length];
         private long _open = -1;
@@ -69,6 +82,9 @@ namespace WeatherSurfaces
         {
             public string Part;
             public double Was, Is, FrameWas, FrameIs, Turned = double.NaN, Moved, Rain = double.NaN;
+            // The last time the view pointed where it points now, before this began: how long ago (s), how far back along the way (m), and what the part took then. Not a number: never, in the time kept.
+            public double SeenAgo = double.NaN, SeenMoved, SeenWas;
+            public bool Thread;
             public readonly List<string> Also = new List<string>();
 
             public string Says()
@@ -77,12 +93,16 @@ namespace WeatherSurfaces
                 if (FrameWas > 0.0 && FrameIs > 0.0) text += " (whole frame " + N(FrameWas) + " to " + N(FrameIs) + ")";
                 if (Also.Count > 0) text += ". Slower too: " + string.Join(", ", Also);
                 text += ". ";
+                if (Thread) text += "The card only waits for it meanwhile, which reads as a longer setup or end of the frame on the card. ";
                 if (double.IsNaN(Turned)) return text + "The view is not known.";
                 bool still = Turned < 2.0 && Moved < 1.0;
+                string rain = Math.Abs(Rain) > 0.05 ? ", the rain went " + (Rain > 0.0 ? "up" : "down") : "";
                 text += still ? "The view did not change" : "The view turned " + Turned.ToString("0", CultureInfo.InvariantCulture)
                     + " degrees and moved " + Moved.ToString("0", CultureInfo.InvariantCulture) + " m";
-                if (Math.Abs(Rain) > 0.05) text += ", the rain went " + (Rain > 0.0 ? "up" : "down");
-                return text + (still ? "." : ", which may be why.");
+                if (still) return text + rain + ".";
+                if (double.IsNaN(SeenAgo)) return text + ", to a view it has not had lately, which may be why" + rain + ".";
+                return text + rain + ". It last pointed this way " + SeenAgo.ToString("0", CultureInfo.InvariantCulture) + " s and " + SeenMoved.ToString("0", CultureInfo.InvariantCulture)
+                    + " m ago, and the part took " + N(SeenWas) + " ms then, so the turn is not why.";
             }
 
             private static string N(double value) => value.ToString("0.0", CultureInfo.InvariantCulture);
@@ -113,7 +133,14 @@ namespace WeatherSurfaces
                     _sum[part] += a;
                     break;
                 }
-                case "limits": Add(_series[Parts], at, a); break;
+                case "limits":
+                    Add(_series[Parts], at, a);
+                    if (b + c >= 0.0)
+                    {
+                        if (double.IsNaN(_waits.First)) _waits.First = at;
+                        _waits.Add(at, b + c);
+                    }
+                    break;
                 case "frame": Add(_whole, at, a); break;
                 case "view": _speed = c; break;
                 case "weather": _rain = c; break;
@@ -181,6 +208,12 @@ namespace WeatherSurfaces
                     series.Since = double.NaN;
                     continue;
                 }
+                // Setup and the end of the frame hold the card's idle time. Longer, they are the card at work only if the drawing thread waited that much longer for it.
+                if ((part == 0 || part == Parts - 1) && !(Compare(_waits, now, out double waited, out double waits, out _) && waits - waited >= 0.5 * (recent - was)))
+                {
+                    series.Since = double.NaN;
+                    continue;
+                }
                 if (double.IsNaN(series.Since)) series.Since = now;
                 if (now < series.QuietUntil || now - series.Since < StaysMs || recent - was <= most) continue;
                 most = recent - was;
@@ -190,6 +223,16 @@ namespace WeatherSurfaces
             }
 
             if (found == null) return null;
+            Turn(found, since - 4.0 * RecentMs);        // (from some three seconds before it began)
+            if (!(found.Turned < 2.0 && found.Moved < 1.0) && Seen(found, _series[which], since)
+                && !(found.Is > found.SeenWas * Times && found.Is > found.SeenWas + More))
+            {
+                // The same view cost as much before: it is the view. Nothing is said of the part, and another that is up gets its turn at the next look.
+                _series[which].QuietUntil = now + ViewQuietMs;
+                ByView++;
+                return null;
+            }
+            found.Thread = which == Parts;
             // Whatever else is up by now is said with it, and not again by itself.
             for (int part = 0; part < _series.Length; part++)
             {
@@ -201,7 +244,6 @@ namespace WeatherSurfaces
             }
 
             Compare(_whole, now, out found.FrameWas, out found.FrameIs, out _);
-            Turn(found, since - 4.0 * RecentMs);        // (from some three seconds before it began)
             return found;
         }
 
@@ -213,6 +255,7 @@ namespace WeatherSurfaces
         {
             var rule = new FrameWatch();
             var said = new List<KeyValuePair<double, Slower>>();
+            FileByView = 0;
             double looked = 0.0;
             bool head = true;
             foreach (string line in System.IO.File.ReadLines(path))
@@ -228,10 +271,35 @@ namespace WeatherSurfaces
                 }
                 rule.Take(id, elapsed, at[3], at[4], Value(at[5]), Value(at[6]), Value(at[7]));
             }
+            FileByView = rule.ByView;
             return said;
         }
 
+        /// <summary>How often the last FromFile held its tongue because the same view had cost as much before.</summary>
+        internal static int FileByView;
+
         private static double Value(string text) => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : double.NaN;
+
+        // What the part took the last time the view pointed where it points now from about here, before it got slower. False: it has not, in the time kept.
+        private bool Seen(Slower found, Series series, double since)
+        {
+            if (_lookCount == 0) return false;
+            Look now = _looks[(_lookCount - 1) % _looks.Length];
+            double near = Math.Cos(SameView * Math.PI / 180.0);
+            for (long n = _lookCount - 1; n >= Math.Max(0, _lookCount - _looks.Length); n--)
+            {
+                Look then = _looks[n % _looks.Length];
+                if (now.Gone - then.Gone > SamePlace) break;
+                if (then.At > since - BeforeMs || then.X * now.X + then.Y * now.Y + then.Z * now.Z < near) continue;
+                series.Between(then.At - RecentMs / 2.0, then.At + RecentMs / 2.0, _sort);
+                if (_sort.Count < Few) continue;        // (the card had not answered for those frames, or they are forgotten)
+                found.SeenAgo = (now.At - then.At) / 1000.0;
+                found.SeenMoved = now.Gone - then.Gone;
+                found.SeenWas = Middle(_sort);
+                return true;
+            }
+            return false;
+        }
 
         // How the view and the rain have changed since shortly before.
         private void Turn(Slower found, double before)

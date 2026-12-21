@@ -6,9 +6,12 @@
 #      after a stop, a hot reload, a closed world, a shader reload, a part stopping on an error, the schedule running out with
 #      nobody to end it, and a stop from another thread in the middle of a frame.
 #   3. The sums: made-up tests whose answer is known, worked out by the build (FrameSums) and by tools\perf-report.js. The two
-#      must agree to the last figure, find the savings put in, and call nothing a saving that is within its noise.
-#   4. The watch's rule over made-up recordings: a state that lasts is said once; hitches, short spells, small steps and
-#      frames that only alternate are not. With -Flight, a real recording is run through it too and what it says is shown.
+#      must agree to the last figure, find the savings put in, and call nothing a saving that is within its noise. Each part is
+#      judged by the card's time where it works: small parts are still found when the whole frame sways from hold to hold, and
+#      at a frame cap. Less work for the drawing thread is found beside it.
+#   4. The watch's rule over made-up recordings: a state that lasts is said once; hitches, short spells, small steps,
+#      frames that only alternate, a view that cost as much before and a card that only waits are not. With -Flight, a real
+#      recording is run through it too and what it says is shown.
 #   5. A watch run for half a minute in real time: what it says, the one file it saves, and that it puts timing back as it was.
 #   6. What limits a frame: the game's methods the hooks go on are there, and the two clock reads round Present come out as a row.
 #   7. What a row costs the thread that makes it, for PERFORMANCE.md.
@@ -92,6 +95,15 @@ for ($mode = 1; $mode -le $count; $mode++) { Must ($seen[$mode] -eq 2) "trial $m
 Must ((Read-Own $holds[2 * $count - 1] 'Mode') -eq $count -and (Read-Own $holds[2 * $count + 1] 'Mode') -eq $count) 'the order does not turn round in the middle'
 foreach ($outside in -1.0, $at, ($at + 5000.0), [double]::NaN) { Must ([int](Run $test 'At' @([double]$outside)) -eq -1) "At finds a hold at $outside" }
 $everything = [int](Read-Own $trials[$count] 'Skip')
+# The parts of the frame each trial is judged by: the report has the same list, and only the last trial goes by the whole frame.
+$theirCard = & $node -e "const r=require(process.argv[1]);console.log(JSON.stringify([...r.cardParts].map(([name,parts])=>({name,card:parts.reduce((a,k)=>a|1<<k,0),whole:r.wholeTrials.has(name)}))))" $report | ConvertFrom-Json
+Must ($theirCard.Count -eq $count) "tools\perf-report.js names the parts of the frame for $($theirCard.Count) trials, not $count"
+for ($mode = 1; $mode -le $count; $mode++) {
+    $card = [int](Read-Own $trials[$mode] 'Card'); $whole = [bool](Read-Own $trials[$mode] 'Whole')
+    $other = $theirCard | Where-Object { $_.name -eq [string](Read-Own $trials[$mode] 'Name') }
+    Must ($card -gt 0 -and $card -lt 2048 -and $whole -eq ($mode -eq $count)) "trial $mode has no part of the frame to be judged by, or is judged by the whole frame when it is not the last"
+    Must ($null -ne $other -and $other.card -eq $card -and $other.whole -eq $whole) "tools\perf-report.js judges trial $mode by other parts of the frame"
+}
 for ($mode = 1; $mode -le $count; $mode++) {
     $skip = [int](Read-Own $trials[$mode] 'Skip')
     Must ($skip -ne 0 -and ($skip -band $everything) -eq $skip) "trial $mode leaves out nothing, or something that everything of ours does not"
@@ -285,7 +297,7 @@ Write-Host "2. A test by the clock: every hold leaves out its own parts and no o
 # ---- 3. the sums --------------------------------------------------------------------------------------------------------
 $truth = (& $node -e "console.log(JSON.stringify(require(process.argv[1]).truth))" $maker | ConvertFrom-Json)
 $verdicts = @{ Saves = 'saves'; None = 'none'; Slower = 'slower'; Invalid = 'invalid' }
-$cases = @(@('plain', 1), @('plain', 11), @('nothing', 2), @('turned', 2), @('rain', 3), @('refused', 4), @('early', 5), @('cap', 6), @('busy', 7))
+$cases = @(@('plain', 1), @('plain', 11), @('nothing', 2), @('turned', 2), @('rain', 3), @('refused', 4), @('early', 5), @('cap', 6), @('busy', 7), @('sway', 9), @('idle', 10))
 $results = @{}
 foreach ($case in $cases) {
     $kind = $case[0]; $seed = $case[1]
@@ -297,7 +309,7 @@ foreach ($case in $cases) {
     $js = $json | ConvertFrom-Json
     $rows = Read-Own $mine 'Rows'
     $ledger = Read-Own $mine 'Ledger'
-    foreach ($pair in @(@('FullMs', 'fullMs'), @('Null', 'noise'), @('Draw', 'draw'), @('Waits', 'waits'), @('Between', 'between'), @('WaitShare', 'waitShare'), @('GameBusy', 'gameBusy'), @('GameEvery', 'gameEvery'))) {
+    foreach ($pair in @(@('FullMs', 'fullMs'), @('Null', 'noise'), @('DrawNull', 'drawNoise'), @('Paced', 'paced'), @('Draw', 'draw'), @('Waits', 'waits'), @('Between', 'between'), @('WaitShare', 'waitShare'), @('GameBusy', 'gameBusy'), @('GameEvery', 'gameEvery'))) {
         $a = Read-Own $mine $pair[0]; $b = $js.($pair[1])
         Must (Close-Enough $a $b) "$kind`: the build has $($pair[0]) $a, the report $b"
     }
@@ -307,11 +319,12 @@ foreach ($case in $cases) {
     Must ($rows.Count -eq $js.rows.Count) "$kind`: another number of trials"
     for ($n = 0; $n -lt $rows.Count; $n++) {
         $row = $rows[$n]; $other = $js.rows[$n]
-        foreach ($pair in @(@('Saved', 'saved'), @('First', 'first'), @('Second', 'second'), @('Noise', 'noise'), @('Ms', 'ms'), @('Waits', 'waits'))) {
+        foreach ($pair in @(@('Saved', 'saved'), @('First', 'first'), @('Second', 'second'), @('Noise', 'noise'), @('Ms', 'ms'), @('Waits', 'waits'), @('Card', 'card'), @('CardNoise', 'cardNoise'),
+                @('Frame', 'frame'), @('FrameNoise', 'frameNoise'), @('Draw', 'draw'), @('DrawNoise', 'drawNoise'))) {
             $a = Read-Own $row $pair[0]; $b = $other.($pair[1])
             Must (Close-Enough $a $b) "$kind, $($row.Name): $($pair[0]) is $a in the build and $b in the report"
         }
-        Must ($verdicts[[string]$row.Says] -eq $other.says -and $row.Good -eq $other.good) "$kind, $($row.Name): the build says $($row.Says), the report $($other.says)"
+        Must ($verdicts[[string]$row.Says] -eq $other.says -and $row.Good -eq $other.good -and $row.OnCard -eq $other.onCard) "$kind, $($row.Name): the build says $($row.Says), the report $($other.says)"
         Must ($other.says -ne 'invalid' -or [string]$row.Why -eq [string]$other.why) "$kind, $($row.Name): '$($row.Why)' against '$($other.why)'"
         for ($k = 0; $k -lt $ledger.Length; $k++) { Must (Close-Enough $row.Parts[$k] $other.parts[$k]) "$kind, $($row.Name): part $k differs" }
         # Never a difference within its noise called one, never one beyond it left unsaid.
@@ -335,14 +348,18 @@ foreach ($key in 'plain-1', 'plain-11') {
         if ($putIn -ge 0.5) { Must ([string]$row.Says -eq 'Saves') "$key, $($row.Name): a saving of $putIn is not said" }
         if ([Math]::Abs($putIn) -le 0.05) { Must ([string]$row.Says -eq 'None') "$key, $($row.Name): $putIn is called a difference" }
         if ($putIn -le -0.5) { Must ([string]$row.Says -eq 'Slower') "$key, $($row.Name): slower by $(-$putIn) is not said" }
+        Must ($row.OnCard -eq ($row.Mode -ne $count)) "$key, $($row.Name): judged by the wrong one of the card's parts and the whole frame"
+        Must (Near $row.Frame $putIn 0.45) "$key, $($row.Name): the whole frame fell by $($row.Frame), $putIn put in"
+        if ($row.OnCard) { Must ($row.Noise -lt $row.FrameNoise) "$key, $($row.Name): the card's parts are to be steadier than the whole frame ($($row.Noise) against $($row.FrameNoise))" }
     }
+    Must ((Near $rows[12].Draw 1.3 0.15) -and $rows[12].Draw -gt $rows[12].DrawNoise -and (Near $rows[7].Draw 0 0.15) -and [Math]::Abs($rows[7].Draw) -le $rows[7].DrawNoise) "$key`: glass drops are to take 1.3 ms off the drawing thread ($($rows[12].Draw) +/- $($rows[12].DrawNoise)) and cloud drawing nothing ($($rows[7].Draw) +/- $($rows[7].DrawNoise))"
     Must ((Near $rows[7].Parts[9] 4.3 0.3) -and (Near $rows[5].Parts[7] 1.6 0.3)) "$key`: the saving is not found in the part of the frame it came out of"
 }
 $mine = $results['plain-1']
 $chat = $mine.GetType().GetMethod('Chat', $own).Invoke($mine, @('flight-made-up.txt', 'frame complete'))
 $text = [string]$mine.GetType().GetMethod('Table', $own).Invoke($mine, @('flight-made-up.tsv', 'frame complete'))
 Must ($chat[0] -match '^Frame test: 20\.\d ms a frame, 50 FPS\.$' -and $chat[1] -match '^Held up by the card\.') "the chat begins: $($chat[0]) | $($chat[1])"
-Must ($chat[2] -match '^Everything of ours off saves (\d+\.\d\d) \+/- (\d+\.\d\d) ms \((\d+) FPS\)\.$') "the chat's third line: $($chat[2])"
+Must ($chat[2] -match '^Everything of ours off saves (\d+\.\d\d) \+/- (\d+\.\d\d) ms a frame \((\d+) FPS\)\.$' -and $chat[3] -eq "Each part, by the card's time where it works:") "the chat's third and fourth lines: $($chat[2]) | $($chat[3])"
 $last = [double]::MaxValue; $told = 0
 foreach ($line in $chat) {
     if ($line -match '^  (-?\d+\.\d\d) \+/- (\d+\.\d\d) ms  (.+)$') {
@@ -352,15 +369,34 @@ foreach ($line in $chat) {
         $last = [double]$Matches[1]
     }
 }
-Must ($told -eq 5 -and ($chat -join "`n") -match 'and 4 smaller, in the file' -and $chat.Count -le 12) "the chat has $told savings in $($chat.Count) lines"
-Must (($chat -join "`n") -match 'No clear difference: [^\n]*bounce light refresh' -and ($chat -join "`n") -match 'Slower with it off: glass drops') 'the chat leaves out what made no difference or was slower'
+Must ($told -eq 5 -and ($chat -join "`n") -match 'and \d smaller, in the file' -and $chat.Count -le 14) "the chat has $told savings in $($chat.Count) lines"
+Must (($chat -join "`n") -match 'Less work for the drawing thread, hidden while the card holds the frame up: [^\n]*glass drops 1\.\d\d \+/- 0\.\d\d ms') "the chat does not say what glass drops take off the drawing thread: $($chat -join ' | ')"
+Must ($text -match 'Check of that: drawing \d+\.\d\d \+ waiting for the card \d+\.\d\d \+ other waits \d+\.\d\d = \d+\.\d\d ms, and the frames themselves took \d+\.\d\d\. With everything of ours off' -and $text -notmatch 'DO NOT AGREE') 'the table does not check the waits against the frame'
+Must ($text -match '(?m)^ +[+-]?\d+\.\d\d +\d+\.\d\d +\S+ +\S+  card +\S+ +\S+ +\S+ +\S+ +\S+ +\S+  cloud drawing\r?$' -and $text -match '(?m)  frame +\S+ +\S+ +\S+ +\S+ +\S+ +\S+  everything of ours\r?$') 'the table does not say what each part was judged by'
+# The frame's time swaying by 0.7 ms from hold to hold, as real recordings do: small parts are lost in the whole frame and found on the card.
+$rows = Read-Own $results['sway-9'] 'Rows'
+foreach ($n in 2, 3, 4, 5, 9, 11) {
+    Must ([string]$rows[$n].Says -eq 'Saves' -and $rows[$n].OnCard -and (Near $rows[$n].Saved ([double]$truth[$rows[$n].Mode][0]) 0.2) -and $rows[$n].Noise -lt 0.3) "sway, $($rows[$n].Name): $($rows[$n].Saved) +/- $($rows[$n].Noise) on the card, $($truth[$rows[$n].Mode][0]) put in"
+}
+Must ((Read-Own $results['sway-9'] 'Null') -gt 0.8 -and @($rows | Where-Object { $_.OnCard -and [Math]::Abs($_.Frame) -le $_.FrameNoise }).Count -ge 6) 'sway: the whole frame was to lose most parts in its noise'
+# Held to the frame cap with the card not the limit: what the card saves is said as that, and nothing is said to cost nothing because the frame did not move.
+$idle = $results['idle-10']
+$rows = Read-Own $idle 'Rows'
+Must ([string](Read-Own $idle 'Limit') -eq "the game's frame cap of 60" -and [string]$rows[7].Says -eq 'Saves' -and (Near $rows[7].Saved 4.3 0.2) -and [Math]::Abs($rows[7].Frame) -le $rows[7].FrameNoise) "idle: cloud drawing is to save 4.3 ms on the card and nothing of the frame: $($rows[7].Saved), $($rows[7].Frame)"
+$idleChat = $idle.GetType().GetMethod('Chat', $own).Invoke($idle, @('x.txt', 'frame complete'))
+$idleJoined = $idleChat -join "`n"
+Must ($idleJoined -match 'Everything of ours off saves \d\.\d\d \+/- \d\.\d\d ms on the card\. The frame does not show it here\.' -and $idleJoined -match "The frame cannot show these while the card is not what holds it up:" -and $idleJoined -notmatch 'No clear difference: [^\n]*everything of ours') "idle: the chat is to say that the card's savings cannot show: $($idleChat -join ' | ')"
+$idleText = [string]$idle.GetType().GetMethod('Table', $own).Invoke($idle, @('x.tsv', 'frame complete'))
+Must ($idleText -match 'read the savings as time on the card, not as frame rate') 'idle: the table does not say that the savings are time on the card'
+
+Must (($chat -join "`n") -match 'No clear difference: [^\n]*bounce light refresh' -and ($chat -join "`n") -match 'Slower with it off: glass drops') "the chat leaves out what made no difference or was slower: $($chat -join ' | ')"
 Must ($text -match 'bounce light refresh: no clear difference' -and $text -match 'WHAT WAS LEFT OUT' -and $text -match 'Still running with everything of ours off' -and $text -match 'from: our sky \+4\.\d\d') 'the table is not whole'
 $rows = Read-Own $results['nothing-2'] 'Rows'
 Must (@($rows | Where-Object { [string]$_.Says -ne 'None' }).Count -eq 0) 'with nothing saved, a trial is called a difference'
 $rows = Read-Own $results['turned-2'] 'Rows'
 Must ($rows[2].Good -eq 1 -and $rows[2].Why -eq 'the view turned' -and [string]$rows[3].Says -eq 'Invalid' -and $rows[3].Why -eq 'the view turned' -and $rows[4].Good -eq 2) 'a turned view is to cost the trial it was in, and no other'
 $chat = $results['turned-2'].GetType().GetMethod('Chat', $own).Invoke($results['turned-2'], @('x.txt', 'frame complete'))
-Must (($chat -join "`n") -match 'Not counted: lighting: sky light by place \(the view turned\)' -and ($chat -join "`n") -match 'lighting: sun colour by place \(one trial only\)|No clear difference: [^\n]*lighting: sun colour by place') 'the chat does not say what was not counted'
+Must (($chat -join "`n") -match 'Not counted: lighting: sky light by place \(the view turned\)') "the chat does not say what was not counted: $($chat -join ' | ')"
 $rows = Read-Own $results['rain-3'] 'Rows'
 Must ([string]$rows[4].Says -eq 'Invalid' -and $rows[4].Why -eq 'the weather changed') 'changed weather is not caught'
 $rows = Read-Own $results['refused-4'] 'Rows'
@@ -401,6 +437,7 @@ function Watch-Over([string]$kind, [int]$seed) {
 foreach ($kind in 'steady', 'short', 'hitches', 'half', 'small', 'cheap') {
     $said = Watch-Over $kind 1
     if ($said.Count -ne 0) { Fail "the watch speaks of '$kind': $($said[0].Value.Says())" }
+    Must ([int](Read-Static $rule 'FileByView') -eq 0) "the watch lays '$kind' to the view"
 }
 $said = Watch-Over 'state' 1
 Must ($said.Count -eq 1) "a state that lasts is said $($said.Count) times, not once"
@@ -410,12 +447,24 @@ Must ($said[0].Key -ge 42000 -and $said[0].Key -le 44200) "a state that began at
 Must ((Near $found.FrameWas 20.1 0.4) -and (Near $found.FrameIs 26.5 0.6) -and $found.Says() -match 'The view did not change\.$') "the watch says: $($found.Says())"
 $stateSays = $found.Says(); $stateAt = $said[0].Key
 $said = Watch-Over 'turned' 1
-Must ($said.Count -eq 1 -and (Near $said[0].Value.Turned 40 3) -and $said[0].Value.Moved -gt 2 -and $said[0].Value.Says() -match 'The view turned 4\d degrees and moved \d+ m, which may be why\.$') "a turn of the view is not said with it: $($said[0].Value.Says())"
+Must ($said.Count -eq 1 -and (Near $said[0].Value.Turned 40 3) -and $said[0].Value.Moved -gt 2 -and $said[0].Value.Says() -match 'The view turned 4\d degrees and moved \d+ m, to a view it has not had lately, which may be why\.$') "a turn of the view is not said with it: $($said[0].Value.Says())"
+# Like against like: turned back to a view that was cheap before, it is not the turn; a view that cost as much before is no state at all.
+$said = Watch-Over 'back' 1
+Must ($said.Count -eq 1 -and $said[0].Value.Part -eq 'older objects and terrain' -and (Near $said[0].Value.SeenWas 2.63 0.2) -and (Near $said[0].Value.SeenAgo 34 3) -and $said[0].Value.Says() -match 'The view turned 6\d degrees and moved \d+ m\. It last pointed this way 3\d s and \d+ m ago, and the part took 2\.\d ms then, so the turn is not why\.$') "a turn back to a view that was cheap: $($said | ForEach-Object { $_.Value.Says() })"
+$backSays = $said[0].Value.Says()
+$said = Watch-Over 'seen' 1
+Must ($said.Count -eq 0 -and [int](Read-Static $rule 'FileByView') -ge 1) "a view that cost as much the last time is spoken of: $($said | ForEach-Object { $_.Value.Says() })"
+# The card's idle time: a slower drawing thread is said as that and not as a longer end of the frame; the card's own work there is said.
+$said = Watch-Over 'waiting' 1
+Must ($said.Count -eq 1 -and $said[0].Value.Part -eq "the drawing thread's own work" -and $said[0].Value.Also.Count -eq 0 -and $said[0].Value.Says() -match 'The card only waits for it meanwhile') "a slower drawing thread: $($said | ForEach-Object { $_.Value.Says() })"
+$said = Watch-Over 'end' 1
+Must ($said.Count -eq 1 -and $said[0].Value.Part -eq 'end of the frame' -and (Near $said[0].Value.Is 7.45 0.4)) "the card's own work at the end of the frame: $($said | ForEach-Object { $_.Value.Says() })"
+
 $said = Watch-Over 'two' 1
 Must ($said.Count -eq 1 -and $said[0].Value.Part -eq 'our sky' -and $said[0].Value.Also.Count -eq 1 -and $said[0].Value.Also[0] -match '^older objects and terrain 2\.\d to 9\.\d$') "two parts slower at once: $($said | ForEach-Object { $_.Value.Says() })"
 $said = Watch-Over 'busy' 1
 Must ($said.Count -eq 1 -and $said[0].Value.Part -eq "the drawing thread's own work" -and (Near $said[0].Value.Is 14 0.5)) "the drawing thread's own work: $($said | ForEach-Object { $_.Value.Says() })"
-Write-Host "4. The watch's rule: a part up from 2.6 to 9 ms is said once, $([Math]::Round(($stateAt - 40000) / 1000, 1)) s after it began ('$stateSays'); a spell of 1.5 s, one frame in eight, every other frame, a step of 1.5 times and a step under 2 ms are not; a turned view and a second slow part are said with it"
+Write-Host "4. The watch's rule: a part up from 2.6 to 9 ms is said once, $([Math]::Round(($stateAt - 40000) / 1000, 1)) s after it began ('$stateSays'); a spell of 1.5 s, one frame in eight, every other frame, a step of 1.5 times and a step under 2 ms are not; a turned view and a second slow part are said with it; a view that was cheap before clears the turn ('$backSays'); a view that cost as much before is not spoken of; a slower drawing thread is not called a longer end of the frame"
 if ($Flight) {
     $said = @(Run $rule 'FromFile' @([string](Resolve-Path -LiteralPath $Flight).Path))
     Write-Host "   Over $([IO.Path]::GetFileName($Flight)) it would have spoken $($said.Count) time(s):"
@@ -458,6 +507,10 @@ if (-not $SkipLive) {
     Must ($heard.Count -eq 4) "the watch said $($heard.Count) things, not four"
     Must ((Run $trace 'Command' @('watch', [string[]]@('perf', 'watch'))) -eq 'The watch has ended.') 'the watch did not end'
     All-Back 'a watch'
+    # Leaving the world ends it: it is not to go on timing every frame of the next world unasked.
+    [void](Run $trace 'BeginWatching' @([string]$dir))
+    Must ((Run $trace 'LeftWorld') -eq 'The watch has ended.') 'a closed world did not end the watch'
+    All-Back 'a watch ended by the world closing'
     $files = @(Get-ChildItem -LiteralPath $dir -Filter 'flight-*.tsv')
     Must ($files.Count -eq 1) "the watch saved $($files.Count) files, not one"
     $rows = Import-Csv -Delimiter ([char]9) -LiteralPath $files[0].FullName

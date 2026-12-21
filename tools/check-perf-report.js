@@ -183,7 +183,8 @@ async function test() {
 
     // ---- `/ws perf frame`: made-up tests whose answer is known (tools/frame-test-flight.js) ----
     const make = require("./frame-test-flight.js");
-    const { limitedBy, ledgerNames, ledgerPart } = require("./perf-report.js");
+    const { limitedBy, ledgerNames, ledgerPart, cardParts } = require("./perf-report.js");
+    check(make.trialList.every(([name]) => cardParts.has(name)) && cardParts.size === make.trialList.length, "every trial has its parts of the frame");
     const plainRun = await run(make.frameTest("plain", 1)), plain = plainRun.frameTest, plainText = format(plainRun);
     check(plain && plain.trials === 14 && plain.holds === 57 && plainRun.bad === 0 && plain.hitches > 0, "the frame test is read whole, hitches left out");
     check(Math.abs(plain.fullMs - 20.1) < 0.15 && plain.limit === "the card" && Math.abs(plain.waits - 6) < 0.1 && Math.abs(plain.gameBusy - 6) < 0.1, "frame time and what holds it up");
@@ -200,7 +201,18 @@ async function test() {
     }
     check(Math.abs(plain.rows[7].parts[9] - 4.3) < 0.3 && Math.abs(plain.rows[5].parts[7] - 1.6) < 0.3 && Math.abs(plain.rows[13].parts[7] - 1.4) < 0.3, "which part of the frame a saving comes out of");
     check(plainText.includes("FRAME TEST (frame complete)") && plainText.includes("bounce light refresh: no clear difference") &&
-        plainText.includes("glass drops: slower with it off") && plainText.includes("from: our sky +4.3"), "the table in words");
+        plainText.includes("glass drops: slower with it off") && /from: our sky \+4\.[23]/.test(plainText), "the table in words");
+    // Each part by the card's time where it works, everything by the whole frame; the drawing thread's work beside them.
+    check(plain.rows.every(r => r.onCard === (r.mode !== 14) && Math.abs(r.frame - make.truth[r.mode][0]) < 0.45 && (!r.onCard || r.noise < r.frameNoise)), "judged on the card, the whole frame as the cross-check");
+    check(Math.abs(plain.rows[12].draw - 1.3) < 0.15 && plain.rows[12].draw > plain.rows[12].drawNoise && Math.abs(plain.rows[7].draw) <= plain.rows[7].drawNoise, "less work for the drawing thread");
+    check(/Check of that: drawing \d+\.\d\d \+ waiting for the card \d+\.\d\d \+ other waits \d+\.\d\d = \d+\.\d\d ms, and the frames themselves took \d+\.\d\d\. With/.test(plainText) &&
+        !plainText.includes("DO NOT AGREE") && /  card +\S+ +\S+ +\S+ +\S+ +\S+ +\S+  cloud drawing/.test(plainText) && /  frame +\S+ +\S+ +\S+ +\S+ +\S+ +\S+  everything of ours/.test(plainText), "the waits checked against the frame, and what each part was judged by");
+    const sway = (await run(make.frameTest("sway", 9))).frameTest;
+    check(sway.noise > 0.8 && [2, 3, 4, 5, 9, 11].every(n => sway.rows[n].says === "saves" && sway.rows[n].noise < 0.3 && Math.abs(sway.rows[n].saved - make.truth[n + 1][0]) < 0.2) &&
+        sway.rows.filter(r => r.onCard && Math.abs(r.frame) <= r.frameNoise).length >= 6, "small parts found on the card while the whole frame sways");
+    const idleRun = await run(make.frameTest("idle", 10)), idle = idleRun.frameTest;
+    check(idle.limit === "the game's frame cap of 60" && idle.rows[7].says === "saves" && Math.abs(idle.rows[7].saved - 4.3) < 0.2 && Math.abs(idle.rows[7].frame) <= idle.rows[7].frameNoise &&
+        idle.rows[13].says === "none" && idle.rows[13].card > idle.rows[13].cardNoise && format(idleRun).includes("read the savings as time on the card, not as frame rate"), "at a frame cap the card's savings are said as that");
     let wrongly = 0, nothings = 0;
     for (let seed = 1; seed <= 20; seed++)
         for (const r of (await run(make.frameTest("nothing", seed))).frameTest.rows) { nothings++; if (r.says !== "none") wrongly++; }

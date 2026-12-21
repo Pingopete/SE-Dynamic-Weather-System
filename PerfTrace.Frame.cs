@@ -67,11 +67,11 @@ namespace WeatherSurfaces
             return Ms(Stopwatch.GetTimestamp() - s.Started) < FrameTest.DurationMs ? null : Finish(s, "frame complete");
         }
 
-        /// <summary>Game thread, when no world is open: a test of the frame has nothing left to look at.</summary>
+        /// <summary>Game thread, when no world is open: a test of the frame has nothing left to look at, and a watch is not to go on into the next world unasked.</summary>
         internal static string LeftWorld()
         {
             Session s = Volatile.Read(ref _active);
-            return s != null && s.Frames ? Finish(s, "world closed") : null;
+            return s != null && (s.Frames || s.Watching) ? Finish(s, "world closed") : null;
         }
 
         private sealed partial class Session

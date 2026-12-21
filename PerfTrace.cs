@@ -97,7 +97,7 @@ namespace WeatherSurfaces
                 Perf.Enabled = true;
                 s.Begin(directory);
                 if (s.Watching)
-                    return "Watching. When a part of the frame gets slower and stays so, it is said here and saved with the 20 seconds before it. End with /ws perf watch off.";
+                    return "Watching. When a part of the frame gets slower and stays so, it is said here and saved with the 20 seconds before it. It times every frame as a recording does, so end it when done: /ws perf watch off. Leaving the world ends it too.";
                 if (s.Frames)
                     return "Frame test started. Hold this view for " + Math.Ceiling(FrameTest.DurationMs / 1000.0).ToString("0", CultureInfo.InvariantCulture)
                         + " seconds. Parts of the picture switch off for a second each and come back by themselves. Cancel with /ws perf stop.";

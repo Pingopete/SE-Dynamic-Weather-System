@@ -18,6 +18,13 @@ const ledgerOf = new Map([["stage setup and wait for geometry", 0], ["stage lega
     ["stage resolve before lighting", 5], ["window lighting start to shadow start", 6], ["window shadow start to shadow end", 6],
     ["stage game lighting", 7], ["stage remaining resolve", 8], ["stage after resolve to sky", 8],
     ["window sky start to sky end", 9], ["window sky end to next frame", 10]]);
+// The parts of the frame on the card in which each trial of `/ws perf frame` does its work, by the trial's name: its saving is
+// read there (FrameTest.cs, Trials, has the same list and the reasons). `whole`: judged by the whole frame all the same.
+const cardParts = new Map([["surface effects on objects", [1, 2]], ["surface effects on terrain", [1, 4]], ["lighting: sun colour by place", [7]],
+    ["lighting: sky light by place", [7]], ["lighting: bounce light read", [7]], ["lighting: all of ours", [7]], ["bounce light refresh", [0, 10]],
+    ["cloud drawing", [9]], ["cloud maps refresh", [9]], ["air grid", [9]], ["rain in the air", [9]], ["falling rain and snow", [9]],
+    ["glass drops", [0, 10]], ["everything of ours", [1, 2, 3, 4, 5, 6, 7, 8, 9]]]);
+const wholeTrials = new Set(["everything of ours"]);
 const ledgerPart = (kind, name) => ledgerOf.has(kind + " " + name) ? ledgerOf.get(kind + " " + name) : -1;
 const mean = values => { const known = values.filter(x => !Number.isNaN(x)); return known.length ? known.reduce((a, b) => a + b, 0) / known.length : NaN; };
 const middle = values => values.length ? summary(values.slice()).p50 : NaN;
@@ -49,7 +56,25 @@ function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
     const last = 150, fewest = 8, hitchTimes = 1.75;
     const trials = (holdCount - 1) / 4;
     if (!Number.isInteger(trials) || trials < 1) return null;
-    const holds = Array.from({ length: holdCount }, () => ({ frames: [], ms: NaN }));
+    const holds = Array.from({ length: holdCount }, () => ({ frames: [], ms: NaN, draw: NaN, parts: ledgerNames.map(() => NaN) }));
+    const part = (list, k) => mean(list.map(f => f.parts[k]));
+    // The card's time in some parts of the frame together.
+    const on = (hold, card) => card && card.length ? card.reduce((sum, k) => sum + hold.parts[k], 0) : NaN;
+    // The noise of a sum: what it comes to with a full hold in the middle, the largest but a twentieth.
+    const nullOf = of => {
+        const nulls = [];
+        for (let n = 2; n + 2 < holds.length; n += 2) {
+            const off = of(holds[n]) - (of(holds[n - 2]) + of(holds[n + 2])) / 2;
+            if (!Number.isNaN(off)) nulls.push(Math.abs(off));
+        }
+        return nulls.length >= 4 ? summary(nulls).p95 : NaN;
+    };
+    // Two trials of the same thing (or one) as one figure and how far it can be trusted.
+    const both = (trial, noise) => {
+        const known = trial.filter(x => !Number.isNaN(x));
+        if (Number.isNaN(noise) || !known.length) return [NaN, NaN];
+        return known.length === 2 ? [(known[0] + known[1]) / 2, Math.max(noise / Math.SQRT2, Math.abs(known[0] - known[1]) / 2)] : [known[0], noise];
+    };
     for (const f of frames)
         if (f.offset >= f.first && f.offset < f.length - last && f.ms > 0 && f.phase < holdCount) holds[f.phase].frames.push(f);
     const out = { trials, holds: 0, hitches: 0, rows: [], names: [] };
@@ -60,25 +85,25 @@ function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
         const most = middle(hold.frames.map(f => f.ms)) * hitchTimes, before = hold.frames.length;
         hold.frames = hold.frames.filter(f => !(f.ms > most));
         out.hitches += before - hold.frames.length;
-        if (hold.frames.length >= fewest) hold.ms = mean(hold.frames.map(f => f.ms));
+        if (hold.frames.length >= fewest) {
+            hold.ms = mean(hold.frames.map(f => f.ms));
+            hold.draw = mean(hold.frames.map(f => f.draw));
+            hold.parts = ledgerNames.map((_, k) => part(hold.frames, k));
+        }
         if (hold.frames[0].mode !== 0) continue;
         if (!Number.isNaN(hold.ms)) fullMeans.push(hold.ms);
         full.push(...hold.frames);
     }
     out.fullFrames = full.length;
     out.fullMs = mean(fullMeans);
-    const nulls = [];
-    for (let n = 2; n + 2 < holds.length; n += 2) {
-        const off = holds[n].ms - (holds[n - 2].ms + holds[n + 2].ms) / 2;
-        if (!Number.isNaN(off)) nulls.push(Math.abs(off));
-    }
-    out.noise = nulls.length >= 4 ? summary(nulls).p95 : NaN;
-    const part = (list, k) => mean(list.map(f => f.parts[k]));
+    out.noise = nullOf(h => h.ms);
+    out.drawNoise = nullOf(h => h.draw);
     out.ledger = ledgerNames.map((_, k) => part(full, k));
     const waitsOf = f => f.present + f.stall;
     out.draw = mean(full.map(f => f.draw));
     out.waits = mean(full.map(waitsOf));
     out.between = mean(full.map(f => f.between));
+    out.paced = mean(full.map(f => Number.isNaN(f.draw + waitsOf(f) + f.between) ? NaN : f.ms));
     out.waitShare = mean(full.map(f => Number.isNaN(waitsOf(f)) ? NaN : waitsOf(f) > 0.5 ? 1 : 0));
     const fullIds = new Map(frames.filter(f => f.mode === 0).map(f => [f.id, f]));
     const mine = updates.filter(u => fullIds.has(u.id));
@@ -118,35 +143,48 @@ function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
     for (let mode = 1; mode <= trials; mode++) {
         const first = 2 * mode - 1, second = 4 * trials - first;
         const row = { mode, name: (holds[first].frames[0] || holds[second].frames[0] || frames.find(f => f.mode === mode) || {}).name || "trial " + mode,
-            good: 0, saved: NaN, first: NaN, second: NaN, noise: NaN, ms: NaN, waits: NaN, why: null, parts: ledgerNames.map(() => NaN) };
+            good: 0, onCard: false, saved: NaN, first: NaN, second: NaN, noise: NaN, ms: NaN, waits: NaN, card: NaN, cardNoise: NaN, frame: NaN, frameNoise: NaN,
+            draw: NaN, drawNoise: NaN, why: null, parts: ledgerNames.map(() => NaN) };
+        const mine = cardParts.get(row.name), frame = [NaN, NaN], card = [NaN, NaN], draw = [NaN, NaN];
         let ms = 0, waits = 0;
         const parts = ledgerNames.map(() => 0), partsOf = ledgerNames.map(() => 0);
-        for (const at of [first, second]) {
+        [first, second].forEach((at, go) => {
             const [before, off, after] = [holds[at - 1], holds[at], holds[at + 1]];
             const why = wrong([before, off, after]);
-            if (why) { row.why = row.why || why; continue; }
-            const saved = (before.ms + after.ms) / 2 - off.ms;
-            if (at === first) row.first = saved; else row.second = saved;
+            if (why) { row.why = row.why || why; return; }
+            frame[go] = (before.ms + after.ms) / 2 - off.ms;
+            card[go] = (on(before, mine) + on(after, mine)) / 2 - on(off, mine);
+            draw[go] = (before.draw + after.draw) / 2 - off.draw;
             row.good++;
             ms += off.ms;
             waits += mean(off.frames.map(waitsOf));
             for (let k = 0; k < parts.length; k++) {
-                const less = (part(before.frames, k) + part(after.frames, k)) / 2 - part(off.frames, k);
+                const less = (before.parts[k] + after.parts[k]) / 2 - off.parts[k];
                 if (Number.isNaN(less)) continue;
                 parts[k] += less;
                 partsOf[k]++;
             }
-        }
+        });
         for (let k = 0; k < parts.length; k++) if (partsOf[k]) row.parts[k] = parts[k] / partsOf[k];
         if (refused.has(mode)) { row.why = "it could not be switched off here"; row.good = 0; }
-        if (!row.good || Number.isNaN(out.noise)) {
+        if (row.good) {
+            [row.frame, row.frameNoise] = both(frame, out.noise);
+            [row.card, row.cardNoise] = both(card, nullOf(h => on(h, mine)));
+            [row.draw, row.drawNoise] = both(draw, out.drawNoise);
+            // By the card's time in its own parts, if the card answered for them in every trial that counts; else by the whole frame.
+            row.onCard = !wholeTrials.has(row.name) && !Number.isNaN(row.card) && Number.isNaN(card[0]) === Number.isNaN(frame[0]) && Number.isNaN(card[1]) === Number.isNaN(frame[1]);
+            row.saved = row.onCard ? row.card : row.frame;
+            row.noise = row.onCard ? row.cardNoise : row.frameNoise;
+        }
+        if (!row.good || Number.isNaN(row.noise)) {
             row.says = "invalid";
             row.why = row.why || "too few holds to know the noise";
+            row.onCard = false;
+            row.saved = row.noise = row.card = row.cardNoise = row.frame = row.frameNoise = row.draw = row.drawNoise = NaN;
         } else {
+            [row.first, row.second] = row.onCard ? card : frame;
             row.ms = ms / row.good;
             row.waits = waits / row.good;
-            row.saved = row.good === 2 ? (row.first + row.second) / 2 : Number.isNaN(row.first) ? row.second : row.first;
-            row.noise = row.good === 2 ? Math.max(out.noise / Math.SQRT2, Math.abs(row.first - row.second) / 2) : out.noise;
             row.says = Math.abs(row.saved) <= row.noise ? "none" : row.saved > 0 ? "saves" : "slower";
         }
         out.rows.push(row);
@@ -178,24 +216,38 @@ function frameTestLines(t, end) {
         limitLine(t)];
     if (!Number.isNaN(t.waitShare))
         out.push("The drawing thread waited for the card for over half a millisecond in " + (100 * t.waitShare).toFixed(0) + "% of frames. Other waits between frames: " + dash(t.between) + " ms.");
+    if (!Number.isNaN(t.paced)) {
+        const made = t.draw + t.waits + t.between, last = t.rows[t.rows.length - 1];
+        out.push("Check of that: drawing " + dash(t.draw) + " + waiting for the card " + dash(t.waits) + " + other waits " + dash(t.between) + " = " + dash(made) +
+            " ms, and the frames themselves took " + dash(t.paced) + (Math.abs(made - t.paced) <= 0.3 ? "." : ". THESE DO NOT AGREE: do not trust what is said above of what holds the frame up.") +
+            (last && !Number.isNaN(last.waits) ? " With everything of ours off the drawing thread still waited " + dash(last.waits) + " ms for the card." : ""));
+    }
     if (t.weatherRan) out.push("The weather clock was running during the test.");
     out.push("", "WHERE THE FRAME GOES on the card, first to last (mean ms, full picture)", ...ledgerLines(t.ledger, t.fullMs),
-        "", "WHAT EACH PART OF OURS COSTS (ms of a frame saved with it off, in two trials)",
-        "   Saved     +/-   Trial 1   Trial 2     Frame     Waits  Left out");
+        "", "WHAT EACH PART OF OURS COSTS (ms saved with it off, in two trials)",
+        "   Saved     +/-   Trial 1   Trial 2  By     Frame     +/-  Frame ms     Waits   Drawing     +/-  Left out");
     const order = t.rows.slice().sort((x, y) => (Number.isNaN(y.saved) ? -Infinity : y.saved) - (Number.isNaN(x.saved) ? -Infinity : x.saved) || x.mode - y.mode);
     for (const row of order) {
         let line = signed(row.saved).padStart(8) + dash(row.noise).padStart(8) + signed(row.first).padStart(10) + signed(row.second).padStart(10) +
-            dash(row.ms).padStart(10) + dash(row.waits).padStart(10) + "  " + row.name;
+            (row.says === "invalid" ? "  -    " : row.onCard ? "  card " : "  frame") + signed(row.frame).padStart(8) + dash(row.frameNoise).padStart(8) +
+            dash(row.ms).padStart(10) + dash(row.waits).padStart(10) + signed(row.draw).padStart(10) + dash(row.drawNoise).padStart(8) + "  " + row.name;
         if (row.says === "none") line += ": no clear difference";
         else if (row.says === "invalid") line += ": not counted, " + row.why;
         else if (row.says === "slower") line += ": slower with it off";
         if (row.says !== "invalid" && row.good < 2) line += " (one trial only, " + row.why + ")";
         out.push(line);
         const from = row.parts.map((ms, k) => [k, ms]).filter(([, ms]) => Math.abs(ms) >= 0.05).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1])).slice(0, 3);
-        if (from.length) out.push(" ".repeat(60) + "from: " + from.map(([k, ms]) => ledgerNames[k] + " " + signed(ms)).join(", "));
+        if (from.length) out.push(" ".repeat(101) + "from: " + from.map(([k, ms]) => ledgerNames[k] + " " + signed(ms)).join(", "));
     }
-    out.push("Noise: the same sum with nothing left out comes to at most " + dash(t.noise) + " ms, nineteen times in twenty. A saving within its +/- is no clear difference.",
-        "The parts overlap, so they do not add up.");
+    out.push("Saved, by card: the card's time in the parts of the frame the part's work is done in, which is steady from hold to hold. By frame: the whole frame's time.",
+        "Frame: what the whole frame's time fell by, as a cross-check. It sways far more from hold to hold, so a small part does not show in it.",
+        "Drawing: how much less the drawing thread worked with the part off. While the card holds the frame up this cannot show in the frame's time: the thread only waits the longer.",
+        "Waits: how long the drawing thread still waited for the card with the part off. Near nought, something else holds the frame up by then and the card gained more than is shown.",
+        "Noise: the same sum with nothing left out comes to at most " + dash(t.noise) + " ms for the whole frame and " + dash(t.drawNoise) +
+            " for the drawing thread, nineteen times in twenty; each part's +/- is from the same sum over its own parts of the frame. A saving within its +/- is no clear difference.");
+    if (t.limit !== "the card" && !t.limit.startsWith("not known"))
+        out.push("The frame is not held up by the card alone here, so time saved on the card does not shorten it: read the savings as time on the card, not as frame rate.");
+    out.push("The parts overlap, so they do not add up.");
     if (t.ours.length) {
         out.push("", "OUR OWN PASSES ON THE CARD (mean ms a frame, full picture; inside the parts above)");
         for (const [name, ms] of t.ours) out.push(ms.toFixed(3).padStart(9) + "  " + name);
@@ -916,7 +968,7 @@ async function main(args) {
     console.log(args.length === 1 ? format(first) : format(await loadFile(args[1]), first));
 }
 
-module.exports = { analyse, format, ledgerNames, ledgerPart, limitedBy };
+module.exports = { analyse, format, ledgerNames, ledgerPart, limitedBy, cardParts, wholeTrials };
 if (require.main === module) main(process.argv.slice(2)).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
