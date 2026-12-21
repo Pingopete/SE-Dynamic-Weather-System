@@ -189,6 +189,8 @@ namespace WeatherSurfaces
         public double Asked, Took;
         /// <summary>Share of the leaves in view that have no photograph or only one two levels up or more.</summary>
         public double Empty;
+        /// <summary>The work of the photographs asked for that are clearly wrong (over twice Wanted, or for a leaf with nothing): what must not be kept waiting (CloudDraw.Govern).</summary>
+        public double Urgent;
         /// <summary>Nodes walked this frame, the level of the directions and of the net (for the menu line and the checks).</summary>
         public int Walked, DirectionLevel, NetLevel, BallLeaves, DirectionLeaves, NetLeaves;
         public double Rp => _rp;
@@ -398,7 +400,7 @@ namespace WeatherSurfaces
                 Live = true;
                 _lastTime = v.Time;
                 Count = ShotCount = BallLeaves = DirectionLeaves = NetLeaves = Walked = 0;
-                Asked = Took = 0;
+                Asked = Took = Urgent = 0;
                 Empty = 1;
                 return;
             }
@@ -944,6 +946,7 @@ namespace WeatherSurfaces
             int empty = 0, drawn = 0, known = 0;
             double knownNearest = 0;
             Asked = 0;
+            Urgent = 0;
             _backlog = 0;
             for (int i = 0; i < _want.Count; i++)
             {
@@ -993,11 +996,17 @@ namespace WeatherSurfaces
                     Node p = w.Node.Parent;
                     Add(p.Key, p, w.Dirs, 64, share * 64, w.Dist, p.Shot != null ? _v.Time - p.Shot.Taken : 1e9);
                     _backlog += Cost(w.Dist) / 4;
+                    Urgent += Cost(w.Dist) / 4;
                 }
                 else
                 {
-                    Add(w.Key, w.Node, w.Dirs, wrong, share * Math.Min(wrong, 64) * (w.Net ? 0.002 : 1), w.Dist, age);
-                    if (!w.Net) _backlog += Cost(w.Dist);
+                    double order = share * Math.Min(wrong, 64) * (w.Net ? 0.002 : 1);
+                    // (A photograph in view that is late, over one and a half times Wanted, does not wait behind those that are only just due for being less in view: by its
+                    // wrongness alone up to three times Wanted. Where the work is short of what is asked for, as under the measured share (CloudDraw.Govern), all of them
+                    // are then late alike, and none at the window's edge many times over: one stood 7.5 s there where the rest had 1.4.)
+                    if (!w.Net && w.Share > 0 && wrong > 1.5 * Wanted) order = Math.Max(order, Math.Min(wrong, 3 * Wanted));
+                    Add(w.Key, w.Node, w.Dirs, wrong, order, w.Dist, age);
+                    if (!w.Net) { _backlog += Cost(w.Dist); if (wrong > 2 * Wanted) Urgent += Cost(w.Dist); }
                 }
             }
             Empty = drawn > 0 ? empty / (double)drawn : 0;
@@ -1748,9 +1757,51 @@ namespace WeatherSurfaces
                 "changed inputs, old maps, clock jumps and fast weather keep the fine rebuild");
 
             GoneCheck(Must, said);
+            ShareCheck(Must);
 
             said.Add(faults == 0 ? "MAP PLAN CHECK PASSED" : "MAP PLAN CHECK FAILED (" + faults + ")");
             return said.ToArray();
+        }
+
+        // ---------------------------------------------------------------- the checks of the map's share (21 December 2026)
+
+        private static void ShareCheck(Action<bool, string> Must)
+        {
+            var ci = CultureInfo.InvariantCulture;
+            // The share itself: at the owner's 3840 x 2160 no more than at the window the lid was measured at, for the same view (the near rays' work goes by the pixels).
+            double lidMeasured = DrawContract.Lid(1, 2740, 1434), lidOwner = DrawContract.Lid(1, 3840, 2160), by = 3840.0 * 2160 / (2740.0 * 1434);
+            bool same = true, lifts = true, small = true;
+            foreach (double near in new[] { 0.0, 25000.0, 60000.0, 120000.0 })
+                foreach (bool filling in new[] { false, true })
+                {
+                    double measured = DrawContract.MapWork(lidMeasured, near, filling, 2740.0 * 1434, 0), owner = DrawContract.MapWork(lidOwner, near * by, filling, 3840.0 * 2160, 0);
+                    double today = DrawContract.MapWork(lidOwner, near * by, filling, 3840.0 * 2160, 1);
+                    same &= Math.Abs(owner - measured) <= 0.02 * measured;
+                    lifts &= Math.Abs(today - by * measured) <= 0.02 * today && DrawContract.MapWork(lidOwner, near * by, filling, 3840.0 * 2160, 0.5) > owner;
+                    // (A window no bigger than the measured one has what it had.)
+                    small &= DrawContract.MapWork(lidMeasured, near, filling, 2740.0 * 1434, 0) == DrawContract.MapWork(lidMeasured, near, filling, 2740.0 * 1434, 1)
+                        && DrawContract.MapWork(DrawContract.Lid(1, 1920, 1080), near, filling, 1920.0 * 1080, 0) == DrawContract.MapWork(DrawContract.Lid(1, 1920, 1080), near, filling, 1920.0 * 1080, 1);
+                }
+            Must(same, string.Format(ci, "the map's share at 3840 x 2160 is the measured window's while nothing presses: {0:0} work where it was {1:0}",
+                DrawContract.MapWork(lidOwner, 25000 * by, false, 3840.0 * 2160, 0), DrawContract.MapWork(lidOwner, 25000 * by, false, 3840.0 * 2160, 1)));
+            Must(lifts && small, "lifted it is today's share; at the measured window and under it nothing changes");
+            Must(DrawContract.MapLift(0, 7, 8, 0.08) == 0 && DrawContract.MapLift(0.05, 0, 0, 0) == 1 && DrawContract.MapLift(0, 30, 0, 0) == 1 && DrawContract.MapLift(0, 0, 30, 0) == 1
+                && DrawContract.MapLift(0, 0, 0, 0.31) == 1 && DrawContract.MapLift(0.01, 12, 12, 0.12) > 0 && DrawContract.MapLift(0.01, 12, 12, 0.12) < 0.25,
+                "walking and looking round slowly with the map full leaves the share alone; empty leaves, a fast camera, a quick turn or clearly wrong photographs waiting lift it");
+
+            // The plan with that share, at the owner's window under a deck, the weather's clock running (1x, as in play).
+            double stood = GoneWalk(0, true, 700, false, false, 1, false, 0, out double e0, out _, out _, out _, out double oldStood);
+            double stoodCapped = GoneWalk(0, true, 700, false, false, 1, true, 0, out double e1, out _, out _, out double liftStood, out double oldCapped);
+            double walked = GoneWalk(5, true, 700, false, false, 1, false, 0, out double e2, out _, out _, out _, out double oldWalked);
+            double walkedCapped = GoneWalk(5, true, 700, false, false, 1, true, 0, out double e3, out _, out _, out double liftWalked, out double oldWalkedCapped);
+            double towers = GoneWalk(5, true, 700, false, true, 1, true, 0, out double e4, out _, out _, out double liftTowers, out _);
+            double turned = GoneWalk(0, true, 700, false, false, 1, true, 40, out double e5, out _, out _, out double liftTurned, out _);
+            Must(stoodCapped <= 11.0 && walkedCapped <= 0.75 * 23 && e1 <= e0 + 0.001 && e3 <= e2 + 0.001 && oldCapped <= 2.2 * Math.Max(oldStood, 1.0),
+                string.Format(ci, "clock at 1x under a deck, 3840 x 2160: standing {0:0.0} photographs a frame (uncapped {1:0.0}), the oldest in view {2:0.00} s ({3:0.00}), lift {4:0.00}; walking 5 m/s {5:0.0} ({6:0.0}), oldest {7:0.00} s ({8:0.00}), lift {9:0.00}; no leaf empty",
+                    stoodCapped, stood, oldCapped, oldStood, liftStood, walkedCapped, walked, oldWalkedCapped, oldWalked, liftWalked));
+            Must(liftTowers > 0.9 && towers >= 0.9 * 23 && liftTurned > 0.99,
+                string.Format(ci, "towers before far cloud everywhere while walking lift the share (lift {0:0.00}, {1:0.0} photographs a frame); so does a turn of 40 degrees a second (lift {2:0.00}, {3:0.0} a frame, empty {4:0.000})",
+                    liftTowers, towers, liftTurned, turned, e5));
         }
 
         // ---------------------------------------------------------------- the checks of Gone (21 December 2026)
@@ -1915,7 +1966,13 @@ namespace WeatherSurfaces
         // Returns the photographs a frame over the last four seconds.
         private static double GoneWalk(double speed, bool sideways, double deckUp, bool old, bool towers, out double empty, out int told) => GoneWalk(speed, sideways, deckUp, old, towers, out empty, out told, out _);
 
-        private static double GoneWalk(double speed, bool sideways, double deckUp, bool old, bool towers, out double empty, out int told, out double planMs)
+        private static double GoneWalk(double speed, bool sideways, double deckUp, bool old, bool towers, out double empty, out int told, out double planMs) =>
+            GoneWalk(speed, sideways, deckUp, old, towers, 0, false, 0, out empty, out told, out planMs, out _, out _);
+
+        // (`rate`: the weather's clock runs at this many seconds a second. `capped`: the map is given what CloudDraw.Govern gives it at 3840 x 2160, the measured window's
+        // share unless something lifts it; `turn`: the camera turns at this many degrees a second. `lifted`: the mean lift; `oldest`: the oldest photograph of its own that a
+        // leaf in view was drawn with, seconds.)
+        private static double GoneWalk(double speed, bool sideways, double deckUp, bool old, bool towers, double rate, bool capped, double turn, out double empty, out int told, out double planMs, out double lifted, out double oldest)
         {
             TestGoneOld = old;
             try
@@ -1929,16 +1986,27 @@ namespace WeatherSurfaces
                 int shots = 0;
                 long ticks = 0;
                 empty = 0;
+                lifted = oldest = 0;
+                double lift = 1, full = 23 * Cost(7280) + 1, measured = full * Math.Min(1.0, DrawContract.LidPixels / (3840.0 * 2160.0));
+                Vector3D ahead0 = at.Ahead, right0 = at.Right;
                 for (int frame = 0; frame < 600; frame++)
                 {
                     View v = at;
                     v.Width = 3840; v.Height = 2160; v.TanX = v.TanY * v.Width / v.Height;
-                    v.Time = frame / 60.0; v.WeatherTime = 50; v.Rate = 0;
+                    v.Time = frame / 60.0; v.WeatherTime = 50 + rate * v.Time; v.Rate = rate;
+                    if (turn != 0)
+                    {
+                        double a = turn * v.Time * Math.PI / 180;
+                        v.Ahead = ahead0 * Math.Cos(a) + right0 * Math.Sin(a);
+                        v.Right = right0 * Math.Cos(a) - ahead0 * Math.Sin(a);
+                    }
                     v.Camera = start + way * (speed * v.Time);
                     v.Moving = way * speed;
                     if (late.Count > 4) { var answer = late.Dequeue(); plan.Told(answer.Key, answer.Value); }
-                    // (What takes 23 photographs a frame: as many as were taken walking at the home base, 21 December 2026.)
-                    plan.Plan(v, 23 * Cost(7280) + 1);
+                    // (What takes 23 photographs a frame: as many as were taken walking at the home base, 21 December 2026. Capped: as Govern does it.)
+                    if (capped && frame > 0)
+                        lift = Math.Max(DrawContract.MapLift(plan.Empty, speed, Math.Abs(turn), plan.Urgent / measured / 60.0), lift - 2.0 / 60.0);
+                    plan.Plan(v, capped ? measured + (full - measured) * lift : full);
                     plan.Kept(frame, true);
                     var words = new uint[3 * MostShots];
                     for (int i = 0; i < plan.ShotCount; i++)
@@ -1965,7 +2033,12 @@ namespace WeatherSurfaces
                         words[3 * i + 1] = new Bits { F = (float)furthest }.U;
                     }
                     late.Enqueue(new KeyValuePair<long, uint[]>(frame, words));
-                    if (frame >= 360) { shots += plan.ShotCount; empty = Math.Max(empty, plan.Empty); ticks += plan._walkTicks + plan._chooseTicks + plan._recordsTicks; }
+                    if (frame >= 360)
+                    {
+                        shots += plan.ShotCount; empty = Math.Max(empty, plan.Empty); ticks += plan._walkTicks + plan._chooseTicks + plan._recordsTicks; lifted += lift / 240.0;
+                        foreach (Want w in plan._want)
+                            if (!w.Net && w.Share > 0 && w.Node.Shot != null) oldest = Math.Max(oldest, v.Time - w.Node.Shot.Taken);
+                    }
                 }
                 told = plan.Known;
                 planMs = ticks * 1000.0 / Stopwatch.Frequency / 240.0;
