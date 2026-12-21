@@ -49,6 +49,16 @@ namespace WeatherSurfaces
         public static float TestFillOld = 0f;
         /// <summary>For the pictures and the cost: 1 = the sky's fill on cloud goes by how deep each place is under the cloud's face, with no looks (the cheaper way).</summary>
         public static float TestFillNear = 0f;
+        /// <summary>
+        /// How much of "Sky light on cloud" the night's light takes, the stars' and the moons' (CloudSkyStrength, LightRecord.hlsl). The sky's light on
+        /// cloud in shade is raised some four times for the daylight the sun's own sum leaves out there (CloudSkyFill.hlsl), and the cloud's brightness
+        /// raises it again: at night, where all of the cloud is in shade, that made it many times brighter than the ground under the same stars. A
+        /// twelfth is what the owner found by eye (21 December 2026: 0.0667 of the slider's 0.8), and it leaves a cloud top about three quarters as
+        /// bright as a white sheet under the same sky.
+        /// </summary>
+        internal const float NightOnCloud = 1f / 12f;
+        /// <summary>For the pictures: that share, if 0 or more (1: the night takes all of the slider, as it did before 21 December).</summary>
+        public static float TestNightOnCloud = -1f;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RecNow { public Vector4 On, Tab, Cloud, Grey; public NightNow Night; public Vector4 Fill; }
@@ -162,7 +172,7 @@ namespace WeatherSurfaces
                         now.Cloud = new Vector4(use.CloudSkyLight, use.CloudSkyColour, use.CloudGroundLight, 1.2f);
                         now.Grey = new Vector4(use.GreyUnderCloud, use.BrightUnderCloud, 2f, copy.Dusk);
                         // (The sky's fill on cloud, CloudSkyFill.hlsl: how strong in shade, and whether each place's view of the sky is looked for.)
-                        now.Fill = new Vector4(use.SkyFillCloud, TestFillOld > 0.5f ? 0f : TestFillNear > 0.5f || !use.SkyFillLooks ? 2f : 1f, 0f, 0f);
+                        now.Fill = new Vector4(use.SkyFillCloud, TestFillOld > 0.5f ? 0f : TestFillNear > 0.5f || !use.SkyFillLooks ? 2f : 1f, TestNightOnCloud >= 0f ? TestNightOnCloud : NightOnCloud, 0f);
                         now.Night = NightSet(use, ref data, copy, (float)inAir);
                         LightStatus = "in use" + (_recStep >= 0 ? ", being made anew (" + Math.Min(_recStep, RecRounds + 2) + " of " + (RecRounds + 2) + ")" : string.Empty);
                     }

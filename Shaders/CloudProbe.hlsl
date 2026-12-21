@@ -24,10 +24,10 @@
                 float between = ShadeAt(p, 2, false, 0.5);
                 float sunlight = (0.45 * exp(-between) + 0.4 * exp(-0.35 * between) + 0.15 * exp(-0.1 * between)) * (1.0 - Ridge(p, 6));
                 float3 fromSky, fromGround;
-                AllRound(rel, fromSky, fromGround);
+                float daylight = AllRound(rel, fromSky, fromGround);
                 [branch] if (recOn.x > 0.5)
                 {
-                    fromSky = RecColoured(fromSky, recCloud.y) * recCloud.x;
+                    fromSky = RecColoured(fromSky, recCloud.y) * CloudSkyStrength(daylight);
                     fromGround *= recCloud.z;
                 }
 

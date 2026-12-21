@@ -20,6 +20,7 @@ cbuffer LightRecordNow : register(b12)
     float4 recMoonAt[3];    // planets and moons in the sky: xyz the way to each, w the sine of half its width
     float4 recMoonLit[3];   // rgb the light of each on what faces it, before the air; w how much of that there is by day
     // The sky's fill on cloud (CloudSkyFill.hlsl): x how strong it is where the sun does not reach (1 as in life), y 1 = how much sky each place sees is looked for, 2 = from how deep it is under the face (cheaper), 0 = the light volume's column alone.
+    // z: how much of recCloud.x the night's light on cloud takes, the stars' and the moons' (CloudSkyStrength).
     float4 recFill;
 };
 Texture2DArray<float4> RecTable : register(t100);   // 0 the sun, white from overhead; 1 twice the mean of the light from all round; 2 on a sheet that looks up; 3 on one that looks down. rgb 4096 times as large as it is; a: by how much it is raised, a power of two
@@ -74,6 +75,15 @@ float RecAmbient(float3 rel, float2 at, out float3 down, out float3 up, out floa
 }
 
 float3 Sunlight(float3 rel);    // (further on in the sky's text)
+
+// How strong the sky's light is on cloud ("Sky light on cloud"): as set for the daylight's share of it, and recFill.z of that for
+// the night's share, the stars and the moons. One strength for both made the cloud at midnight nine times as bright as a white
+// sheet under the same stars, or the cloud's shade by day a twelfth of what it is. `daylight` is what RecAmbient returns; the two
+// shares were joined by their squares there, and so they are here: all day gives recCloud.x, all night recCloud.x * recFill.z.
+float CloudSkyStrength(float daylight)
+{
+    return recCloud.x * sqrt(daylight + (1.0 - daylight) * recFill.z * recFill.z);
+}
 
 float3 RecColoured(float3 c, float by)
 {
