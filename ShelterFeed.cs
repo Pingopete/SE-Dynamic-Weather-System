@@ -258,6 +258,7 @@ namespace WeatherSurfaces
         {
             Diag.Drawing();
             Perf.FrameMark();
+            PerfTrace.BeginFrame();
             CameraNow = camera;
             if (Ready)
             {
@@ -301,12 +302,17 @@ namespace WeatherSurfaces
                 Constants data = default;
                 // Seconds since the game thread last added up the drop travel. Capped, so drops stop when the game is paused.
                 double ahead = (System.Diagnostics.Stopwatch.GetTimestamp() - Frame.MotionTicks) / (double)System.Diagnostics.Stopwatch.Frequency;
-                long tDrops = Perf.Now();
-                RunDrops(device, camera, ahead);
-                Perf.Took("draw: window drops", tDrops, 12.0);
-                tDrops = Perf.Now();
-                Visor.Step(device, _dropSeconds, _visorLevel, _frostBuilt * AirHaze);
-                Perf.Took("draw: visor drops", tDrops, 3.0);
+                if (FrameTest.Skips(FrameTest.Drops))
+                    Visor.Rests();
+                else
+                {
+                    long tDrops = Perf.Now();
+                    RunDrops(device, camera, ahead);
+                    Perf.Took("draw: window drops", tDrops, 12.0);
+                    tDrops = Perf.Now();
+                    Visor.Step(device, _dropSeconds, _visorLevel, _frostBuilt * AirHaze);
+                    Perf.Took("draw: visor drops", tDrops, 3.0);
+                }
                 long tGround = Perf.Now();
                 GroundRecord.Send(device);
                 Perf.Took("draw: the ground record to the graphics card", tGround, 1.0);

@@ -457,6 +457,12 @@ namespace WeatherSurfaces
                             (foot - _preparedFoot).LengthSquared() * view.LowGround * view.LowGround, height - _preparedHeight, half) &&
                         SameGrid(_prepared, foot, half, view);
                 }
+                // The frame test (FrameTest.cs): the maps as they stand go on being read and carried by the wind.
+                if (!all && FrameTest.Skips(FrameTest.Maps))
+                {
+                    due = -1;
+                    prepare = finish = false;
+                }
                 // Do not start a scratch half for unchanged geometry. A snap,
                 // clock advance or changed input on the next frame still draws in full.
                 if (prepare && !stage && DomesDrawn[0].Matches(Squares[0], view, half, since, fade)

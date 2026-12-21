@@ -277,6 +277,23 @@ namespace WeatherSurfaces
 
                 c.Rasterizer.SetViewport(0, 0, f.Width, f.Height);
                 Said = Tell(ref f, lid, mapWork);
+                _filled = _nearRays;
+                return true;
+            }
+
+            private static NearRays _filled;        // the near rays whose pictures hold a whole frame
+
+            /// <summary>
+            /// The frame test (FrameTest.cs): in place of Frame, and Lay then draws the last picture again. False if there is none of this size: Frame is
+            /// to draw. What is kept from frame to frame stays as it was left.
+            /// </summary>
+            internal static bool Rests(ref DrawFrame f)
+            {
+                if (_nearRays == null || !ReferenceEquals(_filled, _nearRays) || _nearRays.Wide != f.Width || _nearRays.Tall != f.Height || Faults.NearRays.Stopped)
+                    return false;
+                _clock += Math.Min(Math.Max(f.Seconds, 0.0), 0.25);
+                f.Context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                f.Context.OutputMerger.SetBlendState(null);
                 return true;
             }
 
@@ -506,6 +523,7 @@ namespace WeatherSurfaces
             {
                 _idle = 0;
                 Dispose(ref _nearRays);
+                _filled = null;
                 ForgetPlanet();
                 ReleaseCut();
                 Dispose(ref _cutFill);

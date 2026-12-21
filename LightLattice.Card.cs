@@ -540,9 +540,9 @@ namespace WeatherSurfaces
         // ---- handed to the game's lighting ------------------------------------------------------------------------------
 
         /// <summary>Puts this frame's light where the game's lighting looks for it, or empties the slots. Any context, any thread.</summary>
-        public static void Bind(CommonShaderStage stage)
+        public static void Bind(CommonShaderStage stage, bool empty = false)
         {
-            bool on = _handed && _litView != null;
+            bool on = _handed && _litView != null && !empty;
             stage.SetConstantBuffer(NumbersSlot, on ? _numbers : null);
             stage.SetShaderResource(LitSlot, on ? _litView : null);
             stage.SetShaderResource(ClearSlot, on ? _clearView : null);

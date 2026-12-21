@@ -535,6 +535,11 @@ namespace WeatherSurfaces
                     _volSpread, Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f ? -1f : cover ? 1f : 0f),
                 Grey = new Vector4(_recData.Grey.X, _recData.Grey.Y, use.AirBright * _skyReaches, _recData.Grey.W),
             };
+            // The frame test (FrameTest.cs): the shaders' own ways of saying there is no light by place.
+            if (FrameTest.Skips(FrameTest.SunByPlace))
+                data.Raw.W = 0f;
+            if (FrameTest.Skips(FrameTest.LocalSky) && data.Weather.X > 0f)
+                data.Weather.X = 0f;
             if (WeatherSurfaces.Lightning.Active)
             {
                 WeatherSurfaces.Lightning.Fill(ShelterFeed.CameraNow, out data.FlashAt0, out _, out data.FlashHue0,

@@ -22,6 +22,13 @@ namespace WeatherSurfaces
         /// <summary>Once a frame, before anything is drawn. Drawing thread. An error in it stops it alone, and the light from all round is then as it was before.</summary>
         public static void OnFrame(Vector3D camera)
         {
+            // The frame test (FrameTest.cs): the light as it stands is read on, and nothing more of it is worked out.
+            if (FrameTest.Skips(FrameTest.LatticeRun) && _handed && WeatherState.Lattice)
+            {
+                FallShadow.Keep(FallShadow.Straight);
+                return;
+            }
+
             Flat = 0f;
             if (!WeatherState.Lattice)
             {

@@ -152,13 +152,13 @@ namespace WeatherSurfaces
                 // where its shaders look for it, in a slot the game leaves alone.
                 try
                 {
-                    bool held = Math.Abs(WeatherState.SkyLightTest - 2f) < 0.5f;       // (for finding a fault: worked out, but not handed over)
+                    bool held = Math.Abs(WeatherState.SkyLightTest - 2f) < 0.5f || FrameTest.Skips(FrameTest.SkyLight);       // (for finding a fault: worked out, but not handed over)
                     ShaderResourceView skyLight = held ? null : Sky.SkyLight;
                     context?.PixelShader.SetShaderResource(ShaderOverride.SkyLightSlot, skyLight);
                     context?.PixelShader.SetShaderResource(ShaderOverride.SkySeenSlot, held ? null : Sky.SkySeen);
                     context?.PixelShader.SetShaderResource(ShaderOverride.SkyShownSlot, held ? null : Sky.SkyShown);
                     if (context != null)
-                        LightLattice.Bind(context.PixelShader);
+                        LightLattice.Bind(context.PixelShader, FrameTest.Skips(FrameTest.LatticeRead));
                     context?.PixelShader.SetShaderResource(ShaderOverride.SkyRoomsSlot, held || Sky.SkyLight == null ? null : ShelterFeed.SealedView);
                     if (skyLight != null && context != null)
                         Sky.SkyLightHanded++;
@@ -227,7 +227,10 @@ namespace WeatherSurfaces
                 // (Before the cloud's shadow: while the maps are the moon's it writes the picture of where the sun reaches anew.)
                 GpuTime.Boundary(context, "lighting start");
                 MoonShadow.Draw(ShelterFeed.CurrentDevice(), context, mask, view, projection);
-                Sky.Shadow(ShelterFeed.CurrentDevice(), context, mask, view, projection);
+                if (FrameTest.Skips(FrameTest.SunMask))
+                    Sky.ShadowRests(context);
+                else
+                    Sky.Shadow(ShelterFeed.CurrentDevice(), context, mask, view, projection);
                 if (!_told)
                 {
                     _told = true;

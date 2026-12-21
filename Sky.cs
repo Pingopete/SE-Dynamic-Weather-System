@@ -5087,6 +5087,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>True while the cloud and air are being drawn each frame: the game's own air may then be left out.</summary>
         public static bool Alive => !Faults.Clouds.Stopped && (System.Diagnostics.Stopwatch.GetTimestamp() - _drawnTicks) < System.Diagnostics.Stopwatch.Frequency / 2;
 
+        /// <summary>The frame test (FrameTest.cs), in place of Shadow: no shadow is laid, and the marks for the card's clock stand where they do in other frames.</summary>
+        internal static void ShadowRests(DeviceContext gameContext)
+        {
+            if (ShadeSeen == null)
+                return;     // (there was none)
+            GpuTime.Boundary(gameContext, "shadow start");
+            GpuTime.Boundary(gameContext, "shadow end");
+            _shadedTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+
         /// <summary>
         /// On whichever thread the game is setting its lighting down on, just before it lights the
         /// world: works out cloud shadow on everything the game drew and multiplies it into the game's
@@ -5442,6 +5452,18 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         WeatherState.DrawFixed, CloudDraw.On ? 1 : 0, WeatherState.DrawShow, WeatherState.AirGridWide);
                 }
                 GpuTime.Boundary(device.ImmediateContext, "sky start");
+                if (_drawnTicks != 0 && FrameTest.Skips(FrameTest.Picture))
+                {
+                    // The frame test (FrameTest.cs): nothing of ours is laid over the world. The pictures kept stay as the last drawn frame left them.
+                    GpuTime.Boundary(device.ImmediateContext, "sky end");
+                    _drawnTicks = now;
+                    _wasCamera = camera;
+                    _wasRight = right;
+                    _wasUp = up;
+                    _wasBack = back;
+                    return;
+                }
+
                 GpuTime.Open(_context);
                 _context.UpdateSubresource(ref data, _constants);
                 if (_mapStale)
@@ -5493,7 +5515,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         Depth3D = depth, Maps = mapped ? maps : null, MapSettings = mapped ? mapSettings : null, Moved = (Vector3)moved, WasBack = _wasBack,
                     };
                     CloudDraw.Moves(ref drawing, moved, passed, CloudMaps.DrawnRate);
-                    drawnNew = CloudDraw.Frame(ref drawing, ref data);
+                    drawnNew = FrameTest.Skips(FrameTest.Clouds) && CloudDraw.Rests(ref drawing);
+                    if (!drawnNew)
+                        drawnNew = CloudDraw.Frame(ref drawing, ref data);
                     _context.UpdateSubresource(ref data, _constants);
                     _context.Rasterizer.SetViewport(0, 0, width, height);
                     GpuTime.Close(_context, "the new drawing of the cloud: near rays and the planet's map");
@@ -5502,6 +5526,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // Field views return in PSDraw before reading classic textures. Real fallbacks
                 // still need the whole set immediately, including their first frame.
                 bool classic = NeedsHistory(cloud, drawnNew);
+                if (classic && FrameTest.Skips(FrameTest.Clouds))
+                    FrameTest.Refused("cloud drawing");      // (the old drawing of the cloud has nothing to rest on)
                 bool tracingHistory = PerfTrace.On;
                 bool hadHistory = Kept[0] != null;
                 long historyStart = tracingHistory ? Perf.Now() : 0;
@@ -5756,7 +5782,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             {
                                 // (For the mirrors alone every other frame: a copy of the whole screen is not free, and what is
                                 // mirrored in a wet floor a frame late cannot be told from what is mirrored on time.)
-                                if (dropping || !_shownFilled || (_frame & 1) == 0)
+                                if ((dropping && !FrameTest.Skips(FrameTest.Falls)) || !_shownFilled || (_frame & 1) == 0)
                                 {
                                     _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                                     _context.CopyResource(world, _shownTexture);
@@ -5778,7 +5804,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 GpuTime.Close(_context, "copy of the finished picture, for drops to bend and wet surfaces to mirror");
 
                 // Rain and snow falling close by (RainDrops.cs).
-                if (dropping && copied)
+                if (dropping && copied && !FrameTest.Skips(FrameTest.Falls))
                 {
                     DropsFall(device, target, ref data, width, height, depth, mapped ? maps : null, mapped ? mapSettings : null, cloud && !drawnNew ? into : -1, drips);
                     GpuTime.Close(_context, "rain and snow falling close by");
@@ -8945,8 +8971,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static string AirStatus = "off";
         public static float TestNoAirGrid;      // for the checks: 1 = the air walked on every line, whatever is set
 
+        private static bool _airFilled;     // the grid holds a whole frame's air
+
         private static void AirRelease()
         {
+            _airFilled = false;
             if (_airSheet != null)
                 foreach (RenderTargetView[] sheet in _airSheet)
                     if (sheet != null)
@@ -9055,7 +9084,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 Constants fill = data;
                 context.PixelShader.Set(_airFillShader);
-                for (int k = 0; k < deep; k++)
+                bool rests = _airFilled && FrameTest.Skips(FrameTest.Air);        // (the frame test: the grid as it was last worked out is read)
+                for (int k = 0; k < deep && !rests; k++)
                 {
                     fill.AirCells = new Vector4(k, 0f, deep, data.AirCells.W);
                     context.UpdateSubresource(ref fill, _constants);
@@ -9075,6 +9105,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 context.PixelShader.SetShaderResource(8, null);
                 context.PixelShader.SetConstantBuffer(4, null);
 
+                _airFilled = true;
                 data.AirCells = new Vector4(0f, 1f, deep, data.AirCells.W);
                 context.UpdateSubresource(ref data, _constants);
                 for (int n = 0; n < 3; n++)

@@ -482,7 +482,7 @@ namespace WeatherSurfaces
                 // the rule of thumb in OneTake, from where the rain on a line begins and where its middle is, cut it per pixel: the rain behind a hill
                 // showed on the hill in the shapes of its cells, the owner's boxes and slabs of rain through the terrain.)
                 c.PixelShader.SetShaderResource(1, solid);
-                if (rains)
+                if (rains && !FrameTest.Skips(FrameTest.VolumeRain))        // (left out, the picture of it as it was last drawn is read)
                 {
                     Put(c);
                     for (int go = 0; go < 2; go++)

@@ -136,7 +136,7 @@ namespace WeatherSurfaces
                     {
                         // (Said, not passed over in silence: for a whole afternoon this wrote nothing at all and gave no reason.)
                         _lastReport = ticks;
-                        Plugin.Log("Graphics card time: no frame in the last ten seconds could be read. Frames with nothing marked: " + _empty + "; whose span was not ready: " + _notWhole
+                        if (!Perf.Quiet) Plugin.Log("Graphics card time: no frame in the last ten seconds could be read. Frames with nothing marked: " + _empty + "; whose span was not ready: " + _notWhole
                             + "; whose clock had jumped: " + _disjoint + "; with a mark not ready: " + _notMark + (_notMark > 0 ? " (last: " + _notMarkName + ")" : "") + ".");
                         _empty = _notWhole = _disjoint = _notMark = 0;
                     }
@@ -152,7 +152,7 @@ namespace WeatherSurfaces
                             sb.Append("\n    ").Append(ms.ToString("0.00", CultureInfo.InvariantCulture).PadLeft(7)).Append(" ms  ").Append(name);
                         }
 
-                        Plugin.Log("Graphics card time, the plugin's own drawing, a frame (mean of " + _counted + " frames; in all "
+                        if (!Perf.Quiet) Plugin.Log("Graphics card time, the plugin's own drawing, a frame (mean of " + _counted + " frames; in all "
                             + all.ToString("0.00", CultureInfo.InvariantCulture) + " ms" + (Note.Length > 0 ? "; " + Note : "") + (_notMark > 0 ? "; not counted, the card gave no answer for it: " + _notMarkName : "") + "):" + sb);
                         _empty = _notWhole = _disjoint = _notMark = 0;
                         Sums.Clear();

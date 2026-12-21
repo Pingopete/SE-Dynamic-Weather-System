@@ -78,6 +78,7 @@ namespace WeatherSurfaces
                 Visor.Apply(_harmony);
                 StockWeather.Apply(_harmony);
                 SunShadow.Apply(_harmony);
+                FrameLimits.Apply(_harmony);
                 SunFlare.Apply(_harmony);
                 MoonShadow.Apply(_harmony);
                 WorldStore.Apply(_harmony);
@@ -121,9 +122,11 @@ namespace WeatherSurfaces
             }
 
             PollShaderCheck();
-            string materialResult = PerfTrace.CheckMaterialTest();
+            string materialResult = (InWorld() ? null : PerfTrace.LeftWorld()) ?? PerfTrace.CheckMaterialTest();
             if (materialResult != null)
                 MyAPIGateway.Utilities?.ShowMessage("WeatherSurfaces", materialResult);
+            for (string said = PerfTrace.NextSaid(); said != null; said = PerfTrace.NextSaid())
+                MyAPIGateway.Utilities?.ShowMessage("WeatherSurfaces", said);
             ShaderMemo.Tick();
             NoteShelter();
             Commands.TryRegister();
