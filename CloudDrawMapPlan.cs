@@ -554,8 +554,9 @@ namespace WeatherSurfaces
             want = Math.Max(0.35, Math.Min(2.8, want));
             // (The directions come in whole levels, each of four times the leaves: where the next would be over the mark that the sum above keeps to, `fine` stops short of asking
             // for it. Without this it went on to the next level whenever nothing was waiting, found 1,400 leaves there and came back, to and fro every second or two with all the
-            // photographs of a level asked for each time. While the camera moved that was hidden: every leaf was always waiting (Gone).)
-            if (_dirLevel >= 0 && BallLeaves + 4 * DirectionLeaves > 900)
+            // photographs of a level asked for each time. While the camera moved that was hidden: every leaf was always waiting (Gone). Only from the finest level that 2.8 itself
+            // can hold: a coarser one is always left again, as before, however many leaves the next has.)
+            if (_dirLevel >= Math.Ceiling(Math.Log(Math.PI / 2 / Side / (_w * 0.8 * 2.8), 2) + 0.14) && BallLeaves + 4 * DirectionLeaves > 900)
                 want = Math.Max(want, Math.Min(2.8, 1.05 * Math.PI / 2 / Side / (_w * 0.8 * Math.Pow(2, _dirLevel + 0.14))));
             _fineAuto += Math.Max(-4 * step, Math.Min(8 * step, want - _fineAuto));
         }
