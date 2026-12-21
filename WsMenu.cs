@@ -489,7 +489,9 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Rain sound", 0f, 2f, 2, () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, null,
                     "General rain around the camera. Still audible indoors. Zero mutes this layer.");
                 AddSlider(ref y, "Local rain", 0f, 2f, 2, () => WeatherState.LocalRainVolume, v => WeatherState.LocalRainVolume = v, 0.6f, null,
-                    "Recorded rain hitting your character. Fades under cover. Zero mutes this layer.");
+                    "Recorded rain at your character. Under cover it changes to the interior sound. Zero mutes both.");
+                AddSlider(ref y, "Interior rain (x)", 0f, 2f, 2, () => WeatherState.InteriorRainVolume, v => WeatherState.InteriorRainVolume = v, 1f, null,
+                    "Rain heard from under cover: a sealed room, a roof or a sealed cockpit. Times Local rain. 1 is normal.");
             }
             else if (_playerKind == KindSnow)
             {
