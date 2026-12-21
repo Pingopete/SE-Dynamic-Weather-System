@@ -25,6 +25,10 @@ namespace WeatherSurfaces
         /// <summary>True while a new override is being checked or the game's shader cache is being filled, in the background.</summary>
         public static bool Checking => _pending != null || _warming != null;
 
+        /// <summary>The two halves of <see cref="Checking"/>, for the notice on the screen (ShaderNotice.cs), which shows how far each has got.</summary>
+        internal static bool CheckRunning => _pending != null;
+        internal static bool WarmRunning => _warming != null;
+
         /// <summary>What the background work is doing right now, for the menu.</summary>
         public static string Phase => _pending != null ? "Checking the new overlay shader in the background..."
             : _warming != null ? "Overlay passed; preparing the game's shaders in the background..." : null;

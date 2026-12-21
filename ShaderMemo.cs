@@ -37,6 +37,14 @@ namespace WeatherSurfaces
 
         public static bool Ready { get; private set; }
 
+        // For the notice on the screen (ShaderNotice.cs): when the game's compiler was last asked for a shader, when it last gave one back, and when it last
+        // gave one back that had taken it half a second or more (one it really built). In the stopwatch's ticks, 0 for never.
+        private static long _lastStart, _lastEnd, _lastLongEnd;
+        [ThreadStatic] private static long _started;
+        internal static long LastStart => Interlocked.Read(ref _lastStart);
+        internal static long LastEnd => Interlocked.Read(ref _lastEnd);
+        internal static long LastLongEnd => Interlocked.Read(ref _lastLongEnd);
+
         public static bool Apply(Harmony harmony)
         {
             try
@@ -145,6 +153,8 @@ namespace WeatherSurfaces
         // a change made through a `ref` parameter. (That is what kept glass bare in the first build.)
         private static bool Prefix(string filepath, bool invalidateCache, object[] __args, ref byte[] __result)
         {
+            _started = Stopwatch.GetTimestamp();
+            Interlocked.Exchange(ref _lastStart, _started);
             ShaderMacro[] macros = __args[1] as ShaderMacro[];
 
             // Restrict the wrappers to their own pixel shaders. Random.hlsli is
@@ -213,6 +223,12 @@ namespace WeatherSurfaces
 
         private static void Postfix(string filepath, ShaderMacro[] macros, object[] __args, byte[] __result)
         {
+            long ended = Stopwatch.GetTimestamp();
+            Interlocked.Exchange(ref _lastEnd, ended);
+            if (_started != 0 && ended - _started >= Stopwatch.Frequency / 2)
+                Interlocked.Exchange(ref _lastLongEnd, ended);
+            _started = 0;
+
             if (!_recording || __result == null)
                 return;
 

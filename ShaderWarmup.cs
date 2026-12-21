@@ -36,6 +36,9 @@ namespace WeatherSurfaces
             public string Skipped;
         }
 
+        // How far the run below has got, for the notice on the screen (ShaderNotice.cs).
+        internal static int Done, Total;
+
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
         /// <summary>Background thread. Never throws.</summary>
@@ -43,6 +46,8 @@ namespace WeatherSurfaces
         {
             var outcome = new Outcome();
             var timer = Stopwatch.StartNew();
+            Volatile.Write(ref Done, 0);
+            Volatile.Write(ref Total, 0);
 
             List<Func<string>> jobs;
             try
@@ -61,6 +66,7 @@ namespace WeatherSurfaces
             try
             {
                 outcome.Total = jobs.Count;
+                Volatile.Write(ref Total, jobs.Count);
 
                 int failed = 0;
                 string firstError = null;
@@ -80,6 +86,7 @@ namespace WeatherSurfaces
                         error = inner.Message;
                     }
 
+                    Interlocked.Increment(ref Done);
                     if (error != null)
                     {
                         Interlocked.Increment(ref failed);
