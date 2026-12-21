@@ -37,6 +37,9 @@ namespace WeatherSurfaces
         private static float _atPlayer = -1f;
         internal static float SnowAtPlayer => _atPlayer >= 0f ? _atPlayer : WeatherState.LocalSnow;
 
+        /// <summary>How many voices of our own are on the game's effects bus now: never more than one for each loop (snow, local rain, interior rain).</summary>
+        internal static int Voices { get; private set; }
+
         internal static float[] Noise()
         {
             // Independent left/right samples. White noise has no phase to
@@ -117,7 +120,10 @@ namespace WeatherSurfaces
                 }
                 _data.Position = 0;
                 var format = _recording != null ? new WaveFormat(Rate, 16, 2) : WaveFormat.CreateIeeeFloatWaveFormat(Rate, 2);
+                if (_voice != null)
+                    throw new InvalidOperationException("This loop has a voice already.");
                 _voice = new SourceVoice(_engine, format, VoiceFlags.UseFilter);
+                Voices++;
                 _voice.SetOutputVoices(sends);
                 _voice.SetVolume(0f);
                 _voice.SubmitSourceBuffer(new AudioBuffer
@@ -146,11 +152,15 @@ namespace WeatherSurfaces
                         refresh = true;
                     }
                     if (refresh && _open && _airTone)
+                    {
+                        // (Near the top of its range the engine's low-pass raises what is at half the sample rate, without
+                        // end at the very corner: its Q is eased there by just enough. See SoundGuard.)
+                        float frequency = SoundGuard.Frequency(MathHelper.Clamp(_tone, 30f, 8000f), Rate);
                         _voice.SetFilterParameters(new FilterParameters
                         {
-                            Type = FilterType.LowPassFilter, OneOverQ = 1.4142f,
-                            Frequency = (float)(2 * Math.Sin(Math.PI * MathHelper.Clamp(_tone, 30f, 8000f) / Rate))
+                            Type = FilterType.LowPassFilter, OneOverQ = SoundGuard.SafeOneOverQ(frequency, 1.4142f), Frequency = frequency
                         }, 0);
+                    }
                     _voice.SetVolume(Level);
                     if (_quiet > 2f) ReleaseVoice();
                 }
@@ -169,6 +179,7 @@ namespace WeatherSurfaces
                     try { if (!_engine.IsDisposed) _voice.DestroyVoice(); } catch { }
                     try { _voice.Dispose(); } catch { }
                     _voice = null;
+                    Voices--;
                 }
                 _engine = null;
                 _audio = null;
@@ -392,6 +403,8 @@ namespace WeatherSurfaces
                 Snow.Update(audio, now, 0.075f * snow * _air * hit, dt, measure);
                 RainMix(ref _level, ref _mix, _rain, _air, _place, dt, out float local, out float interior);
                 bool sounding = _level > 0f;
+                // (All the rain voices together under one ceiling: the sound guard allows what is set.)
+                SoundGuard.Local(ref local, ref interior);
                 Rain.Update(audio, now, local, dt, measure, true, sounding);
                 Inside.Update(audio, now, interior, dt, false, true, sounding);
                 if (measure && WsMenu.IsOpen)
@@ -413,6 +426,8 @@ namespace WeatherSurfaces
             Snow.Stop();
             Rain.Stop();
             Inside.Stop();
+            float none = 0f, nothing = 0f;
+            SoundGuard.Local(ref none, ref nothing);
             _atPlayer = -1f;
             _last = _next = 0;
             _level = _mix = 0f;
