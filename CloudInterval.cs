@@ -178,18 +178,26 @@ namespace WeatherSurfaces
             if (a.Rain > 0.02f)
                 Swells[SwellCount++] = new Swell { At = a.Way, Moves = moves, Radius = 1.3f * a.Radius, RadiusGrows = same ? 1.3f * (b.Radius - a.Radius) / seconds : -1.3f * a.Radius / seconds, Top = 0.035f * rule.Depth * a.Rain, Stretch = 0f };
 
-            // The anvils: the cell's own, and the one that the patch's last cell left. Where one round passes into the next within the interval, the old cell's own anvil is the new one's left one.
+            if (a.Kind != 2)
+                return;
+
+            // Only the current tower can supply a shoulder. A remnant can
+            // still have a nonzero Core from the previous interval's pacing.
+            AnvilShape ownA = rule.DrawAnvil(ref a), ownB = rule.DrawAnvil(ref b);
+            AnvilShape leftA = a.LeftAnvil, leftB = b.LeftAnvil;
+            leftA.Core = leftB.Core = 0f;
+            // At a round boundary the old cap becomes the new cell's remnant.
             if (same)
             {
-                Hang(rule, air, ref a.OwnAnvil, ref b.OwnAnvil, seconds);
-                Hang(rule, air, ref a.LeftAnvil, ref b.LeftAnvil, seconds);
+                Hang(rule, air, ref ownA, ref ownB, seconds);
+                Hang(rule, air, ref leftA, ref leftB, seconds);
             }
             else
             {
                 AnvilShape none = default(AnvilShape);
-                Hang(rule, air, ref a.OwnAnvil, ref b.LeftAnvil, seconds);
-                Hang(rule, air, ref a.LeftAnvil, ref none, seconds);
-                Hang(rule, air, ref none, ref b.OwnAnvil, seconds);
+                Hang(rule, air, ref ownA, ref leftB, seconds);
+                Hang(rule, air, ref leftA, ref none, seconds);
+                Hang(rule, air, ref none, ref ownB, seconds);
             }
         }
 
@@ -215,7 +223,7 @@ namespace WeatherSurfaces
                 Radius = one.Radius, RadiusGrows = both ? (y.Radius - x.Radius) / seconds : 0f,
                 More = x.Amount, MoreGrows = (y.Amount - x.Amount) / seconds,
                 Top = one.Top, TopGrows = both ? (y.Top - x.Top) / seconds : 0f,
-                Core = one.Core, CoreGrows = both ? (y.Core - x.Core) / seconds : 0f,
+                Core = x.Core, CoreGrows = (y.Core - x.Core) / seconds,
                 Old = one.Old, OldGrows = both ? (y.Old - x.Old) / seconds : 0f,
             };
         }

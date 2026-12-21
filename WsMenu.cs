@@ -903,6 +903,10 @@ namespace WeatherSurfaces
                 "Width of the glow and the veil around the visible sun.");
             AddSlider(ref y, "Sun rays", 0f, 2f, 2, () => WeatherState.SunRays, v => WeatherState.SunRays = v, 0.65f, null,
                 "Fine rays from the exposed part of the sun. Zero removes them.");
+            AddSlider(ref y, "Silver lining intensity", 0f, 6f, 2, () => WeatherState.SilverLining, v => WeatherState.SilverLining = v, 1f, null,
+                "Bright rims where sunlight shines through thin parts of any cloud, including cirrus. Zero turns off the extra rim light.");
+            AddSlider(ref y, "Silver lining spread (x)", 0.25f, 8f, 2, () => WeatherState.SilverSpread, v => WeatherState.SilverSpread = v, 1f, null,
+                "How far around the sun cloud rims brighten. 1 keeps the original angle. Higher values widen it without raising peak brightness.");
             AddSection(ref y, "Sky lighting");
             AddSlider(ref y, "Sky light on the world", 0f, 0.1f, 4, () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, null,
                 "Sets the sky light on surfaces when indoor lighting is off. With indoor lighting on, use Sky light (x) for brightness. Zero here disables sky light in both modes.");
@@ -1233,7 +1237,9 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Blowing snow", 0f, 5f, 2, () => WeatherState.SnowDrift, v => WeatherState.SnowDrift = v, 0f, null,
                 "Snow the wind lifts off the ground. 0: none.");
             AddSlider(ref y, "Blowing snow depth (m)", 0.5f, 40f, 1, () => WeatherState.SnowDriftHeight, v => WeatherState.SnowDriftHeight = v, 5f, null,
-                "How deep the blown layer is.");
+                "Starting thickness of nearby blowing snow in a moderate gust. Stronger gusts lift a deeper layer.");
+            AddSlider(ref y, "Height growth (%)", 0f, 100f, 0, () => WeatherState.SnowDriftGrowth, v => WeatherState.SnowDriftGrowth = v, 20f, null,
+                "How much thicker nearby blowing snow can get as it travels. The base follows the same path. At zero the layer fades without growing.");
             AddSlider(ref y, "Blowing snow ease", 0f, 4f, 2, () => WeatherState.SnowDriftLikely, v => WeatherState.SnowDriftLikely = v, 1f, null,
                 "How readily the wind lifts snow.");
             AddSlider(ref y, "Blown flake fall (x)", 0f, 2f, 2, () => WeatherState.SnowDriftFall, v => WeatherState.SnowDriftFall = v, 1f, null,
@@ -1254,6 +1260,8 @@ namespace WeatherSurfaces
                 "Scales length, width and height together. 1 keeps the original distant plume size.");
             AddSlider(ref y, "Ridge plume tail", 0.5f, 4f, 2, () => WeatherState.PlumeTail, v => WeatherState.PlumeTail = v, 1f, null,
                 "Extends the downwind tail beyond the crest. 2 doubles its reach without widening or lifting the plume.");
+            AddSlider(ref y, "Ridge plume height offset (%)", -50f, 50f, 0, () => WeatherState.PlumeHeightOffset, v => WeatherState.PlumeHeightOffset = v, 0f, null,
+                "Moves the centre of every ridge plume by a percentage of its full height. Zero centres it on the crest. Negative values lower it. +26 restores the previous height.");
             AddSlider(ref y, "Blowing snow wind (m/s)", 1f, 20f, 1, () => WeatherState.SnowDriftWind, v => WeatherState.SnowDriftWind = v, 7f, null,
                 "Wind at which snow starts to lift.");
 

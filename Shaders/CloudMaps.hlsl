@@ -434,7 +434,7 @@ struct AnvilSums { float4 sum : SV_Target0; float4 flow : SV_Target1; };
 
 // An anvil: what a tower that has come up against the top of the weather spreads out into. Its top is level, where the tower's got to at its highest. Its underside comes down round the tower like
 // a funnel, so that it grows out of it, and rises to the rim, where it is a thin veil. Against the wind up there it does not get far; down the wind it is drawn out several times as long.
-// The funnel is as wide as what stands of the tower and goes with it; what has spread out stays, with no hole where the tower was, and grows thinner and more ragged as it gets old (i.d.x).
+// A shallow shoulder connects to the live central column. Detached ice keeps the sheet and tail alone.
 AnvilSums PSAnvils(DrawnSwell i)
 {
     float2 m;
@@ -442,8 +442,12 @@ AnvilSums PSAnvils(DrawnSwell i)
     float along = dot(off, i.c.xyz), across = sqrt(max(dot(off, off) - along * along, 0.0)), far = length(off), core = max(i.c.w, 1.0), old = i.d.x;
     // (It gets wider the further down the wind it has gone.)
     float down = saturate(along / (i.a.w * i.b.z)), in1 = saturate(1.0 - length(float2(along / (along > 0.0 ? i.b.z : 0.7), across / (1.0 + 0.5 * down)) / i.a.w));
-    float standing = saturate(3.0 * i.c.w / max(i.a.w, 1.0)), round1 = far / (1.25 * core), stem = standing / (1.0 + round1 * round1 * round1 * round1);
-    float deep = nestH.x * (0.025 + 0.13 * (1.0 - 0.6 * old) * in1 * smoothstep(0.0, 0.5, in1) + 0.26 * stem), amount = i.b.x * (3.2 * (1.0 - 0.4 * old) * in1 * sqrt(in1) + 1.5 * stem) * smoothstep(0.0, 0.12, in1);
+    // InsideAt narrows the upper column to about 70% of its base radius.
+    float standing = saturate(5.35 * i.c.w / max(i.a.w, 1.0));
+    float stem = standing * (1.0 - smoothstep(0.0, 1.4 * core, far));
+    float sheet = nestH.x * (0.025 + 0.13 * (1.0 - 0.6 * old) * in1 * smoothstep(0.0, 0.5, in1));
+    float deep = sheet + min(0.065 * nestH.x, 0.35 * core) * stem;
+    float amount = i.b.x * (3.2 * (1.0 - 0.4 * old) * in1 * sqrt(in1) + 0.8 * stem) * smoothstep(0.0, 0.12, in1);
     // (Its ice streams out from the tower while that stands, and goes down the wind when it is gone: streaming out from nothing it looked like iron filings round a magnet.)
     float3 blows = normalize(off / (far + 0.5 * core) * standing + 0.9 * i.c.xyz);
     AnvilSums o;

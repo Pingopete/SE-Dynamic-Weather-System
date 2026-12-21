@@ -92,6 +92,38 @@ namespace WeatherSurfaces
             return anvil;
         }
 
+        // Apply only to the drawing copy, after StormGrowth. The ice continues
+        // to track the maximum rise and shear independently of the live column.
+        internal AnvilShape DrawAnvil(ref Cell cell)
+        {
+            AnvilShape cap = cell.OwnAnvil;
+            float radius = Math.Min(cell.Radius, cap.Core);
+            cap.Core = 0f;
+            if (radius < 9f || cap.Radius <= 0f || cell.Height <= 0f)
+                return cap;
+
+            Piece main = MainColumn(ref cell, cell.Height, Unit(cell.Draw, 19u) * 6.283f);
+            // Centre thickness of the sheet alone in PSAnvils. Follow the lean
+            // to that underside, stopping at the present crown as it subsides.
+            float sheet = Depth * (0.025f + 0.13f * (1f - 0.6f * cap.Old));
+            float join = cap.Top - cell.Base - sheet;
+            float contact = 1f - Ease(-0.25f * sheet, 0.1f * sheet, join - main.High);
+            if (contact <= 0f || join <= 0f)
+                return cap;
+
+            Vector3 east = Conditions.East(cell.Way), north = Vector3.Cross(east, cell.Way);
+            Vector3 foot = Vector3.Normalize(cell.Way + (east * main.X + north * main.Y) / Radius);
+            Vector3 crown = Vector3.Normalize(foot + cell.Lean * (Math.Min(join, main.High) / Radius));
+            // Release the cap smoothly as it blows away. Never pull a distant
+            // remnant back across the sky to meet a new tower.
+            float offset = (crown - cap.Way).Length() * Radius;
+            contact *= 1f - Ease(main.Wide, 2f * main.Wide, offset);
+            contact *= 1f - Ease(0.72f, 0.88f, cell.Age);
+            cap.Way = Vector3.Normalize(Vector3.Lerp(cap.Way, crown, contact));
+            cap.Core = main.Wide * (radius / cell.Radius) * contact;
+            return cap;
+        }
+
         // How far the wind up there has taken an anvil from over its tower's foot, in lives at the shear's speed: it takes it at nothing until 0.75 of the life, at the whole of the shear from 1.1, and between those at a speed that rises smoothly (the integral of Ease).
         private static float Drifted(float age)
         {

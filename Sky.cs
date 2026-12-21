@@ -60,7 +60,7 @@ cbuffer Sky : register(b0)
     float4 back;
     float4 more;        // x = depth of the slab in metres, y = steps, z = unused, w = metres the lumps are carried per m/s of wind (z = the length of a step of the walk right by the camera, metres)
     float4 weatherLook; // x = ground wind view (1 speed, 2 lift), y = solar glare, z = snow glints
-    float4 tuneB;       // x = cover for the cloud on the map, y = how tall fair-weather cloud is (share of the depth), z = how fast it rises with the weather, w = share of rounded billows in the lumps (now: which kind of noise the first edge of regular cloud is made of)
+    float4 tuneB;       // silver lining intensity, inverse squared angular scale, fractional growth of local blowing snow, unused
     float4 tuneC;       // x = swirl, y = light on the underside, z = 1 if the air is ours to draw (the game's is hidden), w = 1 if the game's shadow maps are to hand
     float4 tuneD;       // x = how hard the edge is, y = frame number, z = 1 if there is a kept picture to build on, w = share of the new picture taken each frame
     float4 shift;       // xy = this frame's nudge of the lines of sight, as a share of the screen; zw = one cell of the small picture, as a share of the screen
@@ -152,7 +152,7 @@ cbuffer Sky : register(b0)
     float4 dusty;       // dust in the air (DustAir.hlsl, DustAir.cs): x = how much of it is drawn (0 = none, and nothing of it is worked out), y = how deep the sheets blowing along the ground are, metres, z = how high the haze goes, metres, w = how far off the sheets are drawn, metres
     float4 dusty2;      // rgb = the colour dust sends light on in, times how bright it is set, w = how thick the sheets are (a scale)
     float4 localWeather; // close shadow range and cloud interior depth
-    float4 ridgeFlow;    // local snow range, two unused channels, visible plume count
+    float4 ridgeFlow;    // local snow range, centre lift in plume half-heights, unused, visible plume count
     float4 dusty3;      // x = the radius of the planet's low ground, metres, which the weather's heights are over
 };
 
@@ -1889,9 +1889,9 @@ Rained RainWalk(VOut i, float3 dir, float solid)
 // it lies on is drawn: the last few metres of each line of sight that ends on snowy ground.
 // How high a place (from the camera) is over the ground: the real ground, as the game has it, near the camera. A great
 // height where that is not known (further off than the square of ground that is kept, or not asked about yet).
-float OverLayer(float3 q, bool powder, out float loose, out float gain)
+float OverLayer(float3 q, bool powder, out float loose, out float gain, out float age)
 {
-    loose = gain = 0.0;
+    loose = gain = age = 0.0;
     if (nearAt.w < 1.0)
         return 1e6;
     float3 d = q - nearAt.xyz;
@@ -1901,7 +1901,8 @@ float OverLayer(float3 q, bool powder, out float loose, out float gain)
     // Top half stores the transported snow base. Dust and wind keep
     // measuring against the bottom half's real ground.
     at.y = (at.y + (powder ? 0.0 : 1.0)) * 0.5;
-    float3 surface = NearGround.SampleLevel(Smooth, at, 0).xyz;
+    float4 surface = NearGround.SampleLevel(Smooth, at, 0);
+    age = saturate(surface.w / max(surface.y, 1e-5));
     float high = surface.x;
     if (high < -3000.0)
         return 1e6;
@@ -1912,6 +1913,12 @@ float OverLayer(float3 q, bool powder, out float loose, out float gain)
     [branch] if (farOff.y > 0.5)
         return OverBase(q, r) - ((nearEast.w - planet.w) + high);
     return r - (nearEast.w + high);
+}
+
+float OverLayer(float3 q, bool powder, out float loose, out float gain)
+{
+    float age;
+    return OverLayer(q, powder, loose, gain, age);
 }
 
 float OverGround(float3 q, out float loose, out float gain)
@@ -1936,13 +1943,23 @@ float DriftLifts(float3 set, float gain)
     return LiftFrom(GroundWind(set, gain));
 }
 
-float Drift(float3 q, float over, float loose, float gain)
+// The powder mass decays exponentially. Recover the launch supply for
+// thickness only, leaving the fading mass and the moving base independent.
+float DriftDepth(float lift, float loose, float age)
+{
+    float growth = tuneB.z;
+    float launch = saturate(loose * exp(3.0 * age));
+    return drifty.y * (0.45 + 1.1 * lift * launch) * (1.0 + growth * age);
+}
+
+float Drift(float3 q, float over, float loose, float gain, float age)
 {
     float3 set = q + herePos.xyz - gusty.xyz;
-    float lifts = DriftLifts(set, gain) * loose;
+    float lift = DriftLifts(set, gain);
+    float lifts = lift * loose;
     if (lifts <= 0.01)
         return 0.0;
-    float high = max(over, 0.0) / (drifty.y * (0.45 + 1.1 * lifts));
+    float high = max(over, 0.0) / DriftDepth(lift, loose, age);
     if (high >= 1.0)
         return 0.0;
     // Fade across the underside of a detached sheet. A grazing sample
@@ -1990,7 +2007,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
     float thicken = 0.035 * drifty.x;
     float through = 1.0, gathered = 0.0, middle = 0.0, first = -1.0;
     float3 lighting = 0.0;
-    float deepest = drifty.y * 1.55;
+    float deepest = drifty.y * 1.55 * (1.0 + tuneB.z);
 
     // It is a real layer of the air, a few metres deep, lying on the real ground, and it is walked as one: all along the
     // line of sight, and wherever the line is within the layer's depth of the ground under it there is blown snow on
@@ -2024,9 +2041,9 @@ void DriftWalk(VOut i, float3 dir, float solid)
             {
                 float t = start + (j + 0.25 + 0.50 * frac(grain + (k + j) * 0.61803399)) * stepSize;
                 float3 q = dir * t;
-                float over = OverLayer(q, true, loose, gain);
+                float age, over = OverLayer(q, true, loose, gain, age);
                 if (loose <= 0.05 || over > deepest || over < -3.0) continue;
-                DriftGather(t, Drift(q - aloft * over, over, loose, gain) * thicken * stepSize, limit, through, gathered, middle, first, dir, lighting);
+                DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * stepSize, limit, through, gathered, middle, first, dir, lighting);
             }
         }
     }
@@ -2040,11 +2057,11 @@ void DriftWalk(VOut i, float3 dir, float solid)
             float t = last + fine * (n + 0.25 + 0.5 * frac(grain + n * 0.61803399)) / count;
             float3 q = dir * t;
             float loose, gain;
-            float over = OverLayer(q, true, loose, gain);
+            float age, over = OverLayer(q, true, loose, gain, age);
             if (loose <= 0.05 || over > deepest || over < -3.0)
                 continue;
 
-            DriftGather(t, Drift(q - aloft * over, over, loose, gain) * thicken * fine / count, limit, through, gathered, middle, first, dir, lighting);
+            DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * fine / count, limit, through, gathered, middle, first, dir, lighting);
         }
     }
 
@@ -3717,7 +3734,7 @@ bool WindOnGround(float3 p, out float3 paint)
     // must use only the local source cell, even under a passing plume.
     float3 d = p - nearAt.xyz;
     float2 at = float2(dot(d, nearEast.xyz), dot(d, nearNorth.xyz)) / (2.0 * nearAt.w) + 0.5;
-    float source = NearGround.SampleLevel(Exact, at * float2(1.0, 0.5), 0).w;
+    float source = NearGround.SampleLevel(Exact, at * float2(1.0, 0.5) + float2(0, 0.5), 0).y;
     float lift = drifty.x > 0.001 ? LiftFrom(speed) * source : 0.0;
     float white = max(dot(sunGives.rgb, float3(0.3, 0.5, 0.2)), 0.15);
     paint = WindColours(weatherLook.x > 1.5 ? 30.0 * saturate(lift) : speed) * (0.52 * white);
@@ -4851,6 +4868,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Back = new Vector4(frame.Back, 0f),
                 // (The places the old weather's cloud had in these are left at 0, here and below: no shader reads them.)
                 More = new Vector4(0f, instead?.Steps ?? use.SkySteps, instead?.StepNear ?? use.StepNear, 0f),
+                TuneB = new Vector4(use.SilverLining, 1f / (use.SilverSpread * use.SilverSpread), 0.01f * use.SnowDriftGrowth, 0f),
                 TuneC = new Vector4(0f, 0f, use.OwnAir ? 1f : 0f, frame.Mapped ? 1f : 0f),
                 SunGives = new Vector4(frame.SunGives, frame.LiftSpan + use.DryLift),
                 // (An average radius under the low ground is not handed over here, as less than nothing, but in FarOff below: it is dealt with in another way.)
@@ -5366,7 +5384,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 VRageMath.Vector4 surface = nearKnown && hasLooseSnow
                     ? NearGround.Sample(NearHigh, (Vector3)(camera - nearMiddle), nearEast, nearNorth) : VRageMath.Vector4.Zero;
                 float above = surface.Y > 0f ? (float)((camera - centre).Length() - nearLevel) - surface.X : 0f;
-                NoteDrift((float)Math.Min(passed, 0.1), surface.Y, above, surface.Z);
+                NoteDrift((float)Math.Min(passed, 0.1), surface.Y, above, surface.Z, surface.W);
                 if (nearKnown && _nearVersion != _nearSent)
                 {
                     _context.UpdateSubresource(NearHigh, _near, 0, NearGround.Side * 16);
@@ -5652,9 +5670,21 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.PixelShader.SetShaderResource(21, _flashView);
                 _context.PixelShader.SetShaderResource(24, _rainFarView);
                 _context.PixelShader.SetShaderResource(25, KeptRainView[into]);
+                // NearRun releases the game's sun maps before the final plume pass.
+                bool plumeShadows = drawnNew && peaks > 0 && mapped;
+                if (plumeShadows)
+                {
+                    _context.PixelShader.SetConstantBuffer(4, mapSettings);
+                    _context.PixelShader.SetShaderResource(8, maps);
+                }
                 if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, _peakView);
                 _context.Draw(3, 0);
                 if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, null);
+                if (plumeShadows)
+                {
+                    _context.PixelShader.SetShaderResource(8, null);
+                    _context.PixelShader.SetConstantBuffer(4, null);
+                }
                 if (drawnNew)
                 {
                     CloudDraw.Lay(_context, false);
@@ -6227,8 +6257,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float DriftHere => Planets.AirHere ? _driftHere : 0f;
         private static volatile float _driftHere;
 
-        // The same ground position, gust, threshold, depth and billow as Drift.
-        private static float Airborne(Vector3D ground, float lying, float above, float gain)
+        // Match DriftDepth in the shader for powder reaching a visor or boots.
+        internal static float DriftDepth(float height, float growth, float lift, float loose, float age)
+        {
+            float launch = Sat(loose * (float)Math.Exp(3f * age));
+            return height * (0.45f + 1.1f * lift * launch) * (1f + growth * age);
+        }
+
+        private static float Airborne(Vector3D ground, float lying, float above, float gain, float ageMass)
         {
             Resolved use = Resolved.Now;
             if (!Materials.Now.SnowBlows || use.SnowDrift <= 0.001f || lying <= 0.05f || !WeatherMap.HereValid)
@@ -6237,8 +6273,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             float blows = Math.Max(WeatherState.WindSpeedSteady, 0f) * use.SnowDriftLikely;
             float speed = Gusts.Speed(blows * (1f + gain), Gusts.LocalSignal(set, gain));
             float begins = use.SnowDriftWind;
-            float lifts = Smooth(begins, begins + Math.Max(begins * 0.8f, 2f), speed) * lying;
-            float deep = use.SnowDriftHeight * (0.45f + 1.1f * lifts);
+            float lift = Smooth(begins, begins + Math.Max(begins * 0.8f, 2f), speed);
+            float lifts = lift * lying;
+            float deep = DriftDepth(use.SnowDriftHeight, 0.01f * use.SnowDriftGrowth, lift, lying, Sat(ageMass / lying));
             float high = above / Math.Max(deep, 0.1f);
             if (lifts <= 0.01f || high >= 1f || high < 0f)
                 return 0f;
@@ -6252,16 +6289,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 return 0f;
             Vector3D radial = feet - Planets.Now.Sky.Centre;
             double height = radial.Length() - level - cell.X;
-            if (height < -3.0 || height > 1.55 * Resolved.Now.SnowDriftHeight)
+            if (height < -3.0 || height > 1.55 * Resolved.Now.SnowDriftHeight * (1.0 + 0.01 * Resolved.Now.SnowDriftGrowth))
                 return 0f;
-            return Airborne(feet - Vector3D.Normalize(radial) * height, cell.Y, (float)Math.Max(height, 0.0), cell.Z);
+            return Airborne(feet - Vector3D.Normalize(radial) * height, cell.Y, (float)Math.Max(height, 0.0), cell.Z, cell.W);
         }
 
-        private static void NoteDrift(float seconds, float lying, float above, float gain)
+        private static void NoteDrift(float seconds, float lying, float above, float gain, float ageMass)
         {
             float now = 0f;
             if (above >= -3f && !WeatherState.IndoorsHere && WeatherState.WeatherAir > 0.05f)
-                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, Math.Max(above, 0f), gain);
+                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, Math.Max(above, 0f), gain, ageMass);
             _driftHere += (now - _driftHere) * Math.Min(1f, seconds * 4f);
         }
 
@@ -6636,7 +6673,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     {
                         var level = new VRageMath.Vector4[NearHigh.Length];
                         for (int n = 0; n < level.Length; n++)
-                            level[n].W = level[n].Y = Sat(TestLying * 2.5f);
+                            level[n].Y = Sat(TestLying * 2.5f);
                         context.UpdateSubresource(level, _near, 0, NearGround.Side * 16);
                     }
 

@@ -430,11 +430,11 @@ namespace WeatherSurfaces
                     // Only the first half follows the airborne base over a cliff.
                     if (into.Length >= 2 * High.Length)
                         Array.Copy(High, 0, into, High.Length, High.Length);
-                    Trail.AddTo(into, blend);
-                    // W belongs to the native survey only on the CPU. Expose
-                    // the pre-transport source separately for the lift view.
+                    // W in the display half carries mass times age. The terrain
+                    // half retains the original snow source for the lift view.
                     for (int n = 0; n < High.Length; n++)
-                        into[n].W = High[n].Y;
+                        into[n].W = 0f;
+                    Trail.AddTo(into, blend);
                     version = _version;
                 }
 

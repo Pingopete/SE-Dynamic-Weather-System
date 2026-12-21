@@ -248,6 +248,9 @@ try {
     $after = $first.B.Cells[2]
     $towers = $caps = 0
     $example = -1
+    $drawAnvil = $rule.GetType().GetMethod('DrawAnvil', [Reflection.BindingFlags]'NonPublic,Instance')
+    $attached = 0
+    $largestMove = 0
     for ($i = 0; $i -lt $first.A.Count[2]; $i++) {
         $a = $before[$i]
         $b = $after[$i]
@@ -259,10 +262,29 @@ try {
         }
         if ($a.OwnAnvil.Amount -gt 0.3) {
             $caps++
+            if ($drawAnvil) {
+                $cap = $drawAnvil.Invoke($rule,@($a))
+                $move = ($cap.Way - $a.OwnAnvil.Way).Length() * $radius
+                if ($cap.Radius -ne $a.OwnAnvil.Radius -or $cap.Top -ne $a.OwnAnvil.Top -or
+                    $cap.Amount -ne $a.OwnAnvil.Amount -or $cap.Stretch -ne $a.OwnAnvil.Stretch) {throw 'Changed the broad cap or tail'}
+                if ($cap.Core -gt 0) {
+                    if ($cap.Core -gt 0.561 * $a.Radius -or $move -gt 1.13 * $a.Radius) {throw 'Shoulder exceeds the supporting column'}
+                    $attached++
+                    $largestMove = [Math]::Max([double]$move,[double]$largestMove)
+                    $collapsed = $before.GetValue($i)
+                    $collapsed.Height = 0
+                    $old = $drawAnvil.Invoke($rule,@($collapsed))
+                    if ($old.Core -ne 0 -or $old.Amount -ne $cap.Amount) {throw 'Detached cap did not keep its ice and lose its shoulder'}
+                }
+            }
             if ($b.OwnAnvil.Amount -lt $a.OwnAnvil.Amount - 0.067) {throw 'Sudden anvil loss'}
         }
     }
     if (!$towers -or !$caps) {throw 'No mature cells to measure'}
+    if ($drawAnvil) {
+        if (!$attached -or $largestMove -lt 1) {throw 'No attached anvil with a measurable lean correction'}
+        Write-Host ("{0} shoulders attached, largest alignment correction {1:F1} m. All {2} caps kept radius, altitude, amount and stretch." -f $attached,$largestMove,$caps)
+    }
     Write-Host ("10 s clearing, {0} towers and {1} anvils. Tallest {2:F0} -> {3:F0} m, radius {4:F0} -> {5:F0} m" -f $towers,$caps,$before[$example].Height,$after[$example].Height,$before[$example].Radius,$after[$example].Radius)
     $moved = [VRageMath.Vector3]::Normalize($foot + $right * [float]0.02)
     $clear.Clock = 100006

@@ -152,6 +152,8 @@ namespace WeatherSurfaces
             Resolved use = Resolved.Now;
             float end = use.HorizonPlumeKm * 1000f;
             float local = use.SnowDriftFar;
+            // Slider is a percentage of full height. The ellipsoid uses half axes.
+            float offset = use.PlumeHeightOffset * 0.02f;
             if (end <= 0.65f * local || Planets.Now.Bare != null) return 0;
             long key = Planets.Now.Sky?.Key ?? 0L;
             int available = PeakPlumes.Copy(key, Peaks);
@@ -198,7 +200,7 @@ namespace WeatherSurfaces
                     wind /= speed;
                     Vector4 shape = PeakPlumes.Shape(size * (0.8f + 0.45f * lift), use.PlumeTail);
                     Vector3 a = wind * shape.X, b = Vector3.Cross(vertical, wind) * shape.Y, c = vertical * shape.Z;
-                    Vector3 mid = source + wind * shape.W + c * 0.52f;
+                    Vector3 mid = source + wind * shape.W + c * offset;
                     if (!BinRidge(PeakData, count, mid, a, b, c, right, up, back, data.Lens.X, data.Lens.Y)) continue;
                     float snow = fine ? RidgeSources[j].Powder : Peaks[i].Snow;
                     int seed = fine ? RidgeSources[j].Site : i;
@@ -222,7 +224,7 @@ namespace WeatherSurfaces
                 _peakView = new ShaderResourceView(device, _peakTex);
             }
             _context.UpdateSubresource(PeakData, _peakTex, 0, 64 * 16);
-            data.RidgeFlow = new Vector4(local, 0f, 0f, count);
+            data.RidgeFlow = new Vector4(local, offset, 0f, count);
             return count;
         }
     }

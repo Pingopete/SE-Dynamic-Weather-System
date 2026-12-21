@@ -39,6 +39,7 @@ public static class PowderCheck {
         Assembly a=Assembly.Load(File.ReadAllBytes(path));
         var flags=BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static;
         string sky=(string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NewText",flags).GetValue(null,null);
+        bool grows=sky.Contains("float DriftDepth(");
         string hlsl=@"
 RWTexture2D<float4> Output:register(u0);
 struct VOut {float4 pos;};
@@ -46,12 +47,16 @@ struct DriftProfile {float at,sun,hides,grain;};
 static DriftProfile blowingNow;
 static const float4 drifty=float4(1,10,4,570), nearAt=float4(0,0,0,600);
 static const float4 planet=float4(0,-60000,0,1), localWeather=float4(120,1,0,0), tuneC=1, tuneD=0;
+static float4 tuneB=0;
 static float phase, distanceToBank;
 float OverLayer(float3 q,bool allow,out float loose,out float gain) {
     // Horizontal line across a thin bank on a smooth convex crest.
     loose=1; gain=0;
     float x=(q.z-distanceToBank)/16.0;
     return 1.0+10.0*x*x;
+}
+float OverLayer(float3 q,bool allow,out float loose,out float gain,out float age){
+    age=0; return OverLayer(q,allow,loose,gain);
 }
 // A nearby blocker ends at u=0.5, the second cascade is open sky.
 static const float4x4 unit=float4x4(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1);
@@ -62,7 +67,8 @@ Texture2DArray<float> Maps : register(t8);
 SamplerState Exact : register(s1);
 "+Part(sky,"float VolumeSun(")+@"
 float Drift(float3 p,float over,float loose,float gain){return exp(-3.2*over/15.5);}
-"+(sky.Contains("float LocalWeight(")?Part(sky,"float LocalWeight("):"")
+float Drift(float3 p,float over,float loose,float gain,float age){return Drift(p,over,loose,gain);}
+"+(grows?Part(sky,"float DriftDepth("):"")+(sky.Contains("float LocalWeight(")?Part(sky,"float LocalWeight("):"")
 +Part(sky,"void DriftGather(")+Regex.Replace(Part(sky,"void DriftWalk("),@"Blue\.Load\(.*?\)\) \+ tuneD.y","phase + tuneD.y")+@"
 [numthreads(8,8,1)]
 void CS(uint3 id:SV_DispatchThreadID) {
@@ -75,6 +81,16 @@ void CS(uint3 id:SV_DispatchThreadID) {
     float filtered=VolumeSun(p,true);
     ValidCascades=2;
     Output[id.xy]=float4(blowingNow.hides,blowingNow.sun,filtered,VolumeSun(p,true));
+"+(grows?@"
+    float age=id.x/127.0, remaining=exp(-3.0*age);
+    float steady=DriftDepth(1,remaining,age);
+    tuneB.z=0.01;
+    float slight=DriftDepth(1,remaining,age);
+    tuneB.z=0.2;
+    float thick=DriftDepth(1,remaining,age);
+    if(!(abs(thick-15.5*(1+0.2*age))<0.001 && abs(steady-15.5)<0.001 && abs(slight-15.5*(1+0.01*age))<0.001))
+        Output[id.xy]=-1;
+" : "")+@"
 }";
         // Constant direct light folds nested conditions together in FXC.
         hlsl=hlsl.Replace("[branch]","");
@@ -136,6 +152,7 @@ void CS(uint3 id:SV_DispatchThreadID) {
             opacity+=sum/rows;
             variance+=(squares/N-sum*sum)/rows;
         }
+        if(grows)Console.WriteLine("Passed 128 ages, 15.5 m to 18.6 m with 20% growth, 15.655 m at 1% and steady depth at zero.");
         Console.WriteLine("Passed filtered D3D11 cascade edge and invalid-cascade fallback.");
         double rms=Math.Sqrt(variance);
         Console.WriteLine("64 crest distances from 350 to 500 m, 128 jitter phases each, fully lit.");

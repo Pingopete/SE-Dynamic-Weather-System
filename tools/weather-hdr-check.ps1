@@ -54,9 +54,22 @@ public static class WeatherHdrCheck {
         bool sheet=sky.Contains("float4 HighPart(") && sky.Contains("float RainFrontWeight(");
         bool mountain=flakes && sky.Contains("Drawn SunView(");
         string near=mountain ? (string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NearText",flags).GetValue(null,null) : "";
+        bool plumes=near.Contains("float SummitSun(");
+        // Exercise the packed hints written by the real ray, including the old
+        // build's inline expression. A foreground hit and a 4 km neighbour
+        // must both start refinement at the eye, including next frame.
+        string hints=mountain ? Regex.Match(near,@"r\.f = (float4\(One[^;]+);").Groups[1].Value : "";
         string extra=mountain ? @"
 static float4 weatherLook=1;
-static const float4 sunGives=1, planet=float4(0,-1,0,1), drifty=float4(1,10,4,200), tall=0, tuneC=1;
+static float4 planet=float4(0,-1,0,1), tuneC=1;
+static const float4 sunGives=1, drifty=float4(1,10,4,200), tall=0;
+static const float4 oneRule=1, tuneF=float4(0,60000,0,0), scaled=1,scaled2=1,rise=1,nearNorth=1,tuneG=4.4;
+static float ridgeHigh=0, cascadeLit=1;
+float TestHeight(float3 way){return ridgeHigh * step(0.016,way.z)*step(way.z,0.045);}
+float ShadeAt(float3 p,int looks,bool test,float grain){return 0;}
+float3 LitUnder(float3 p,float amount,float shade){return 0.05;}
+float3 AirShowsTo(float3 dir,float2 uv,float t){return 1;}
+float DrawAirShare(float2 uv,float3 dir,float t){return 0;}
 static const float4 sunHere=1, nearAt=float4(0,0,0,600), ground=0, shift=0;
 static float visibility=1;
 static float edge=0.0;
@@ -68,7 +81,7 @@ struct VOut { float2 uv; };
 struct Rained { float distance; };
 struct DriftProfile { float at, sun, hides; };
 static float4 localWeather=float4(120,1,0,1);
-static const float4 ridgeFlow=float4(1,0,0,0), gusty=0, herePos=0;
+static float4 ridgeFlow=float4(1,0,0,0), gusty=0, herePos=0;
 static float OneRainAt=-1, weatherEnd=1e9;
 static const float4 dusty=0;
 float WsGustNoise(float3 p,uint period){return 0.5;}
@@ -87,7 +100,7 @@ void DriftWalk(VOut i, float3 dir, float solid){}
 Rained RainWalk(VOut i, float3 dir, float solid){Rained r; r.distance=solid;return r;}
 float DepthAt(float2 uv){return uv.x > 0.5 ? 0.0 : 0.2;}
 float3 Sunlight(float3 p){return float3(1,0.5,0.25);}
-float VolumeSun(float3 p,bool filtered){return step(4.0,p.z);}
+float VolumeSun(float3 p,bool filtered){return cascadeLit*step(4.0,p.z);}
 float SunReaches(float3 p){return VolumeSun(p,false);}
 "+Part(sky,"float SunCoverage(")+Part(near,"float FarOpacity(")
 +Regex.Replace(Regex.Replace(Part(near,"float SunOpening(")
@@ -97,7 +110,24 @@ float SunReaches(float3 p){return VolumeSun(p,false);}
  +Part(sky,"float SunVisible(")+Part(sky,"Drawn SunView(")
  +(sheet ? Regex.Match(sky,@"(?m)^float HighUpTo\([^\n]+").Value+"\n"+Part(sky,"float4 HighPart(")+Part(sky,"float RainFrontWeight(") : "")
  +(volumes ? Part(sky,"float LocalWeight(")+Part(sky,"float WeatherSun(")+Part(sky,"float InteriorFill(")
-    +Part(sky,"float2 PlumeInterval(")+Part(near,"float2 SummitMass(").Replace("RidgePlumes.Load(","TestRidge(") : "")
+    +Part(sky,"float2 PlumeInterval(")
+    +(plumes ? Part(sky,"float Ridge(").Replace("Lift.SampleLevel(Round, MapPlace(rel / from0), 0.0).r","TestHeight(rel / from0)")
+        .Replace("Lift.SampleLevel(Round, MapPlace(rel / r), 0.0).r","TestHeight(rel / r)")+Part(near,"float SummitSun(") : "")
+    +Part(near,plumes?"float3 SummitMass(":"float2 SummitMass(").Replace("RidgePlumes.Load(","TestRidge(")
+    +(plumes ? Part(near,"void SummitSnow(")+@"
+float SnowLight(float3 dir){
+    float4 cloud=0; float share=0,cloudAt=0;
+    SummitSnow(0.5,dir,500,cloud,share,cloudAt);
+    return cloud.r/max(cloud.a,1e-6);
+}
+" : "") : "")
+ +(near.Contains("float OnePackedDistance(") ? Part(near,"float OnePackedDistance(") : "")+@"
+float FirstHint(float OneFaceAt, float OneNearFrom) {
+    float OneNearBy=1,off=0; bool lots=true;
+    float4 h="+hints+@";
+    return max(h.r,h.b);
+}
+"
  +Part(sky,"Rained RainOnly(").Replace("Depth.SampleLevel(Exact, saturate(uv + off * footprint), 0)","DepthAt(saturate(uv + off * footprint))")
  +(sky.Contains("Rained RainOnly(VOut i)") ? "float EndAt(VOut i) { RainOnly(i); return weatherEnd; }" :
     "float EndAt(VOut i) { return RainOnly(i,0.0).distance; }")
@@ -145,7 +175,7 @@ void WeatherProbe(uint x) {
     if(x==2) Output[uint2(x,10)]=float4(InteriorFill(dir,1,0,1,10,0),enclosed<0.6,InteriorFill(dir,1,50,1,10,1)>enclosed,InteriorFill(dir,120,50,1,10,0));
     if(x==3) Output[uint2(x,10)]=float4(PlumeInterval(-6*dir,dir,6),SummitMass(0.5,dir,10).x,SummitMass(0.5,dir,500).x>0.01);
     if(x==4) {
-        float2 hidden=SummitMass(0.5,dir,200),shown=SummitMass(0.5,dir,500);
+        float2 hidden=SummitMass(0.5,dir,200).xy,shown=SummitMass(0.5,dir,500).xy;
         Output[uint2(x,10)]=float4(hidden.x,shown.x>0.01,shown.y>0,hidden.y);
     }
     " : "")+(sheet ? @"
@@ -185,6 +215,26 @@ float gap=EndAt(i);
     float f=OneUpTo(1,6,0.65,5);
     Output[uint2(x,14)]=float4(OneUpTo(10,20,0.65,5),OneUpTo(10,20,0.65,gap), f>0 && f<1,opening>0.35 && opening<0.65);
     Output[uint2(x,12)]=float4(WindColours(4),WindColours(30).x);
+    float distant=FirstHint(4000,-1);
+    float faceHint=max(distant,FirstHint(0,-1)), past=max(distant,FirstHint(-1,0));
+    Output[uint2(x,18)]=float4(max(970.0/faceHint-10.0,0),max(900.0/past-20.0,0),distant,FirstHint(-1,-1));
+"+(plumes ? @"
+    float3 m=SummitMass(0.5,dir,500);
+    ridgeFlow.y=0.52;
+    float3 old=SummitMass(0.5,dir,500);
+    ridgeFlow.y=0;
+    planet=float4(0,-60500,0,1);
+    float sunlit=SnowLight(dir);
+    ridgeHigh=1800;
+    float behindHill=SnowLight(dir);
+    ridgeHigh=0;
+    cascadeLit=0;
+    float mapped=SnowLight(dir);
+    tuneC.w=0;
+    Output[uint2(x,19)]=float4(sunlit,behindHill,mapped,SnowLight(dir));
+    planet=float4(0,0,60300,1);
+    Output[uint2(x,20)]=float4(abs(m.y/m.x-300)<0.01,abs(old.y/old.x-307.8)<0.01,SnowLight(dir),SummitSun(300*dir));
+" : "")+@"
 }" : "void WeatherProbe(uint x){}";
         string hlsl=@"Texture2D<float4> BehindRain : register(t5);
 SamplerState Smooth : register(s3);
@@ -241,7 +291,7 @@ void CS(uint3 id : SV_DispatchThreadID) {
             SampleDescription=new SampleDescription(1,0), Usage=ResourceUsage.Default,
             BindFlags=BindFlags.ShaderResource
         };
-        int rows=18;
+        int rows=21;
         var target=desc;target.Width=N;target.Height=rows;target.BindFlags=BindFlags.UnorderedAccess;
         var stage=target;stage.Usage=ResourceUsage.Staging;stage.BindFlags=BindFlags.None;stage.CpuAccessFlags=CpuAccessFlags.Read;
         var pixels=new float[N*rows*4];
@@ -302,6 +352,13 @@ void CS(uint3 id : SV_DispatchThreadID) {
                 Check(pixels,10,2,1,1,1,1);
                 Check(pixels,10,3,5,6,0,1);
                 Check(pixels,10,4,0,1,1,0);
+                Check(pixels,18,0,0,0,0.25f,0);
+                Console.WriteLine("Camera-edge refinement starts at zero for both cloud faces and near intervals, with a distant neighbour.");
+                if(plumes) {
+                    Check(pixels,19,0,1.1f,0.1f,0.1f,1.1f);
+                    Check(pixels,20,0,1,1,0.1f,0);
+                    Console.WriteLine("Ridge plumes retain ambient in hill, cascade and planet shadow. Passed centred and +26% heights.");
+                }
                 if(sheet) {
                     Check(pixels,10,5,1,1,0,0);
                     Check(pixels,10,6,0.375f,0.75f,0.5f,0.09375f);
@@ -335,7 +392,7 @@ void CS(uint3 id : SV_DispatchThreadID) {
     static void Check(float[] pixels, int row,int i,params float[] expected){
         for(int j=0;j<4;j++){
             float v=pixels[(row*8+i)*4+j];
-            if(Math.Abs(v-expected[j])>0.0001f)
+            if(float.IsNaN(v) || Math.Abs(v-expected[j])>0.0001f)
                 throw new Exception("row "+row+" case "+i+" channel "+j+": expected "+expected[j]+", received "+v);
         }
     }

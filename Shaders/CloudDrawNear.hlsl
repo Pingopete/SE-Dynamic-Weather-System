@@ -596,14 +596,29 @@ OneRained FallAtPixel(float2 pos, float z, bool struck)
     return o;
 }
 
-// One analytic chord per binned plume, from nearby ridges to the horizon.
-// No additional volume walk or history. Return mass and its distance moment.
-float2 SummitMass(float2 uv, float3 dir, float solid)
+// Check direct sunlight where each visible chord actually lies. Two plumes
+// on one ray can be on opposite sides of a ridge. Ridge raises its starting
+// point to clear coarse ground, so test the planet at the original height.
+float SummitSun(float3 p)
+{
+    float3 rel = p - planet.xyz;
+    float r = max(length(rel), 1.0);
+    float tangent = sqrt(max(0.0, (r - tuneF.y) * (r + tuneF.y)));
+    float open = smoothstep(-0.005, 0.005, (dot(rel, sun.xyz) + tangent) / r);
+    [branch] if (open <= 0.0) return 0.0;
+    open *= 1.0 - Ridge(p, 12);
+    [branch] if (open > 0.0 && tuneC.w > 0.5)
+        open *= VolumeSun(p, true);
+    return open;
+}
+
+// One analytic chord per binned plume. Mass, distance moment and sunlit mass.
+float3 SummitMass(float2 uv, float3 dir, float solid)
 {
     int2 tile = clamp(int2(uv * float2(64,36)), int2(0,0), int2(63,35));
     uint4 words = (uint4)RidgePlumes.Load(int3(tile.x,tile.y+2,0));
     uint2 bits = words.xz | (words.yw << 16);
-    float mass = 0.0, weighted = 0.0;
+    float mass = 0.0, weighted = 0.0, litMass = 0.0;
     [loop] while ((bits.x | bits.y) != 0u)
     {
         uint n;
@@ -613,7 +628,7 @@ float2 SummitMass(float2 uv, float3 dir, float solid)
         float3 up = normalize(src.xyz - planet.xyz), side = cross(up, wind.xyz);
         float4 profile = RidgePlumes.Load(int3(n,38,0));
         float3 extent = float3(wind.w, profile.yz);
-        float3 centre = src.xyz + wind.xyz * profile.w + up * extent.z * 0.52;
+        float3 centre = src.xyz + wind.xyz * profile.w + up * (extent.z * ridgeFlow.y);
         float3 eye = -float3(dot(centre,wind.xyz),dot(centre,side),dot(centre,up)) / extent;
         float3 ray = float3(dot(dir,wind.xyz),dot(dir,side),dot(dir,up)) / extent;
         float2 span = PlumeInterval(eye, ray, solid);
@@ -626,21 +641,24 @@ float2 SummitMass(float2 uv, float3 dir, float solid)
         float w = src.w * core * (1.0 - 0.55 * q.x) * smoothstep(0.1,0.85,grain)
             * min((span.y - span.x) / extent.y, 2.0) * 0.42
             * smoothstep(0.4 * ridgeFlow.x, 0.8 * ridgeFlow.x, t);
+        [branch] if (w > 0.0)
+            litMass += w * SummitSun(dir * t);
         mass += w;
         weighted += w * t;
     }
-    return float2(mass, weighted);
+    return float3(mass, weighted, litMass);
 }
 
 void SummitSnow(float2 uv, float3 dir, float solid, inout float4 cloud, inout float share, inout float cloudAt)
 {
-    float2 sum = SummitMass(uv, dir, solid);
+    float3 sum = SummitMass(uv, dir, solid);
     float mass = sum.x;
     [branch] if (mass < 0.001) return;
     float t = sum.y / mass;
     float3 rel = dir * t - planet.xyz;
     float shade = ShadeAt(dir * t, 2, false, 0.5);
-    float3 light = (Sunlight(rel) * exp(-shade) + 2.0 * LitUnder(rel, 0.0, shade))
+    float open = saturate(sum.z / mass);
+    float3 light = (Sunlight(rel) * (open * exp(-shade)) + 2.0 * LitUnder(rel, 0.0, shade))
         * (tuneG.x * 0.25 / 1.1) * sunGives.rgb * nearNorth.w * AirShowsTo(dir,uv,t);
     float opacity = 1.0 - exp(-mass);
     float front = cloudAt > 0.0 ? smoothstep(-100.0,100.0,cloudAt - t) : 0.0;

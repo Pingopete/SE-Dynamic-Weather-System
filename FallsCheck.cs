@@ -795,11 +795,19 @@ namespace WeatherSurfaces
             Sample(bare, 0, 1, 2);
             Judge(!trail.Active && picture[centre + 1].Y == 0f, "a local lull cannot supply a later gust on bare ground");
             Sample(strip, 0, 0, 2);
+            Judge(picture[centre].W == 0f, "fresh powder starts at age zero");
             float at = Sample(strip, 0, 1, 3);
             float passing = picture[centre + 1].Y;
             Judge(at == 1f && passing > 0.5f && passing < 0.52f && picture[centre - 1].Y == 0f && strip[centre + 1].Y == 0f,
                 "powder crosses downwind onto bare terrain without depositing there or appearing upwind");
+            float age = picture[centre + 1].W / passing;
+            Judge(Math.Abs(age - 1f / 4.5f) < 1e-5f && picture[centre + 1].X == 0f &&
+                Math.Abs(Sky.DriftDepth(10f, 0.2f, 1f, passing, age) - 15.5f * (1f + 0.2f * age)) < 1e-4f &&
+                Math.Abs(Sky.DriftDepth(10f, 0f, 1f, passing, age) - 15.5f) < 1e-4f &&
+                Math.Abs(Sky.DriftDepth(10f, 0.01f, 1f, passing, age) - 15.5f * (1f + 0.01f * age)) < 1e-4f,
+                "thickness grows from launch while the base stays put and zero growth holds the starting thickness");
             Sample(bare, 2, 1, 3);
+            Judge(Math.Abs(picture[centre - 1].W / passing - age) < 1e-5f, "a grid shift does not age paused powder");
             Judge(picture[centre - 1].Y == passing, "a paused puff stays in world space as the ground grid moves");
             Sample(bare, 2, 2, 4);
             Judge(picture[centre].Y > 0f && picture[centre].Y < passing,

@@ -29,7 +29,9 @@
         float towards = dot(dir, sun.xyz);
         float onward = 0.64 / pow(max(1.36 - 1.2 * towards, 0.05), 1.5);
         float phase = 0.7 + 0.3 * min(onward / 0.4, 6.0);
-        float rim = min(0.0975 / pow(max(1.9025 - 1.9 * towards, 0.0005), 1.5) * 0.02, 9.0);
+        // Scaling squared chord distance widens the lining without changing its peak.
+        float rimDistance = 0.0025 + 1.9 * max(1.0 - towards, 0.0) * tuneB.y;
+        float rim = tuneB.x * min(0.00195 / pow(rimDistance, 1.5), 9.0);
         bool byVolume = volNorth.w > 0.5;
 
         float edge = from, last = to;               // how far along the line the walk has come, and where this stretch of it ends
@@ -306,7 +308,7 @@
 
                 // (Light straight from the sun, and light that has been thrown about once, twice, many times, each further in and fainter: the same sum as for the old cloud.)
                 float soft = 0.9 + 0.1 * phase + 0.12 * max(-towards, 0.0);
-                float sunlight = (exp(-between) * (phase + rim) * 0.5 + (0.5 * exp(-0.35 * between) + 0.25 * exp(-0.12 * between) + 0.08 * exp(-0.04 * between)) * soft * 1.4) / 1.66;
+                float sunlight = (exp(-between) * (phase + rim * (icy ? 1.25 : 1.0)) * 0.5 + (0.5 * exp(-0.35 * between) + 0.25 * exp(-0.12 * between) + 0.08 * exp(-0.04 * between)) * soft * 1.4) / 1.66;
                 sunlight *= sunShows * (0.45 + 0.55 * open);
 
                 // How much open sky there is over this place: from the volume, or two looks up and outwards.
@@ -338,6 +340,7 @@
                 // It is what there is to see by under a closed sky, and the reason that a fair heap has a light grey foot, a deck a darker one, and a storm the darkest. `over` is half of what light loses.
                 // `open` too: there is more cloud over what hangs down from a deck, and without it a deck's underside was one even grey, whatever its shape.)
                 sunlight += sunShows * saturate(dot(normalize(rel), sun.xyz) * 2.0) * 0.3 * (1.0 - exp(-0.3 * over)) / (1.0 + 0.22 * over) * (0.4 + 0.6 * open);
+                // Ice has softer body lighting. Compensate only the rim above.
                 if (icy)
                     sunlight *= 0.8;
                 float groundLit = 1.0;

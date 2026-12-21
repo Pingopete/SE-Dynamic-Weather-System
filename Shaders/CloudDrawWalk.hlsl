@@ -36,6 +36,14 @@ uint4 NearPack(float4 sums, float4 where4, float hides, float middle, float firs
     return PackShot(colour, hides, middle / 1000.0, first / 1000.0, how);
 }
 
+// Zero metres means the camera is already in cloud. Reserve a packed zero for
+// a miss (-1) so a distant neighbour cannot start finer rays beyond this layer.
+// Both the current spread and the next frame's predictor read these distances.
+float OnePackedDistance(float metres)
+{
+    return metres < 0.0 ? 0.0 : 1000.0 / max(metres, 1.0);
+}
+
 OneAnswers OneAsked(DrawEntry ask, uint2 corner)
 {
     // (In two lots the rays of a lot are of every spacing: each entry says which.)
@@ -88,7 +96,7 @@ OneAnswers OneAsked(DrawEntry ask, uint2 corner)
     r.b = float4(float2(OneFirstAt, OneMid) * OneBody.a, float2(OneSecondAt, OneRest) * rest);
     r.c = OneBody.a > 0.0 ? OneBody : 0.0;
     r.d = float4(share * counts, counts, shown);
-    r.f = float4(OneFaceAt > 0.0 ? 1000.0 / OneFaceAt : 0.0, min(OneNearBy / oneRule.w, 1000.0), OneNearFrom > 0.0 ? 1000.0 / max(OneNearFrom, 1.0) : 0.0, lots ? 1.0 : off);      // (two lots: a ray stands here; how far off the foretelling was is reckoned when the pictures are filled)
+    r.f = float4(OnePackedDistance(OneFaceAt), min(OneNearBy / oneRule.w, 1000.0), OnePackedDistance(OneNearFrom), lots ? 1.0 : off);      // (two lots: a ray stands here; how far off the foretelling was is reckoned when the pictures are filled)
     // (Nothing of the map's where it is not ripe: this line has kept all of the cloud then.)
     r.e = float4(saturate((float2(NearPast, NearPastMost) - 0.02) / 0.98), NearHides(NearTwice), dot(whole.rgb, OneWeigh) * saturate(NearTwiceLit / max(NearLit, 1e-9))) * NearRipe;
     return r;

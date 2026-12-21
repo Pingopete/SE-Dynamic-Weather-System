@@ -565,6 +565,22 @@ namespace WeatherSurfaces
             public float X, Y, Wide, High;
         }
 
+        // The anvil joins this same column, including its off-centre origin.
+        private static Piece MainColumn(ref Cell cell, float tall, float first)
+        {
+            float high = 0.93f * tall;
+            return new Piece
+            {
+                X = 0.1f * cell.Radius * (float)Math.Cos(first),
+                Y = 0.1f * cell.Radius * (float)Math.Sin(first),
+                Wide = 0.56f * cell.Radius,
+                High = FilledHeight(ref cell, tall, high)
+            };
+        }
+
+        private static float FilledHeight(ref Cell cell, float tall, float high)
+            => Mixed(high, Math.Max(high, cell.Body * 0.96f + 0.6f * (tall - cell.Body)), cell.Filled);
+
         /// <summary>The domes of a cell at one moment, always in the same order, so that two moments can be joined. `least`: no column narrower than this is made and `leastBall`: no ball (its Radius is left 0), since it could not be seen.</summary>
         public int Domes(ref Cell cell, float least, float leastBall, Dome[] into)
         {
@@ -592,9 +608,8 @@ namespace WeatherSurfaces
                 {
                     if (n == 0)
                     {
-                        x = 0.1f * radius * (float)Math.Cos(first); y = 0.1f * radius * (float)Math.Sin(first);
-                        wide = 0.56f * radius;
-                        high = 0.93f * tall;
+                        Piece main = MainColumn(ref cell, tall, first);
+                        x = main.X; y = main.Y; wide = main.Wide; high = main.High;
                         waist = kind == 0 ? 0f : 0.1f * slim;
                     }
                     else
@@ -607,14 +622,14 @@ namespace WeatherSurfaces
                         high = (ring ? 0.46f + 0.36f * d + grown * (0.24f - 0.14f * d) : 0.22f + 0.28f * d + 0.12f * grown) * tall;     // (a great storm is a column: its turrets get nearly as high as it does)
                         if (kind == 2)      // (The turrets of a large cell come up and sink each in its own time.)
                             high *= 0.8f + 0.2f * (float)Math.Sin((cell.Age * (2.2f + 1.6f * a) + c) * 6.283f);
+
+                        if (kind > 0)
+                            waist = (0.07f + 0.11f * b) * Sat(high / Math.Max(wide, 1f) - 0.6f);
+
+                        // (None is a flat brim: each is at least nearly as high as it is wide, as long as that is not the whole cell.)
+                        high = Math.Max(high, Math.Min(0.95f * wide, 0.7f * tall));
+                        high = FilledHeight(ref cell, tall, high);
                     }
-
-                    if (n > 0 && kind > 0)
-                        waist = (0.07f + 0.11f * b) * Sat(high / Math.Max(wide, 1f) - 0.6f);
-
-                    // (None is a flat brim: each is at least nearly as high as it is wide, as long as that is not the whole cell.)
-                    high = Math.Max(high, Math.Min(0.95f * wide, 0.7f * tall));
-                    high = Mixed(high, Math.Max(high, cell.Body * 0.96f + 0.6f * (tall - cell.Body)), cell.Filled);
                     made[n] = new Piece { X = x, Y = y, Wide = wide, High = high };
                     if (wide < Math.Max(n == 0 ? 0f : least, 5f))
                         continue;

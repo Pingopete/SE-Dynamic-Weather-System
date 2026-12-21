@@ -39,6 +39,10 @@ public static class CloudSheetCheck {
         Assembly a=Assembly.Load(File.ReadAllBytes(path));
         var flags=BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static;
         string sky=(string)a.GetType("WeatherSurfaces.CloudMaps",true).GetProperty("Text",flags).GetValue(null,null);
+        string walk=(string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NewText",flags).GetValue(null,null);
+        string rim=Regex.Match(walk,@"float rimDistance = [^\n]+\s+float rim = [^\n]+;").Value;
+        string direct=Regex.Match(walk,@"float soft = 0\.9 [^\n]+\s+float sunlight = [^\n]+\s+sunlight \*= sunShows [^\n]+;").Value;
+        string soften=Regex.Match(walk,@"if \(icy\)\s+sunlight \*= 0\.8;").Value;
         string floor=Part(sky,"Floors PSFloor(");
         floor=floor.Substring(floor.IndexOf("float amount = -log("));
         string span=Part(sky,"float4 PSSpan(");
@@ -59,6 +63,25 @@ static float4 passEye=0;
 struct Weather {float High, HighBase, HighDeep;};
 struct Result {float4 high, what;};
 struct Cell {float4 d;};
+static const float4 passE1=float4(1,0,0,0),passN1=float4(0,1,0,0);
+struct AnvilSums{float4 sum;float4 flow;};
+float3 WayOf(float2 at,out float2 m){m=at;return float3(at/60000,1);}
+"+Part(sky,"struct DrawnSwell","};")+Part(sky,"AnvilSums PSAnvils(")+@"
+float DepthOf(float x,float r){
+    DrawnSwell i=(DrawnSwell)0;
+    i.at.x=x; i.a=float4(0,0,1,5000); i.b=float4(1,6200,2,0); i.c=float4(1,0,0,r);
+    float4 a=PSAnvils(i).sum;
+    return a.z*1000/a.x;
+}
+float Beam(float strength,float spread,float degreesAway,float between,bool icy,float sunShows) {
+    float phase=1.0, open=1.0, towards=cos(degreesAway*0.01745329252);
+    float4 tuneB=float4(strength,1/(spread*spread),0,0);
+"+rim+direct+soften+@"
+    return sunlight;
+}
+float Added(float strength,float spread,float degreesAway,float between,bool icy,float sunShows) {
+    return Beam(strength,spread,degreesAway,between,icy,sunShows)-Beam(0,spread,degreesAway,between,icy,sunShows);
+}
 "+Part(sky,"struct Place","};")+Part(sky,"float LayerSlope(")+Part(sky,"void LooksAt(")+@"
 Result Column(float3 way){
     Weather air; air.High=0.50; air.HighBase=6500; air.HighDeep=500;
@@ -94,8 +117,11 @@ void CS(uint3 id : SV_DispatchThreadID){
     float2 bounds=Bounds();
     Output[uint2(id.x,0)]=float4(Column(float3(0,1,0)).high.x,bounds,Dying(0,0.06));
     Output[uint2(id.x,1)]=float4(Dying(0,1),Dying(1,1),Core(0.005),Core(1.0));
+    Output[uint2(id.x,2)]=float4(DepthOf(0,0),DepthOf(0,1120),DepthOf(0,448),DepthOf(2000,1120)-DepthOf(2000,0));
+    Output[uint2(id.x,3)]=float4(Added(1,1,0,0,false,1),Added(1,1,0,0,true,1),Added(1,1,10,0,true,1),Added(1,3,10,0,true,1));
+    Output[uint2(id.x,4)]=float4(Added(0,1,0,0,true,1),Added(2,3,0,0,true,1),Added(1,1,0,8,false,1),Added(1,1,0,0,true,0));
 }";
-        const int N=9, rows=2;
+        const int N=9, rows=5;
         var input = new float[8*8*4];
         for(int i=0;i<64;i++) {input[i*4]=1; input[i*4+1]=(i%2==0 ? 6100:6600); input[i*4+2]=125;}
         var desc = new Texture2DDescription {
@@ -143,6 +169,16 @@ void CS(uint3 id : SV_DispatchThreadID){
         if(!(pixels[3]==0 && pixels[N*4]==0 && pixels[N*4+1]>0.5))bad++;
         Console.WriteLine("Anvil core from trace ice {0:F6}, from solid ice {1:F3}",pixels[N*4+2],pixels[N*4+3]);
         if(!(pixels[N*4+2]<0.001 && pixels[N*4+3]>0.9))bad++;
+        int s=N*8, t=N*12, u=N*16;
+        Console.WriteLine("Ice depth {0:F1} m. Shoulders on 2 km and 800 m radii {1:F1}, {2:F1} m. Extra depth 2 km away {3:F1} m.",
+            pixels[s],pixels[s+1]-pixels[s],pixels[s+2]-pixels[s],pixels[s+3]);
+        if(!(Math.Abs(pixels[s]-883.5)<0.01 && Math.Abs(pixels[s+1]-1254)<0.01
+            && pixels[s+2]>pixels[s] && pixels[s+2]-pixels[s]<157 && Math.Abs(pixels[s+3])<0.01))bad++;
+        Console.WriteLine("Added silver lining, water {0:F3}, ice {1:F3}. At ten degrees 1x {2:F3}, 3x {3:F3}.",
+            pixels[t],pixels[t+1],pixels[t+2],pixels[t+3]);
+        if(!(pixels[t]>2 && Math.Abs(pixels[t]-pixels[t+1])<0.001 && pixels[t+2]>0
+            && pixels[t+3]>pixels[t+2] && pixels[t+3]<pixels[t] && pixels[u]==0
+            && Math.Abs(pixels[u+1]-2*pixels[t])<0.001 && pixels[u+2]<0.001 && pixels[u+3]==0))bad++;
         return bad;
     }
 }
