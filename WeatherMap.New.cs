@@ -434,6 +434,32 @@ namespace WeatherSurfaces
             into.FrostKnown = true;
         }
 
+        // Only the visible high sheet has inertia. Keep this per planet and out of
+        // AirModel, so heating, rainfall, saved state and the owner's look controls
+        // all retain their own timing. Existing interpolation runs between updates.
+        private Vector3[] _cirrus;
+        private double _cirrusTime = double.NaN;
+
+        internal static void AdvanceCirrus(Condition[] cells, Vector3[] history, double elapsed)
+        {
+            // At the ordinary rate a sustained change reaches 63% in two and a
+            // half weather minutes. A fresh field starts at its actual coverage.
+            float by = elapsed >= 0.0 && elapsed < 900.0 ? (float)(1.0 - Math.Exp(-elapsed / 150.0)) : 1f;
+            for (int i = 0; i < cells.Length; i++)
+            {
+                ref Condition c = ref cells[i];
+                var ice = new Vector3(c.High, c.HighBase, c.HighDeep);
+                if (by < 1f)
+                {
+                    ice = Vector3.Lerp(history[i], ice, by);
+                    c.High = ice.X;
+                    c.HighBase = Math.Max(ice.Y, c.Base + c.Deck);
+                    c.HighDeep = Math.Max(0f, Math.Min(ice.Z, c.Top - c.HighBase));
+                }
+                history[i] = ice;
+            }
+        }
+
         // On the stepping thread, each time the map goes to the drawing: the conditions are given out if there has been a step
         // since they last were.
         private void HandConditionsNew()
@@ -453,6 +479,9 @@ namespace WeatherSurfaces
                 return;
             _handedUse = Resolved.Now;
             FillNew(into);
+            if (_cirrus == null) _cirrus = new Vector3[FN];
+            AdvanceCirrus(into.Cells, _cirrus, _set || !double.IsNaN(_shownFrom) ? double.NaN : _clock - _cirrusTime);
+            _cirrusTime = _clock;
             OldFields(into.Cells);
             _toldClock = _clock;
             into.InOrder();

@@ -35,7 +35,7 @@ namespace WeatherSurfaces
             new[] { 1200f, 1.5f, 0.6f, 1f, 340f, 1.8f, 1.0f, 0f, 8f, 1.5f, 1f, 2.5f },
             new[] { 1900f, 1.5f, 0.6f, 1f, 420f, 1.8f, 1.0f, 0f, 8f, 4f, 1f, 2.5f },
             new[] { 2400f, 1.2f, 0.7f, 3f, 600f, 1.0f, 0.6f, 3f, 220f, 0f, 4f, 0.35f },
-            new[] { 600f, 2.4f, 1.8f, 2f, 200f, 1.6f, 1.0f, 3f, 60f, -0.5f, 2.5f, 0.35f },
+            new[] { 760f, 1.5f, 0.68f, 2f, 235f, 1.1f, 0.48f, 2f, 95f, -0.25f, 1.15f, 0.38f },
         };
 
         // ---- the owner's sliders: each multiplies what is built in. 1 is as built, 0 none of it.
@@ -110,6 +110,8 @@ namespace WeatherSurfaces
                 float bites = Math.Min(set[0], 1f), goes = Math.Max(set[0], 1f), small = k != 0 ? set[3] : 1f;
                 now[0] = built[0] * set[1];
                 now[1] = built[1] * bites;
+                // Keep the erosion of a dying cell shallow even with very wide noise.
+                if (k == 4) goes /= Math.Max(1f, set[1]);
                 now[2] = built[2] * goes;
                 now[3] = built[3];
                 now[4] = built[4] * set[1];

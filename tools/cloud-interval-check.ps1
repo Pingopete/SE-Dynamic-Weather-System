@@ -235,6 +235,92 @@ try {
         $size = ($domain.MonitoringTotalAllocatedMemorySize - $start) / 20
         Write-Host "Managed bytes per interval over 20 warmed runs $size"
     }
+    # Stress the visible response with a full change of weather inside ten
+    # seconds. Keep the patch identifiers and weather clock across rebuilds.
+    $following = $intervalType.GetMethod('MakeFollowing', [Reflection.BindingFlags]'NonPublic,Instance')
+    $first = [Activator]::CreateInstance($intervalType)
+    $next = [Activator]::CreateInstance($intervalType)
+    $range = [float[]]@(0, 0, 40000)
+    $storm.Clock = 100000
+    $clear.Clock = 100010
+    $first.Make($rule, $storm, $clear, $foot, $range, 1800)
+    $before = $first.A.Cells[2]
+    $after = $first.B.Cells[2]
+    $towers = $caps = 0
+    $example = -1
+    for ($i = 0; $i -lt $first.A.Count[2]; $i++) {
+        $a = $before[$i]
+        $b = $after[$i]
+        if ($a.Round -ne $b.Round) {continue}
+        if ($a.Height -gt 2500 -and $a.Radius -gt 700 -and ($a.Way - $foot).Length() * $radius -lt 22000) {
+            $towers++
+            if ($example -lt 0 -or $a.Height -gt $before[$example].Height) {$example = $i}
+            if ($b.Height -lt $a.Height - 381 -or $b.Radius -lt $a.Radius - 177) {throw 'Sudden tower loss'}
+        }
+        if ($a.OwnAnvil.Amount -gt 0.3) {
+            $caps++
+            if ($b.OwnAnvil.Amount -lt $a.OwnAnvil.Amount - 0.067) {throw 'Sudden anvil loss'}
+        }
+    }
+    if (!$towers -or !$caps) {throw 'No mature cells to measure'}
+    Write-Host ("10 s clearing, {0} towers and {1} anvils. Tallest {2:F0} -> {3:F0} m, radius {4:F0} -> {5:F0} m" -f $towers,$caps,$before[$example].Height,$after[$example].Height,$before[$example].Radius,$after[$example].Radius)
+    $moved = [VRageMath.Vector3]::Normalize($foot + $right * [float]0.02)
+    $clear.Clock = 100006
+    $dry = New-CloudField 1 100016
+    $null = $following.Invoke($next, @($rule,$clear,$dry,$moved,$range,[float]8000,$first))
+    $wanted = $first.At(2,$example,100006)
+    $got = $next.A.Cells[2] | Select-Object -First $next.A.Count[2] | Where-Object {$_.Patch -eq $wanted.Patch} | Select-Object -First 1
+    if (!$got -or $got.Round -ne $wanted.Round -or [Math]::Abs($got.Height-$wanted.Height) -gt 0.01 -or [Math]::Abs($got.Radius-$wanted.Radius) -gt 0.01) {throw 'Storm changed across camera move'}
+    $null = $following.Invoke($first, @($rule,$clear,$dry,$moved,$range,[float]8000,$next))
+    $gotIndex = [Array]::IndexOf($next.A.Cells[2],$got)
+    if ($first.A.Cells[2][$gotIndex].Height -ne $got.Height) {throw 'Paused time still changed the storm'}
+    # Reuse the same buffers until the storm has genuinely cleared.
+    foreach ($tick in 1..32) {
+        $clear.Clock = 100006 + $tick * 10
+        $dry.Clock = $clear.Clock + 10
+        $null = $following.Invoke($next, @($rule,$clear,$dry,$moved,$range,[float]8000,$first))
+        $first,$next = $next,$first
+    }
+    if ($first.DomeCount -or $first.AnvilCount) {throw 'Residual storm after sustained clearing'}
+    $clear.Clock = $dry.Clock
+    $storm.Clock = $clear.Clock + 10
+    $null = $following.Invoke($next, @($rule,$clear,$storm,$moved,$range,[float]8000,$first))
+    $highest = 0.0
+    for ($i = 0; $i -lt $next.B.Count[2]; $i++) {
+        $a=$next.A.Cells[2][$i]
+        $b=$next.B.Cells[2][$i]
+        if ($a.Round -eq $b.Round) {
+            $highest = [Math]::Max([double]$b.Height,$highest)
+            if ($b.Height -gt 381 -or $b.Radius -gt 177 -or $b.OwnAnvil.Amount -gt 0.067) {throw 'Sudden storm birth'}
+        }
+    }
+    if ($highest -lt 1) {throw 'Storm did not start growing'}
+    Write-Host ("Moved and paused handovers preserved the tracked tower. Cleared fully by 320 s. Ten seconds of regrowth reached {0:F0} m." -f $highest)
+    # A jumped or rewound clock must start at the new atmosphere immediately.
+    $clear.Clock -= 1000
+    $dry.Clock = $clear.Clock + 10
+    $null = $following.Invoke($first, @($rule,$clear,$dry,$moved,$range,[float]8000,$next))
+    if ($first.DomeCount -or $first.AnvilCount) {throw 'Rewind leaked a storm'}
+    $ice = $plugin.GetType('WeatherSurfaces.WeatherMap').GetMethod('AdvanceCirrus',[Reflection.BindingFlags]'NonPublic,Static')
+    $air = [Array]::CreateInstance($plugin.GetType('WeatherSurfaces.Condition'),1)
+    $history = [VRageMath.Vector3[]]::new(1)
+    $c = $air[0]
+    $c.Top=9000; $c.HighBase=6500; $c.HighDeep=300; $c.High=0; $c.Low=0.25
+    $air[0]=$c
+    $null = $ice.Invoke($null,@($air,$history,[double]::NaN))
+    $c.High=1; $c.HighDeep=1400; $c.HighBase=7300
+    foreach ($seconds in 0,10,140) {
+        $air[0]=$c
+        $null = $ice.Invoke($null,@($air,$history,[double]$seconds))
+        $amount=$air[0].High
+        if ($air[0].Low -ne 0.25 -or ($seconds -eq 0 -and $amount -ne 0) -or ($seconds -eq 10 -and ($amount -le 0 -or $amount -gt 0.067))) {throw 'Cirrus timing or low cover changed'}
+        Write-Host ("Cirrus after +{0} s, cover {1:P2}, base {2:F1} m, depth {3:F1} m" -f $seconds,$amount,$air[0].HighBase,$air[0].HighDeep)
+    }
+    if ([Math]::Abs($amount - (1-[Math]::Exp(-1))) -gt 0.0001) {throw 'Time-step dependent response'}
+    $c.High=0; $air[0]=$c
+    $null = $ice.Invoke($null,@($air,$history,[double]10))
+    if ($air[0].High -lt 0.58 -or $air[0].High -ge $amount) {throw 'Cirrus vanished or stayed fixed'}
+    Write-Host ("Ten more seconds with a clear target, cover {0:P2}" -f $air[0].High)
     Write-Host 'CLOUD INTERVAL CHECK PASSED'
 } finally {
     if ($sha) { $sha.Dispose() }

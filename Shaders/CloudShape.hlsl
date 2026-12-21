@@ -44,7 +44,7 @@ cbuffer CloudNest : register(b5)
 // The heights of a square's slices: close together near the base and further apart higher up.
 static const float SliceA = 0.45;
 // The nearest squares (nestF.y of them) have 43 heights in fourteen layers, the others 22 in seven, so that what stands out of a tall cloud's side near by is not smoothed away from slice to slice.
-// After them comes the layer with the top, the vigour, the firmness and the rain.
+// After them comes the layer with the top, the vigour, the decay and the rain.
 float SliceLayers(float level) { return level < nestF.y ? 14.0 : 7.0; }
 float SliceFirst(float level) { return level < nestF.y ? level * 15.0 : nestF.y * 7.0 + level * 8.0; }
 float SliceOf(float z, float last, float level) { float y = saturate(z / last); return 3.0 * SliceLayers(level) * (sqrt(SliceA * SliceA + 4.0 * (1.0 - SliceA) * y) - SliceA) / (2.0 * (1.0 - SliceA)); }
@@ -120,7 +120,7 @@ struct Place
     float4 floor0, floor1;
     float3 wind;        // m/s, in the world
     float2 even;        // what is too small or too far to be drawn one by one: how thick, 0 to 1, and how high, metres
-    float4 what;        // top, vigour, firmness (1: whole, 0: falling to scraps), rain
+    float4 what;        // top, vigour, decay (0 for clear air and healthy cells), rain
 };
 
 // How far outside a dome the maps still know of it: further than its edges can stand out, and four spots of the map.
@@ -249,7 +249,9 @@ void LooksAt(Place a, out float looks[EdgeLooks])
     float even = left * saturate(a.floor0.w * (1.0 - smoothstep(0.2, 0.5, a.what.y)));
     left -= even;
     // (Never all of a look: a cloud that falls to scraps stands beside one that does not, and they are of one stuff.)
-    float ragged = 0.7 * left * (1.0 - smoothstep(0.2, 0.75, a.what.z));
+    // Only an ageing cell supplies decay. An empty texel at a live cloud's edge
+    // used to look like a fully disintegrated cloud after filtering.
+    float ragged = 0.78 * left * smoothstep(0.30, 0.86, a.what.z) * (1.0 - smoothstep(0.12, 0.48, a.what.y));
     left -= ragged;
     // (A tower is what is as tall as one, as well as vigorous: a small heap that happens to be vigorous had a tower's broad smooth lobes, and stood like glass beside its neighbours.)
     float tower = left * smoothstep(0.35, 0.75, a.what.y) * smoothstep(0.22, 0.45, a.what.x / nestH.x);
@@ -453,6 +455,10 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
             // (The even sheet can be thin, and fog is: its edges go no deeper than a third of it.)
             if (look == 0)
                 m *= min(1.0, 0.3 * a.floor0.y / (0.2 * (one.x * one.z + two.x * two.z)));
+            // Dissolve the parent silhouette inward. Large noise scales should
+            // change the pattern without pushing detached slabs out into the air.
+            if (look == 4)
+                m = min(m, 0.0) + 0.12 * max(m, 0.0);
             moves += part * m;
             solid += part * log(all.x);
             opacity += part * all.w;
@@ -521,7 +527,18 @@ float ClearAhead(float3 p, float3 dir, int which, inout float size, out float wi
     float edge = s.level < nestG.z ? min(rest.x, rest.y) : 1e9;
     [loop] for (uint n = 0; n < 2; n++)
     {
-        float4 span = CloudSpan.SampleLevel(Exact, float3(uv, s.level), size) + nestH.y;
+        // Match the wind offset in HighMap. The low map travels at a different speed.
+        float2 iceUV = uv - 0.5 * nestU[(uint)s.level].xy / s.half;
+        float4 span = CloudSpan.SampleLevel(Exact, float3(which == 1 ? iceUV : uv, s.level), size) + nestH.y;
+        if (which == 2)
+            span.zw = CloudSpan.SampleLevel(Exact, float3(iceUV, s.level), size).zw + nestH.y;
+        // Near a handover HighMap blends two squares. Either can contain a thin sheet.
+        [branch] if (which != 0 && s.level < nestG.z && length(s.m) + block * exp2(size) >= NestEases * s.half)
+        {
+            float2 parent = OnMap(s.w, s.level + 1.0) - nestU[(uint)s.level + 1].xy;
+            float2 other = CloudSpan.SampleLevel(Exact, float3(0.5 + 0.25 * parent / s.half, s.level + 1.0), size).zw + nestH.y;
+            span.zw = float2(max(span.z, other.x), min(span.w, other.y));
+        }
         // (How far the line stays within the blocks that were taken together; straight up or down for ever.)
         float wide = block * exp2(size), reach = min(wide / max(flat, wide / 30000.0), edge);
         float low = Gap(s.height, climb, span.xy), high = Gap(s.height, climb, span.zw), gap = which == 0 ? low : which == 1 ? high : min(low, high);

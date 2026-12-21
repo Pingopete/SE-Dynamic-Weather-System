@@ -33,8 +33,17 @@ namespace WeatherSurfaces
         /// <summary>`above`: how high the camera is over the cloud base, metres (a dome is left out by how small it looks from there). `from` and `to` are of one planet.</summary>
         public void Make(CellRule rule, CellField from, CellField to, Vector3 foot, float[] reach, float above)
         {
-            rule.Find(from, foot, reach, A);
-            rule.Find(to, foot, reach, B);
+            MakeFollowing(rule, from, to, foot, reach, above, null);
+        }
+
+        internal void MakeFollowing(CellRule rule, CellField from, CellField to, Vector3 foot, float[] reach, float above, CloudInterval previous)
+        {
+            if (previous != null && (previous.Rule != rule || previous.To <= previous.From ||
+                from.Clock < previous.From || from.Clock > previous.To + 0.25 * (previous.To - previous.From)))
+                previous = null;
+            Rule = rule;
+            rule.FindForInterval(from, foot, reach, A, previous, null);
+            rule.FindForInterval(to, foot, reach, B, null, A);
             From = from.Clock;
             To = to.Clock;
             Foot = foot;
@@ -123,6 +132,9 @@ namespace WeatherSurfaces
             a.Body += (b.Body - a.Body) * share;
             a.Even += (b.Even - a.Even) * share;
             a.Vigour += (b.Vigour - a.Vigour) * share;
+            a.Ragged += (b.Ragged - a.Ragged) * share;
+            a.Filled += (b.Filled - a.Filled) * share;
+            a.Lean += (b.Lean - a.Lean) * share;
             a.Rain = MathHelper.Clamp(a.Rain + (b.Rain - a.Rain) * share, 0f, 1f);
             a.Charge = MathHelper.Clamp(a.Charge + (b.Charge - a.Charge) * share, 0f, 1f);
             a.Pool += (b.Pool - a.Pool) * share;
@@ -198,6 +210,8 @@ namespace WeatherSurfaces
             Anvils[AnvilCount++] = new Swell
             {
                 At = atX ? x.Way : Vector3.Normalize(y.Way - moves * seconds), Moves = moves, Along = one.Along, Stretch = one.Stretch,
+                AlongGrows = both ? (y.Along - x.Along) / seconds : Vector3.Zero,
+                StretchGrows = both ? (y.Stretch - x.Stretch) / seconds : 0f,
                 Radius = one.Radius, RadiusGrows = both ? (y.Radius - x.Radius) / seconds : 0f,
                 More = x.Amount, MoreGrows = (y.Amount - x.Amount) / seconds,
                 Top = one.Top, TopGrows = both ? (y.Top - x.Top) / seconds : 0f,

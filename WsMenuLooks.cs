@@ -38,10 +38,10 @@ namespace WeatherSurfaces
             },
             new[]
             {
-                "How badly a cloud is torn as it dies, and as the wind pulls it to pieces. 0: it only sinks and goes, whole to the last. Higher: more holes and more loose shreds.",
-                "How large the shreds are. Lower gives small rags, higher large ones.",
-                "How softly the shreds end. Lower is crisp, higher is smoke.",
-                "How much there is of the finest shreds on the edges of the larger ones. 0: the rags have smooth edges.",
+                "How strongly the edges of an ageing cloud thin and erode. At 0 the cloud keeps a plain edge as it fades.",
+                "Sets the size of the patches that dissolve together.",
+                "Higher values soften the remaining wisps.",
+                "Adds finer breakup to the fading edges. At 0 only the larger patches remain.",
             },
             new[]
             {

@@ -11,8 +11,8 @@ namespace WeatherSurfaces
     /// (CloudInterval), made on a worker some way ahead of when it is needed. The picture takes its domes from it
     /// (CloudMaps.cs), and rain, lightning, gusts and the ground ask it (CloudAsk.cs): one set of cells for all.
     ///
-    /// Nothing of this is saved. What cells there are comes from the seed, the weather's clock and the conditions alone
-    /// (CellRule), so a world loaded again, or a place come back to, has the cells it had.
+    /// Cell identities come from the seed and clock. Overlapping intervals carry the last visible storm shapes
+    /// forward. A new planet or a time jump starts directly at the model's current conditions.
     ///
     /// Step is for the render thread, once a frame. Everything else may be asked from any thread.
     /// </summary>
@@ -147,6 +147,8 @@ namespace WeatherSurfaces
                 if (one != _now && (into == null || one.Number < into.Number))
                     into = one;
             CellRule rule = _rule;
+            // The published interval is never reused while this worker is running.
+            CloudInterval previous = _now;
             float[] reach = { SmallReach(above), Reach(1), Reach(2) };
             double rate = view.Rate, clock = view.Clock;
             long planet = view.Key;
@@ -197,8 +199,7 @@ namespace WeatherSurfaces
                         }
                     }
 
-                    into.Rule = rule;
-                    into.Make(rule, _from, _to, foot, reach, above);
+                    into.MakeFollowing(rule, _from, _to, foot, reach, above, previous);
                 }
 
                 _took = 0.7 * _took + 0.3 * (Stopwatch.GetTimestamp() - began) / Stopwatch.Frequency;

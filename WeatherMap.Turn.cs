@@ -364,6 +364,7 @@ namespace WeatherSurfaces
 
                 // The weather that is shown is this one from now on.
                 _air = t.Air;
+            _cirrusTime = double.NaN; // A moved weather control has its own transition.
                 _sky = t.Air.Sun;
                 _air.Threads = 1;
                 for (int at = 0; at < FN; at++)

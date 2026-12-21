@@ -12,7 +12,7 @@ struct Dome
     float vigour, ragged, rain, reach;
 };
 
-// One swell of the even sheet, or one place where the base hangs lower, or one anvil: 80 bytes.
+// One swell of the even sheet, or one place where the base hangs lower, or one anvil: 96 bytes.
 struct Swell
 {
     float3 at; float radius;
@@ -20,6 +20,7 @@ struct Swell
     float3 along; float core;                   // an anvil: the way the wind up there blows it, one long; half the width of its tower, metres
     float more, moreGrows, top, stretch;        // a swell (stretch 1): how much thicker (1) or thinner (-1) the sheet is here and how fast that changes. stretch 0: the base hangs top metres lower. an anvil: how much there is of it; top: its top over the low ground, metres; stretch: so many times as long along the shear as across
     float topGrows, coreGrows, old, oldGrows;   // an anvil (0 for the rest): how fast its top rises, m/s; how fast the tower under it widens, m/s; 0 to 1 how far it has gone thin and ragged, and how fast that changes
+    float3 alongGrows; float stretchGrows;
 };
 
 StructuredBuffer<Dome> Domes : register(t46);
@@ -381,9 +382,9 @@ Targets PSDomes(Drawn i)
     o.s4 = got[3];
     o.s5 = float4(got[3].w, got[4].xyz);
     o.s6 = float4(got[4].zw, got[5].xy);
-    // (What a cell is like goes on as far outside it as its edges can stand out, or the edge would end in a wall there. The rain is only under the cell itself. Vigour and firmness: the greatest of the cells there.)
+    // (What a cell is like goes on as far outside it as its edges can stand out, or the edge would end in a wall there. The rain is only under the cell itself. Vigour and decay: the greatest of the cells there.)
     float there = saturate((most - margin) / (0.3 * -margin)), under = saturate(1.0 + rainMost / rim);
-    o.what = float4(min(top, height + passX.z), i.d.x * there, (1.0 - i.d.y) * there, i.d.z * under);
+    o.what = float4(min(top, height + passX.z), i.d.x * there, i.d.y * there, i.d.z * under);
     return o;
 }
 
@@ -404,10 +405,14 @@ DrawnSwell VSSwells(uint corner : SV_VertexID, uint which : SV_InstanceID)
     DrawnSwell o;
     float since = passX.x;
     float3 way = normalize(one.at + one.moves * since);
-    float radius = max(one.radius + one.radiusGrows * since, 0.0), reach = radius * max(one.stretch, 1.0);
+    // Wind changes continuously across a handover, including the direction
+    // and length of a cap. Ordinary swells have zero direction and rate.
+    float stretch = max(one.stretch + one.stretchGrows * since, 0.0);
+    float3 along = one.along + one.alongGrows * since;
+    float radius = max(one.radius + one.radiusGrows * since, 0.0), reach = radius * max(stretch, 1.0);
     o.a = float4(way, radius);
-    o.b = float4(one.more + one.moreGrows * since, one.top + one.topGrows * since, one.stretch, 0);
-    o.c = float4(one.along, max(one.core + one.coreGrows * since, 0.0));
+    o.b = float4(one.more + one.moreGrows * since, one.top + one.topGrows * since, stretch, 0);
+    o.c = float4(dot(along, along) > 1e-6 ? normalize(along) : one.along, max(one.core + one.coreGrows * since, 0.0));
     o.d = float4(saturate(one.old + one.oldGrows * since), 0, 0, 0);
     float2 middle = float2(dot(way, passE1.xyz), dot(way, passN1.xyz)) * nestG.x;
     float2 spot = (middle + float2(corner & 1 ? reach : -reach, corner & 2 ? reach : -reach)) / passX.y;
@@ -544,10 +549,8 @@ Floors PSFloor(float4 at : SV_Position)
     o.d = float4(air.Dry, air.Snow, Ground.SampleLevel(Round, place, 0).r * passS.w, air.Dust);
     // The high sheet's own share. (Laid down as thickness, so that what is added to it adds up.)
     float amount = -log(1.0 - min(air.High, 0.95));
-    // Grazing rays can turn even wispy background ice into a second bright rim.
-    // Fade just that contribution. Tower anvils are added separately by PSAnvils.
-    if (passEye.w > 0.5)
-        amount *= smoothstep(0.08, 0.32, abs(LayerSlope(way, air.HighBase + 0.5 * air.HighDeep)));
+    // Cirrus belongs to the air column, even when the eye is level with it.
+    // HighPart integrates the path through the sheet, including grazing rays.
     o.high = float4(amount, amount * air.HighBase * 0.001, amount * air.HighDeep * 0.001, 0.0);
     return o;
 }
@@ -578,6 +581,9 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
 
     // How much of the ice there is an anvil's, and how near its tower: thicker there by far.
     float anvil = saturate(flow.z / least), near = flow.w / least;
+    // The ratio alone stays near one as the last trace of a tower vanishes.
+    // Only a substantial column can supply an opaque head and its extra thickness.
+    near *= smoothstep(0.0, 0.65, flow.z);
     float thick = smoothstep(0.0, 1.0, share), head = anvil * thick;
     [branch] if (nestH.w > 0.5)
     {
@@ -644,9 +650,17 @@ float4 PSSpan(float4 at : SV_Position) : SV_Target
                 t = max(t, even.y);
             if (t > 0.0)
                 span.xy = float2(max(span.x, ground.x + t + nestT.w), min(span.y, ground.x - 0.25 * nestT.w));
-            float4 high = CloudHigh.SampleLevel(Smooth, float3(spot, passY.x), 0);
-            if (high.x > 0.0)
-                span.zw = float2(max(span.z, high.y - nestH.y + high.z), min(span.w, high.y - nestH.y));
+            // One mean height can miss both sides of a sloping sheet. Bound all
+            // four samples used by the linear filter, allowing for half precision.
+            float3 iceSpot = float3(spot, passY.x);
+            float4 cover = CloudHigh.GatherRed(Smooth, iceSpot);
+            if (any(cover > 0.0))
+            {
+                float4 bases = CloudHigh.GatherGreen(Smooth, iceSpot) - nestH.y;
+                float4 caps = bases + CloudHigh.GatherBlue(Smooth, iceSpot);
+                span.z = max(span.z, max(max(caps.x, caps.y), max(caps.z, caps.w)) + 8.0);
+                span.w = min(span.w, min(min(bases.x, bases.y), min(bases.z, bases.w)) - 8.0);
+            }
         }
 
     // Rain: where any of it that comes down over this block can have set out from, there is something to see all the way to the ground.

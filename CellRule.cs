@@ -5,9 +5,8 @@ using VRageMath;
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// The cells of rising air. What cells there are, and how strong, large and old each is, is worked out from the seed,
-    /// the weather's clock and the conditions, and from nothing else: nothing is remembered from one time to the next, so
-    /// there is nothing to save, and a world loaded again has the cells it had.
+    /// The seed, clock and local air determine the cells of rising air and their target dimensions.
+    /// Live intervals also carry the geometry of large storms forward (StormGrowth).
     /// </summary>
     internal sealed unsafe partial class CellRule
     {
@@ -200,6 +199,9 @@ namespace WeatherSurfaces
 
         /// <summary>Every cell within reach of a place at the moment of `air`. `reach`: metres along the ground, for each size of patch.</summary>
         public void Find(CellField air, Vector3 foot, float[] reach, CellSet into)
+            => FindForInterval(air, foot, reach, into, null, null);
+
+        internal void FindForInterval(CellField air, Vector3 foot, float[] reach, CellSet into, CloudInterval previous, CellSet start)
         {
             double clock = air.Clock;
             into.Clock = clock;
@@ -233,6 +235,9 @@ namespace WeatherSurfaces
                             Anvils(air, into, ref cells[n], near);
                     }
                 });
+                // Smaller cells and the sky queries must see the same large storms.
+                if (kind == 2)
+                    StormGrowth.Continue(this, into, previous, start);
             }
         }
 

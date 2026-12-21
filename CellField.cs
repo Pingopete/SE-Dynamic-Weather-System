@@ -16,7 +16,7 @@ namespace WeatherSurfaces
         public float Vigour, Ragged, Rain, Reach;           // 0 to 1 each; Reach: how far outside it a ball still counts, metres (0: as far as the map keeps)
     }
 
-    /// <summary>One swell of the even sheet, or one anvil, as the graphics card gets it. 80 bytes.</summary>
+    /// <summary>One swell of the even sheet, or one anvil, as the graphics card gets it. 96 bytes.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct Swell
     {
@@ -25,6 +25,7 @@ namespace WeatherSurfaces
         public Vector3 Along; public float Core;           // of an anvil: the way the wind up there blows it, from the tower, one long; half the tower's own width, metres
         public float More, MoreGrows, Top, Stretch;         // a swell (Stretch 1): how much thicker (1) or thinner (-1) the sheet is; an anvil: how much there is of it. Top: an anvil's, metres over the low ground; under a cell that rains (Stretch 0): how much lower the cloud base hangs there, metres. Stretch: an anvil: so many times as long along the shear as across
         public float TopGrows, CoreGrows, Old, OldGrows;    // an anvil (0 for the rest): metres a second its top rises; metres a second the tower under it widens; 0 to 1 how far it has gone thin and ragged, and how fast that changes
+        public Vector3 AlongGrows; public float StretchGrows;   // change per weather second, zero for ordinary swells
     }
 
     /// <summary>One cell of rising air at one moment: what rain, lightning, sound, gusts and the ground go by.</summary>
