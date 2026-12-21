@@ -558,7 +558,9 @@ float4 PSRub(DropOut i) : SV_Target
                 int level = map / 3, axis = map % 3;
                 Vector2 centre = Across(input.Camera, axis) / Scales[level];
 
-                // How long the square has stayed where it was (also while nothing looks at it: it is then begun anew, if it is short, the moment it is looked at again).
+                // How long the square has stayed where it was. (Measured from where it was last worked out. So while nothing looks at it the time counts only
+                // if the camera has not left that place: then a short map is begun anew the moment it is looked at again. If the camera went on a little
+                // while it was hidden and then stopped, the count begins when it is looked at again, and it is begun anew a fifth of a second later.)
                 float wentX = Math.Abs(centre.X - plane.LastX), wentY = Math.Abs(centre.Y - plane.LastY);
                 plane.Rest = plane.Placed && Math.Max(wentX, wentY) < 0.01f * set.Reach ? plane.Rest + seconds : 0f;
 
