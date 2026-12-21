@@ -265,6 +265,8 @@ namespace WeatherSurfaces
         // cockpit's air).
         internal static bool SeatKeepsOut(bool fliesShip, bool pressurized) => fliesShip && pressurized;
 
+        private static Vector3D Head(MyCharacter person) => person.PositionComp.WorldAABB.Center + (Vector3D)person.WorldMatrix.Up * 0.6;
+
         private static bool SealedSeat(MyCharacter person)
         {
             var seat = (person.Parent as MyCockpit)?.BlockDefinition;
@@ -364,6 +366,9 @@ namespace WeatherSurfaces
                 if ((!listen && !WsMenu.IsOpen) || person == null || camera == null || Sandbox.MySandboxGame.IsPaused)
                 {
                     Stop();
+                    // The general rain (RainSound) goes by the seat whether or not the sounds here are turned up.
+                    if (person != null && camera != null && !Sandbox.MySandboxGame.IsPaused)
+                        InSealedSeat = SealedSeat(person) && Vector3D.DistanceSquared(Head(person), camera.Position) <= 4.0;
                     return;
                 }
                 float dt = _last == 0 ? 1f / 60f : Math.Min(0.1f, (float)(now - _last) / Stopwatch.Frequency);
@@ -373,7 +378,7 @@ namespace WeatherSurfaces
                 {
                     _next = now + Stopwatch.Frequency / 12;
                     var feet = person.PositionComp.GetPosition();
-                    Measure(now, person, person.PositionComp.WorldAABB.Center + (VRageMath.Vector3D)person.WorldMatrix.Up * 0.6, feet, camera.Position);
+                    Measure(now, person, Head(person), feet, camera.Position);
                 }
                 _atPlayer = WeatherState.FlakesAuto ? (_open ? _fall : 0f) : -1f;
                 if (audio == null)
