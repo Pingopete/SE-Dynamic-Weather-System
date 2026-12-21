@@ -148,7 +148,7 @@ $pt1 = $asm1.GetType("WeatherSurfaces.Plugin")
 Write-Host ("  HostedByBootstrap={0}  BuildStamp={1}  LoadGeneration={2}" -f $pt1.GetProperty("HostedByBootstrap").GetValue($null), $pt1.GetProperty("BuildStamp").GetValue($null), $pt1.GetProperty("LoadGeneration").GetValue($null))
 $p1 = @(Get-WsPatches)
 $p1 | ForEach-Object { Write-Host ("  patch: {0} [{1}]" -f $_.Target, $_.Kind) }
-$initial = if ($asm1.GetType("WeatherSurfaces.RainPixels")) { 39 } elseif ($asm1.GetType("WeatherSurfaces.MaterialTest")) { 37 } elseif ($asm1.GetType("WeatherSurfaces.SceneTimings")) { 31 } elseif ($PreviousDll -and !$asm1.GetType("WeatherSurfaces.SunFlare")) { 23 } else { 24 }
+$initial = if ($asm1.GetType("WeatherSurfaces.FrameLimits")) { 42 } elseif ($asm1.GetType("WeatherSurfaces.RainPixels")) { 39 } elseif ($asm1.GetType("WeatherSurfaces.MaterialTest")) { 37 } elseif ($asm1.GetType("WeatherSurfaces.SceneTimings")) { 31 } elseif ($PreviousDll -and !$asm1.GetType("WeatherSurfaces.SunFlare")) { 23 } else { 24 }
 Expect "$initial game patches applied by the starting build" ($p1.Count -eq $initial)
 Expect "all of them belong to the running copy, none to plugin.dll" ((Count-In $p1 $asm1) -eq $p1.Count -and (Count-In $p1 $pluginAsm) -eq 0)
 $boot.Update()
@@ -231,8 +231,11 @@ $layers.SetValue($layers[4],1)
 Expect "other flares are untouched" ([object]::ReferenceEquals($layers,$filter.Invoke($null, @(,$layers))))
 $active.SetValue($null,$false)
 Expect "Pixel mask hooks ready" ((Get-WsType $asm2 "RainPixels").GetProperty("Supported", $all).GetValue($null))
-Expect "39 game patches including the pixel probes and solar flare hook" ($p2.Count -eq 39 -and @($p2 | Where-Object { $_.Target -eq 'MyFlareRenderer.Draw' -and $_.Kind -eq 'Transpilers' }).Count -eq 1)
-Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq 39 -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
+# The frame limit rows (FrameLimits.cs) hook the game's Present twice and SetTimings once: 42 with them, 39 in a build before them.
+$whole = if ($asm2.GetType("WeatherSurfaces.FrameLimits")) { 42 } else { 39 }
+if ($whole -eq 42) { Expect "the three frame limit hooks are among them (Present before and after, SetTimings after)" (@($p2 | Where-Object { ($_.Target -eq 'MyDX11Render.Present' -and $_.Kind -in 'Prefixes','Postfixes') -or ($_.Target -eq 'MyDX11Render.SetTimings' -and $_.Kind -eq 'Postfixes') }).Count -eq 3) }
+Expect "$whole game patches including the pixel probes and solar flare hook" ($p2.Count -eq $whole -and @($p2 | Where-Object { $_.Target -eq 'MyFlareRenderer.Draw' -and $_.Kind -eq 'Transpilers' }).Count -eq 1)
+Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq $whole -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
 Expect "the three copies have different module ids" (@($pluginAsm.ManifestModule.ModuleVersionId, $asm1.ManifestModule.ModuleVersionId, $asm2.ManifestModule.ModuleVersionId | Select-Object -Unique).Count -eq 3)
 
 Write-Host "`n== 3b. what the old copy handed to the new ==" -ForegroundColor Cyan
@@ -266,7 +269,7 @@ $pt2.GetMethod("RequestHotReload").Invoke($null, @())
 $boot.Update()
 $asm3 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 $p3 = @(Get-WsPatches)
-Expect "third copy owns all 39 patches" ((Count-In $p3 $asm3) -eq 39 -and $p3.Count -eq 39)
+Expect "third copy owns all $whole patches" ((Count-In $p3 $asm3) -eq $whole -and $p3.Count -eq $whole)
 Expect "no weather was held for this reload, and the third copy was left none" (([string](Get-WsType $asm3 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
 Expect "with no world the second copy let go of what lies on things, and the third has nothing" (([string](Get-WsType $asm3 "Scene").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
 Expect "with no world the second copy let go of the ground, and the third has nothing on it" (([string](Get-WsType $asm3 "GroundRecord").GetMethod("TestTaken", $all).Invoke($null, @())) -eq "nothing")
@@ -291,7 +294,7 @@ $boot.Update()
 $asm5 = $bt.GetField("_coreAssembly", $all).GetValue($boot)
 Set-WsNew $asm5 1
 Expect "and the fifth copy takes it up again, bit for bit" (([string](Get-WsType $asm5 "WeatherMap").GetMethod("TestTaken", $all).Invoke($null, @())) -eq $new4)
-Expect "the fifth copy owns all 39 patches" ((Count-In @(Get-WsPatches) $asm5) -eq 39)
+Expect "the fifth copy owns all $whole patches" ((Count-In @(Get-WsPatches) $asm5) -eq $whole)
 $boot.Dispose()
 Expect "no patches left after Dispose" (@(Get-WsPatches).Count -eq 0)
 
