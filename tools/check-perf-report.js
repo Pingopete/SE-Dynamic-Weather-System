@@ -89,6 +89,33 @@ async function test() {
         row(2, "map_policy", policy + ",split_half", 2, 1, 0, 0.01, 2)]);
     check(format(staged).includes("Split L0 preparations 1, publications 1") &&
         !format(reuse).includes("Split L0"), "split refresh timestamps and legacy rows");
+    // A linear drift of 0.1 ms per hold cancels against the adjacent controls.
+    // Pass answers arrive late. Two depth draws belong to the same frame.
+    const series = [header, row(0, "start", "test")], late = [];
+    let id = 0;
+    for (let phase = 0; phase <= 32; phase++) {
+        const mode = phase%2 ? Math.min((phase+1)/2,(33-phase)/2) : 0;
+        for (let j = 0; j < 19; j++) {
+            id++;
+            const ms = j < 10 ? 900 : 30 + phase/10 - mode;
+            series.push(row(id, "material", "omit "+mode, phase, mode, j < 10 ? 100 : 500),
+                row(id, "frame", "f", ms), row(id, "view", "v", 0,0,0,3840,2160),
+                row(id, "direction", "d", 0,1,0,0,0,0), row(id, "weather", "w", 0,0,0.4));
+            late.push(row(id, "pass", "instance surfaces", ms-10), row(id, "pass", "instance depth", 1),
+                row(id, "pass", "instance depth", 2));
+            if (phase === 1 && j >= 17) late.push(row(id, "missing", "pass"));
+        }
+    }
+    const comparedModes = await run([...series,...late,row(id+1,"end","materials complete",0)]);
+    const modeReport = comparedModes.materials;
+    check(comparedModes.groups[0].samples.get("Pass   instance depth").p50 === 3, "per-frame depth sum");
+    check(modeReport.some(x=>/^omit 8 1\s+8\.000\s+8\.000\s+-\s+0\.000/.test(x)) &&
+        modeReport.some(x=>/^omit 8 2\s+8\.000\s+8\.000/.test(x)), "paired controls, reversed order and transition exclusion");
+    check(modeReport.some(x=>/^omit 1 1\s+-\s+-/.test(x)) && modeReport.some(x=>/^omit 1 2\s+1\.000/.test(x)),
+        "gaps cannot become savings");
+    check(!modeReport.some(x=>x.includes("Warning")), "steady controls");
+    const movement = await run([...series,row(id, "direction", "d", 1,0,0,0,0,1)]);
+    check(movement.materials.filter(x=>x.includes("Warning")).length === 2, "camera and weather warnings");
     let rejected = false;
     try { await run(["wrong file"]); } catch { rejected = true; }
     check(rejected, "header validation");

@@ -83,6 +83,8 @@ namespace WeatherSurfaces
         /// </summary>
         public static bool GameIsBehind => Fingerprint != null && !string.Equals(_loaded, Fingerprint, StringComparison.Ordinal);
 
+        internal static bool CanTestMaterials => Active && Fingerprint != null && !Checking && !GameIsBehind && !_usingDevOverlay;
+
         /// <summary>
         /// Starts installing the current overlay. Returns true when the override on disk was already
         /// current and is now active; otherwise the check runs in the background and <see cref="Poll"/>

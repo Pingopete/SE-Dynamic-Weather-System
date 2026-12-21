@@ -121,6 +121,9 @@ namespace WeatherSurfaces
             }
 
             PollShaderCheck();
+            string materialResult = PerfTrace.CheckMaterialTest();
+            if (materialResult != null)
+                MyAPIGateway.Utilities?.ShowMessage("WeatherSurfaces", materialResult);
             ShaderMemo.Tick();
             NoteShelter();
             Commands.TryRegister();

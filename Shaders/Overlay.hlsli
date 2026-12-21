@@ -92,8 +92,8 @@ cbuffer WS_Extra : register(b12)
     float4 ws_more;             // x = how well frost on glass holds against wind (1 normal), y = how many lamps follow, z = how strongly drops glint from them, w = how much mist has gathered on glass
     WS_Light ws_lights[8];
     float4 ws_last;             // y = how far frost has built up in full rain, z = how far mist has (both 0 to 1); x = the share of the rain that gets round as spray to surfaces it does not fall on (must match DropSim.Exposure), w = 1 when set
-    float4 ws_landAt;           // (Not in use any more, and left where they are so that nothing after them moves: a square of ground round the camera,
-    float4 ws_landEast;         // which what lies on the ground was drawn from before there was a record of the whole planet. Nought in w: there is none.)
+    float4 ws_landAt;           // x is reserved for /ws perf materials. Remaining fields preserve the old ground layout.
+    float4 ws_landEast;
     float4 ws_landNorth;
     float4 ws_land[256];
     float4 ws_wet;              // x = how far off wet ground still shines (metres; 0 = any distance), y = how much of flat wet ground stands in puddles (0 = none), z = how much of the light from all round is left to what is indoors, w = 1 when the sky's light is in use
@@ -115,6 +115,16 @@ cbuffer WS_Extra : register(b12)
     float4 ws_flat;             // x = the radius that the game flattens far ground towards (WS_HighAt); w = 1 when there is a record of the ground of the planet given above
     float4 ws_slopes;           // how steep ground can be that snow lies on (x, y) and dust (z, w): the cosine of the slope at which none does any more, and what brings the cosine from there to 1 where all of it does
 };
+
+// A uniform switch in spare space, shared by all material variants. Zero outside
+// a comparison. Keep in sync with MaterialTest.Names. No simulation state changes.
+#define WS_TEST_OBJECTS      (ws_landAt.x == 1 || ws_landAt.x == 8)
+#define WS_TEST_RAIN_PATHS   (ws_landAt.x == 2 || ws_landAt.x == 3)
+#define WS_TEST_ROOMS        (ws_landAt.x == 3)
+#define WS_TEST_WET_FINISH   (ws_landAt.x == 4)
+#define WS_TEST_LAYERS       (ws_landAt.x == 5)
+#define WS_TEST_TERRAIN      (ws_landAt.x == 6 || ws_landAt.x == 8)
+#define WS_TEST_GLASS        (ws_landAt.x == 7 || ws_landAt.x == 8)
 
 // Every sealed-room map side by side along X. One value per grid cell: how much of the
 // build-up is kept out (1 in a sealed room or a solid block, 0 in the open).
@@ -614,6 +624,9 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
     bool fed = ws_tune.w > 0.5;
     float tProbe = fed ? ws_tune.y : 0.6;
     bool shelterOn = fed && ws_misc.y > 0.5;
+#ifdef WS_OPAQUE_PASS
+    if (!terrain && WS_TEST_ROOMS) shelterOn = false;
+#endif
 
     // The ground's build-up belongs to the planet the camera is on. Terrain of any other
     // body (a neighbouring planet or moon in the sky, an asteroid) gets nothing.
@@ -1648,7 +1661,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         // (What rain does goes by where the rain lands, which the maps of the grids know only coarsely. Asked only while there is any.)
         float openToRain = 1.0 - shelter.x;
         [branch]
-        if (WS_Watered(WS_wetWhole.y))
+        if ((terrain || !WS_TEST_RAIN_PATHS) && WS_Watered(WS_wetWhole.y))
         {
             openToRain = WS_OpenToRain(camRel, geomN, terrain, shelter);
             laid.x = WS_wetWhole.x * openToRain;
@@ -1678,7 +1691,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
 
         // The first part: what water does.
         [branch]
-        if (mapped || WS_Watered(most.x))
+        if ((terrain || !WS_TEST_WET_FINISH) && (mapped || WS_Watered(most.x)))
         {
             // Rain does not cover a surface, it changes it: darker where the material soaks it
             // up, shinier everywhere, with drops on top that catch the light.
@@ -1769,7 +1782,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             lies = loose = WS_landNow.yz * WS_Holds(camRel, geomN);
 
         [branch]
-        if (max(lies.x + lies.y, loose.x + loose.y) > 0.002 || (WS_DebugView() && !mapped))
+        if ((terrain || !WS_TEST_LAYERS) && (max(lies.x + lies.y, loose.x + loose.y) > 0.002 || (WS_DebugView() && !mapped)))
         {
             // Creases and recesses fill first.
             float crevice = 1.0 - saturate(output.ao);
@@ -1951,6 +1964,7 @@ void WS_GroundShow(PixelInterface pixel, inout MaterialOutputInterface output, f
 
 void WS_ApplyOverlay(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal)
 {
+    [branch] if (WS_TEST_OBJECTS) return;
     WS_Apply(pixel, output, geomNormal, false);
 }
 
@@ -1958,6 +1972,7 @@ void WS_ApplyTerrain(PixelInterface pixel, inout MaterialOutputInterface output,
 {
     // The ground fault view, while one is asked for, in place of everything else that is done to the ground here. (Off,
     // which is nearly always, it is this one test of a number the shader has already been sent.)
+    [branch] if (WS_TEST_TERRAIN) return;
     float groundView = WS_GroundView();
 
     [branch]
@@ -2029,7 +2044,7 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
 
     // Nothing built up anywhere, or a hologram / projection (those carry a negative dither value).
     [branch]
-    if (WS_Active(false) && pixel.custom_alpha.y >= 0)
+    if (!WS_TEST_GLASS && WS_Active(false) && pixel.custom_alpha.y >= 0)
     {
         float3 n = normalize(pixel.custom.normal);
         float3 camRel = ReconstructWorldPosition(pixel.screen_position.z, screen_to_uv(pixel.screen_position.xy));

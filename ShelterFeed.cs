@@ -387,6 +387,8 @@ namespace WeatherSurfaces
                 }
 
                 RoomCount = rooms;
+                // Zero restores all materials on the next frame after an early stop.
+                data.Data[LandIndex] = PerfTrace.MaterialMode();
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
             catch (Exception ex)

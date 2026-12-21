@@ -12,6 +12,51 @@ starts with recording off. The last row says why the recording ended and how
 many events were dropped. The writer flushes about five times per second and
 stops around 256 MiB. Treat an absent end row as an interrupted capture.
 
+## Measuring material costs at a fixed view
+
+After the built-in overlay has finished loading, face the base and run
+`/ws perf materials`. Keep the same view and weather for 59 seconds. Use
+a weather speed of 0× for a controlled comparison. No manual marks are
+necessary. The test starts its own recording and refuses to replace one
+already running. It temporarily bypasses rendering effects, then restores
+the full image automatically. Use `/ws perf stop` to cancel. Normal
+`/ws perf start` recordings keep the full image throughout.
+
+Each bypass lasts 1.75 seconds, with a full-quality hold before and after.
+The sequence repeats in reverse order. The last 1.25 seconds allow delayed
+GPU answers to arrive. The simulation, shared water maps and saved settings
+remain in use. The `material` event records the bypass name, phase number,
+mode number and elapsed milliseconds in the phase on the source frame.
+The `pass` events record GPU ms for individual command lists. Repeated
+lists in one frame are summed. Depth includes shadow rendering. Probes
+draw reflection views. Transparency includes glass and other game work.
+
+`node tools/perf-report.js path-to-flight.tsv` prints both trials. The
+comparison drops the first 350 and last 150 ms of each hold and frames
+with missing timing events. Each column uses the average of the two
+neighboring full-hold medians minus the bypass median, with at least
+eight samples in each hold. A positive delta estimates the cost removed.
+Look for repeatable differences larger than the typical absolute change
+between consecutive full holds. Check for camera and weather warnings.
+
+| Bypass | What the test skips |
+| --- | --- |
+| Opaque objects | The weather overlay on non-terrain opaque surfaces, including blocks and characters |
+| Rain paths | Fine rain exposure rays and breakup on those surfaces |
+| Rain paths and room maps | Also skips room shelter sampling on those surfaces |
+| Wet finish | Darkening, gloss, surface drops and puddles on those surfaces |
+| Snow and dust | The deposited layer on those surfaces |
+| Terrain | Ground material changes including snow appearance |
+| Glass | Weather applied to transparent panes |
+| All overlays | Opaque objects, terrain and glass together |
+
+The trials overlap. Compare the two rain-path rows to estimate the extra
+room-map cost with fine rain exposure disabled. Bypassing a calculation
+may change later shading. A bypass still runs the engine draw and uses the
+same compiled shader, so the delta estimates marginal runtime cost. It
+cannot measure all plugin overhead or reproduce an unmodified game. The
+ordinary breakdown below the comparison mixes both kinds of frames.
+
 ## Checking the nearest cloud map
 
 Hold a view for 20 seconds with `/ws perf mark steady`, then use

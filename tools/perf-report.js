@@ -36,6 +36,7 @@ function summary(values) {
 // Exclude the boundary frame, since it may contain work from both sides of a mark.
 async function analyse(read) {
     const frames = new Map(), marks = [], groups = [], seen = new Map();
+    const material = new Map();
     const result = { groups, end: null, bad: 0, start: false, unpaired: 0 };
     let lines = 0;
     await read(line => {
@@ -49,6 +50,14 @@ async function analyse(read) {
         if (kind === "start") result.start = true;
         if (kind === "end" && count(a)) result.end = { reason: safe(row[4]), dropped: a };
         if (kind === "mark") marks.push({ id, name: safe(row[4]) });
+        if (kind === "material" && count(a) && a <= 32) {
+            const mode = numeric(row[6]), offset = numeric(row[7]);
+            const expected = a % 2 === 0 ? 0 : a < 16 ? (a + 1) / 2 : (33 - a) / 2;
+            if (mode !== expected || !Number.isFinite(offset) || material.has(id)) result.bad++;
+            // Discard both sides of a transition and the final readback tail.
+            else if (offset >= 350 && offset < 1600)
+                material.set(id, { phase: a, mode, name: safe(row[4]), pass: new Map() });
+        }
         if (kind !== "frame") return;
         if (!(a > 0) || frames.has(id)) { result.bad++; return; }
         frames.set(id, { ms: a, hooks: numeric(row[6]), gc: row.slice(7, 10).map(numeric) });
@@ -67,6 +76,7 @@ async function analyse(read) {
         while (m < marks.length && marks[m].id < id) group = open(marks[m++].name);
         if (m < marks.length && marks[m].id === id) { frames.delete(id); continue; }
         const f = frames.get(id);
+        if (material.has(id)) material.get(id).ms = f.ms;
         group.n++;
         sample(group, "Frame  interval", f.ms);
         sample(group, "CPU    render hooks", f.hooks);
@@ -105,18 +115,27 @@ async function analyse(read) {
         if (row.length !== 11) return;
         const id = numeric(row[1]), kind = row[3], g = frames.get(id);
         if (!g) {
-            if (kind === "gpu" || kind === "detail" || kind === "window" || kind === "stage") result.unpaired++;
+            if (kind === "gpu" || kind === "detail" || kind === "window" || kind === "stage" || kind === "pass") result.unpaired++;
             return;
         }
         const a = numeric(row[5]), b = numeric(row[6]), c = numeric(row[7]);
+        const test = material.get(id);
+        if (test) {
+            if (kind === "missing") test.missing = true;
+            if (kind === "pass" && a >= 0) test.pass.set(row[4], (test.pass.get(row[4]) || 0) + a);
+            if (kind === "direction") { test.direction = [a,b,c]; test.speed = numeric(row[10]); }
+            if (kind === "view") { test.motion = c; test.size = row[8] + "x" + row[9]; }
+            if (kind === "weather") test.rain = c;
+        }
         const spike = g.slowest.get(id);
         switch (kind) {
             case "gpu":
             case "stage":
+            case "pass":
             case "window":
             case "detail": {
                 if (!(a >= 0)) { result.bad++; g.missing.add(id); break; }
-                const key = (kind === "gpu" ? "GPU    " : kind === "window" ? "Window " : kind === "stage" ? "Stage  " : "Part   ") + safe(row[4]);
+                const key = (kind === "gpu" ? "GPU    " : kind === "window" ? "Window " : kind === "stage" ? "Stage  " : kind === "pass" ? "Pass   " : "Part   ") + safe(row[4]);
                 let spans = g.timings.get(key);
                 if (!spans) g.timings.set(key, spans = new Map());
                 spans.set(id, (spans.get(id) || 0) + a);
@@ -249,7 +268,52 @@ async function analyse(read) {
         g.timings.clear();
         for (const [name, values] of g.samples) g.samples.set(name, summary(values));
     }
+    if (material.size) result.materials = compareMaterials([...material.values()]);
     return result;
+}
+
+// Delayed timestamps have already been joined by source frame. Use the two
+// adjacent control holds, not a time-weighted average biased toward faster modes.
+function compareMaterials(rows) {
+    const holds = Array.from({length:33}, () => []);
+    const output = ["Material comparison in ms. Each row is full minus bypass. Positive means the bypass was faster.",
+        "Columns overlap. Each pair of trials runs in opposite order. Dashes mean insufficient samples."];
+    const valid = rows.filter(f => f.ms && !f.missing);
+    for (const f of valid) holds[f.phase].push(f);
+    const axis = valid.find(f => f.direction)?.direction;
+    const rain = valid.map(f => f.rain).filter(Number.isFinite);
+    if (!axis || valid.some(f => !f.direction?.every(Number.isFinite) || Math.hypot(...f.direction.map((x,i) => x-axis[i])) > 0.0175 ||
+            !(f.motion >= 0 && f.motion < 0.5) || !f.size || f.size !== valid[0].size))
+        output.push("Warning - camera movement, resolution change or missing view data. Repeat with a fixed camera.");
+    if (valid.some(f => f.speed !== 0) || rain.length !== valid.length || Math.max(...rain)-Math.min(...rain) > 0.01)
+        output.push("Warning - weather may have changed. Check rain and the weather clock.");
+    const columns = ["frame", "instance surfaces", "legacy surfaces", "instance depth", "legacy depth", "transparency"];
+    const medians = holds.map(hold => columns.map(key => {
+        const sample = hold.map(f => key === "frame" ? f.ms : f.pass.get(key)).filter(Number.isFinite);
+        return sample.length >= 8 ? summary(sample).p50 : NaN;
+    }));
+    const field = x => (Number.isFinite(x) ? x.toFixed(3) : "-").padStart(10);
+    const line = (name, values) => name.padEnd(31) + values.map(field).join("");
+    output.push("Included " + valid.length + " settled frames. Excluded " + (rows.length-valid.length) + " with gaps.",
+        "Bypass / trial".padEnd(31) + ["Frame","Instances","Legacy","I. depth","L. depth","Transp."].map(x=>x.padStart(10)).join(""));
+    const full = medians.filter((_,i) => i%2 === 0);
+    output.push(line("Full (median of full holds)", columns.map((_,k) => {
+        const values = full.map(m => m[k]).filter(Number.isFinite);
+        return values.length ? summary(values).p50 : NaN;
+    })));
+    output.push(line("Typical full-to-full change", columns.map((_,k) => {
+        const changes = full.slice(1).map((m,i) => Math.abs(m[k] - full[i][k])).filter(Number.isFinite);
+        return changes.length ? summary(changes).p50 : NaN;
+    })));
+    const delta = i => medians[i].map((x,k) => (medians[i-1][k] + medians[i+1][k]) / 2 - x);
+    for (let mode = 1; mode <= 8; mode++) {
+        const first = 2*mode-1, second = 32-first;
+        const name = (holds[first][0] || holds[second][0])?.name || "mode " + mode;
+        output.push(line(name+" 1", delta(first)), line(name+" 2", delta(second)));
+    }
+    output.push("Instances and Legacy time visible surfaces. Depth includes shadow draws. Transp. includes glass.",
+        "The ordinary breakdown below includes both full and bypass frames. Avoid adding nested timings.");
+    return output;
 }
 
 function format(current, before) {
@@ -261,12 +325,14 @@ function format(current, before) {
     }
     if (before) notes(before, "Reference");
     notes(current, before ? "Candidate" : "Flight");
+    if (before?.materials) out.push("Reference test", ...before.materials);
+    if (current.materials) out.push(...current.materials);
     out.push("Times in ms. Parts are inside GPU passes. CPU calls may overlap. Missing rows stay unknown.",
              "GPU samples count frames reporting each pass. Call and update samples count individual events.");
     out.push("Windows and stages include GPU work and waits. Stages subdivide windows. Both overlap plugin passes.");
     const title = g => g.label === null ? "Unmarked" : g.label + (g.occurrence > 1 ? " #" + g.occurrence : "");
     const same = (a, b) => a.label === b.label && a.occurrence === b.occurrence;
-    const classes = ["Frame", "Window", "Stage", "GPU", "Map", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB", "s"];
+    const classes = ["Frame", "Window", "Stage", "Pass", "GPU", "Map", "Part", "CPU", "Call", "Update", "Plan", "Count", "Metres", "m/s", "MiB", "s"];
     const order = key => classes.indexOf(key.split(" ")[0]);
     const field = x => " " + x.toFixed(3).padStart(9);
     function describe(g, prefix) {

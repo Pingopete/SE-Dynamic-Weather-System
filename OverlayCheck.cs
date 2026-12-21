@@ -1343,11 +1343,14 @@ namespace WeatherSurfaces
                 // they depend on is not what they were run for.
                 string builtIn = Settings.Snapshot(), rained = null;
                 int failed = 0, compared = 0, drawn = 0;
+                bool materialTest = only == "material-test";
+                var seenMode = new bool[MaterialTest.Names.Length];
                 var watch = Stopwatch.StartNew();
                 said.AppendLine().AppendLine("scenes (" + Views.Length + " views each, " + Wide + " x " + Tall + "; every number the overlay hands on, as 32-bit numbers):");
                 foreach (Case test in Cases)
                 {
-                    if (!string.IsNullOrEmpty(only) && test.Name.IndexOf(only, StringComparison.OrdinalIgnoreCase) < 0)
+                    if (materialTest ? test.Name != "rain-under-a-canopy" && test.Name != "mixed-snow-after-rain"
+                        : !string.IsNullOrEmpty(only) && test.Name.IndexOf(only, StringComparison.OrdinalIgnoreCase) < 0)
                         continue;
 
                     Settings.Restore(builtIn);
@@ -1386,8 +1389,30 @@ namespace WeatherSurfaces
                             View view = Views[n];
                             Give(_frameBuffer, MakeFrameConstants(test, view));
                             float[] constants = MakeConstants(test, view);
+                            if (materialTest) constants[ShelterFeed.LandIndex] = 0;
                             Give(_extraBuffer, constants);
                             Draw(one_, test, view);
+                            if (materialTest)
+                            {
+                                var full = one_.Out;
+                                for (int mode = 1; mode < seenMode.Length; mode++)
+                                {
+                                    if (seenMode[mode]) continue;
+                                    constants[ShelterFeed.LandIndex] = mode;
+                                    Give(_extraBuffer, constants);
+                                    Draw(one_, test, view);
+                                    var bypass = new Difference();
+                                    bypass.Add(one_.Out, full, view.Name, true);
+                                    seenMode[mode] = bypass.Pixels > 0;
+                                }
+                                constants[ShelterFeed.LandIndex] = 0;
+                                Give(_extraBuffer, constants);
+                                Draw(one_, test, view);
+                                var restored = new Difference();
+                                restored.Add(one_.Out, full, view.Name, true);
+                                if (restored.Pixels != 0)
+                                    throw new Exception("Material test failed to restore " + view.Name);
+                            }
                             sheet[n] = one_.Shown;
                             foreach (float[] picture in one_.Out)
                             {
@@ -1464,6 +1489,12 @@ namespace WeatherSurfaces
                     }
                 }
 
+                if (materialTest)
+                    for (int mode = 1; mode < seenMode.Length; mode++)
+                    {
+                        if (!seenMode[mode]) failed++;
+                        said.AppendLine(MaterialTest.Names[mode] + (seenMode[mode] ? " changed and restored" : " did not change"));
+                    }
                 bool probeFoliage = string.IsNullOrEmpty(only) || string.Equals(only, "foliage", StringComparison.OrdinalIgnoreCase);
                 if (probeFoliage)
                 {

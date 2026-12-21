@@ -33,6 +33,12 @@ namespace WeatherSurfaces
             // stage boundaries in a separate pool so changing passes cannot move
             // the next frame's sky or shadow boundary onto that same query.
             public readonly Query[] Stages = new Query[20];
+            // Optional immediate-context pairs. Never spend the timestamp budget
+            // for weather passes or outer stages on individual shadow cascades.
+            public readonly Query[] PassQueries = new Query[80];
+            public readonly string[] PassNames = new string[40];
+            public int PassCount;
+            public long PassFrame;
             public readonly Query[] Submitted = new Query[Marks];
             public readonly string[] Name = new string[Marks];
             public readonly long[] Times = new long[Marks], Source = new long[Marks];
@@ -117,6 +123,8 @@ namespace WeatherSurfaces
                     old.Asked = false;
                     old.Count = 0;
                     old.StageCount = 0;
+                    old.PassCount = 0;
+                    old.PassFrame = PerfTrace.Frame;
                     _now = next;
                     immediate.Begin(old.Whole);
                     Boundary(immediate, "frame start");
@@ -204,7 +212,11 @@ namespace WeatherSurfaces
             // Immediate-context boundaries bracket the game's work too. Never add
             // them to plugin totals. Span missing boundaries with the actual
             // endpoint names, leaving the narrower intervals unknown.
-            if (PerfTrace.On) ReadStages(frame, whole.Frequency);
+            if (PerfTrace.On)
+            {
+                ReadStages(frame, whole.Frequency);
+                ReadPasses(immediate, frame, whole.Frequency);
+            }
             int boundary = frame.Window[0] == null || times[0] == 0 ? -1 : 0;
             int parent = 0;
             for (int m = 1; m < frame.Count; m++)
@@ -304,6 +316,67 @@ namespace WeatherSurfaces
                     Record(frame, Slots[i], Slots[i + 1], frequency, "stage", StageNames[i]);
         }
 
+        // Only called on the thread submitting the lists. A positive token
+        // identifies both the ring slot and pair. Zero means no measurement.
+        internal static int BeginPass(string name)
+        {
+            if (!On || !PerfTrace.On) return 0;
+            lock (Sync)
+            {
+                if (_now < 0) return 0;
+                Frame frame = Ring[_now];
+                int i = frame.PassCount;
+                if (frame.PassFrame != PerfTrace.Frame || i >= frame.PassNames.Length)
+                {
+                    PerfTrace.Put("missing", name);
+                    return 0;
+                }
+                try
+                {
+                    var queries = frame.PassQueries;
+                    for (int k = i * 2; k < i * 2 + 2; k++)
+                        if (queries[k] == null)
+                            queries[k] = new Query(_device, new QueryDescription { Type = QueryType.Timestamp });
+                    _device.ImmediateContext.End(queries[i * 2]);
+                    frame.PassNames[i] = name;
+                    frame.PassCount++;
+                    return 1 + _now * frame.PassNames.Length + i;
+                }
+                catch (Exception) { PerfTrace.Put("missing", name); return 0; }
+            }
+        }
+
+        internal static void EndPass(int token)
+        {
+            lock (Sync)
+            {
+                if (_now < 0) return;
+                Frame frame = Ring[_now];
+                int i = token - 1 - _now * frame.PassNames.Length;
+                if (i < 0 || i >= frame.PassCount) return;
+                try { _device.ImmediateContext.End(frame.PassQueries[2 * i + 1]); }
+                catch (Exception)
+                {
+                    PerfTrace.Put("missing", frame.PassNames[i], frame: frame.PassFrame);
+                    frame.PassNames[i] = null;
+                }
+            }
+        }
+
+        private static void ReadPasses(DeviceContext context, Frame frame, long frequency)
+        {
+            for (int i = 0; i < frame.PassCount; i++)
+            {
+                string name = frame.PassNames[i];
+                if (name == null) continue;
+                if (context.GetData(frame.PassQueries[2 * i], AsynchronousFlags.DoNotFlush, out long start)
+                    && context.GetData(frame.PassQueries[2 * i + 1], AsynchronousFlags.DoNotFlush, out long end)
+                    && start > 0 && end >= start && end - start <= frequency)
+                    PerfTrace.Put("pass", name, (end - start) * 1000.0 / frequency, frame: frame.PassFrame);
+                else PerfTrace.Put("missing", name, frame: frame.PassFrame);
+            }
+        }
+
         internal static void Stage(DeviceContext context, string point)
         {
             if (PerfTrace.On) Mark(context, null, window: point, stageOnly: true);
@@ -372,8 +445,10 @@ namespace WeatherSurfaces
                     Detail(context, "test subpass");
                     Close(context, "a test part");
                     Stage(device.ImmediateContext, "geometry start");
+                    int token = BeginPass("instance surfaces");
                     using (CommandList commands = context.FinishCommandList(false))
                         device.ImmediateContext.ExecuteCommandList(commands, true);
+                    if (token > 0) EndPass(token);
                     Boundary(device.ImmediateContext, "after test");
                     device.ImmediateContext.CopyResource(picture, copy);
                     device.ImmediateContext.MapSubresource(copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
@@ -493,6 +568,8 @@ namespace WeatherSurfaces
                         foreach (Query one in Ring[f].At)
                             one?.Dispose();
                         foreach (Query one in Ring[f].Stages)
+                            one?.Dispose();
+                        foreach (Query one in Ring[f].PassQueries)
                             one?.Dispose();
                     }
                     catch
