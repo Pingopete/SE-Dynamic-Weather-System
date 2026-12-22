@@ -44,7 +44,7 @@ namespace WeatherSurfaces
                 a.Winds = AirRules.ArmOpen + AirRules.ArmWinds * (1f - (float)Math.Exp(-low.Turns / 0.9f));
                 // (The leading arm of a young one points towards the equator of the half it was born in: there its cold front hangs down. All of them go round slowly, far slower than the air.)
                 a.Phase = (low.Born.Y > 0f ? -0.5f : 0.5f) * (float)Math.PI + a.Dir * MathHelper.TwoPi * AirRules.ArmGoes * low.Turns;
-                a.Second = 0.45f + 0.55f * low.Moist;
+                a.Second = AirRules.ArmSecond + (1f - AirRules.ArmSecond) * low.Moist;
                 a.Seed = (uint)(int)Math.Floor((low.Born.X * 7.3f + low.Born.Z * 3.1f) * 4096f);
                 a.Young = 1f - Ease(1.5f, 3.5f, low.Turns); a.Eye = Ease(15f, 24f, blows) * Ease(3.5f, 5f, size / Step) * Ease(0.7f, 2.5f, low.Turns); a.EyeWide = Math.Max(0.32f, 1.6f * Step / size);
             }
@@ -126,25 +126,25 @@ namespace WeatherSurfaces
         private void Broken(int i, ref Condition c, float sheet, float deck)
         {
             float D = Depth, of = _armOf[i], arm = MathHelper.Clamp(_arm[i] * of + _own[i], -1f, 1.4f), breaks = MathHelper.Clamp(By.Breaks, 0f, 2f), eye = _eye[i];
+            float shield = Math.Max(Sat(2.5f * c.Steady), Ease(0.06f, 0.30f, _shield[i]));
             if (of > 0f)
             {
-                float shield = Math.Max(Sat(2.5f * c.Steady), Ease(0.06f, 0.30f, _shield[i])), keep = of * (1f - AirRules.ShieldHolds * shield), low = MathHelper.Clamp(c.Low, 1e-4f, 0.9985f);
+                float keep = of * (1f - AirRules.ShieldHolds * shield), low = MathHelper.Clamp(c.Low, 1e-4f, 0.9985f);
                 float full = (float)Math.Log(low / (1f - low));
                 if (arm < 0f) { full += (Math.Min(full, AirRules.GapFrom) - full) * Math.Min(-3f * arm, 1f) * keep; full += AirRules.GapOpens * keep * arm; }
-                else full += AirRules.ArmFills * keep * arm * (0.25f + 0.75f * Ease(0.1f, 0.5f, c.Low));
+                else full += AirRules.ArmFills * keep * arm * (0.05f + 0.95f * Ease(0.15f, 0.6f, c.Low));
                 low = 1f / (1f + (float)Math.Exp(-full));
                 // (Dry air does not fill.)
                 if (low > c.Low) low = Math.Max(c.Low, Math.Min(low, 1f - 0.5f * Ease(0.45f, 0.6f, c.Dry)));
                 c.Low = c.Low <= 1e-4f ? c.Low : low * (1f - 0.95f * eye);
                 c.Steady *= 1f - eye; c.Drizzle *= 1f - eye;
-                c.Rising *= 1f + of * arm * (0.34f - 0.26f * Sat(2f * c.Unstable));
-                c.High *= (1f - AirRules.HighThins * of * Ease(0.4f, 1f, c.High)) * (1f - AirRules.HighOpens * of * (1f - Ease(-0.6f, 0.35f, arm))) * (1f - 0.9f * eye);
+                c.High *= (1f - AirRules.HighThins * of * (1f - 0.3f * shield) * Ease(0.4f, 1f, c.High) * (1f - 0.6f * Sat(arm))) * (1f - AirRules.HighOpens * of * (1f - Ease(-0.6f, 0.35f, arm))) * (1f - 0.9f * eye);
             }
 
             c.Deck = sheet;
             if (breaks <= 0f) return;
-            float crest = Ease(-0.8f, 1.2f, arm), wets = Sat(2f * c.Steady), rises = breaks > 1f ? 1f + 0.35f * (breaks - 1f) : 1f, thins = breaks > 1f ? 1f - 0.3f * (breaks - 1f) : 1f;
-            float floor = D * ((AirRules.FloorDeep + AirRules.FloorWet * wets) * thins + (AirRules.CrestDeep + AirRules.CrestDeck * Sat((deck - 0.06f) / 0.65f)) * crest * crest * rises);
+            float crest = Ease(-0.8f, 1.2f, arm), rises = breaks > 1f ? 1f + 0.35f * (breaks - 1f) : 1f, thins = breaks > 1f ? 1f - 0.3f * (breaks - 1f) : 1f;
+            float floor = D * ((AirRules.FloorDeep + AirRules.FloorWet * shield) * thins + (AirRules.CrestDeep + AirRules.CrestDeck * Sat((deck - 0.06f) / 0.65f)) * crest * crest * rises);
             c.Deck = sheet + (Math.Min(floor, sheet) - sheet) * Math.Min(breaks, 1f);
         }
     }
