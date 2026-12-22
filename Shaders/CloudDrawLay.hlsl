@@ -78,8 +78,8 @@ float DrawAirShare(float2 uv, float3 dir, float t)
     float begin = max(airs.x, 0.0), span = max(airs.y - begin, 1.0);
     float2 ball = Meets(dir, ground.x);
     float end = min(ball.y >= ball.x && ball.x > 0.0 ? ball.x : 1e9, airs.y);
-    float3 upTo = AirLight.SampleLevel(Smooth, float3(uv, (max(sqrt(saturate((t - begin) / span)) * airGrid.z, 1.0) - 0.5) / airGrid.z), 0).rgb;
-    float3 whole = AirLight.SampleLevel(Smooth, float3(uv, (max(sqrt(saturate((end - begin) / span)) * airGrid.z, 1.0) - 0.5) / airGrid.z), 0).rgb;
+    float3 upTo = AirLight.SampleLevel(Smooth, float3(AirPlace(uv, t), (max(sqrt(saturate((t - begin) / span)) * airGrid.z, 1.0) - 0.5) / airGrid.z), 0).rgb;
+    float3 whole = AirLight.SampleLevel(Smooth, float3(AirPlace(uv, end), (max(sqrt(saturate((end - begin) / span)) * airGrid.z, 1.0) - 0.5) / airGrid.z), 0).rgb;
     float3 weigh = float3(0.3, 0.5, 0.2);
     return saturate(dot(upTo, weigh) / max(dot(whole, weigh), 1e-9));
 }

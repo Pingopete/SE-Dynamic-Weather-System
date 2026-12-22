@@ -19,71 +19,75 @@ namespace WeatherSurfaces
 
         // ======== SKY ======== (Sky.cs, CloudDraw*.cs, CloudMaps.cs, DustAir.cs and their shaders)
 
-        // ---- rain in the air: far rain, dust and drifting snow. Value: worked out every so many frames.
+        // ---- rain in the air: far rain, dust and drifting snow. Value: each place of its small picture is worked out every so many frames, a share of them in every frame (CloudDrawNear.cs, RainShare).
         internal static readonly Control Rain = new Control("perfRain", nameof(WeatherState.PerfRain), () => WeatherState.PerfRain, v => WeatherState.PerfRain = v)
         {
-            On = false,
+            On = true,
             Section = Often,
             Label = "Rain in the air",
             Names = new[] { "every frame", "every 2nd", "every 3rd", "every 4th" },
             Values = new[] { 1f, 2f, 3f, 4f },
-            Hint = "How often far rain, snow curtains and dust in the air are worked out. In between, the last picture moves with the camera and the wind. Lost at the left: rain behind something that has just moved away comes in late.",
+            Hint = "How often far rain, snow curtains and dust in the air are worked out. Each frame does a share of the picture, and the rest moves on with the camera and the wind. A flash shows at once. Lost at the left: a touch of grain in rain, and rain just uncovered is coarser for a moment.",
             Quality = new[] { 0, 1, 1, 1, 2, 3 },
             Card = FrameTest.OurSky,
             NearFarOnly = true,
         };
 
-        // ---- air and haze: the air grid. Value: worked out every so many frames.
+        // ---- air and haze: the air grid. Value: worked out over so many frames, a share of it in each (Sky.cs, AirWork).
         internal static readonly Control Air = new Control("perfAir", nameof(WeatherState.PerfAir), () => WeatherState.PerfAir, v => WeatherState.PerfAir = v)
         {
-            On = false,
+            On = true,
             Section = Often,
             Label = "Air and haze",
             Names = new[] { "every frame", "every 2nd", "every 3rd", "every 4th" },
             Values = new[] { 1f, 2f, 3f, 4f },
-            Hint = "How often haze and light shafts are worked out. In between, the last ones move with the camera. Lost at the left: shafts follow moving ships and quick turns a little late.",
+            Hint = "Over how many frames haze and light shafts are worked out. The last ones are seen from where the camera is now, and a sudden turn or a flash is worked out at once. Lost at the left: shafts beside moving ships come up to a tenth of a second late. Takes 180 MB of the card's memory.",
             Quality = new[] { 0, 1, 1, 2, 3, 3 },
             Card = FrameTest.OurSky,
         };
 
-        // ---- cloud shadow on the world, and the sky's light for the world. Value: how many times as long between two of each as at full (the shadow then: every frame; the sky's light: one frame in four).
+        // ---- the sky's light for the world. Value: how many times as long between two as at full, one frame in four (Sky.cs, SkyLightDue). (Cloud shadow on the ground is not in it, though the setting is named for both: it is
+        // laid on the game's own picture of the sunlight, which is new in every frame; what could be kept of it is worth under a tenth of a millisecond.)
         internal static readonly Control CloudShadow = new Control("perfCloudShadow", nameof(WeatherState.PerfCloudShadow), () => WeatherState.PerfCloudShadow, v => WeatherState.PerfCloudShadow = v)
         {
-            On = false,
+            On = true,
             Section = Often,
-            Label = "Cloud shadow, sky light",
+            Label = "Sky light updates",
             Names = new[] { "full rate", "half rate", "a quarter", "an eighth" },
             Values = new[] { 1f, 2f, 4f, 8f },
-            Hint = "How often cloud shadow on the ground and the sky's light on the world are worked out. Lost at the left: both follow the drifting cloud in small steps. A lightning flash is always shown at once.",
+            Hint = "How often the light that the whole sky gives the world is worked out: from about 15 times a second down to twice. A flash, a sunset or a jump is followed at once. Lost at the left: the light follows drifting cloud in small steps.",
             Quality = new[] { 0, 1, 2, 2, 3, 3 },
-            Card = FrameTest.Shadow | FrameTest.OurSky,
+            Card = FrameTest.OurSky,
         };
 
-        // ---- cloud refresh: the near rays and the far map. Value: drawn every so many frames.
+        // ---- cloud refresh: the far map's photographs, which are most of what the cloud costs while anything moves. Value: how many times as long each is kept (CloudDrawMapPlan.cs, Longer; CloudDraw.Govern).
+        // (The near rays are not in it: they keep nothing of the picture from one frame to the next, which is what ended the smears, and are the smaller part.)
         internal static readonly Control CloudRefresh = new Control("perfCloudRefresh", nameof(WeatherState.PerfCloudRefresh), () => WeatherState.PerfCloudRefresh, v => WeatherState.PerfCloudRefresh = v)
         {
-            On = false,
+            On = true,
             Section = Often,
-            Label = "Cloud refresh",
-            Names = new[] { "every frame", "every 2nd" },
-            Values = new[] { 1f, 2f },
-            Hint = "How often the cloud is drawn. In between, the last picture of it moves with the camera. Lost at the left: cloud close by, flown past fast, is a frame behind.",
-            Quality = new[] { 0, 0, 0, 1, 1, 1 },
+            Label = "Far cloud refresh",
+            Names = new[] { "full rate", "half rate", "a quarter" },
+            Values = new[] { 1f, 2f, 4f },
+            Hint = "How often each piece of far cloud is drawn again. Meanwhile it moves with the camera and the wind. Saves most in flight and while the weather's clock runs. Lost at the left: far cloud grows and changes in slightly larger steps.",
+            Quality = new[] { 0, 0, 1, 1, 2, 2 },
             Card = FrameTest.OurSky,
             CatchUpMs = FrameTest.CatchUp,
             NearFarOnly = true,
         };
 
-        // ---- cloud coarseness: the near rays' tolerance and finest spacing. Value: how many times the difference that is let pass before a square of rays is cut finer.
+        // ---- cloud coarseness: the near rays' finest spacing, how far each is walked, and their tolerance. Value: how many times the difference that is let pass before a square of rays is cut finer. The lower step also leaves
+        // out the finest spacing, 2 pixels, which is what most of the saving comes from, and gives each ray fewer looks (CloudDrawNear.cs, LooksAt). A step without the 4 pixels as well was tried and saved no more: stepped, flickering rims
+        // for nothing.
         internal static readonly Control CloudCoarse = new Control("perfCloudCoarse", nameof(WeatherState.PerfCloudCoarse), () => WeatherState.PerfCloudCoarse, v => WeatherState.PerfCloudCoarse = v)
         {
-            On = false,
+            On = true,
             Section = Reach,
             Label = "Cloud coarseness",
-            Names = new[] { "fine", "medium", "coarse", "coarsest" },
-            Values = new[] { 1f, 1.5f, 2f, 3f },
-            Hint = "How coarsely the nearer cloud may be drawn. Lost at the left: small folds and wisps soften, and thin edges can look blurred.",
-            Quality = new[] { 0, 0, 0, 1, 2, 3 },
+            Names = new[] { "fine", "coarse" },
+            Values = new[] { 1f, 1.2f },
+            Hint = "How coarsely the nearer cloud may be drawn. Lost at the left: the rims of cloud show small steps, most against a bright sky, and the smallest folds and wisps soften.",
+            Quality = new[] { 0, 0, 0, 0, 1, 1 },
             Card = FrameTest.OurSky,
             CatchUpMs = FrameTest.CatchUp,
             NearFarOnly = true,

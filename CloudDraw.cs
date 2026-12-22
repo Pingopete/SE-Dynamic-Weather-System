@@ -243,6 +243,8 @@ namespace WeatherSurfaces
                     _nearRays.MapPlaces = _mapOn ? _map.Plan.ShotCount * DrawContract.PlacesInTile : 0;
                     _nearRays.MapShotsTo = _mapOn ? _map.ShotOut : null;
                     _nearRays.Lent = Lend;
+                    _nearRays.Coarse(c, PerfPage.At(PerfPage.CloudCoarse));
+                    _nearRays.Blown = f.Jumped ? Vector3.Zero : (Vector3)(f.Wind * f.Seconds);
                     _nearRays.Waits = TestDrawWarm > 0f && TestDrawWaits > 0.5f && !Timing;      // (offline: the walk's counts are waited for and said under the picture; not while it is timed)
                     NearRun(c, ref held, f.Depth3D, f.Maps, f.MapSettings, f.Moved, f.WasBack, Marks);
                     // (The near rays' PSDraw reads the constants as their own passes left them: the window's own pixels, nothing nudged or built up. The caller puts the frame's back after the lay.)
@@ -295,6 +297,7 @@ namespace WeatherSurfaces
                 if (_nearRays == null || !ReferenceEquals(_filled, _nearRays) || _nearRays.Wide != f.Width || _nearRays.Tall != f.Height || Faults.NearRays.Stopped)
                     return false;
                 _clock += Math.Min(Math.Max(f.Seconds, 0.0), 0.25);
+                _nearRays.Rested();
                 f.Context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                 f.Context.OutputMerger.SetBlendState(null);
                 return true;
@@ -348,6 +351,12 @@ namespace WeatherSurfaces
                 // (Up at once, down over half a second: a turn of the head comes in jerks.)
                 _mapLift = Math.Max(lift, _mapLift - 2.0 * seconds);
                 double work = DrawContract.MapWork(lid, _nearWork, filling, pixels, _mapLift);
+                // (The PERFORMANCE page's "Cloud refresh": photographs are kept so many times as long, and so are given that much less a frame. Not while the map has yet to fill.)
+                double longer = PerfPage.Value(PerfPage.CloudRefresh);
+                if (plan != null)
+                    plan.Longer = longer;
+                if (!filling && !f.Jumped && longer > 1.0)
+                    work /= longer;
                 if (PerfTrace.On)
                     PerfTrace.Put("map_share", "work,lift,turn_deg_s,urgent_s,urgent_work", work, _mapLift, turn, urgent, plan?.Urgent ?? 0.0);
                 return work;
@@ -547,6 +556,9 @@ namespace WeatherSurfaces
                 else if ((_numbers != null || _nearRays != null || _map != null) && ++_idle >= KeptIdleMost)
                     Release();
             }
+
+            /// <summary>A frame without the new drawing: the rain that is carried from frame to frame ("Rain in the air" of the PERFORMANCE page) is not of the frame before when it is next drawn.</summary>
+            internal static void Skipped() => _nearRays?.Rested();
 
             /// <summary>Drop all near and far GPU resources on shutdown, device change or prolonged disuse.</summary>
             internal static void Release()
