@@ -17,6 +17,7 @@ cbuffer LLRun : register(b13)
     uint4 job;          // x: the lattice; y: points a side of 64 to go over in this go, the first; z: how many; w: which sweep
     int4 boxLow;        // the box of points asked, from the lattice's first point; w: per mille of the new answer to mix in, 0: the plain mean of all sweeps
     uint4 boxMany;      // w: rays to a point
+    float4 lagOn;       // xyz: how far the camera has gone since the grids were placed, in the world's axes (LightLattice.Card.cs, Lay: the land's rows are laid from the camera, the grids' from where it was then)
 };
 
 float3 LLAxis(uint k) { float s = (k & 1) ? -1.0 : 1.0; return k < 2 ? float3(s, 0, 0) : k < 4 ? float3(0, s, 0) : float3(0, 0, s); }
@@ -444,8 +445,67 @@ void main(uint3 i : SV_DispatchThreadID)
 
 #if LL_PART == 4
 // 1: nothing at all stands between the eight points from here on, so that a surface there may simply take the mean of them. And 2: this point is in the open.
+//
+// Three more, which say of the blocks alone what the reading (LightRead.hlsli, LLField) would otherwise find out again for every pixel, line by line. They are never
+// a guess: each is set only where the reading's own lines must find what it says.
+//   4: nothing of any other thing that rests beside this one lies in the cube between the eight points, nor within LL_SPARE of it: a line in the cube meets this
+//      grid's own parts only.
+//   8: of this grid's own parts that the cube touches, those that are wholly open make up one box.
+//  16: the part this point lies in is wholly open, as this grid's own parts go.
+// With all of them, a place in an open part of the cube sees every such point through open parts alone, whichever way the line runs: a box has no dents.
 ByteAddressBuffer Points : register(t0);
+Texture3D<uint> Had : register(t3);     // (job.w = 1: a copy of Clear as it stands, whose 1 and 2 are kept)
 RWTexture3D<uint> Clear : register(u0);
+
+// Whether anything of another thing h lies in a cube of g (its middle and half its side, in g's metres). True also where that cannot be said.
+//
+// Between a grid and the land it is asked where the two truly lie to each other, not where this frame's rows put them: those are out by as far as the camera has gone
+// since the grids were placed (lagOn), in this frame by one length and in the frame that reads by another. What is written here is read in frames to come, so it must
+// not keep this frame's slip: the reading's own, which LL_LAG allows for, is then all there is. (Without this, lattices first asked or looked at again while the camera
+// was going fast said "nothing of the land here" of cubes the ground lay in, and went on saying so once it stood still.)
+bool LLOtherIn(uint g, uint h, float3 mid, float half)
+{
+    float3 seen = LLOut(g, mid);
+    if (h == LL_LAND)
+        seen -= lagOn.xyz;
+    else if (g == LL_LAND)
+        seen += lagOn.xyz;
+    float3 c = LLInto(h, seen) - llLow[h].xyz;
+    float3 r = (abs(LLTurnInto(h, LLTurnOut(g, float3(1, 0, 0)))) + abs(LLTurnInto(h, LLTurnOut(g, float3(0, 1, 0)))) + abs(LLTurnInto(h, LLTurnOut(g, float3(0, 0, 1))))) * half;
+    float part = llSize[h].x;
+    int3 many = (int3)(llCells[h].xyz * 4.0 + 0.5), lo = (int3)floor((c - r) / part), hi = (int3)floor((c + r) / part);
+    // (The land beyond its box is not known: it goes along with the camera, and what is there is found when the box comes to it.)
+    if (h == LL_LAND && (any(lo < 0) || any(hi >= many)))
+        return true;
+    lo = max(lo, 0);
+    hi = min(hi, many - 1);
+    if (any(lo > hi))
+        return false;
+    int3 from = lo >> 2, cells = (hi >> 2) - from + 1;
+    if (cells.x * cells.y * cells.z > 512)
+        return true;
+    [loop] for (int z = 0; z < cells.z; z++)
+        [loop] for (int y = 0; y < cells.y; y++)
+            [loop] for (int x = 0; x < cells.x; x++)
+            {
+                int3 cell = from + int3(x, y, z);
+                uint4 w = LLCell(h, cell);
+                if (all(w == 0))
+                    continue;
+                int3 a = max(lo - cell * 4, 0), b = min(hi - cell * 4, 3);
+                [loop] for (int k = a.z; k <= b.z; k++)
+                    [loop] for (int j = a.y; j <= b.y; j++)
+                        [loop] for (int i = a.x; i <= b.x; i++)
+                        {
+                            uint part1 = i + j * 4 + k * 16;
+                            if (((w[part1 >> 4] >> ((part1 & 15) * 2)) & 3) != 0)
+                                return true;
+                        }
+            }
+
+    return false;
+}
+
 [numthreads(4, 4, 4)]
 void main(uint3 i : SV_DispatchThreadID)
 {
@@ -454,23 +514,75 @@ void main(uint3 i : SV_DispatchThreadID)
     int3 n = (int3)(llMany[f].xyz + 0.5), c = boxLow.xyz + (int3)i;
     if (any(c < 0) || any(c >= n) || any(i >= boxMany.xyz))
         return;
-    uint v = all(c + 1 < n) ? 1 : 0;
-    if (v)
-    {
+    int3 at = LLRing(f, c) + int3(0, 0, (int)(llPlace[f].z + 0.5));
+    float part = llSize[g].x;
+    float3 point0 = llFrom[f].xyz + c * llFrom[f].w;
+    bool cube = all(c + 1 < n);
+    uint v = 0, known = 0;
+    if (cube)
         [loop] for (uint k = 0; k < 8; k++)
-            if (Points.Load(LLSlot(f, c + int3(k & 1, (k >> 1) & 1, k >> 2)) * LL_WORDS * 4) != 1)
-                v = 0;
-        float3 lo = llFrom[f].xyz + c * llFrom[f].w - 0.99 * llSize[g].x;
-        int m = (int)(llFrom[f].w / llSize[g].x + 2.5);
-        [loop] for (int z = 0; z < m && v; z++)
-            [loop] for (int y = 0; y < m && v; y++)
-                [loop] for (int x = 0; x < m && v; x++)
-                    if (LLLevelAll(g, lo + float3(x, y, z) * llSize[g].x) >= 2)
-                        v = 0;
+            if (Points.Load(LLSlot(f, c + int3(k & 1, (k >> 1) & 1, k >> 2)) * LL_WORDS * 4) == 1)
+                known++;
+    if (job.w == 1)
+        v = Had.Load(int4(at, 0)) & 3;
+    else
+    {
+        v = known == 8 ? 1 : 0;
+        if (v)
+        {
+            float3 lo = llFrom[f].xyz + c * llFrom[f].w - 0.99 * llSize[g].x;
+            int m = (int)(llFrom[f].w / llSize[g].x + 2.5);
+            [loop] for (int z = 0; z < m && v; z++)
+                [loop] for (int y = 0; y < m && v; y++)
+                    [loop] for (int x = 0; x < m && v; x++)
+                        if (LLLevelAll(g, lo + float3(x, y, z) * llSize[g].x) >= 2)
+                            v = 0;
+        }
+
+        v |= Points.Load(LLSlot(f, c) * LL_WORDS * 4) == 1 ? 2 : 0;
     }
 
-    uint good = Points.Load(LLSlot(f, c) * LL_WORDS * 4) == 1 ? 2 : 0;
-    Clear[LLRing(f, c) + int3(0, 0, (int)(llPlace[f].z + 0.5))] = v | good;
+    // 16: by the very sum the reading's lines go by. (Asked only of a point in the open: of no other is it read.)
+    if ((v & 2) != 0 && LLLevelAt(g, (point0 - llLow[g].xyz) / part) == 0)
+        v |= 16;
+    int across = (int)(llFrom[f].w / part + 0.5);
+    // (And 4 and 8 only of a cube with a point in the open: from no other does the reading take anything. Left unset they only say "go along the lines".)
+    if (cube && across <= 8 && known > 0)
+    {
+        // 8: the parts the cube touches, and one more where rounding might reach (more parts looked at only makes it harder to be a box).
+        float3 a = (point0 - llLow[g].xyz) / part;
+        int3 low = (int3)floor(a - 0.01), high = (int3)floor(a + across + 0.01), least = high, most = low;
+        int open = 0;
+        [loop] for (int z = low.z; z <= high.z; z++)
+            [loop] for (int y = low.y; y <= high.y; y++)
+                [loop] for (int x = low.x; x <= high.x; x++)
+                    if (LLLevelAt(g, float3(x, y, z) + 0.5) == 0)
+                    {
+                        open++;
+                        least = min(least, int3(x, y, z));
+                        most = max(most, int3(x, y, z));
+                    }
+
+        int3 box = most - least + 1;
+        if (open > 0 && open == box.x * box.y * box.z)
+            v |= 8;
+
+        // 4: every other thing at rest beside it. (One that is under way has none: llSize.w is nought for it.)
+        uint near = (uint)(llSize[g].w + 0.5);
+        bool alone = true;
+        [loop] while (near != 0 && alone)
+        {
+            uint h = firstbitlow(near);
+            near &= near - 1;
+            // (Between a grid and the land the reading is out by as far as the camera has gone since the grids were placed, up to LL_LAG: LightLattice.cs, Doubts.)
+            alone = !LLOtherIn(g, h, point0 + 0.5 * llFrom[f].w, 0.5 * llFrom[f].w + LL_SPARE * part + 0.005 + (g == LL_LAND || h == LL_LAND ? LL_LAG : 0.0));
+        }
+
+        if (alone)
+            v |= 4;
+    }
+
+    Clear[at] = v;
 }
 #endif
 

@@ -11,6 +11,8 @@
 #define LL_LAND 6
 #define LL_FIELDS 14        // a fine and a wide lattice for each
 #define LL_PI 3.14159265
+#define LL_SPARE 0.05       // of a part: how far round a cube nothing of another thing may lie for LLClear's 4, against rounding
+#define LL_LAG 0.25          // metres: how far the camera may have gone since the grids were placed for the same between a grid and the land (LightLattice.cs, Doubts)
 
 // Must match LightLattice.Numbers.cs.
 cbuffer LLNumbers : register(b10)
@@ -25,13 +27,14 @@ cbuffer LLNumbers : register(b10)
     float4 llLow[LL_GRIDS];         // the low corner of its box of cells; w: 1 it is there
     float4 llCells[LL_GRIDS];       // how many cells; w: where it starts in the picture of the blocks
     float4 llSize[LL_GRIDS];        // x: metres to a part (a quarter of a cell); y: to a cell; z: 1 it rests, 0 it is under way; w: which others that rest are near it, a bit for each
-    float4 llTurn;                  // xyz: where the land's first cell lies in its ring of cells
+    float4 llTurn;                  // xyz: where the land's first cell lies in its ring of cells; w: metres from the camera beyond which no lattice in llOrder reaches
     float4 llFrom[LL_FIELDS];       // a lattice: its first point in the grid's axes; w: metres from point to point
     float4 llMany[LL_FIELDS];       // how many points each way; w: over how many of them it fades at its edge
     float4 llPlace[LL_FIELDS];      // z: where it starts in the third direction of the lit picture; w: how far it is ready, 0 to 1
-    float4 llWrap[LL_FIELDS];       // where its first point lies in its ring of points
-    uint4 llOrder[4];               // which to ask, the finest first: the lattice's number, and 256 more for one that is under way
+    float4 llWrap[LL_FIELDS];       // where its first point lies in its ring of points. (w is not the lattice's: the k-th in llOrder once more, as a plain number)
+    uint4 llOrder[4];               // which to ask, the finest first: the lattice's number, and 256 more for one that is under way. The fifteenth: how many of them rest (they come first)
     float4 llMore;                  // x: how much of the light from all round is used, 1 as worked out; y, z: how brightly standing water and dull wet things mirror the sky; w: 1 there is no air here
+    float4 llDoubt[LL_FIELDS * 2];  // a lattice: from which cube to which (the second: the first beyond) what LLClear says of the blocks (4, 8, 16) is not to be gone by: they have changed there, or may have
 };
 
 Texture3D<uint4> LLBlocks : register(t116);     // two bits for each of a cell's 64 parts, the grids side by side: 0 open, 1 glass or a thin thing, 2 more, 3 solid

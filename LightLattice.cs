@@ -87,6 +87,8 @@ namespace WeatherSurfaces
             public bool Settled;                        // nothing has come or gone: what lies between the points need not be looked at again
             public bool Linking;                        // what lies between the points is being looked at (after the first go)
             public bool Founding;                       // one of the asks that together cover a lattice not yet begun, for the first time (a move clips them and adds the sides that come in)
+            public bool Keeps;                          // no point asks: only what lies between them is looked at again, and of that only what is said of the blocks (Relink)
+            public bool Doubt;                          // blocks have changed here, or may have: until what lies between the points has been looked at, what is said of them is not gone by (Doubts)
             public int Count => Size.X * Size.Y * Size.Z;
         }
 
@@ -126,6 +128,11 @@ namespace WeatherSurfaces
             public uint Near;                           // others at rest whose blocks its points were told of, a bit for each place in the list
             public readonly List<Stood> Beside = new List<Stood>();     // the same, each as it stood when the points were last told of it
             public bool Seen;
+            // (For what LLClear says of the blocks between one thing and another, Doubts: where it stood when it came to rest, where it stood a frame ago, for how many
+            // frames it has not stirred, and whether it stands where it stood.)
+            public MatrixD StoodAt, StoodLast;
+            public bool StoodKnown, Steady = true, Resettles;
+            public int Calm;
         }
 
         // Another thing at rest beside one, as it stood: where its box was.
@@ -392,7 +399,9 @@ namespace WeatherSurfaces
                 if (goes || !own.RestKnown)
                     own.Ahead = ahead;
                 own.RestKnown = true;
+                bool rested = own.Rests;
                 own.Rests = own.Still > 1f;
+                Stands(own, MatrixD.Invert(its), rested);
             }
 
             // A grid that has come to rest beside another thing, or gone from beside it, is new to that thing's points only near where it stands or stood: those ask again,
@@ -438,7 +447,9 @@ namespace WeatherSurfaces
                         k++;
                     if (k < own.Beside.Count)
                     {
-                        // (As it stands now, for when it goes: it rests, but blocks may have been put on it, and the land's box goes along with the camera.)
+                        // (The land in other axes, or its box gone on: what it has taken in is new to what LLClear says of the blocks here, and that alone is looked at again.)
+                        if (m == Land && !all)
+                            LandWent(told, n, own.Beside[k], stands);
                         own.Beside[k] = stands;
                         continue;
                     }
@@ -453,6 +464,212 @@ namespace WeatherSurfaces
                 for (int l = 0; l < 2 && all; l++)
                     if (own.Of[l] != null && !Unasked(own.Of[l]))
                         Again(own.Of[l], null, AgainSweeps + 1, true);
+            }
+        }
+
+        // ---- what LLClear says of the blocks (4, 8, 16: Shaders\LightLattice.hlsl, LL_PART 4), and when it is not to be gone by ---------------------------------
+        //
+        // It is written when what lies between the points is looked at, and the reading goes by it in place of going along its lines. So it must never say what the
+        // lines would not find. Three things see to that. Wherever blocks have come or gone, or another thing has come to rest or left, the points round there ask
+        // again (Again) and what lies between them is looked at after their first go: until then the reading is told not to go by it there (Doubts). Where only the
+        // blocks' say can have changed, a thing that has shifted where it rests, the land's box gone on or laid in other axes, that alone is looked at again (Relink),
+        // with the same doubt meanwhile. And while a thing at rest is not where it stood (it creeps, slower than what is taken to be under way), nothing is gone by
+        // where its box reaches, in the lattices of the things beside it, nor where theirs reach in its own.
+
+        private const double StoodWithin = 0.001;       // metres a thing at rest may be from where it stood (LightLattice.hlsl allows for 0.005 between two)
+        private const int CalmFrames = 30;
+        internal const double Lag = 0.25;               // LL_LAG
+
+        // How far the corners of a thing's box are apart as it lies one way and another.
+        private static double Shift(Own own, in MatrixD a, in MatrixD b)
+        {
+            double most = 0.0;
+            for (int corner = 0; corner < 8; corner++)
+            {
+                Vector3D at = ((Vector3D)own.Min - 0.5 + new Vector3D((corner & 1) != 0 ? own.Dims.X : 0, (corner & 2) != 0 ? own.Dims.Y : 0, (corner & 4) != 0 ? own.Dims.Z : 0)) * own.Size;
+                most = Math.Max(most, (Vector3D.Transform(at, a) - Vector3D.Transform(at, b)).Length());
+            }
+
+            return most;
+        }
+
+        private static void Stands(Own own, MatrixD world, bool rested)
+        {
+            if (!own.Rests || !own.StoodKnown || !rested)
+            {
+                // (Under way no other thing is told of it, and it of none; when it comes to rest the points near it ask again as things then are.)
+                own.StoodAt = world;
+                own.Steady = true;
+                own.Calm = 0;
+                own.Resettles = false;
+            }
+            else
+            {
+                own.Calm = Shift(own, own.StoodLast, world) <= 1e-5 ? own.Calm + 1 : 0;
+                if (Shift(own, own.StoodAt, world) > StoodWithin)
+                    own.Steady = false;
+                // (Also one that has come back to where it stood: else it would be doubted for good.)
+                if (!own.Steady)
+                    own.Resettles = own.Calm >= CalmFrames;
+            }
+
+            own.StoodLast = world;
+            own.StoodKnown = true;
+        }
+
+        // A thing at rest that has shifted and now stands: what is said of the blocks is looked at again in its own lattices, and in those of the things beside it
+        // round where it stood and where it stands.
+        private static void Resettle(Told told)
+        {
+            for (int n = 0; n < Grids; n++)
+            {
+                Own own = Now[n];
+                if (own == null || !own.Resettles || n == Land)
+                    continue;
+                MatrixD world = own.StoodLast;
+                var box = new BoundingBoxD(((Vector3D)own.Min - 0.5) * own.Size, ((Vector3D)(own.Min + own.Dims) - 0.5) * own.Size);
+                foreach (Field field in own.Of)
+                    Relink(field, null);
+                for (int m = 0; m < Grids; m++)
+                {
+                    if (m == n || Now[m] == null || (Now[m].Near >> n & 1) == 0)
+                        continue;
+                    RelinkRound(told, m, box, own.StoodAt);
+                    RelinkRound(told, m, box, world);
+                }
+
+                own.StoodAt = world;
+                own.Steady = true;
+                own.Resettles = false;
+            }
+        }
+
+        private static bool Alike(in MatrixD a, in MatrixD b) => a.M11 == b.M11 && a.M12 == b.M12 && a.M13 == b.M13 && a.M21 == b.M21 && a.M22 == b.M22 && a.M23 == b.M23
+            && a.M31 == b.M31 && a.M32 == b.M32 && a.M33 == b.M33 && a.M41 == b.M41 && a.M42 == b.M42 && a.M43 == b.M43;
+
+        private static void LandWent(Told told, int n, in Stood was, in Stood now)
+        {
+            if (!Alike(was.Inv, now.Inv))
+            {
+                foreach (Field field in Now[n].Of)
+                    Relink(field, null);
+                return;
+            }
+
+            // (What the box has taken in: a slab at each side it has gone towards.)
+            MatrixD out_ = MatrixD.Invert(now.Inv);
+            for (int k = 0; k < 3; k++)
+            {
+                double a = was.Box.Min.GetDim(k), b = was.Box.Max.GetDim(k), c = now.Box.Min.GetDim(k), d = now.Box.Max.GetDim(k);
+                if (c < a - 1e-6)
+                {
+                    BoundingBoxD slab = now.Box;
+                    slab.Max.SetDim(k, Math.Min(a, d));
+                    RelinkRound(told, n, slab, out_);
+                }
+
+                if (d > b + 1e-6)
+                {
+                    BoundingBoxD slab = now.Box;
+                    slab.Min.SetDim(k, Math.Max(b, c));
+                    RelinkRound(told, n, slab, out_);
+                }
+            }
+        }
+
+        // What lies between the points of m is looked at again where a box reaches (in the metres of axes that `out_` takes to the world), for what is said of the blocks only.
+        private static void RelinkRound(Told told, int m, BoundingBoxD box, MatrixD out_)
+        {
+            box = box.TransformFast(out_ * InvOf(told, m));
+            double half = Now[m].Size * 0.5;
+            foreach (Field field in Now[m].Of)
+            {
+                if (field == null)
+                    continue;
+                BoundingBoxD wide = box.GetInflated(field.Step + 1.0);
+                Relink(field, new BoundingBoxI(Round((wide.Min + half) / field.Step, false) - 1, Round((wide.Max + half) / field.Step, true) + 2));
+            }
+        }
+
+        private static void Relink(Field field, BoundingBoxI? box)
+        {
+            // (One of which nothing has been asked yet looks at everything after its first go anyway.)
+            if (field == null || Unasked(field))
+                return;
+            Vector3I low = field.First, high = field.First + field.Many;
+            if (box.HasValue)
+            {
+                low = Vector3I.Max(low, box.Value.Min);
+                high = Vector3I.Min(high, box.Value.Max);
+                if (low.X >= high.X || low.Y >= high.Y || low.Z >= high.Z)
+                    return;
+            }
+
+            for (int n = field.Asks.Count - 1; n >= 0; n--)
+            {
+                Asked had = field.Asks[n];
+                if (had.Keeps && had.At == 0 && Vector3I.Max(had.Low, low) == had.Low && Vector3I.Min(had.Low + had.Size, high) == had.Low + had.Size)
+                    field.Asks.RemoveAt(n);
+            }
+
+            field.Asks.Add(new Asked { Low = low, Size = high - low, Last = 1, Again = true, Linking = true, Keeps = true, Doubt = true });
+        }
+
+        // Where the reading is not to go by what LLClear says of the blocks, for each lattice: a box of cubes, from the first to the first beyond; none: nought and nought.
+        private static void Doubts(Told told, Vector4[] into, int at)
+        {
+            bool lags = (told.Camera - told.CameraThen).Length() > Lag - 0.01;
+            for (int n = 0; n < Grids; n++)
+            {
+                Own own = Now[n];
+                if (own == null)
+                    continue;
+                // (Between a grid and the land the reading is out by as far as the camera has gone since the grids were placed; what is said allows for a quarter of a metre.)
+                bool all = lags && (n == Land ? own.Near != 0 : (own.Near >> Land & 1) != 0);
+                // (One that is not where it stood: nothing in its own lattices beside the land, which is all round it.)
+                all |= !own.Steady && (own.Near >> Land & 1) != 0;
+                for (int l = 0; l < 2; l++)
+                {
+                    Field field = own.Of[l];
+                    if (field == null)
+                        continue;
+                    Vector3I low = new Vector3I(int.MaxValue), high = new Vector3I(int.MinValue);
+                    // (And between it and another thing, whichever of the two has shifted: not where the other's box now reaches. Whatever a cube was found to hold
+                    // when it was looked at, something of the other can only be in it now if its box, as it lies now, reaches the cube.)
+                    for (int m = 0; m < Grids && !all; m++)
+                    {
+                        if (m == Land || m == n || (own.Near >> m & 1) == 0 || Now[m] == null || own.Steady && Now[m].Steady)
+                            continue;
+                        Own other = Now[m];
+                        var box = new BoundingBoxD(((Vector3D)other.Min - 0.5) * other.Size, ((Vector3D)(other.Min + other.Dims) - 0.5) * other.Size);
+                        box = box.TransformFast(MatrixD.Invert(InvOf(told, m)) * InvOf(told, n)).GetInflated(field.Step + 1.0);
+                        double half = own.Size * 0.5;
+                        low = Vector3I.Min(low, Round((box.Min + half) / field.Step, false) - 2 - field.First);
+                        high = Vector3I.Max(high, Round((box.Max + half) / field.Step, true) + 2 - field.First);
+                    }
+
+                    foreach (Asked ask in field.Asks)
+                    {
+                        // (Only where blocks may have changed. What has come in at a side, or a lattice laid out anew, has been looked at in the same frame.)
+                        if (!ask.Doubt || ask.Settled || ask.Sweep > 0)
+                            continue;
+                        low = Vector3I.Min(low, ask.Low - 1 - field.First);
+                        high = Vector3I.Max(high, ask.Low + ask.Size - field.First);
+                    }
+
+                    // (One not begun is not read at all. Its points may have been told of nothing yet when another thing came beside it: Reach.)
+                    if (all || !field.Begun)
+                    {
+                        low = new Vector3I(-1);
+                        high = field.Many + 1;
+                    }
+
+                    if (low.X < high.X)
+                    {
+                        into[at + (n * 2 + l) * 2] = new Vector4(low.X, low.Y, low.Z, 0f);
+                        into[at + (n * 2 + l) * 2 + 1] = new Vector4(high.X, high.Y, high.Z, 0f);
+                    }
+                }
             }
         }
 
@@ -497,7 +714,7 @@ namespace WeatherSurfaces
                 }
             }
 
-            field.Asks.Add(new Asked { Low = low, Size = high - low, Last = goes, Again = true, Anew = anew });
+            field.Asks.Add(new Asked { Low = low, Size = high - low, Last = goes, Again = true, Anew = anew, Doubt = true });
         }
 
         // What the sun throws back off the walls is kept for the way it stood when the points asked. It goes slowly round, and quickly when a ship turns under it: the points ask
@@ -516,7 +733,7 @@ namespace WeatherSurfaces
                     float off = (sun - field.SunThen).Length();
                     if (!field.Begun)
                         field.SunThen = sun;
-                    if (off < 0.0035f || !field.Begun || field.Asks.Exists(a => a.Again && a.Size == field.Many))
+                    if (off < 0.0035f || !field.Begun || field.Asks.Exists(a => a.Again && !a.Keeps && a.Size == field.Many))
                         continue;
                     field.SunThen = sun;
                     bool far = off > 0.05f;

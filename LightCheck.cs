@@ -409,7 +409,7 @@ namespace WeatherSurfaces
 
         internal static LightLattice.Told Tell(Vector3D camera, LightLattice.Told had = null)
         {
-            var told = new LightLattice.Told { Camera = camera, CameraThen = camera, Sky = _skyView, Sun = Sun, Up = new Vector3(0f, 1f, 0f), Beam = Beam, Ground = GroundGives };
+            var told = new LightLattice.Told { Camera = camera, CameraThen = camera - Lags, Sky = _skyView, Sun = Sun, Up = new Vector3(0f, 1f, 0f), Beam = Beam, Ground = GroundGives };
             int wide = Things.Sum(t => t.Dims.X), high = Things.Max(t => t.Dims.Y), deep = Things.Max(t => t.Dims.Z), x0 = 0;
             var blocks = new FallShadow.Blocks { X = wide, Y = high, Z = deep, Light = new ulong[2 * wide * high * deep], Bright = new uint[wide * high * deep] };
             foreach (Thing thing in Things)
@@ -444,18 +444,21 @@ namespace WeatherSurfaces
         }
 
         internal static bool WithLand = true;
+        internal static double GroundTurn = 0.6;        // how the land's axes lie, and which set of axes it is (another number: all of the land is begun anew)
+        internal static long GroundFrame = 1;
+        internal static Vector3D Lags;                  // how far the camera has gone since the grids were placed (the same check)
         private static LightLattice.LandBox _ground;
 
         // The level ground as the plugin reads rock: parts that are solid where their middle lies under it, in axes of its own turned against everything else.
         private static LightLattice.LandBox Ground(Vector3D camera)
         {
             const double size = 2.5;
-            MatrixD world = MatrixD.CreateRotationY(0.6);
+            MatrixD world = MatrixD.CreateRotationY(GroundTurn);
             world.Translation = new Vector3D(900.0, 0.37, -200.0);
             MatrixD inv = MatrixD.Invert(world);
             Vector3D at = Vector3D.Transform(camera, inv) / size;
             var min = new Vector3I((int)Math.Floor(at.X / 4.0) * 4 - 32, (int)Math.Floor(at.Y / 4.0) * 4 - 14, (int)Math.Floor(at.Z / 4.0) * 4 - 32);
-            if (_ground != null && _ground.Min == min)
+            if (_ground != null && _ground.Min == min && _ground.Frame == GroundFrame)
             {
                 _ground.Focus = camera;
                 return _ground;
@@ -464,6 +467,30 @@ namespace WeatherSurfaces
             var dims = new Vector3I(64, 28, 64);
             var parts = new FallShadow.Blocks { X = dims.X, Y = dims.Y, Z = dims.Z, Light = new ulong[2 * dims.X * dims.Y * dims.Z], Bright = new uint[dims.X * dims.Y * dims.Z] };
             uint colour = Colour(GroundGives.X, GroundGives.Y, GroundGives.Z);
+            // (The check of every cube, LightCheck.Cubes.cs: hills, so that the ground lies slanting through the cubes of the lattices and comes up into what stands on it.)
+            if (GroundRelief != 0.0)
+            {
+                for (int z = 0; z < dims.Z * 4; z++)
+                    for (int y = 0; y < dims.Y * 4; y++)
+                        for (int x = 0; x < dims.X * 4; x++)
+                        {
+                            Vector3D part = Vector3D.Transform((new Vector3D(x + 0.5, y + 0.5, z + 0.5) / 4.0 + (Vector3D)min - 0.5) * size, world);
+                            bool rock = part.Y < GroundRelief * (Math.Sin(part.X * 0.55) * Math.Cos(part.Z * 0.43) + 0.4 * Math.Sin(part.X * 1.9 + part.Z * 1.3));
+                            // (And what is dug out of it and heaped on it, each a ball of three metres.)
+                            if (GroundPit.HasValue && (part - GroundPit.Value).LengthSquared() < 9.0)
+                                rock = false;
+                            if (GroundHeap.HasValue && (part - GroundHeap.Value).LengthSquared() < 9.0)
+                                rock = true;
+                            if (!rock)
+                                continue;
+                            int cell = (x >> 2) + dims.X * ((y >> 2) + dims.Y * (z >> 2)), one = (x & 3) + 4 * (y & 3) + 16 * (z & 3);
+                            parts.Light[2 * cell + (one >> 5)] |= 3UL << (one & 31) * 2;
+                            parts.Bright[cell] = colour;
+                        }
+
+                return _ground = new LightLattice.LandBox { Parts = parts, Frame = GroundFrame, WorldInv = inv, Size = size, Min = min, Focus = camera };
+            }
+
             for (int y = 0; y < dims.Y * 4; y++)
             {
                 if (((y + 0.5) / 4.0 + min.Y - 0.5) * size + world.Translation.Y >= 0.0)
@@ -479,7 +506,7 @@ namespace WeatherSurfaces
                     }
             }
 
-            return _ground = new LightLattice.LandBox { Parts = parts, Frame = 1, WorldInv = inv, Size = size, Min = min, Focus = camera };
+            return _ground = new LightLattice.LandBox { Parts = parts, Frame = GroundFrame, WorldInv = inv, Size = size, Min = min, Focus = camera };
         }
 
         // ---- asking the plugin's own shader at the places ---------------------------------------------------------------
@@ -620,6 +647,12 @@ namespace WeatherSurfaces
                     Swap(device, paths);
                 if (what.Contains("pace"))
                     Paced(device);
+                if (what.Contains("same"))
+                    Same(device);
+                if (what.Contains("cubes"))
+                    Cubes(device);
+                if (what.Contains("pictures"))
+                    Pictures(device, vanilla, folder);
                 LightLattice.Release();
                 _ground = null;
                 _skyView?.Dispose();
