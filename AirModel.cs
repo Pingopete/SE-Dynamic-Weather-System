@@ -61,6 +61,9 @@ namespace WeatherSurfaces
         public static float LidOver = 1.35f;                        // ordinary heaps reach this many times as high as the air is stirred
         public static float SheetNight = 0.05f;                     // share of the weather depth that the air under a sheet which nearly closes the sky stays stirred to through the night: its top cools, the cold sinks through it and keeps it turning over, so the sheet holds and thickens till morning
         public static float LidMoist = 4f;                          // and so much more again where the air round the cloud is moist (fully where Condition.Dry is 0.3 and under, none from 0.5, and none over a desert): dry air mixed into a heap from above stops it, moist air lets it grow on, high enough to shower
+        // anvils
+        public static float AnvilFrom = 0.55f;                      // share of the room under the top of the weather from which a tower through its lid begins to spread
+        public static float AnvilSpreads = 1.1f, AnvilStretch = 4f; // half-widths of its tower that it grows by while that stands, and how much longer it gets down the wind for each of its lean
         // rain
         public static float SteadyFrom = 0.21f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
         public static float DrizzleFrom = 0.9f;                     // fullness at the top of the stirred air where a sheet begins to drizzle
