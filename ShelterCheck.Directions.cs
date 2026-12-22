@@ -46,7 +46,7 @@ namespace WeatherSurfaces
 
             string shader = ShaderText.Get("RainDirections.hlsl") +
                 ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") +
-                LeftQuestion.Replace("0.0, 0.0);", "FallProjectedDrops(place.xyz + float3(0,0.1,0)), 0.0);");
+                LeftQuestion.Replace("0.0, 0.0);", "FallProjectedDrops(place.xyz + float3(0,0.1,0), float3(0,1,0)), 0.0);");
             var samples = new Vector4[2 * 4096];
             for (int i = 0; i < 4096; ++i)
             {

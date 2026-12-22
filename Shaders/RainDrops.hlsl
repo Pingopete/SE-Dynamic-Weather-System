@@ -567,7 +567,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     {
         float reaches;
         [branch] if (FallProjection[0].x != 0.0)
-            reaches = FallProjectedDrops(at);
+            reaches = FallProjectedDrops(at, fallsUp.xyz);
         else
             reaches = FallPastBlocks(at, fallGoes[FALL_NOW].xyz);
         if (1.0 - reaches > ((more.w & 255) + 0.5) / 256.0)

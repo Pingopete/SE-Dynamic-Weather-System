@@ -6,6 +6,10 @@ StructuredBuffer<float4> FallProjection : register(t122);
 // Keep full cover independent of porous surfaces. A grate above a sealed
 // roof must never replace it as the reason that rain cannot get through.
 StructuredBuffer<uint2> FallHeights : register(t123);
+#ifndef FALL_PATHS
+#define FALL_PATHS
+Texture3D<uint> FallPaths : register(t86);      // (FallLeft.hlsl)
+#endif
 
 // What a surface asks of the lasting maps, in numbers of its own (RainDirections.LaySeen): nine vectors a grid. Rows 0 to 2 turn a place (metres from the camera)
 // straight into its texel along, its texel across and its depth in the grid's lasting map; rows 3 to 5 do the same for a place in the grid's cells; 6 is the map's
@@ -46,7 +50,8 @@ bool FallNewCover(int e, float3 p, float3 up)
     return false;
 }
 
-float FallDepthOpen(int e, float3 cell, int which)
+// (`face`: the way out of the face the place is on, in the grid's cells, for the same step along it as in FallProjectedExposure below; nought: none is taken.)
+float FallDepthOpen(int e, float3 cell, int which, float3 face)
 {
     float4 tile = FallProjection[e * 6 + which], wind = FallProjection[e * 6 + which + 1];
     float3 q = FallAxes(cell * tile.y, tile.x);
@@ -56,6 +61,10 @@ float FallDepthOpen(int e, float3 cell, int which)
     if (any(uv < 0.0) || any(uv >= float2(tile.w, wind.w))) return 1.0;
     uint index = (uint)tile.z + (uint)uv.x + (uint)uv.y * (uint)tile.w;
     uint2 roof = FallHeights[index];
+    float3 n = FallAxes(face, tile.x) * float3(1.0, 1.0, tile.x < 0.0 ? -1.0 : 1.0);
+    float rises = n.z + dot(n.xy, wind.xy);
+    if (rises > 1e-4)
+        q.z += dot(n.xy / rises, frac(uv) - (n.xy > 0.0 ? 0.0 : 1.0)) + 1.0 - min(abs(n.z), 1.0);
     // Zero denotes open sky even for receivers below the grid.
     if (roof.x != 0u && q.z < (float)roof.x) return 0.0;
     if (roof.y != 0u && q.z < (float)(roof.y >> 2))
@@ -130,15 +139,44 @@ float FallProjectedExposure(float3 place, float3 normal, int own, int count)
     return through;
 }
 
-float FallProjectedDrops(float3 at)
+// For a drop in the air (`normal`: straight up) or one that lands (the way out of what it lands on).
+float FallProjectedDrops(float3 at, float3 normal)
 {
     float through = 1.0;
+    bool level = dot(normal, fallGoes[FALL_STRAIGHT].xyz) < -0.97 * length(fallGoes[FALL_STRAIGHT].xyz);
     [loop] for (int e = 0; e < (int)(fallHead.x + 0.5) && through > 0.0; e++)
     {
         float3 cell = FallInCells(e, at), up = FallUp(e, fallGoes[FALL_NOW].xyz);
         if (FallNewCover(e, cell, up)) return 0.0;
         [branch] if (FallProjection[e * 6 + 2].x != 0.0)
-            through *= FallDepthOpen(e, cell, 2);
+        {
+            float open = FallDepthOpen(e, cell, 2, 0.0);
+            // A map with a block to a texel has a deck stand in the way of all that is just over it, once the rain leans more than it falls: no splash on it, and no drop for a
+            // metre or two over it. So a place that it says is covered is asked again by a step along the level, as the wet on that deck is. That step passes over the walls close
+            // by, and no map of the rooms is here to know a cabin by: it counts only where nothing stands straight over the place, nor in a cone about that from the next cell
+            // up, or else nothing at all on the whole side that the rain comes from, by what is kept of each cell (RainPaths.cs). Anywhere else it stays dry.
+            [branch] if (open < 1.0 && level)
+            {
+                float3 box = fallBox[e].xyz, face = FallTurned(e, normal) / fallSpeed[e].w, a = abs(face);
+                float3 over = a.x > max(a.y, a.z) ? float3(sign(face.x), 0.0, 0.0) : a.y > a.z ? float3(0.0, sign(face.y), 0.0) : float3(0.0, 0.0, sign(face.z)), next = cell + over;
+                [branch] if (any((cell < 0.0 && up <= 0.0) || (cell >= box && up >= 0.0)))
+                    open = 1.0;         // (the rain comes to it past the box)
+                else if (all(cell >= 0.0) && all(cell < box) && FallLevelAt(e, over != 0.0 ? floor(cell) + 0.5 + 0.375 * over : cell) == 0)
+                {
+                    bool clear = any(next < 0.0) || any(next >= box);
+                    [branch] if (!clear && (((uint)fallGoes[FALL_LASTING].w >> e) & 1u) != 0)
+                    {
+                        int3 first = int3((int)(fallBox[e].w + 0.5), 0, 0);
+                        uint cone = FallPaths.Load(int4((int3)next + first, 0)) >> (uint)(dot(abs(over), float3(0.0, 4.0, 8.0)) + (dot(over, 1.0) < 0.0 ? 2.0 : 0.0));
+                        uint side = FallPaths.Load(int4((int3)cell + first, 0)) >> (16u + (up.x < 0.0 ? 2u : 0u) + (up.y < 0.0 ? 4u : 0u) + (up.z < 0.0 ? 8u : 0u));
+                        clear = ((cone | side) & 1u) != 0;
+                    }
+                    [branch] if (clear)
+                        open = FallDepthOpen(e, cell, 2, face);
+                }
+            }
+            through *= open;
+        }
         else
             through *= 1.0 - FallSolidOnLine(e, cell, up, 0.0, 1e5);
     }

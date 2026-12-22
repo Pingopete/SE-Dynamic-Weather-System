@@ -187,7 +187,7 @@ namespace WeatherSurfaces
         {
             var state = new FallShadow.State { Camera = now.Camera, CameraThen = now.Camera };
             for (int way = 0; way < FallShadow.Ways; way++)
-                state.Goes[way] = YardWorld(falls);
+                state.Goes[way] = YardWorld(way == FallShadow.Straight ? Vector3.Down * 8f : falls);
             if (blocks)
             {
                 if (_yardBlocks == null)
@@ -196,7 +196,7 @@ namespace WeatherSurfaces
                 // (Its cells: the deck's upper side is the top of the first row, and its middle the middle of the box across.)
                 state.Blocks = _yardBlocks;
                 state.Count = 1;
-                state.Grids[0] = new FallShadow.Grid { Id = 5, WorldInv = YardInv(now.Went), Size = 2.5, Dims = YardDims, Velocity = YardWorld(now.Speed), Mobile = _yardMaps == 2, Occupied = _yardMaps > 0 ? YardOccupied() : null };
+                state.Grids[0] = new FallShadow.Grid { Id = 5, WorldInv = YardInv(now.Went), Size = 2.5, Dims = YardDims, Velocity = YardWorld(now.Speed), Mobile = _yardMaps == 2, Occupied = _yardMaps > 0 ? YardOccupied() : null, Paths = _yardMaps > 0 ? YardPaths() : null };
             }
 
             if (_yardGround == null)
@@ -516,7 +516,7 @@ namespace WeatherSurfaces
             _yardGround = null;
             _yardSays = new StringBuilder();
             want.Drips = false;
-            Vector3 falls = new Vector3(YardLean, -1f, 0f) * 8f;       // (east, up, north)
+            Vector3 falls = new Vector3(TestSplashLean > 0f ? TestSplashLean : YardLean, -1f, 0f) * 8f;       // (east, up, north)
             float pace = Materials.Seen(use, 0f, m => m.Pace);         // (the owner's drops go faster than rain does: as they are seen, and timed)
             Constants had = _testData;
             // (The yard stands under the cloud of the picture, on the ground there. The air's own volume was made for the picture's camera, and is not read.)
@@ -528,6 +528,7 @@ namespace WeatherSurfaces
                 {
                     _yardMap = false;
                     _yardNet = null;
+                    _yardMaps = what == "pictures" || what == "time" ? (int)TestSplashMaps : 0;
                     want.Many = TestRain;
                     YardSay("== {0}", what);
                     switch (what)
@@ -1037,6 +1038,7 @@ namespace WeatherSurfaces
 
         public static string TestSplashOnly = "", TestSplashTag = "";
         public static float TestSplashWide = 1920f, TestSplashShown = 0f;
+        public static float TestSplashLean = 0f, TestSplashMaps = 0f;      // how far the rain leans (0: YardLean); and by which maps the pictures are drawn and the times taken, as _yardMaps has them
 
         private static float YardWhite(List<Landed> landed)
         {

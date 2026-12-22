@@ -23,7 +23,10 @@ static const float2 FallLeftLines[9] = { float2(0.17, 0.98), float2(-0.94, -0.34
 #define WS_SHELTER_TEST 0
 #endif
 // The spare w of the lasting fall marks the grids ready in this frame.
+#ifndef FALL_PATHS
+#define FALL_PATHS
 Texture3D<uint> FallPaths : register(t86);
+#endif
 
 // What the maps of the ground are gathered through (FallLeftGround). Any sampler does: a Gather takes four places as they are. The surfaces name one that the plugin
 // binds (Overlay.hlsli); elsewhere it is a slot that neither the game (0 to 5, 15) nor the plugin (12, 13) puts anything in, and an empty slot reads the same.

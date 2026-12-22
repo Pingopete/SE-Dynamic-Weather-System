@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Text;
 using SharpDX.Direct3D11;
 using VRageMath;
 using Device = SharpDX.Direct3D11.Device;
@@ -58,6 +60,17 @@ namespace WeatherSurfaces
             return _yardOccupied = some.ToArray();
         }
 
+        private static uint[] _yardPaths;
+
+        private static uint[] YardPaths()
+        {
+            if (_yardPaths != null)
+                return _yardPaths;
+            var paths = new RainPaths(YardDims);
+            while (!paths.Step(_yardBlocks, 0, long.MaxValue)) { }
+            return _yardPaths = paths.Ready;
+        }
+
         // The maps of the rain through the grids, as ShelterFeed.OnFrame has them drawn before anything of a frame.
         private static void YardDrawMaps(Device device)
         {
@@ -90,8 +103,65 @@ namespace WeatherSurfaces
                 YardPlaces(device, context, want, falls);
             }
 
+            YardLeaning(device, context, want);
             _yardMaps = 0;
             RainDirections.Release();
+        }
+
+        // The rain laid over by the wind, seen from over the deck: how many land on each kind of surface by the maps of a station and of a ship, against how many do along the lines through the blocks,
+        // which is what is true. (A ship's deck had none at all once the rain leant more than it fell.) With -Out it leaves a picture of where they landed: by the lines, a station's maps, a ship's.
+        private static void YardLeaning(Device device, DeviceContext context, RainDrops.Wanted want)
+        {
+            const float dt = 1f / 60f;
+            string[] kinds = { "open deck", "ground round it", "windward faces of walls" };
+            YardMoment now = YardFrom(new Vector3(-7f, 9f, -9f), 25f, 42f);
+            using (var into = new YardPicture(device, 960, 540))
+                foreach (float lean in new[] { 0.5f, 1f, 1.5f, 2.6f, 6f })
+                {
+                    Vector3 falls = new Vector3(lean, -1f, 0.2f * lean) * 8f;
+                    var many = new int[3, 3];
+                    var dry = new int[3];
+                    const int side = 320;
+                    using (var picture = new System.Drawing.Bitmap(3 * side + 20, side))
+                    {
+                        for (int kind = 0; kind < 3; kind++)
+                        {
+                            _yardMaps = kind;
+                            _yardGround = null;
+                            _yardNet = null;
+                            RainDirections.Release();
+                            YardSee(context, into, now, want.Lens, false);
+                            for (int n = 0; n < 240; n++)
+                            {
+                                YardFrame(device, context, into, now, want, falls, dt, false, false, null);
+                                foreach (Landed one in YardLanded(device, context, now, dt))
+                                {
+                                    if (one.Pane)
+                                        continue;
+                                    int on = one.Normal.Y > 0.97f ? Math.Abs(one.At.Y) < 0.06f ? 0 : one.At.Y < -1f ? 1 : -1 : one.Normal.X < -0.97f ? 2 : -1;
+                                    if (on >= 0)
+                                        many[kind, on]++;
+                                    dry[kind] += YardDry(one.At, one.Normal, falls) ? 1 : 0;
+                                    int x = (int)((one.At.X + 20f) * 8f), y = (int)((20f - one.At.Z) * 8f);
+                                    if (x >= 0 && x < side && y >= 0 && y < side)
+                                        picture.SetPixel(x + kind * (side + 10), y, one.Normal.Y > 0.97f ? System.Drawing.Color.White : System.Drawing.Color.Orange);
+                                }
+                            }
+                        }
+
+                        picture.Save(System.IO.Path.Combine(TestSplashOut, "leaning-" + lean.ToString("0.0", CultureInfo.InvariantCulture) + TestSplashTag + ".png"));
+                    }
+
+                    var said = new StringBuilder();
+                    for (int on = 0; on < 3; on++)
+                        said.AppendFormat(CultureInfo.InvariantCulture, "; {0} {1}, {2} ({3:P0}), {4} ({5:P0})", kinds[on], many[0, on], many[1, on], many[1, on] / Math.Max(many[0, on], 1.0), many[2, on], many[2, on] / Math.Max(many[0, on], 1.0));
+                    bool good = many[2, 0] > 0.5 * many[0, 0] && dry[1] <= dry[0] + 20;
+                    for (int on = 0; on < 3; on++)
+                        good &= Math.Abs(many[1, on] - many[0, on]) <= 5.0 * Math.Sqrt(2.0 * many[0, on]);
+                    YardJudge(good, "leaning {0:0.0}, landed in 4 s by the lines, by a station's maps, by a ship's{1}; of all of them on dry places {2}, {3}, {4}", lean, said, dry[0], dry[1], dry[2]);
+                }
+
+            _yardGround = null;
         }
 
         // What lies in every slot of the stages that are used, the pictures drawn into, and how it is laid over: by the address of each.

@@ -211,7 +211,7 @@ void CSSplash(uint3 id : SV_DispatchThreadID)
     {
         float reaches;
         [branch] if (FallProjection[0].x != 0.0)
-            reaches = FallProjectedDrops(clear);
+            reaches = FallProjectedDrops(clear, normal);
         else
             reaches = FallPastBlocks(clear, fallGoes[FALL_NOW].xyz);
         if (reaches <= own.w)

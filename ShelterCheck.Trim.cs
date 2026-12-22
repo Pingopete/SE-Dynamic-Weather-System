@@ -319,7 +319,7 @@ float FallProjectedExposureWas(float3 place, float3 normal, int own, int count)
         float weight = e == own ? 1.0 : min(stands, fallStands[e].w);
         if (FallNewCover(e, cell, FallUp(e, fallGoes[FALL_LASTING].xyz))) return 0.0;
         [branch] if (weight > 0.01)
-            through *= lerp(1.0, FallDepthOpen(e, cell, 0), weight);
+            through *= lerp(1.0, FallDepthOpen(e, cell, 0, 0.0), weight);
     }
     return through;
 }
