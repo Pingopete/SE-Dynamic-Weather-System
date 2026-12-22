@@ -15,7 +15,7 @@ Texture3D<float2> FlashMean : register(t107);
 Texture2D<float4> FlashNear : register(t108);       // the light of the flash on the nearest cloud round about; and how far off that is, km
 Texture2D<float4> FlashMid : register(t109);        // the same for the cloud that is nearest to the flash
 Texture2D<float4> FlashFar : register(t110);        // and for the furthest
-Texture2D<float4> FlashGlow : register(t111);       // how bright the air before each of the three glows (all three colours added up); w: over 0, not all the cloud there is as far off
+Texture2D<float4> FlashGlow : register(t111);       // how bright the air before each of the three glows (all three colours added up); w: over 0, not all the cloud there is as far off, and so many square kilometres are what FlashReach's falling off is reckoned from round the middle one
 Texture2D<float4> FlashFound : register(t112);      // for CSStruck: how far off the cloud in each place is, the nearest, the furthest and the one nearest to the flash, km (0: none)
 static const float2 FlashLitMany = float2(480.0, 270.0);
 
@@ -81,10 +81,11 @@ float3 StruckAt(float3 dir, float2 uv, float t, out float glows)
     return StruckLit(Stood(dir, t) * t) * shows;
 }
 
-// How far off a line comes nearest to a flash (to the one it comes nearest to, if there are two).
-float StruckNearest(float3 dir)
+// How far off a line comes nearest to a flash (to the one it comes nearest to, if there are two), and how near it comes to it (`best`).
+float StruckNearest(float3 dir, out float best)
 {
-    float best = 1e9, at = 0.0;
+    float at = 0.0;
+    best = 1e9;
     [unroll] for (int f = 0; f < 2; f++)
     {
         float t = max(dot(FlashNearest(f, dir * max(dot(flashAt[f].xyz, dir), 0.0)), dir), 0.0), off = length(FlashNearest(f, dir * t) - dir * t);
@@ -110,7 +111,7 @@ void CSStruckFind(uint3 id : SV_DispatchThreadID)
     float nearest = 1e9, furthest = 0.0, mid = 0.0, miss = 1e9;
     [branch] if (StruckComesBy(dir))
     {
-        float by = StruckNearest(dir);
+        float passes, by = StruckNearest(dir, passes);
         // (Two of its four quarters, those from corner to corner: the places beside it look into the other two.)
         [unroll] for (int n = 0; n < 2; n++)
         {
@@ -176,15 +177,16 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
         glows = glows.z;
         [branch] if (nearest < furthest * 0.99)
         {
-            apart = 1.0;
             a = float4(StruckAt(dir, uv, nearest * 1000.0, glows.x), nearest);
-            float by = StruckNearest(dir) * 0.001, mid = 0.0;
+            float passes, by = StruckNearest(dir, passes) * 0.001, mid = 0.0;
             [unroll] for (int k = 0; k < 9; k++)
                 mid = mids[k] > 0.0 && (mid <= 0.0 || abs(mids[k] - by) < abs(mid - by)) ? mids[k] : mid;
             m = mid <= nearest ? a : b;
             glows.y = mid <= nearest ? glows.x : glows.z;
             [branch] if (mid > nearest && mid < furthest)
                 m = float4(StruckAt(dir, uv, mid * 1000.0, glows.y), mid);
+            // (By how much the light has gone down a way before or behind the middle one: FlashReach, whose 700 metres this has, with how far that one is from the flash.)
+            apart = 0.49 + passes * passes * 1e-6 + (m.w - by) * (m.w - by);
         }
     }
 
@@ -207,6 +209,11 @@ float3 Struck(float2 pos, float2 uv, float cloudAt, float hidden, float3 own, fl
         float4 n = FlashNear.SampleLevel(Smooth, uv, 0), b = FlashFar.SampleLevel(Smooth, uv, 0);
         // (What is nearly as far off as one of them is that one: or the dark cloud round a bright one had a little of its light, as far as the places of the three pictures reach.)
         float3 before = saturate((struckAt - m.w) / min(n.w - m.w, -1e-3) * 1.3 - 0.15), beyond = saturate((struckAt - m.w) / max(b.w - m.w, 1e-3) * 1.3 - 0.15);
+        // (And what stands between two of them has no more of the middle one's light than comes so far. Evenly from the one to the other, the outline of every dark cloud behind a lit wisp was a bright line:
+        // there a third cloud, further back, is the furthest, and the dark one stood half way to it.)
+        float3 off = struckAt - m.w, least = 1.0 - glows.w / (glows.w + off * off);
+        before = off < 0.0 ? max(before, least) : 0.0;
+        beyond = off < 0.0 ? 0.0 : max(beyond, least);
         float all = max(dot(struckHides, 1.0), 1e-6), toNear = dot(before, struckHides) / all, toFar = dot(beyond, struckHides) / all;
         on = on * (1.0 - toNear - toFar) + float4(n.rgb, glows.x) * toNear + float4(b.rgb, glows.z) * toFar;
     }
