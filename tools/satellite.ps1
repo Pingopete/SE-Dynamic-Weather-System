@@ -43,6 +43,10 @@ param(
     [string]$Set = "",              # (with -Real: name=value pairs of test fields, as Sky.TestBig=2)
     [double]$Radii = 6.61,          # (with -Real: how far from the planet's middle the disc is seen from. From 6.61 the real drawing lays all but the widest cloud out evenly; from about 2.2 it draws the storms one by one.)
     [double]$Off = 0,               # (with -Real: how far from a place it is seen from, metres; 0: by its size, 5 to 16 km)
+    [double]$Lens = 0,              # (with -Real: a lens of its own, as 1; for looking down from a ship: -Radii 1.33 -Lens 1)
+    [string]$Name = "",             # (with -Real: put behind the names of the pictures)
+    [string]$Look = "",             # (with -Real: settings put on after the run's own, name=value with a comma between: how it is drawn, not what the weather is)
+    [string]$Each = "",             # (with -Real: several pictures of the same views in one go, name|look|set|radii|lens with ; between: each begins afresh from the run's own settings)
     [string]$OwnerFile = "",
     [string]$Yardstick = "",
     [string]$Ground = "",
@@ -115,15 +119,20 @@ if ($Real) {
     $card = $env:WS_CARD -eq "held"         # (card.ps1 holds the card's turn, and is the one place that knows whether the card may be used at all)
     (Get-Process -Id $PID).PriorityClass = "BelowNormal"
     Open-Plugin
+    foreach ($round in $(if ($Each) { $Each -split ";" | ForEach-Object { $_.Trim() } | Where-Object { $_ } } else { "" })) {
+    if ($round) { $Name, $Look, $Set, $r1, $l1 = ($round -split "\|") + @("", "", "", "", ""); $Name = "-" + $Name.Trim(); if ($r1) { $Radii = [double]::Parse($r1, $inv) }; if ($l1) { $Lens = [double]::Parse($l1, $inv) } }
     Use-Settings (Join-Path $Real "settings.txt")
     $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
     $apply.Invoke($null, @("cloudScale", "2")) | Out-Null       # (from far it is the fine detail that counts)
     $apply.Invoke($null, @("cloudFrames", "1")) | Out-Null
-    foreach ($pair in @("TestTrue=1", "TestScreen=1", "TestBig=$(if ($card) { 3 } else { 1 })", "TestHardware=$(if ($card) { 1 } else { 0 })") + @($Set -split "," | Where-Object { $_ } | ForEach-Object { $_ -replace "^Sky\.", "" })) {
+    # (-Look owner,...: how the owner has cloud and air drawn, and nothing of what they have set for the weather.)
+    foreach ($pair in ($Look -split "," | Where-Object { $_ } | ForEach-Object { if ($_.Trim() -eq "owner") { Get-Content $OwnerFile | Where-Object { $_ -match "=" -and $_ -notmatch "^(#|model|global|weather|wxCell|cloudFrames)" } } else { $_ } })) { $n, $v = $pair.Trim().Split("="); $apply.Invoke($null, @($n, $v)) | Out-Null }
+    foreach ($pair in @("TestTrue=1", "TestScreen=1", "TestLess=0", "TestBig=$(if ($card) { 3 } else { 1 })", "TestHardware=$(if ($card) { 1 } else { 0 })") + @($Set -split "," | Where-Object { $_ } | ForEach-Object { $_ -replace "^Sky\.", "" })) {
         $n, $v = $pair.Trim().Split("="); $f = $sky.GetField($n, $all)
         if (-not $f) { throw "there is nothing called Sky.$n" }
         $f.SetValue($null, [Convert]::ChangeType($v, $f.FieldType, $inv))
     }
+    if ($Each) { Write-Output "== $round" }
     $plugin.GetType("WeatherSurfaces.Tour").GetField("Rounds", $all).SetValue($null, [int]24)
     $places = @{}
     if (Test-Path (Join-Path $Real "places.txt")) { foreach ($line in Get-Content (Join-Path $Real "places.txt")) { $w = $line -split " "; $places["$($w[0]) $($w[1])"] = $line } }
@@ -132,8 +141,8 @@ if ($Real) {
         $which, $what = $view -split " +"
         if (-not $what) { $what = $which; $which = "a" }
         $near = if ($what -eq "disc" -and $Radii -ne 6.61) { "-from$($Radii.ToString($inv))" } else { "" }
-        $path = Join-Path $Real "real-$which-$what$near.png"
-        $asked = "state=$(Join-Path $Real "$which.weather");what=$what;path=$path;from=$($Radii.ToString($inv));lon=$(($Lon + $(if ($which -eq 'b') { 180 } else { 0 })).ToString($inv))"
+        $path = Join-Path $Real "real-$which-$what$near$Name.png"
+        $asked = "state=$(Join-Path $Real "$which.weather");what=$what;path=$path;from=$($Radii.ToString($inv));lens=$($Lens.ToString($inv));lon=$(($Lon + $(if ($which -eq 'b') { 180 } else { 0 })).ToString($inv))"
         if ($what -ne "disc") {
             $line = $places["$which $what"]
             if (-not $line) { Write-Output "${view}: there is no such place in places.txt"; continue }
@@ -146,6 +155,7 @@ if ($Real) {
         $began = Get-Date
         $said = [string]$map.GetMethod("SatelliteReal", $all).Invoke($null, @([string]$asked))
         Write-Output ("{0}: {1} ({2:0} s)" -f $view, (($said -split "`n" | Where-Object { $_ -match "^ok|^failed|^the cheap" }) -join "; "), ((Get-Date) - $began).TotalSeconds)
+    }
     }
     exit 0
 }

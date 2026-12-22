@@ -1175,7 +1175,7 @@ namespace WeatherSurfaces
                 float from = plan.Number("from", SatelliteView.Geostationary);
                 one.Height = (from - 1f) * low;
                 one.Forward = -foot;
-                one.Lens = SatelliteView.LensOf(from);
+                one.Lens = plan.Number("lens", 0f) > 0f ? plan.Number("lens", 0f) : SatelliteView.LensOf(from);
                 one.Up = SatelliteView.PictureUp;
             }
             else
@@ -1239,8 +1239,16 @@ namespace WeatherSurfaces
                 CellRule rule = SatRule(view);
                 field.Make(view, map._clock);
                 rule.Find(field, Vector3.Up, SatReach(rule, false), set);
-                var eye = new SatelliteView(foot, 1.6f * tall, plan.Number("from", SatelliteView.Geostationary));
+                var eye = new SatelliteView(foot, 1.6f * tall, plan.Number("from", SatelliteView.Geostationary), plan.Number("lens", 0f));
                 eye.Build(map, view, rule, set, MathHelper.Clamp(Resolved.Now.WxCellSize, 0.25f, 4f));
+                if (Sky.TestHides > 0.5f)
+                {
+                    float[] told = eye.Covers(wide, tall);
+                    var bytes = new byte[told.Length * 4];
+                    Buffer.BlockCopy(told, 0, bytes, 0, bytes.Length);
+                    File.WriteAllBytes(Path.ChangeExtension(path, ".told"), bytes);
+                }
+
                 said += SatelliteSheets.Beside(path, eye.Disc(wide, tall, sun, false), eye, set, wide, tall, sun);
             }
 

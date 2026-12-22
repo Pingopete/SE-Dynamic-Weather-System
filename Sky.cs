@@ -7650,6 +7650,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         context.Draw(3, 0);
+                        if (TestHides > 0.5f && shot == shots - 1)
+                            HidesRead(device, context, path, wide, tall, wallDepths, tour != null ? tour.PaintLight(wide, tall, 0.8f) : null, target);
                         if (flicker)
                         {
                             parts?.Mark("laid over the world");

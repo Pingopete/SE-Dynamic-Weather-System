@@ -425,6 +425,7 @@ namespace WeatherSurfaces
             for (int at = 0; at < FN; at++)
                 if (cells[at].HighBase + cells[at].HighDeep > cells[at].Top)
                     cells[at].HighDeep = Math.Max(cells[at].Top - cells[at].HighBase, 0f);
+            Sky.LessOf(cells);        // (test pictures alone)
 
             // (And the height at which the ground freezes: the model knows how warm the ground is where it lies as high as the land round about.)
             float degree = Conditions.FreezeHeight(1f, Math.Max(_air.Depth, 1f));
