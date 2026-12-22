@@ -553,6 +553,8 @@ namespace WeatherSurfaces
 
             double longest = 0;
             string at = "";
+            double outerLongest = 0;
+            int outerMost = 0, outerNone = 0;
             int withGlass = 0, byName = 0, byLook = 0, unread = 0;
             var found = new Dictionary<string, bool>();
             foreach (string file in System.IO.Directory.GetFiles(System.IO.Path.Combine(content, "Data", "CubeBlocks"), "CubeBlocks_*.sbc"))
@@ -587,12 +589,35 @@ namespace WeatherSurfaces
                     if (named) byName++;
                     else if (seen) byLook++;
                     found[name] = seen;
+
+                    // Where rain can land on it (Splashes.Panes.cs): against its two broad sides, each square metre of the pane once and not once for each face of it.
+                    var clock = Stopwatch.StartNew();
+                    Scene.GlassFace[] outer = Scene.OuterOf(glass);
+                    outerLongest = Math.Max(outerLongest, clock.Elapsed.TotalMilliseconds);
+                    outerMost = Math.Max(outerMost, glass.Count);
+                    if (outer == null) { outerNone++; continue; }
+                    Vector3 broad = Vector3.Zero;
+                    float largest = 0f, whole = 0f, one1 = 0f, other1 = 0f;
+                    foreach (Scene.GlassFace face in outer) if (face.Area > largest) { largest = face.Area; broad = face.Normal; }
+                    foreach (Scene.ModelTriangle t in glass) whole += Math.Abs(Vector3.Dot(Vector3.Cross(t.B - t.A, t.C - t.A), broad)) * 0.5f;
+                    foreach (Scene.GlassFace face in outer)
+                    {
+                        float along = Vector3.Dot(face.Normal, broad);
+                        if (along > 0f ? face.Along : face.Against) one1 += face.Area * Math.Abs(along);
+                        if (along > 0f ? face.Against : face.Along) other1 += face.Area * Math.Abs(along);
+                    }
+
+                    if (list)
+                        Say("      rain lands on " + N(one1) + " m2 of it from one side and " + N(other1) + " from the other, of " + N(whole) + " m2 of faces in " + glass.Count + " triangles");
+                    if (name == "Window1x1Flat" || name == "LargeWindowSquare" || name == "Window1x2Flat")
+                        Judge(one1 > 0.35f * whole && one1 < 0.65f * whole && other1 > 0.35f * whole && other1 < 0.65f * whole, "rain lands once on each square metre of " + name + ": " + N(one1) + " m2 from one side, " + N(other1) + " from the other, of " + N(whole) + " m2 of faces");
                     if (list)
                         Say((named ? "name  " : seen ? "look  " : "no    ") + size + " " + name + ": " + N(Scene.ClearGlass(glass, solid), "0.000") + " m2 seen through");
                 }
             }
 
             Say("The game's own blocks: " + withGlass + " with glass; " + byName + " are known as panes by name, " + byLook + " more because one sees through them, " + (withGlass - byName - byLook) + " are not panes; " + unread + " not read. The longest to tell: " + N(longest) + " ms, once (" + at + ").");
+            Judge(outerNone == 0 && outerLongest < 30.0, "which faces of a block's glass are outermost: found once for each kind, " + N(outerLongest) + " ms at the longest; the most triangles of glass in one " + outerMost + "; too many to look at in " + outerNone);
             foreach (string one in new[] { "LargeBlockNarrowViewport1", "BulletproofGlassHalf" })
                 if (found.ContainsKey(one))
                     Judge(found[one], one + " is a pane");

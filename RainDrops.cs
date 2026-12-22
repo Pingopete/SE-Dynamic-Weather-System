@@ -52,7 +52,8 @@ namespace WeatherSurfaces
 
         // How many drops there are to a cubic metre near the camera in the heaviest rain, for each one of the setting; how many times as many flakes; and how far out that
         // full number goes, metres: from there on there are fewer, by the square of the distance.
-        private const double Near = 5.85, Flakier = 3.2, NearTo = 5.0;
+        internal const double Near = 5.85, NearTo = 5.0;
+        private const double Flakier = 3.2;
 
         // The time of one look, seconds: a drop is seen drawn out over as far as it goes past the eye in it. (A flake is followed by the eye and looks less drawn out.)
         private const float Look = 0.033f, FlakeLook = 0.0167f;
@@ -116,6 +117,7 @@ namespace WeatherSurfaces
         {
             if (seconds <= 0f)
                 return;
+            Passed += seconds;
             // (A gust leans the rain over in a second or so, not at once. The camera's own speed is taken over a twentieth of one: the game moves it sixty times a second,
             // and drawn more often than that it stands still on some frames and goes two steps' worth on others. It was a tenth: on a short step to the side the drops were off sideways while they were
             // still drawn upright, and seemed to slip.)
@@ -153,6 +155,9 @@ namespace WeatherSurfaces
 
         /// <summary>How fast the drops go through the world just now, metres a second east, north and up: what the blocks that keep them off are walked through by (Sky.NoteFalls).</summary>
         internal static Vector3 Flow => _flow;
+
+        /// <summary>How long the drops have been falling, seconds: it stands still when they do (the game paused).</summary>
+        internal static double Passed { get; private set; }
 
         /// <summary>And how fast the camera goes, likewise.</summary>
         internal static Vector3 Speed => _speed;
@@ -627,11 +632,12 @@ namespace WeatherSurfaces
         }
 
         /// <summary>The drawing of a drop, with other strips than the rain's own.</summary>
-        internal static void DrawWith(DeviceContext context, VertexShader strip)
+        internal static void DrawWith(DeviceContext context, VertexShader strip, PixelShader draw = null)
         {
             context.OutputMerger.SetBlendState(_over);
             context.VertexShader.Set(strip);
-            context.PixelShader.Set(_draw);
+            context.VertexShader.SetConstantBuffer(1, _frame);
+            context.PixelShader.Set(draw ?? _draw);
             context.PixelShader.SetConstantBuffer(1, _frame);
         }
 
@@ -689,6 +695,7 @@ namespace WeatherSurfaces
             Drop(ref _lotsView); Drop(ref _lotsInto); Drop(ref _lots);
             Drop(ref _toldInto); Drop(ref _told);
             Drop(ref _countsInto); Drop(ref _counts);
+            Splashes.ReleaseStorage();
             _particlesIdleSince = 0;
         }
 
@@ -815,7 +822,12 @@ namespace WeatherSurfaces
 
                 bool rain = want.Many > 0.001f, drips = want.Drips && DripsLight(context, want);
                 if (rain)
+                {
+                    SplashesRun(device, context, target, want, depth);      // (first: drops that fall in front of them are drawn over them)
+                    if (_splashesAlone > 0)
+                        return;
                     RainDrops.Find(context);
+                }
 
                 context.OutputMerger.SetRenderTargets(target);
                 context.Rasterizer.SetViewport(0, 0, want.Wide, want.Tall);

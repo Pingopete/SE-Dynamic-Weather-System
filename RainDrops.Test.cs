@@ -365,6 +365,12 @@ namespace WeatherSurfaces
                 EdgeDrips.Create(device, Text);
 
             ShaderResourceView[] lines = KeptLines(kept);
+            if (TestSplash > 0f)
+            {
+                TestSplashRun(device, context, use, want, axes, lines);
+                return;
+            }
+
             if (TestTime > 0.5f && shot == 0)
             {
                 // (Into pictures of the two kinds the game can have here, by its setting for a fine picture: MyGBuffer.LBufferFormat. The picture being drawn is of neither, and laying over it takes another time.)
@@ -436,7 +442,7 @@ namespace WeatherSurfaces
                     for (int x = 0; x < side; x++)
                     {
                         float east = ((x + 0.5f) / side * 2f - 1f) * reach, north = ((y + 0.5f) / side * 2f - 1f) * reach - TestShower;
-                        map[(x + y * side) * 4] = MathHelper.Clamp((TestShowerWide - (float)Math.Sqrt(east * east + north * north)) / 3f, 0f, 1f) * use.PrecipDensity;
+                        map[(x + y * side) * 4] = MathHelper.Clamp((TestShowerWide - (float)Math.Sqrt(east * east + north * north)) / 3f, 0f, 1f) * use.PrecipDensity * _testShowerRain;
                         map[(x + y * side) * 4 + 2] = 2f;
                     }
                 }

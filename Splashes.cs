@@ -1,0 +1,383 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Buffer = SharpDX.Direct3D11.Buffer;
+using Device = SharpDX.Direct3D11.Device;
+
+namespace WeatherSurfaces
+{
+    internal static partial class WeatherState
+    {
+        // The small splashes where rain lands on ground, blocks and windows (Splashes.cs): how many for the same rain, 1: every drop close by makes one; 0: none. And how large.
+        public static float Splashes = 1f;
+        public static float SplashSize = 1f;
+    }
+
+    /// <summary>
+    /// Rain hitting what is solid: a small bright splash for each drop that lands close by, on terrain and blocks alike (Shaders\Splashes.hlsl, where how it is arranged is told).
+    ///
+    /// Each splash is found once, at its birth, on the picture of how far off things are, lit once and tested for shelter once; the card keeps them in a ring for the fifth of a second they
+    /// live. The processor hands over a handful of numbers a frame. Nothing is run where no rain falls.
+    ///
+    /// How many there are is how many drops land: the falling drops' own number to a cubic metre (Base drop density, Near drop density, Near drop range, the test control), times how fast they
+    /// come down (Drop speed), where it rains and as hard as it rains there.
+    /// </summary>
+    internal static unsafe partial class Splashes
+    {
+        private const int SplashBytes = 32;         // (struct Splash in the shader)
+        private const int RoomMost = 16384, LooksMost = 8192;
+
+        private const float Life = 0.2f;            // seconds
+        private const float Large = 0.042f;         // metres from the middle of a ring to its side
+        private const float Reach = 36f;            // metres: as far off as there are any
+        private const float Nearest = 1.15f;        // metres: nearer is one's own hands, a tool, the frame of a cockpit
+
+        // So many live at once at the most: as asked for up to the first figure, and from there on ever fewer of what is asked for.
+        private const double PlentyAt = 7000.0, PlentyMost = 12000.0;
+
+        private const double Round = 4096.0, Begins = 16.0;     // (the shader's clock goes from the second to so much later, and round again: SPLASH_ROUND)
+        private const double MarkEvery = 400.0;                 // metres the camera goes before places are kept from a new mark
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Frame
+        {
+            public Vector4 From0, From1, Flow, Reach, Look, Clock;
+            public uint Looks, Room, Chance, Mark;
+            public fixed uint Grids[8];
+        }
+
+        /// <summary>What the splashes of a frame go by.</summary>
+        internal struct Wanted
+        {
+            public Vector3D Camera;         // where it is in the world, metres
+            public Vector3 Flow;            // how the rain goes through the world, metres a second along its axes
+            public float Seconds;           // since the last frame
+            public PaneShadow Panes;        // the windows near by and what of the rain reaches them; null: there are none, or it is not known
+        }
+
+        /// <summary>How far the sea's surface is from the middle of the planet the camera is at, metres: what is solid under it is not splashed upon. 0: no sea is known of.</summary>
+        internal static float SeaRadius;
+
+        private static Device _device;
+        private static ComputeShader _find;
+        private static VertexShader _strip;
+        private static PixelShader _draw;
+        private static Buffer _frame, _count, _ring;
+        private static UnorderedAccessView _countInto, _ringInto;
+        private static ShaderResourceView _ringView;
+
+        private static readonly Vector3D[] Marks = new Vector3D[2];
+        private static int _mark = -1, _room;
+        private static uint _chance;
+        private static double _clock = Begins;
+        private static Frame _last;
+
+        private static readonly Dictionary<string, string> Texts = new Dictionary<string, string>();
+
+        private static string TextOf(string sky)
+        {
+            lock (Texts)
+                return Texts.TryGetValue(sky, out string text) ? text : Texts[sky] = RainDrops.TextOf(sky) + "\n" + ShaderText.Get("Splashes.hlsl");
+        }
+
+        /// <summary>Adds these shaders to the list of those to be built.</summary>
+        internal static void Shaders(string sky, List<string[]> into)
+        {
+            into.Add(new[] { TextOf(sky), "CSSplash", "cs_5_0" });
+            into.Add(new[] { TextOf(sky), "CSSplashPanes", "cs_5_0" });
+            into.Add(new[] { TextOf(sky), "VSSplash", "vs_5_0" });
+            into.Add(new[] { TextOf(sky), "PSSplash", "ps_5_0" });
+        }
+
+        internal static bool MadeFor(Device device) => _device != null && ReferenceEquals(_device, device) && _draw != null;
+
+        internal static void Create(Device device, string sky)
+        {
+            Release();
+            _device = device;
+            using (ShaderBin.Built find = ShaderBin.Compile(TextOf(sky), "CSSplash", "cs_5_0"))
+            using (ShaderBin.Built panes = ShaderBin.Compile(TextOf(sky), "CSSplashPanes", "cs_5_0"))
+            using (ShaderBin.Built strip = ShaderBin.Compile(TextOf(sky), "VSSplash", "vs_5_0"))
+            using (ShaderBin.Built draw = ShaderBin.Compile(TextOf(sky), "PSSplash", "ps_5_0"))
+            {
+                _find = new ComputeShader(device, find.Bytecode);
+                _panes = new ComputeShader(device, panes.Bytecode);
+                _strip = new VertexShader(device, strip.Bytecode);
+                _draw = new PixelShader(device, draw.Bytecode);
+            }
+        }
+
+        // (Half a megabyte, for as long as there is rain about.)
+        private static void Make(Device device)
+        {
+            _frame = GpuMemory.Made(new Buffer(device, new BufferDescription(sizeof(Frame), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "Splashes.frame");
+            _count = GpuMemory.Made(new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0)), "Splashes.count");
+            _countInto = new UnorderedAccessView(device, _count, new UnorderedAccessViewDescription
+            {
+                Format = Format.R32_Typeless,
+                Dimension = UnorderedAccessViewDimension.Buffer,
+                Buffer = new UnorderedAccessViewDescription.BufferResource { FirstElement = 0, ElementCount = 4, Flags = UnorderedAccessViewBufferFlags.Raw },
+            });
+            _ring = GpuMemory.Made(new Buffer(device, new BufferDescription(RoomMost * SplashBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, SplashBytes)), "Splashes.ring");
+            _ringInto = new UnorderedAccessView(device, _ring);
+            _ringView = new ShaderResourceView(device, _ring);
+            PanesMake(device);
+        }
+
+        /// <summary>Whether any are to be seen with this rain: 0, none.</summary>
+        internal static float Many(in RainDrops.Wanted want)
+        {
+            // (Where the drops themselves are set to be seen through altogether there are none either; short of that a splash is a splash, however faint the drops are drawn.)
+            return want.ShelterView ? 0f : Math.Max(WeatherState.Splashes, 0f) * Math.Max(want.Many, 0f) * MathHelper.Clamp(1f - want.Flakes, 0f, 1f) * MathHelper.Clamp(want.Shown / 0.1f, 0f, 1f);
+        }
+
+        /// <summary>
+        /// The splashes of this frame found: those born in it. With everything on the compute stage that RainDrops.Find has there, after RainDrops.Begin and Gather of the same frame.
+        /// False: there is nothing to be drawn.
+        /// </summary>
+        internal static bool Find(DeviceContext context, in RainDrops.Wanted want, in Wanted now, FallShadow.State state)
+        {
+            float many = Many(want);
+            if (many <= 0.001f)
+                return false;
+            if (_ring == null)
+            {
+                Make(_device);
+                _mark = -1;
+                context.ClearUnorderedAccessView(_countInto, new SharpDX.Mathematics.Interop.RawInt4(0, 0, 0, 0));
+                context.ClearUnorderedAccessView(_ringInto, new SharpDX.Mathematics.Interop.RawInt4(0, 0, 0, 0));
+            }
+
+            Frame frame = Filled(many, want, now, state);
+            int landed = LandedNow = Lay(now.Panes, state, frame, frame.Clock.Y);
+            frame.From0.W = landed;
+            _last = frame;
+            context.UpdateSubresource(ref frame, _frame);
+            if (frame.Looks == 0)
+                return true;
+            ComputeShaderStage card = context.ComputeShader;
+            RainDrops.Lend(card, true);
+            card.SetConstantBuffer(2, _frame);
+            card.SetUnorderedAccessView(5, _countInto);
+            card.SetUnorderedAccessView(6, _ringInto);
+            card.Set(_find);
+            context.Dispatch(((int)frame.Looks + 63) / 64, 1, 1);
+            if (landed > 0)
+                PanesRun(context, landed);
+            card.SetUnorderedAccessView(5, null);
+            card.SetUnorderedAccessView(6, null);
+            card.SetConstantBuffer(2, null);
+            RainDrops.Lend(card, false);
+            return true;
+        }
+
+        private static Frame Filled(float many, in RainDrops.Wanted want, in Wanted now, FallShadow.State state)
+        {
+            // The two marks in the world that places are kept from: a new one before the camera is so far from the last that a float would tell. Those born by the one before it live on.
+            if (_mark < 0)
+            {
+                Marks[0] = Marks[1] = now.Camera;
+                _mark = 0;
+            }
+            else if (Vector3D.DistanceSquared(Marks[_mark], now.Camera) > MarkEvery * MarkEvery)
+            {
+                _mark ^= 1;
+                Marks[_mark] = now.Camera;
+            }
+
+            float seconds = MathHelper.Clamp(now.Seconds, 0f, 0.1f);
+            _clock += MathHelper.Clamp(now.Seconds, 0f, 1f);        // (all of it: those that were there when they were last drawn, before a pause in the rain, are over)
+            if (_clock >= Begins + Round)
+                _clock -= Round;
+
+            // How many land in a second in view, on level ground under somebody who stands on it, and so how many live at once.
+            double drops = RainDrops.Near * many, down = Math.Max(now.Flow.Length(), 0.1f), reach = Math.Min(Reach, Math.Max(want.Far, 10f)), full = RainDrops.NearTo;
+            double crowd = MathHelper.Clamp(want.Crowd, 1f, 10f), close = Math.Min(Math.Max(want.Close, full), reach * 0.5), side = Math.Atan(want.Lens.X);
+            double ground = side * (full * full * (1.0 + 2.0 * Math.Log(0.75 * reach / full)) + (crowd * close > full * 1.001 ? 2.0 * crowd * close * close - full * full : 0.0));
+            double born = drops * down * Math.Max(ground, 1.0), live = born * Life;
+            if (live > PlentyAt)
+            {
+                double held = PlentyAt + (PlentyMost - PlentyAt) * (1.0 - Math.Exp(-(live - PlentyAt) / (PlentyMost - PlentyAt)));
+                drops *= held / live;
+                born *= held / live;
+                live = held;
+            }
+
+            // (Not made smaller again until it is far too large: whatever lies past the end of it is gone at once.)
+            int room = 2048;
+            while (room < RoomMost && room < live * 1.8)
+                room *= 2;
+            if (room > _room || room * 2 < _room)
+                _room = room;
+
+            // (Far off a small place of the picture is much ground, and few places are looked at there: so some tens are looked at for each that is born.)
+            int looks = seconds <= 0f ? 0 : MathHelper.Clamp((int)(born * seconds * 20.0), 512, LooksMost);
+            float thick = MathHelper.Clamp((float)Math.Pow(Math.Max(want.Size, 0.01f) / 1.5f, 0.25), 0.7f, 1.5f);      // (thicker drops, larger splashes, though by far less)
+            var frame = new Frame
+            {
+                From0 = new Vector4((Vector3)(now.Camera - Marks[0]), 0f),
+                From1 = new Vector4((Vector3)(now.Camera - Marks[1]), 0f),
+                Flow = new Vector4(now.Flow, (float)drops),
+                Reach = new Vector4((float)full, (float)crowd, (float)close, (float)reach),
+                Look = new Vector4(Large * thick * MathHelper.Clamp(WeatherState.SplashSize, 0.05f, 10f), 1f, Life, Nearest),
+                Clock = new Vector4((float)_clock, seconds, want.Lens.Y / Math.Max(want.Tall, 1), SeaRadius),
+                Looks = (uint)looks,
+                Room = (uint)_room,
+                Chance = unchecked(++_chance * 2654435769u),
+                Mark = (uint)_mark,
+            };
+            for (int n = 0; n < 6 && state != null && n < state.Count; n++)
+            {
+                // (Its number is of its id, so that it is found again if the grids come in another order. One that stands is part of the world: where a place is on it is known better from the camera
+                // than through where the game last said it was.)
+                ref FallShadow.Grid grid = ref state.Grids[n];
+                uint number = unchecked((uint)((ulong)grid.Id * 0x9E3779B97F4A7C15ul >> 32)) & 0xFFFFF000u | 0x1000u;
+                frame.Grids[n] = number | (grid.Velocity.LengthSquared() > 0.09f ? 1u : 0u);
+            }
+
+            return frame;
+        }
+
+        /// <summary>Drawn, over whatever picture is drawn into, with the sky's constants on the vertex stage and `depth`, how far off things are, on the pixel stage already.</summary>
+        internal static void Draw(DeviceContext context, ShaderResourceView depth)
+        {
+            RainDrops.DrawWith(context, _strip, _draw);
+            FallShadow.Bind(context.VertexShader);
+            context.VertexShader.SetConstantBuffer(2, _frame);
+            context.VertexShader.SetShaderResource(1, depth);
+            context.VertexShader.SetShaderResource(76, _ringView);
+            context.Draw(_room * 6, 0);
+            context.VertexShader.SetShaderResource(76, null);
+            context.VertexShader.SetShaderResource(1, null);
+            context.VertexShader.SetConstantBuffer(2, null);
+            FallShadow.Unbind(context.VertexShader);
+            context.OutputMerger.SetBlendState(null);
+        }
+
+        /// <summary>Everything of theirs off the stages again, wherever an error stopped them: the falling drops come after them.</summary>
+        internal static void Unbind(DeviceContext context)
+        {
+            ComputeShaderStage card = context.ComputeShader;
+            card.SetUnorderedAccessView(5, null);
+            card.SetUnorderedAccessView(6, null);
+            card.SetShaderResource(77, null);
+            card.SetConstantBuffer(2, null);
+            context.VertexShader.SetShaderResource(76, null);
+            context.VertexShader.SetShaderResource(1, null);
+            context.VertexShader.SetConstantBuffer(2, null);
+            FallShadow.Unbind(context.VertexShader);
+            context.OutputMerger.SetBlendState(null);
+            context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+        }
+
+        /// <summary>One splash as the card has it, for the checks.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct One
+        {
+            public Vector3 At;
+            public float Born;
+            public uint Faces, Light, More, Kind;
+        }
+
+        /// <summary>For the checks: all of the ring as it is on the card, the frame's clock, and where the camera is from each of the two marks. (Waits for the card.)</summary>
+        internal static One[] Told(Device device, DeviceContext context, out float clock, out Vector3[] from, out int born, out int looks)
+        {
+            clock = _last.Clock.X;
+            from = new[] { new Vector3(_last.From0.X, _last.From0.Y, _last.From0.Z), new Vector3(_last.From1.X, _last.From1.Y, _last.From1.Z) };
+            looks = (int)_last.Looks;
+            born = 0;
+            var all = new One[_ring == null ? 0 : _room];
+            if (_ring == null)
+                return all;
+            using (var read = new Buffer(device, new BufferDescription(RoomMost * SplashBytes, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
+            using (var count = new Buffer(device, new BufferDescription(16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
+            {
+                context.CopyResource(_ring, read);
+                context.CopyResource(_count, count);
+                SharpDX.DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                for (int n = 0; n < all.Length; n++)
+                    all[n] = ((One*)box.DataPointer)[n];
+                context.UnmapSubresource(read, 0);
+                box = context.MapSubresource(count, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                born = *(int*)box.DataPointer;
+                context.UnmapSubresource(count, 0);
+            }
+
+            return all;
+        }
+
+        internal const float LifeIs = Life;
+        internal static bool OnPane(in One one) => (one.Kind & 128) != 0;
+
+        /// <summary>Lets go of the room for them, when it has not rained for some while (with that of the drops).</summary>
+        internal static void ReleaseStorage()
+        {
+            Drop(ref _ringView); Drop(ref _ringInto); Drop(ref _ring);
+            Drop(ref _countInto); Drop(ref _count);
+            Drop(ref _frame);
+            Drop(ref _landsView); Drop(ref _lands);
+            PanesReset();
+        }
+
+        internal static void Release()
+        {
+            ReleaseStorage();
+            Drop(ref _draw); Drop(ref _strip); Drop(ref _panes); Drop(ref _find);
+            _device = null;
+        }
+
+        private static void Drop<T>(ref T thing) where T : class, IDisposable
+        {
+            T old = thing;
+            thing = null;
+            try { old?.Dispose(); } catch { }
+        }
+    }
+
+    internal static unsafe partial class Sky
+    {
+        private static double _splashedAt;
+
+        // The splashes, found and drawn, before the drops that fall in front of them (DropsRun, with everything in place that RainDrops.Find reads). An error in them stops them alone.
+        private static void SplashesRun(Device device, DeviceContext context, RenderTargetView target, in RainDrops.Wanted want, ShaderResourceView depth)
+        {
+            if (Faults.Splashes.Stopped && Faults.Holds(Faults.Splashes) || Splashes.Many(want) <= 0.001f)
+                return;
+            try
+            {
+                Faults.Trip(Faults.Splashes);
+                if (!Splashes.MadeFor(device))
+                    Splashes.Create(device, Text);
+                Splashes.Wanted now = _splashTest ?? SplashesNow(want);
+                _splashRuns++;
+                if (!Splashes.Find(context, want, now, _splashTest != null ? _testState : FallShadow.Said) || _splashesAlone == 1)
+                    return;
+                context.OutputMerger.SetRenderTargets(target);
+                context.Rasterizer.SetViewport(0, 0, want.Wide, want.Tall);
+                context.VertexShader.SetConstantBuffer(0, _constants);
+                context.PixelShader.SetShaderResource(1, depth);
+                Splashes.Draw(context, depth);
+            }
+            catch (Exception ex)
+            {
+                Splashes.Unbind(context);
+                Plugin.Log("The rain's splashes stopped (all else goes on). " + Faults.Stop(Faults.Splashes, ex) + " " + ex);
+                Splashes.Release();
+            }
+        }
+
+        private static Splashes.Wanted? _splashTest;        // (a picture outside the game: its own camera and its own clock)
+        private static int _splashesAlone, _splashRuns;     // (and nothing but the splashes: 1 found, 2 drawn as well; and how many times they have been run)
+
+        private static Splashes.Wanted SplashesNow(in RainDrops.Wanted want)
+        {
+            double passed = Math.Max(RainDrops.Passed - _splashedAt, 0.0);      // (by the drops' own clock: they stand still when it does)
+            _splashedAt = RainDrops.Passed;
+            Vector3 flow = RainDrops.Flow;
+            return new Splashes.Wanted { Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 1.0), Panes = PaneShadow.Main };
+        }
+    }
+}

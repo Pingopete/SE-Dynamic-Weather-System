@@ -1195,6 +1195,12 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Drop brightness", 0f, 4f, 2, () => WeatherState.RainStreakLight, v => WeatherState.RainStreakLight = v, 0.0807f, null,
                 "How much light a drop carries to you.");
 
+            AddSection(ref y, "Splashes");
+            AddSlider(ref y, "Splashes (x)", 0f, 3f, 2, () => WeatherState.Splashes, v => WeatherState.Splashes = v, 1f, null,
+                "How many splashes rain makes on ground, blocks and windows. They follow the rain and the drop density and speed above. Zero: none.");
+            AddSlider(ref y, "Splash size (x)", 0.3f, 3f, 2, () => WeatherState.SplashSize, v => WeatherState.SplashSize = v, 1f, null,
+                "How large each splash is.");
+
             AddSection(ref y, "Rain curtains");
             AddSlider(ref y, "Shower edge", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 15.4933f, null,
                 "How sharply a shower ends at its sides.");

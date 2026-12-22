@@ -66,7 +66,7 @@ namespace WeatherSurfaces
             public Vector3 Spread;              // how far about the glass in it goes, half
             public long Grid;                   // whose glass it is
             public float D, P;                  // as they are shown: following slowly
-            public float NowP;                  // as it is at this moment
+            public float NowD, NowP;            // as it is at this moment
             public float At;                    // when it last asked, on this net's own clock
             public bool Known, Backwards;       // asked at all; and which of its faces the spray reached the last time (that is tried first)
             public int Mark;
@@ -418,6 +418,7 @@ namespace WeatherSurfaces
             Reaches(ref spot, now, out float falls, out float all);
             float since = _clock - spot.At;
             spot.At = _clock;
+            spot.NowD = falls;
             spot.NowP = all;
             float up = 1f - (float)Math.Exp(-since * gathers), down = 1f - (float)Math.Exp(-since / Dries);
             spot.D += (falls - spot.D) * (falls > spot.D ? up : down);
@@ -578,6 +579,31 @@ namespace WeatherSurfaces
         }
 
         private static readonly int[] RoundX = { -1, 0, 1, -1, 1, -1, 0, 1 }, RoundY = { -1, -1, -1, 0, 0, 1, 1, 1 };
+
+        // ---- for the splashes on it (Splashes.Panes.cs) ---------------------------------------------------------------------------
+
+        /// <summary>The glass this net is of, whose metres it is in, and where the camera was in them.</summary>
+        internal List<Panes> Glass => _had;
+        internal long Grid => _grid;
+        internal Vector3 Eye => _eye;
+
+        /// <summary>How much of the fall itself, without the spray, reaches a place on a pane at this moment, 0 to 1. Metres of the net's grid. Nothing known of the pane there: none.</summary>
+        internal float FallsOn(Vector3 place, Vector3 normal)
+        {
+            int axis = Scene.AxisOf(normal), x = (int)Math.Floor(place.X / Cell), y = (int)Math.Floor(place.Y / Cell), z = (int)Math.Floor(place.Z / Cell);
+            // (A cell is asked for by where the middle of the glass in it is: near the edge of one, that may have been counted to the next.)
+            for (int n = 0; n < 7; n++)
+            {
+                int i = x + (n == 1 ? 1 : n == 2 ? -1 : 0), j = y + (n == 3 ? 1 : n == 4 ? -1 : 0), k = z + (n == 5 ? 1 : n == 6 ? -1 : 0);
+                if (!_at.TryGetValue(axis * Side * Side * Side + Index(i, j, k), out int at))
+                    continue;
+                ref Spot spot = ref _spots[at];
+                if (spot.Known && spot.X == i && spot.Y == j && spot.Z == k)
+                    return spot.NowD;
+            }
+
+            return 0f;
+        }
 
         // ---- for the glass as it is drawn --------------------------------------------------------------------------------------
 
