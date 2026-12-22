@@ -7,7 +7,18 @@
 // little, and the deck in a tower's shadow shows its own lumps and hollows lit by the sky instead of one flat grey. (Before, it was the column of cloud
 // straight over the place alone, from the light volume: one direction, and coarse.)
 //
-// recFill (LightRecord.hlsl): x how strong the sky's fill is where the sun does not reach (the setting "Sky fill in cloud shade (x)", 1 as in life),
+// THE FILL ("Sky fill in cloud shade", recFill.x) is how strong that light is where the sun's light is kept off: the shaded side of a tower, cloud under
+// other cloud, a hollow, a crease. Where that is goes by how much of the sun's thrown-about light an open crown would have at the place (`sunKept`, the walk's
+// own sum: all of it on a sunlit crown, less the more cloud is in the sun's way, none in a crease, behind the ground or at night), squared so that the few
+// metres under a sunlit crown's skin, which are what makes it white, count as sunlit. Not by the sun's straight beam, as until 21 December 2026: that is gone
+// just under a sunlit face, so the setting brightened sunlit tops and outer bulges, where most sky is seen, and did least in the creases.
+// Up to 1 the setting is a plain strength on the sky's light there (0: none; 1: the sky's light as it falls, most on open faces). What is set over 1 is
+// given WITHOUT the dimming a crease has in the sky's own light (`open`): light that fills in a shadow has been thrown about and comes from all round. So
+// from 1 up a hollow and a crease gain as much as an open face beside them, and fill in. An open face in full shade is as bright as before at every value,
+// and so is the night's cloud top. It is part of the same sum as the sky's light (shade.y), so it has that light's strength and colour: "Sky light on
+// cloud" and "Sky light colour on cloud" go for both.
+//
+// recFill (LightRecord.hlsl): x how strong the sky's light is where the sun's light is kept off (the setting),
 // y 1 = the seeing is looked for so; 2 = from how deep the place is under the cloud's face, with no looks (the cheaper way, setting skyFillLooks off,
 // "Sky fill: look around"); 0 = by the light volume's column alone, as before (Sky.TestFillOld). The looks cost about 2 ms of the card under a closed deck and
 // 4 ms looking at a tower's shaded side at 3840 wide and draw scale 8 (skyfill build log); the cheaper way costs nothing over the old.
@@ -102,14 +113,15 @@ float SkyFill(float3 p, float3 rel, float t, bool inVolume, float shape, float b
 static const float2 FillSunny = float2(0.35, 0.75);
 
 // The sky's light at a lit place, as the walk sums it: `column` is what the column over it alone gives (as before), the rest as SkyFill. Then as strong as set
-// where the beam does not get to, and as in life where it does. `groundSeen` and `belowFar` are left as they are where nothing is looked for.
+// where the sun's light is kept off (`sunKept`: how much of the sun's thrown-about light an open crown has here, of what it has in full sun; `open`: 1 on a
+// crown, 0 in a crease), and as it is where the sun is: see THE FILL above. `groundSeen` and `belowFar` are left as they are where nothing is looked for.
 // The cheaper way (recFill.y 2): no looks at all. How deep the place is under the cloud's nearest face, which the walk's own look has just said (`deep`, metres;
 // `d` how dense it is there), stands for how much cloud lies between it and the sky; the column over it from the light volume does the rest, as before.
 // The side of a tower is near its face and gets the sky, a hollow's floor is too, so this shapes less than the looks: it is the fallback.
 static const float FillLevelNear = 1.4;
 
 float SkyFillShade(float3 p, float3 rel, float t, bool icy, bool inVolume, float shape, float below, float above, float d, float deep, float beam,
-    inout float groundSeen, inout float belowFar)
+    float sunKept, float open, inout float groundSeen, inout float belowFar)
 {
     float column = shape * 1.2 * FillFar(0.3 * above, FillReturn(below));
     float sky = column, sunny = smoothstep(FillSunny.x, FillSunny.y, beam);
@@ -123,5 +135,8 @@ float SkyFillShade(float3 p, float3 rel, float t, bool icy, bool inVolume, float
         belowFar = lerp(farDown, belowFar, sunny);
     }
 
-    return sky * lerp(recFill.x, 1.0, smoothstep(0.02, 0.4, beam));
+    // (In the shade: the sky's light as strong as set up to 1, and what is set over 1 without the crease's dimming.)
+    float shadow = (1.0 - sunKept) * (1.0 - sunKept);
+    float inShade = sky * (min(recFill.x, 1.0) + max(recFill.x - 1.0, 0.0) / (0.3 + 0.7 * open));
+    return lerp(sky, inShade, shadow);
 }

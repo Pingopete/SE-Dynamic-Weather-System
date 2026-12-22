@@ -338,8 +338,8 @@ namespace WeatherSurfaces
         public static float StarBright = 1f;            // the light of the stars at night, times the plugin's own measure of it (MoonLight.cs)
         public static float StarBlue = 0.5f;            // and how blue it is
         public static float MoonBright = 1f;            // the light of planets and moons at night, times the plugin's own measure of it
-        // The sky's fill on cloud (CloudSkyFill.hlsl): the light of the whole sky above in the parts of the cloud the sun does not reach.
-        public static float SkyFillCloud = 1f;          // how strong it is there (1 = as in life, 0 = none); the sun's light and the sunlit parts are not changed
+        // The sky's fill on cloud (CloudSkyFill.hlsl): the sky's light in the parts of the cloud the sun's light is kept off, shaded sides, hollows and creases.
+        public static float SkyFillCloud = 1f;          // how strong it is there (0 = none, 1 = as it falls; what is over 1 goes evenly into hollows and creases too); sunlit crowns are not changed
         public static bool SkyFillLooks = true;         // found by short looks toward the sky (dearer, more shape); off: by how deep a place is in the cloud (cheaper)
 
         public static float CloudAmbientColour = 0.6444f;    // how much of their colour the light of the sky and of the ground give the cloud (0 white, 1 as they are)

@@ -19,7 +19,7 @@ cbuffer LightRecordNow : register(b12)
     float4 recStar;         // rgb the light of the stars on level ground; w: 0 none of this is in use, 1 it is, and 1 more for each body that follows
     float4 recMoonAt[3];    // planets and moons in the sky: xyz the way to each, w the sine of half its width
     float4 recMoonLit[3];   // rgb the light of each on what faces it, before the air; w how much of that there is by day
-    // The sky's fill on cloud (CloudSkyFill.hlsl): x how strong it is where the sun does not reach (1 as in life), y 1 = how much sky each place sees is looked for, 2 = from how deep it is under the face (cheaper), 0 = the light volume's column alone.
+    // The sky's fill on cloud (CloudSkyFill.hlsl): x how strong it is where the sun's light is kept off (1 as in life; what is over 1 fills hollows and creases in), y 1 = how much sky each place sees is looked for, 2 = from how deep it is under the face (cheaper), 0 = the light volume's column alone.
     // z: how much of recCloud.x the night's light on cloud takes, the stars' and the moons' (CloudSkyStrength).
     float4 recFill;
 };
