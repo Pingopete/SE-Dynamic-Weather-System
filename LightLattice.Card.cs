@@ -77,16 +77,24 @@ namespace WeatherSurfaces
             stage.SetShaderResource(LandSlot, _landNow);
 
             // The sky as it stands, and what each side of each grid gets of it in the open.
-            _context.ComputeShader.SetUnorderedAccessView(0, _skyTo);
-            stage.SetShaderResource(0, told.Sky);
-            stage.SetShaderResource(1, told.Shade);
-            _context.ComputeShader.Set(Parts[1]);
-            _context.Dispatch(1, 1, 1);
-            _context.ComputeShader.Set(Parts[2]);
-            _context.Dispatch(1, 1, 1);
-            _context.ComputeShader.SetUnorderedAccessView(0, null);
-            stage.SetShaderResource(0, null);
-            stage.SetShaderResource(1, null);
+            // (Every frame, or as often as the PERFORMANCE page has it: LightLattice.Often.cs.)
+            bool taken = SkyDue(told);
+            if (taken)
+            {
+                TellSince();
+                _context.ComputeShader.SetUnorderedAccessView(0, _skyTo);
+                stage.SetShaderResource(0, told.Sky);
+                stage.SetShaderResource(1, told.Shade);
+                _context.ComputeShader.Set(Parts[1]);
+                _context.Dispatch(1, 1, 1);
+                _context.ComputeShader.Set(Parts[2]);
+                _context.Dispatch(1, 1, 1);
+                _context.ComputeShader.SetUnorderedAccessView(0, null);
+                stage.SetShaderResource(0, null);
+                stage.SetShaderResource(1, null);
+                NoteSky(told);
+            }
+
             GpuTime.Close(_context, "light by lattices: the sky as numbers");
 
             // (The card's own time for the asking, which the next frames' share of work that can wait goes by: LightLattice.Pace.cs.)
@@ -95,7 +103,7 @@ namespace WeatherSurfaces
             Ask(told);
             TimeMark(timing?.To);
             GpuTime.Close(_context, "light by lattices: asking anew");
-            Relight();
+            Relight(!taken);
             GpuTime.Close(_context, "light by lattices: lit by the sky of now");
 
             stage.SetShaderResource(BlocksSlot, null);
@@ -194,6 +202,8 @@ namespace WeatherSurfaces
             if (_clear != null)
                 _context.CopySubresourceRegion(_clear, 0, null, clear, 0, 0, 0, 0);
             LetPictures();
+            foreach (Field field in all)
+                field.Unlit = true;
             _lit = lit;
             _clear = clear;
             _litView = new ShaderResourceView(_device, lit);
@@ -605,6 +615,8 @@ namespace WeatherSurfaces
         {
             if (sweep != 99)
                 PointsAsked += count;
+            // (What has come or gone beside a point shows as soon as the point knows of it, however seldom the sky is taken.)
+            field.Unlit |= ask.Anew;
             // (In the first two goes the mean of the goes is begun; see the shader for how a later one is added.)
             for (int done = 0; done < count; done += 65536)
             {
@@ -623,6 +635,7 @@ namespace WeatherSurfaces
         // What lies between the points of a box, from the point before it on (that one's eight reach into it).
         private static void Link(int f, Field field, in Asked ask, int fromZ, int slices)
         {
+            field.Unlit |= !ask.Keeps;
             Asked box = ask;
             box.Low = ask.Low - 1 + new Vector3I(0, 0, fromZ);
             box.Size = new Vector3I(ask.Size.X + 1, ask.Size.Y + 1, slices);
@@ -649,8 +662,8 @@ namespace WeatherSurfaces
             _context.ComputeShader.SetShaderResource(3, null);
         }
 
-        // Every lattice that is in use, lit by the sky and the sun of this frame.
-        private static void Relight()
+        // Every lattice that is in use, lit by the sky and the sun of this frame. `only`: those that cannot wait until the sky is next taken.
+        private static void Relight(bool only)
         {
             if (_litTo == null)
                 return;
@@ -662,6 +675,12 @@ namespace WeatherSurfaces
                 Field field = Now[f / 2]?.Of[f % 2];
                 if (field == null || field.Ready <= 0f)
                     continue;
+                if (only && !field.Unlit && field.LitFirst == field.First && field.LitZ == field.Z)
+                    continue;
+                LitBetween += only ? 1 : 0;
+                field.Unlit = false;
+                field.LitFirst = field.First;
+                field.LitZ = field.Z;
                 Tell(f, new Asked { Low = field.First, Size = field.Many }, field, 0, 0, 0);
                 _context.ComputeShader.SetShaderResource(0, field.PointsView);
                 _context.Dispatch((field.Many.X + 7) / 8, (field.Many.Y + 7) / 8, (field.Many.Z + 3) / 4);
@@ -774,6 +793,7 @@ namespace WeatherSurfaces
             _device = null;
             _asksLeft = 0;
             PointsAsked = 0;
+            ForgetSky();
         }
     }
 }

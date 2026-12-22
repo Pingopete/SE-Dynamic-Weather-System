@@ -653,6 +653,8 @@ namespace WeatherSurfaces
                     Same(device);
                 if (what.Contains("cubes"))
                     Cubes(device);
+                if (what.Contains("often"))
+                    Often(device);
                 if (what.Contains("few"))
                     FewPixels(device, hardware, vanilla, folder);
                 if (what.Contains("pictures"))

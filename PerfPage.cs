@@ -94,7 +94,7 @@ namespace WeatherSurfaces
         // ---- bounce light updates. Value: brought up to date every so many frames.
         internal static readonly Control Bounce = new Control("perfBounce", nameof(WeatherState.PerfBounce), () => WeatherState.PerfBounce, v => WeatherState.PerfBounce = v)
         {
-            On = false,
+            On = true,
             Section = Often,
             Label = "Bounce light updates",
             Names = new[] { "every frame", "every 2nd", "every 4th", "every 8th" },
