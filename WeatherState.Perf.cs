@@ -35,6 +35,9 @@ namespace WeatherSurfaces
         /// <summary>How many grids have light and shelter of their own.</summary>
         public static int PerfGrids;
 
+        /// <summary>How large the maps are that the drops on windows and visor are drawn into. (Not one of those the slider over the page moves.)</summary>
+        public static int PerfDropMaps;
+
         /// <summary>Where "Quality against speed" stands: 0 is the top, where the rows are the owner's own.</summary>
         public static int PerfQuality;
 

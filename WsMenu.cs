@@ -1075,7 +1075,7 @@ namespace WeatherSurfaces
                 y += 0.016f;
 
                 string section = null;
-                foreach (PerfPage.Control one in PerfPage.All)
+                foreach (PerfPage.Control one in PerfPage.Every)
                 {
                     PerfPage.Control row = one;
                     if (!row.Shown)

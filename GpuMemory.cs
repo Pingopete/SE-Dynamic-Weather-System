@@ -126,7 +126,7 @@ namespace WeatherSurfaces
         }
 
         // Drops what is gone, takes in what is new; the total, and the five largest by name.
-        private static long CountOwn(out string top)
+        internal static long CountOwn(out string top)
         {
             while (New.TryDequeue(out var one))
                 Held.Add(one);

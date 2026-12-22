@@ -662,7 +662,7 @@ namespace WeatherSurfaces
             Switch("shelterView", nameof(WeatherState.ShelterView), () => WeatherState.ShelterView, v => WeatherState.ShelterView = v, false).Toggle(MenuPage.Settings, "Shelter colours (test)");
 
             // The rows of the PERFORMANCE page that have steps (PerfPage.cs, the one list of them), the slider over them all, and what the owner had set before he moved it.
-            foreach (PerfPage.Control one in PerfPage.All)
+            foreach (PerfPage.Control one in PerfPage.Every)
             {
                 PerfPage.Control row = one;
                 Whole(row.Key, row.Field, row.Get, row.Set, 0, row.Last).Steps(MenuPage.Performance, row.Label, row.Names, () => row.Shown);

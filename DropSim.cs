@@ -56,7 +56,7 @@ namespace WeatherSurfaces
         /// <summary>The maps repeat over this many metres; the part in use is a little smaller, so what scrolls into view has always been wiped first.</summary>
         public const float Period = 4.2f;
         public const float Reach = 1.85f;           // half the side of the square in use
-        public const int Resolution = 3072;         // 1.4 mm a pixel on the nearest level; about 113 MB for each level's three maps
+        public const int Resolution = 3072;         // 1.4 mm a pixel on the nearest level; about 113 MB for each level's three maps. (At full size: DropSim.Size.cs has the smaller ones. What there is now: Set.Resolution)
         public const float FullRadius = 0.008f;     // a drop this big is drawn at full height
 
         /// <summary>
@@ -183,7 +183,7 @@ namespace WeatherSurfaces
 
         // One drop as the graphics card gets it: twelve numbers, drawn as one rectangle.
         [StructLayout(LayoutKind.Sequential)]
-        private struct Instance
+        internal struct Instance
         {
             public float U, V, AX, AY;                  // middle (0 to 1 across the map), and the direction of travel
             public float Long, Wide, LocX, LocY;        // half-size of the rectangle along and across, in map and in drop units
@@ -231,7 +231,9 @@ namespace WeatherSurfaces
         {
             public readonly string Name;
             public readonly float Period, Reach;    // metres the maps repeat over; half the side of the square in use
-            public readonly int Resolution, HashSide, Levels;
+            public readonly int Full, HashSide, Levels;
+            public int Resolution;                  // pixels across a map, as they are now; Full: as they are at full size (DropSim.Size.cs)
+            public Shaped Shaped;                   // how drops are drawn into maps smaller than that; null at full size
             public readonly float InversePeriod, HashScale;
             public readonly int OnlyAxis;           // -1: a map for each axis; otherwise only that axis has one
             public readonly Plane[] Planes;
@@ -259,7 +261,7 @@ namespace WeatherSurfaces
                 Fault = fault;
                 InversePeriod = 1f / period;
                 HashScale = hashSide / period;
-                Name = name; Period = period; Reach = reach; Resolution = resolution; HashSide = hashSide; Levels = levels; OnlyAxis = onlyAxis;
+                Name = name; Period = period; Reach = reach; Resolution = Full = resolution; HashSide = hashSide; Levels = levels; OnlyAxis = onlyAxis;
                 Planes = new Plane[levels * 3];
                 Jobs = new MapStep[Planes.Length];
                 for (int i = 0; i < Planes.Length; i++)
@@ -317,7 +319,7 @@ namespace WeatherSurfaces
         /// hand's width from the eye, so its drops are seen far larger than those on a window). Only
         /// the middle of it is in view at the usual scale; the rest is there for the scale setting.
         /// </summary>
-        public static Set Visor => _visor ?? (_visor = new Set("visor", 1.2f, 0.52f, 2048, 64, 1, 2, Faults.VisorDrops));
+        public static Set Visor => _visor ?? (_visor = new Set("visor", 1.2f, 0.52f, VisorResolution, 64, 1, 2, Faults.VisorDrops));
 
         private static Set _set;
 
@@ -449,6 +451,10 @@ float4 PSRub(DropOut i) : SV_Target
         {
             foreach (string one in new[] { "VSFlat:vs_5_0", "VSDrop:vs_5_0", "VSSit:vs_5_0", "PSMoving:ps_5_0", "PSSitting:ps_5_0", "PSRub:ps_5_0", "PSFlat:ps_5_0" })
                 into.Add(new[] { ShaderSource, one.Split(':')[0], one.Split(':')[1] });
+            foreach (string one in new[] { "VSDropSmall:vs_5_0", "PSMovingSmall:ps_5_0", "PSRubSmall:ps_5_0" })
+                into.Add(new[] { ShaderSource + SmallSource, one.Split(':')[0], one.Split(':')[1] });
+            foreach (string one in new[] { "VSAll:vs_5_0", "PSCarry:ps_5_0" })
+                into.Add(new[] { CarrySource, one.Split(':')[0], one.Split(':')[1] });
         }
 
         private static float _falling, _wander, _vary, _boil, _dry, _maxR = 0.0048f, _smallGrip = 1f, _jag = 1f, _rain = 1f;
@@ -815,6 +821,8 @@ float4 PSRub(DropOut i) : SV_Target
             _context.Rasterizer.State = _raster;
             _context.Rasterizer.SetViewport(0, 0, set.Resolution, set.Resolution);
 
+            VertexShader vsDrop = set.Shaped == null ? _vsDrop : _vsDropSmall;
+            PixelShader psRub = set.Shaped == null ? _psRub : _psRubSmall, psMoving = set.Shaped == null ? _psMoving : _psMovingSmall;
             for (int map = 0; map < set.MapCount; map++)
             {
                 bool wiped = set.Wipe[map];
@@ -842,9 +850,9 @@ float4 PSRub(DropOut i) : SV_Target
 
                 // Moving drops rub out the sitting water under them; then the sitting drops looked
                 // at this frame are redrawn; then the moving drops themselves.
-                Draw(ref _sentInstances, _dropLayout, _vsDrop, _psRub, _blendRub, FirstMoving[map], MovingDrawn[map]);
+                Draw(ref _sentInstances, _dropLayout, vsDrop, psRub, _blendRub, FirstMoving[map], MovingDrawn[map]);
                 Draw(ref _sentStamps, _sitLayout, _vsSit, _psSitting, _blendSitting, FirstSitting[map], SittingDrawn[map]);
-                Draw(ref _sentInstances, _dropLayout, _vsDrop, _psMoving, _blendMoving, FirstMoving[map], MovingDrawn[map]);
+                Draw(ref _sentInstances, _dropLayout, vsDrop, psMoving, _blendMoving, FirstMoving[map], MovingDrawn[map]);
             }
 
             GpuTime.Close(_context, ReferenceEquals(set, _main) ? "drops on glass and surfaces: their water maps" : "drops on the visor: their water map");
@@ -1081,6 +1089,10 @@ float4 PSRub(DropOut i) : SV_Target
                 if (_begin)
                     for (int i = 0; i < _laidCount && _drawn < MaxInstances; i++)
                         instances[_drawn++ - _sat] = _laid[i];
+                Shaped shaped = _set.Shaped;
+                if (shaped != null)
+                    for (int i = FirstMoving[map]; i < _drawn - _sat; i++)
+                        shaped.Run(ref instances[i]);
                 OverEdges(FirstMoving[map]);
                 MovingDrawn[map] = _drawn - _sat - FirstMoving[map];
                 _surface = null;
@@ -1864,6 +1876,7 @@ float4 PSRub(DropOut i) : SV_Target
                 o.V = v - FloorCell(v);
                 o.Long = r * drawn * _set.InversePeriod;
                 o.Height = Math.Min(1f, r * (1f / FullRadius));
+                _set.Shaped?.Sit(ref o.Long, ref o.Height);
             }
 
             // A moving drop as a rectangle along its travel.
@@ -1976,38 +1989,63 @@ float4 PSRub(DropOut i) : SV_Target
         // The maps of the body of water being stepped. Made when it is first used.
         private static void CreateMaps(Device device)
         {
-            _set.Maps = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
-            {
-                Width = _set.Resolution,
-                Height = _set.Resolution,
-                ArraySize = _set.SliceCount,
-                MipLevels = 1,
-                Format = Format.R8G8B8A8_UNorm,
-                SampleDescription = new SampleDescription(1, 0),
-                Usage = ResourceUsage.Default,
-                BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-            }), "DropSim.set.Maps");
-
-            _set.Targets = new RenderTargetView[_set.MapCount];
-            for (int i = 0; i < _set.MapCount; i++)
-            {
-                int place = _set.SliceOf(i);
-                if (place < 0)
-                    continue;       // (no such map: nothing is ever drawn in it)
-                var slice = new RenderTargetViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = RenderTargetViewDimension.Texture2DArray };
-                slice.Texture2DArray.MipSlice = 0;
-                slice.Texture2DArray.FirstArraySlice = place;
-                slice.Texture2DArray.ArraySize = 1;
-                _set.Targets[i] = new RenderTargetView(device, _set.Maps, slice);
-            }
-
-            // (Said in full: of a picture with one slice Direct3D would by itself make a view that is no array, and the shaders read an array.)
-            var see = new ShaderResourceViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = ShaderResourceViewDimension.Texture2DArray };
-            see.Texture2DArray.MipLevels = 1;
-            see.Texture2DArray.ArraySize = _set.SliceCount;
-            _set.View = new ShaderResourceView(device, _set.Maps, see);
+            MakeMaps(device, _set, PerfPage.At(PerfPage.DropMaps));
             _set.Grid = 0;
             _set.Clear();
+        }
+
+        // (The set has the new ones only once all of them are there: if one cannot be made, it still has those it had.)
+        private static void MakeMaps(Device device, Set set, int step)
+        {
+            int size = SizeAt(set.Full, step);
+            Texture2D maps = null;
+            ShaderResourceView view = null;
+            var targets = new RenderTargetView[set.MapCount];
+            try
+            {
+                maps = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
+                {
+                    Width = size,
+                    Height = size,
+                    ArraySize = set.SliceCount,
+                    MipLevels = 1,
+                    Format = Format.R8G8B8A8_UNorm,
+                    SampleDescription = new SampleDescription(1, 0),
+                    Usage = ResourceUsage.Default,
+                    BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+                }), "DropSim.set.Maps");
+
+                for (int i = 0; i < set.MapCount; i++)
+                {
+                    int place = set.SliceOf(i);
+                    if (place < 0)
+                        continue;       // (no such map: nothing is ever drawn in it)
+                    var slice = new RenderTargetViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = RenderTargetViewDimension.Texture2DArray };
+                    slice.Texture2DArray.MipSlice = 0;
+                    slice.Texture2DArray.FirstArraySlice = place;
+                    slice.Texture2DArray.ArraySize = 1;
+                    targets[i] = new RenderTargetView(device, maps, slice);
+                }
+
+                // (Said in full: of a picture with one slice Direct3D would by itself make a view that is no array, and the shaders read an array.)
+                var see = new ShaderResourceViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = ShaderResourceViewDimension.Texture2DArray };
+                see.Texture2DArray.MipLevels = 1;
+                see.Texture2DArray.ArraySize = set.SliceCount;
+                view = new ShaderResourceView(device, maps, see);
+            }
+            catch
+            {
+                for (int i = 0; i < targets.Length; i++)
+                    Dispose(ref targets[i]);
+                Dispose(ref maps);
+                throw;
+            }
+
+            set.Maps = maps;
+            set.Targets = targets;
+            set.View = view;
+            set.Resolution = size;
+            set.Shaped = size == set.Full || TestPlain ? null : new Shaped(step, size);
         }
 
         // What both bodies of water share: shaders, buffers, states.
@@ -2054,6 +2092,11 @@ float4 PSRub(DropOut i) : SV_Target
                 _psSitting = new PixelShader(device, sitting.Bytecode);
                 _psRub = new PixelShader(device, rub.Bytecode);
                 _psFlat = new PixelShader(device, flat.Bytecode);
+                _vsDropSmall = Shader(ShaderSource + SmallSource, "VSDropSmall", "vs_5_0", code => new VertexShader(device, code));
+                _psMovingSmall = Shader(ShaderSource + SmallSource, "PSMovingSmall", "ps_5_0", code => new PixelShader(device, code));
+                _psRubSmall = Shader(ShaderSource + SmallSource, "PSRubSmall", "ps_5_0", code => new PixelShader(device, code));
+                _vsAll = Shader(CarrySource, "VSAll", "vs_5_0", code => new VertexShader(device, code));
+                _psCarry = Shader(CarrySource, "PSCarry", "ps_5_0", code => new PixelShader(device, code));
                 _flatLayout = new InputLayout(device, vsFlat.Bytecode, new[]
                 {
                     new InputElement("POSITION", 0, Format.R32G32_Float, 0, 0),
@@ -2080,6 +2123,12 @@ float4 PSRub(DropOut i) : SV_Target
             _raster = new RasterizerState(device, raster);
         }
 
+        private static T Shader<T>(string text, string entry, string profile, Func<ShaderBytecode, T> make)
+        {
+            using (ShaderBin.Built built = ShaderBin.Compile(text, entry, profile))
+                return make(built.Bytecode);
+        }
+
         private static BlendState Blend(Device device, bool on, BlendOperation operation, ColorWriteMaskFlags writes)
         {
             BlendStateDescription description = BlendStateDescription.Default();
@@ -2098,9 +2147,11 @@ float4 PSRub(DropOut i) : SV_Target
         }
 
         /// <summary>One map's contents, four bytes a pixel (moving drops, wiped, trail, sitting drops). For looking at it outside the game.</summary>
-        public static byte[] ReadMap(int axis)
+        public static byte[] ReadMap(int axis) => ReadMapOf(axis, null);
+
+        internal static byte[] ReadMapOf(int axis, Set of)
         {
-            _set = Main;
+            _set = of ?? Main;
             Texture2DDescription description = _set.Maps.Description;
             description.ArraySize = 1;
             description.Usage = ResourceUsage.Staging;
@@ -2110,7 +2161,7 @@ float4 PSRub(DropOut i) : SV_Target
             using (var copy = new Texture2D(_device, description))
             {
                 DeviceContext immediate = _device.ImmediateContext;
-                immediate.CopySubresourceRegion(_set.Maps, axis, null, copy, 0);
+                immediate.CopySubresourceRegion(_set.Maps, _set.SliceOf(axis), null, copy, 0);
                 SharpDX.DataBox box = immediate.MapSubresource(copy, 0, MapMode.Read, MapFlags.None);
                 var result = new byte[_set.Resolution * _set.Resolution * 4];
                 for (int y = 0; y < _set.Resolution; y++)
@@ -2172,6 +2223,11 @@ float4 PSRub(DropOut i) : SV_Target
             Dispose(ref _psSitting);
             Dispose(ref _psRub);
             Dispose(ref _psFlat);
+            Dispose(ref _vsAll);
+            Dispose(ref _psCarry);
+            Dispose(ref _vsDropSmall);
+            Dispose(ref _psMovingSmall);
+            Dispose(ref _psRubSmall);
             Dispose(ref _flatLayout);
             Dispose(ref _dropLayout);
             Dispose(ref _blendMoving);
