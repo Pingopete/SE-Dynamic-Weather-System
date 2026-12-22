@@ -15,7 +15,7 @@ Texture3D<float2> FlashMean : register(t107);
 Texture2D<float4> FlashNear : register(t108);       // the light of the flash on the nearest cloud round about; and how far off that is, km
 Texture2D<float4> FlashMid : register(t109);        // the same for the cloud that is nearest to the flash
 Texture2D<float4> FlashFar : register(t110);        // and for the furthest
-Texture2D<float4> FlashGlow : register(t111);       // how bright the air before each of the three glows (all three colours added up)
+Texture2D<float4> FlashGlow : register(t111);       // how bright the air before each of the three glows (all three colours added up); w: over 0, not all the cloud there is as far off
 Texture2D<float4> FlashFound : register(t112);      // for CSStruck: how far off the cloud in each place is, the nearest, the furthest and the one nearest to the flash, km (0: none)
 static const float2 FlashLitMany = float2(480.0, 270.0);
 
@@ -111,9 +111,10 @@ void CSStruckFind(uint3 id : SV_DispatchThreadID)
     [branch] if (StruckComesBy(dir))
     {
         float by = StruckNearest(dir);
-        [unroll] for (int n = 0; n < 4; n++)
+        // (Two of its four quarters, those from corner to corner: the places beside it look into the other two.)
+        [unroll] for (int n = 0; n < 2; n++)
         {
-            float2 to = uv + (float2(n & 1, n >> 1) - 0.5) * 0.5 / FlashLitMany, at = ((to * oneSize.xy + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
+            float2 to = uv + (float2(n, (n + id.x + id.y) & 1) - 0.5) * 0.5 / FlashLitMany, at = ((to * oneSize.xy + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
             float4 whole = OneA.GatherAlpha(Exact, at), first = min(OneC.GatherAlpha(Exact, at), whole), rest = whole - first;
             float4 ats[3];
             ats[0] = first > 0.002 ? OneB.GatherGreen(Exact, at) / max(first, 1e-4) : 0.0;
@@ -163,6 +164,7 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
 
     float4 a = 0.0, m = 0.0, b = 0.0;
     float3 glows = 0.0;
+    float apart = 0.0;
     [branch] if (furthest > 0.0)
     {
         float2 uv = (float2(id.xy) + 0.5) / FlashLitMany;
@@ -173,6 +175,7 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
         glows = glows.z;
         [branch] if (nearest < furthest * 0.99)
         {
+            apart = 1.0;
             a = float4(StruckAt(dir, uv, nearest * 1000.0, glows.x), nearest);
             float by = StruckNearest(dir) * 0.001, mid = 0.0;
             [unroll] for (int k = 0; k < 9; k++)
@@ -187,7 +190,7 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
     OneToA[id.xy] = a;
     OneToB[id.xy] = m;
     OneToC[id.xy] = b;
-    OneToD[id.xy] = float4(glows, 0.0);
+    OneToD[id.xy] = float4(glows, apart);
 }
 
 // `own`: the cloud's own light here. `lit`: the flash's light in all the air of the line as far as what is solid. Handed back: that light as far as it is seen past the cloud, and the light on the cloud, `showCloud` of which is seen past the rain.
@@ -196,11 +199,15 @@ float3 Struck(float2 pos, float2 uv, float cloudAt, float hidden, float3 own, fl
     [branch] if (hidden <= 0.0005)
         return lit;
     float at = cloudAt * 0.001;
-    float4 m = FlashMid.SampleLevel(Smooth, uv, 0), glows = FlashGlow.SampleLevel(Smooth, uv, 0), other;
-    [branch] if (at < m.w)
-        other = FlashNear.SampleLevel(Smooth, uv, 0);
-    else
-        other = FlashFar.SampleLevel(Smooth, uv, 0);
+    float4 m = FlashMid.SampleLevel(Smooth, uv, 0), glows = FlashGlow.SampleLevel(Smooth, uv, 0), other = m;
+    [branch] if (glows.w > 0.0)
+    {
+        // (Not all the cloud here is as far off.)
+        [branch] if (at < m.w)
+            other = FlashNear.SampleLevel(Smooth, uv, 0);
+        else
+            other = FlashFar.SampleLevel(Smooth, uv, 0);
+    }
     // (What is nearly as far off as one of them is that one: or the dark cloud round a bright one had a little of its light, as far as the places of the three pictures reach.)
     float4 on = lerp(float4(m.rgb, glows.y), float4(other.rgb, at < m.w ? glows.x : glows.z), saturate((at - m.w) / (at < m.w ? min(other.w - m.w, -1e-3) : max(other.w - m.w, 1e-3)) * 1.3 - 0.15));
     [branch] if (dot(on.rgb, 1.0) > 0.0)
