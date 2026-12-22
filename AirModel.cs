@@ -106,6 +106,18 @@ namespace WeatherSurfaces
         public static float FrontLifts = 1.8f;                      // rising air before a strong cold front, on top of what any front gives
         public static float FrontRaises = 0.04f;                    // depths that the lid is raised there for each g/kg the air holds: heaps under it get high enough to rain. It is the lid alone that rises, not the stirred layer: that keeps for an hour and more, and left grey drizzle behind every front on a long day
         public static float FrontFeeds = 5f;                        // K that low air is worth more there for each g/kg it holds: the warmest and wettest of it goes first, and here and there breaks through
+        // ---- TRIALS (part heat, 22 December): each off at 0, and then the model is the old one to the bit
+        public static float TryClimb = 0f;                          // s, at the stock depth: how long the air of a tower is on its way up. A storm goes by the air that went into it then, not by the air of this moment
+        public static float TryLid = 0f, TryLidWorn = 0.25f, TryLidLift = 2f, TryLidSinks = 0.5f;   // K that low air wants to get through the lid; the stirred depth (share of the weather's) at which it is worn away; how lift thins it; and what sinking air adds
+        public static float TryStorms = 0f;                         // 1: the storms that stand (the cells' own rule) dry and cool the low air under them and warm the air above, there and then, in place of a mean over the country
+        public static float TryPool = 9f, TryDries = 0.3f;          // K of the cold air under a storm at the most, and the share of the low air's water that its downdraughts take
+        public static float TryEven = 0f, TryEvenBy = 0.35f, TryWave = 40f;     // times a crossing that the warmth of the air above is evened out by waves, over how many radians, and how fast those go (m/s): where the planet turns the air little, far
+        public static float TryCools = 0f, TryHolds = 0.15f;        // K a crossing that the sky takes from the air above, everywhere the same, in place of following the ground under it; and what is left of that following where the air is not turned
+        public static float TryGust = 0f, TryGustLasts = 900f;      // rising air where the cold air of a storm pushes out under the warm, all round it; and s that it goes on after the storm
+        public static float TryRise = 0f;                           // s, as TryClimb: the same for how strongly the air rises that the cells are told of
+        public static float TryLobes = 0f;                          // 1: the cold air under a storm runs out in lobes and farther down the wind, and thins toward its edge, in place of an even round
+        public static float TryCarried = 0f;                        // 1: what TryClimb and TryRise remember goes along with the wind that carries the clouds (a front's storms go with the front)
+        public static bool Trying => TryGust > 0f || TryRise > 0f || TryClimb > 0f || TryLid > 0f || TryStorms > 0f || TryEven > 0f || TryCools > 0f;
     }
 
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it. (They come in by Take: AirControls.cs.)</summary>
