@@ -517,7 +517,13 @@ namespace WeatherSurfaces
         // The air higher up: filled by what rises into it, emptied by rain, by sinking and by its own slow drying.
         private void HighAir()
         {
-            float per = Dt / Crossing;
+            float per = Dt / Crossing, rest = AirRules.TryHighRest;
+            if (AirRules.TryRestBy > 0f)
+            {
+                double has = 0, could = 0;
+                for (int i = 0; i < CN; i++) { has += CCos[i / CW] * CDamp[i]; could += CCos[i / CW] * Full(CWarm[i]); }
+                rest *= Math.Min((float)(has / could) / AirRules.TryRestBy, 1f);
+            }
             for (int y = 0; y < CH; y++)
                 for (int x = 0; x < CW; x++)
                 {
@@ -530,7 +536,7 @@ namespace WeatherSurfaces
                         SpentHigh[1][i] += _heapsUp[i] * 4f * (1.15f - h); SpentHigh[2][i] += (CLift[i] - _heapsUp[i]) * 4f * (1.15f - h); SpentHigh[3][i] -= (h - 0.25f) * per * AirRules.HighDries;
                         SpentHigh[4][i] -= 1.2f * CRain[i] * Math.Max(h - 0.3f, 0f) * per; SpentHigh[5][i] -= sinking / (1f + sinking) * (h - 0.1f) * per * 0.8f;
                     }
-                    h += CLift[i] * AirRules.TryHighLift * (AirRules.TryHighTo - h) - (h - AirRules.TryHighRest) * per * AirRules.HighDries - AirRules.TryHighRain * AirRules.TryRainDries * CRain[i] * Math.Max(h - 0.3f, 0f) * per - sinking / (1f + sinking) * (h - 0.1f) * per * AirRules.TryHighSink;
+                    h += CLift[i] * AirRules.TryHighLift * (AirRules.TryHighTo - h) - (h - rest) * per * AirRules.HighDries - AirRules.TryHighRain * AirRules.TryRainDries * CRain[i] * Math.Max(h - 0.3f, 0f) * per - sinking / (1f + sinking) * (h - 0.1f) * per * AirRules.TryHighSink;
                     if (AirBooks.On)
                     {
                         float was = HighDamp[i], up = y < CH / 2 ? 1f : -1f; double[][] b = AirBooks.High;
