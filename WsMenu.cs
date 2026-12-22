@@ -851,6 +851,8 @@ namespace WeatherSurfaces
                 "How dark cloud shadows are.");
             AddSlider(ref y, "Overcast dims fill light", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 1f, null,
                 "How much thick cloud overhead dims the game's soft fill light near you. 0: not at all.");
+            AddSlider(ref y, "Lightning shadows", 0f, 1f, 2, () => WeatherState.LightningShadows, v => WeatherState.LightningShadows = v, 1f, null,
+                "How dark the shadows of a lightning bolt are, from ships, bases, people, hills and cloud. Bolts you can see only, not flashes inside a cloud. 0: none, and no cost.");
 
             AddSection(ref y, "Shadows by moonlight");
             AddToggle(ref y, "Moon shadows", () => WeatherState.MoonShadows, v => WeatherState.MoonShadows = v,

@@ -181,6 +181,9 @@ namespace WeatherSurfaces
                 // Independent of ambient sky strength and of the cloud shadow mask.
                 if (context != null)
                 {
+                    // (First what a bolt of lightning throws a shadow with, which the numbers of the surfaces' light speak of. Without a flash it only looks whether there is one.)
+                    if ((Lightning.Active || Lightning.Near) && Visor.Camera(out Matrix seen, out Matrix shown))
+                        BoltShadow.Draw(ShelterFeed.CurrentDevice(), context, ShelterFeed.SceneDepth(), seen, shown);
                     try
                     {
                         Sky.BindWorldSun(ShelterFeed.CurrentDevice(), context);

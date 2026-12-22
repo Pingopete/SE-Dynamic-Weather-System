@@ -657,6 +657,8 @@ namespace WeatherSurfaces
                     Often(device);
                 if (what.Contains("few"))
                     FewPixels(device, hardware, vanilla, folder);
+                if (what.Contains("bolt"))
+                    Bolts(device, hardware, vanilla, folder);
                 if (what.Contains("links"))
                     Links(device);
                 if (what.Contains("lean"))

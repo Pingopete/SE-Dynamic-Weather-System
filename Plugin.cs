@@ -336,6 +336,7 @@ namespace WeatherSurfaces
                 _harmony?.UnpatchAll(HarmonyId);
                 Log("unload: patches removed; releasing render resources");
                 MoonShadow.Release();
+                BoltShadow.Release();
                 ShelterFeed.Dispose();
                 GpuTime.Release();
                 Scene.Reset();

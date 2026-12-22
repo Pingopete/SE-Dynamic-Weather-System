@@ -516,7 +516,19 @@ namespace WeatherSurfaces
             public Vector4 FlashAt0, FlashAt1, FlashHue0, FlashHue1;
         }
 
-        private static Buffer _surfaceLight;
+        // The same with what the lighting's shader for frames with a flash asks besides (SurfaceFlash.hlsli): in no other frame.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SurfaceLightStruck
+        {
+            public SurfaceLight Surface;
+            public BoltShadow.ForLighting Flash;
+        }
+
+        private static Buffer _surfaceLight, _surfaceStruck;
+        private static bool _flashTold;
+
+        /// <summary>The lighting was told in this frame what its shader for frames with a flash asks (LightFew.cs).</summary>
+        internal static bool FlashTold => _flashTold;
         private static Vector3 _sunBeforeAir;
         private static long _sunBeforeTicks;
         private static int _surfaceVersion = -1;
@@ -560,25 +572,43 @@ namespace WeatherSurfaces
                 data.Raw.W = 0f;
             if (FrameTest.Skips(FrameTest.LocalSky) && data.Weather.X > 0f)
                 data.Weather.X = 0f;
+            _flashTold = false;
             if (WeatherSurfaces.Lightning.Active)
             {
-                WeatherSurfaces.Lightning.Fill(ShelterFeed.CameraNow, out data.FlashAt0, out _, out data.FlashHue0,
-                    out data.FlashAt1, out _, out data.FlashHue1);
+                Vector3D camera = ShelterFeed.CameraNow;
+                WeatherSurfaces.Lightning.Fill(camera, out data.FlashAt0, out Vector4 to0, out data.FlashHue0,
+                    out data.FlashAt1, out Vector4 to1, out data.FlashHue1);
                 LightDiscs.SurfaceFlashes(ref data.FlashAt0, ref data.FlashAt1);
+                BoltShadow.Behind behind0 = BoltShadow.Planet(camera, data.FlashAt0), behind1 = BoltShadow.Planet(camera, data.FlashAt1);
+                float bright = 0.5f * Math.Max(data.Gives.X, Math.Max(data.Gives.Y, data.Gives.Z)) * data.Gives.W;
+                _flashTold = BoltShadow.Tell(context, camera, data.FlashAt0, to0, data.FlashHue0, data.FlashAt1, to1, data.FlashHue1, behind0, behind1, bright, out BoltShadow.ForLighting told);
+                // (These two alone are what the game's own shader goes by: what the planet leaves at the camera.)
+                data.FlashAt0.W *= behind0.Both;
+                data.FlashAt1.W *= behind1.Both;
+                if (_flashTold)
+                {
+                    var longer = new SurfaceLightStruck { Surface = data, Flash = told };
+                    if (_surfaceStruck == null)
+                        _surfaceStruck = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLightStruck)), ResourceUsage.Default,
+                            BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight with a flash");
+                    context.UpdateSubresource(ref longer, _surfaceStruck);
+                }
             }
             if (_surfaceLight == null)
                 _surfaceLight = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLight)), ResourceUsage.Default,
                     BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight");
-            context.UpdateSubresource(ref data, _surfaceLight);
+            if (!_flashTold)
+                context.UpdateSubresource(ref data, _surfaceLight);
             context.PixelShader.SetShaderResource(120, _recView);
             context.PixelShader.SetShaderResource(121, cover ? _letsView : null);
             context.PixelShader.SetSampler(13, _recClamp);
             // Enable the lookup last so an interrupted bind keeps the frame's original light.
-            context.PixelShader.SetConstantBuffer(13, _surfaceLight);
+            context.PixelShader.SetConstantBuffer(13, _flashTold ? _surfaceStruck : _surfaceLight);
         }
 
         internal static void BindWorldSun(Device device, DeviceContext context)
         {
+            _flashTold = false;
             context.PixelShader.SetConstantBuffer(13, null);
             context.PixelShader.SetShaderResource(120, null);
             context.PixelShader.SetShaderResource(121, null);
@@ -612,6 +642,7 @@ namespace WeatherSurfaces
             _recRounds = false;
             _recDevice = null;
             Dispose(ref _surfaceLight);
+            Dispose(ref _surfaceStruck);
             _sunBeforeTicks = 0;
             Dispose(ref _recNow);
             Dispose(ref _recMade);

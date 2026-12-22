@@ -945,7 +945,7 @@ namespace WeatherSurfaces
                     {
                         Place = camera + (Vector3D)to,
                         Range = far * 1000f + 1000f,
-                        Color = new Vector3(hue.X, hue.Y, hue.Z) * (at.W * 0.6f / (1f + far * far / (2500f * 2500f))),
+                        Color = new Vector3(hue.X, hue.Y, hue.Z) * (at.W * BoltShadow.Planet(camera, at).Both * 0.6f / (1f + far * far / (2500f * 2500f))),
                         Cone = -1f,
                         Aim = Vector3.Zero,
                         Wide = 0.35f,

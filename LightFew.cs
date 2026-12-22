@@ -56,6 +56,7 @@ namespace WeatherSurfaces
         private static bool _failed, _sought, _told;
         [ThreadStatic] private static int _with;        // which of the two shaders here the list the game is now setting its lighting down in is ready for (what it reads is bound), and one more; 0: neither
         private const int Fetches = 0, Asks = 1;        // the one that fetches the answers, the one that asks for itself
+        private const int Struck = 2;                   // and these two once more, for frames with a flash of lightning that asks for more than those have (SurfaceFlash.hlsli, BoltShadow.cs): put in their place in those frames alone
         private static FieldInfo _surfaces;
         private static PropertyInfo _numbers;
         private static readonly object Gate = new object();
@@ -129,6 +130,9 @@ namespace WeatherSurfaces
                 if (all)
                     LightLattice.BindLean(game.PixelShader, FrameTest.Skips(FrameTest.LatticeRead));
                 _with = 1 + (all ? Asks : Fetches);
+                // (Made while a storm that can flash is in reach. Until it is there the flash lights the world without shadow, by what the planet leaves of it at the camera.)
+                if ((Lightning.Near || Sky.FlashTold) && LightingReady(device, _with - 1 + Struck) && Sky.FlashTold)
+                    _with += Struck;
             }
             catch (Exception ex)
             {
@@ -139,8 +143,8 @@ namespace WeatherSurfaces
 
         // ---- the lighting's own shaders -------------------------------------------------------------------------------------
 
-        private static readonly Task<byte[]>[] Making = new Task<byte[]>[2];
-        private static readonly PixelShader[] Lighting = new PixelShader[2];
+        private static readonly Task<byte[]>[] Making = new Task<byte[]>[4];
+        private static readonly PixelShader[] Lighting = new PixelShader[4];
         private static Device _lightingOf;
         private static FieldInfo _gamesId;
         private static MethodInfo _gamesShader;
@@ -246,7 +250,7 @@ namespace WeatherSurfaces
                 Making[which] = Task.Run(() =>
                 {
                     var wanted = new List<string[]>();
-                    if (which == Fetches)
+                    if (which % Struck == Fetches)
                         Shaders(wanted);
                     LightingInto(wanted, ShadersOfTheGame(), which);
                     string failed = ShaderBin.CompileEach(wanted);
@@ -283,6 +287,8 @@ namespace WeatherSurfaces
         /// the lattices asked first of all (1).</summary>
         internal static string LightingText(string vanilla, int which)
         {
+            bool struck = which >= Struck;
+            which %= Struck;
             string at = Path.Combine(vanilla, ShaderOverride.LightingShader);
             string surface = ShaderOverride.PatchPostBase(File.ReadAllText(Path.Combine(vanilla, ShaderOverride.PostBaseRelativePath)), ShaderOverride.CanMarkTerrain(vanilla)).Replace("\r\n", "\n");
             string main = File.ReadAllText(at).Replace("\r\n", "\n");
@@ -296,6 +302,20 @@ namespace WeatherSurfaces
             else
                 // (Before the first word of the shader: what it finds is kept, WS_AskSky takes it from there.)
                 main = Once(main, "\n#if !defined(MS_SAMPLE_COUNT) || defined(PIXEL_FREQ_PASS)\n\tSurfaceInterface input = read_gbuffer(vertex.position.xy);", "\n\tWS_LeanAsk((uint2)vertex.position.xy);\n#if !defined(MS_SAMPLE_COUNT) || defined(PIXEL_FREQ_PASS)\n\tSurfaceInterface input = read_gbuffer(vertex.position.xy);");
+            if (struck)
+            {
+                // (And with a flash lit: its light with the planet and what the bolt's shadow leaves of it. Blocks and people have the flash in one sum with the sky.)
+                int from = surface.IndexOf("float3 WS_LocalFlash(", StringComparison.Ordinal), to = surface.IndexOf("\n}", from, StringComparison.Ordinal) + 2;
+                surface = surface.Substring(0, from) + ShaderText.Get("SurfaceFlash.hlsli") + surface.Substring(to);
+                surface = Once(surface, "float4 wsFlashAt[2], wsFlashHue[2];", "float4 wsFlashAt[2], wsFlashHue[2];" + BoltShadow.Declared);
+                surface = Once(surface, "static float3 wsFlash = 0.0;", "static float3 wsFlash = 0.0;\nstatic float wsFlashLeft = 1.0;");
+                surface = Once(surface, "        wsLattice = " + (which == Fetches ? "WS_FewAsk(normal);" : "wsLean;"), "        wsLattice = " + (which == Fetches ? "WS_FewAsk(normal);" : "wsLean;")
+                    + "\n    [branch] if (wsBoltAt.w > 0.0 && !wsLocal && wsSky.a > 0.5)\n        wsFlashLeft = WS_FlashLeft(position, normal, LLLum(llHead.x > 0.5 ? wsLattice.unobstructed : wsSky.rgb), llHead.x > 0.5 ? wsLattice.open : 1.0);");
+                surface = Once(surface, "(max(wsSky.rgb, 0.0) * wsShare + wsNight)", "(max(wsSky.rgb, 0.0) * (wsShare * wsFlashLeft) + wsNight)");
+                surface = Once(surface, "lerp(wsLattice.unobstructed, wsLattice.falls, saturate(llBeam.w)) * (wsShare * llMore.x)", "lerp(wsLattice.unobstructed, wsLattice.falls, saturate(llBeam.w)) * (wsShare * llMore.x * wsFlashLeft)");
+                surface = Once(surface, "(wsLocal ? rough + wsFlash : LLOpenSky(mirrored)) * wsLattice.mirrored", "(wsLocal ? rough + wsFlash : LLOpenSky(mirrored) * wsFlashLeft) * wsLattice.mirrored");
+            }
+
             using (var includes = new Includes(vanilla, surface))
             {
                 string whole = ShaderBytecode.Preprocess(main, null, includes, out string errors, at);
@@ -359,6 +379,8 @@ namespace WeatherSurfaces
             string vanilla = ShadersOfTheGame();
             LightingInto(into, vanilla, Asks);
             LightingInto(into, vanilla, Fetches);
+            LightingInto(into, vanilla, Struck + Asks);
+            LightingInto(into, vanilla, Struck + Fetches);
         }
 
         // ---- what is asked each frame ---------------------------------------------------------------------------------------
