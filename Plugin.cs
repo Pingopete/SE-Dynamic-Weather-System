@@ -84,6 +84,7 @@ namespace WeatherSurfaces
                 MoonShadow.Apply(_harmony);
                 WorldStore.Apply(_harmony);
                 GameTextures.Apply();
+                GroundArrays.Apply(_harmony);
                 // VanillaWeather.Apply(_harmony) is left out on purpose: the game's own weather is to run
                 // exactly as the game has it for now. The code is still in VanillaWeather.cs.
 
@@ -127,6 +128,7 @@ namespace WeatherSurfaces
             }
 
             PollShaderCheck();
+            MemoryTest.Update(InWorld());
             string materialResult = (InWorld() ? null : PerfTrace.LeftWorld()) ?? PerfTrace.CheckMaterialTest();
             if (materialResult != null)
                 MyAPIGateway.Utilities?.ShowMessage("WeatherSurfaces", materialResult);
@@ -294,12 +296,13 @@ namespace WeatherSurfaces
             _disposed = true;
             try
             {
-                // (First, with the patches still in: the game's texture memory is its own again.)
+                // (First, with the patches still in: a texture of the game's that is not proven yet goes back, and its texture memory is its own again.)
+                MemoryTest.Unload(_unloadingForReload ? "hot reload" : "unload");
                 GameTextures.Restore();
             }
             catch (Exception ex)
             {
-                Log("unload: the game's texture memory could not be put back: " + ex.Message);
+                Log("unload: the memory test could not be ended: " + ex.Message);
             }
 
             PerfTrace.Stop(_unloadingForReload ? "hot reload" : "unload");
@@ -330,6 +333,7 @@ namespace WeatherSurfaces
                 WeatherMap.Shutdown();
                 Log("unload: menu closed, chat unregistered; removing game patches");
                 _harmony?.UnpatchAll(HarmonyId);
+                GroundArrays.Unhooked();
                 Log("unload: patches removed; releasing render resources");
                 MoonShadow.Release();
                 ShelterFeed.Dispose();

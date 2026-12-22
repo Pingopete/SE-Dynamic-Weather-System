@@ -209,6 +209,7 @@ namespace WeatherSurfaces
         {
             var s = Volatile.Read(ref _active);
             if (s == null) return;
+            if (MemoryTest.Running && kind == "stage" && name == "legacy geometry and materials") MemoryTest.Ground(a);
             long id = frame < 0 ? Frame : frame;
             if (id < s.FirstFrame) return; // stale GPU answers from a previous session
             s.Add(new Entry { Frame = id, Kind = kind, Name = name, A = a, B = b, C = c, D = d, E = e, F = f });

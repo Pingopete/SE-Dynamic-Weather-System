@@ -367,6 +367,53 @@ two methods the limit rows hook. `-Flight <file>` runs the rule over a
 real recording and prints what the watch would have said. It cannot
 show what the card saves or how the picture looks while a part rests.
 
+## What was pushed out of the card
+
+When the graphics card is over-full, Windows moves something into the
+PC's own memory, also a texture that every frame needs, and drawing with
+it then takes about ten times as long. DXGI does not say so. `CardGauge.cs`
+asks Windows' own count for this process once a second (0.002 ms, on the
+memory thread):
+
+- Recordings have a `card_memory` row beside each `memory` row: bytes
+  pushed out, our bytes on the card, our bytes in the PC's memory, what the
+  whole card holds, its size, and what the game may fill with textures. -1
+  where it could not be read. `perf-report.js` sums the first and the
+  fourth.
+- The frame test's table has a line for it, and the chat warns when over
+  100 MB was out during the test: its figures are then not worth much.
+- The log has a line when over 100 MB is out for three seconds and one
+  when it is over, never more than one a minute.
+- `/ws memory` says it now, and so does the PERFORMANCE page.
+
+"Pushed out" is what lies in the PC's memory, less what was put there on
+purpose, of what is being drawn with: a thing that lies idle is in neither
+figure. A card is full before nothing is left: here Windows began to push
+at 13.9 to 14.4 of 16.0 thousand MB (measured), so room is reckoned to
+seven eighths of the card, or to the most it was seen to hold.
+
+`/ws memory test` is for when the game is slow. Stand still with open
+ground in view and open no menu; it takes 10 to 75 seconds and ends by itself.
+It times the ground, reads at random places of the three ground arrays and
+some thirty other large textures (about 0.02 ms on the card, over 0.10 in
+the PC's memory), and makes each ground array that is out anew, but only with
+room for it and 1 GB beside. Without that room it lowers the game's texture
+memory by 2 GB for as long as it lasts and waits 15 seconds first. Then it
+times the ground for 20 seconds more. The chat says what it found; the table
+is `perf\memory-test-<time>.txt`. A new array takes the old one's place only
+when it is the same and lies on the card, and the old one is let go only after
+three seconds in which that stays so. An error, `/ws memory stop`, leaving
+the world, a hot reload or a stopped recording before that puts the old one back.
+
+**Game texture memory** on the PERFORMANCE page lowers what the game may
+fill with single textures by 1 or 2 GB, live and both ways (GameTextures.cs).
+It is no part of "Quality against speed" nor of `/ws perf levels`: it saves
+nothing by itself and is there to keep the card from over-filling.
+
+`tools/memory-test-check.ps1` checks all of it without the game. With
+`-Card` (14 GB of the card for half a minute) it also fills the card until
+something is pushed out and cures it.
+
 ## Measuring material costs at a fixed view
 
 After the built-in overlay has finished loading, face the base and run

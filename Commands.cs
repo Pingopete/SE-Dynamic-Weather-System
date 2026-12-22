@@ -289,6 +289,10 @@ namespace WeatherSurfaces
                     Say(Perf.Enabled ? "Timing on: slow work, late frames and late game updates go to the game log, with a summary every ten seconds, and the graphics card's time on each part of the plugin's drawing." : "Timing off.");
                     break;
 
+                case "memory":
+                    Say(MemoryTest.Command(option));
+                    break;
+
                 case "windmap":
                     if (option == null) WeatherState.WindMap = WeatherState.WindMap == 0 ? 1 : 0;
                     else if (option == "on" || option == "speed") WeatherState.WindMap = 1;
@@ -397,7 +401,7 @@ namespace WeatherSurfaces
                     break;
 
                 default:
-                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | planet | weather [numbers] | perf on|off | retry | menu | reload | hotreload | status");
+                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | planet | weather [numbers] | perf on|off | memory [test|stop] | retry | menu | reload | hotreload | status");
                     break;
             }
         }
