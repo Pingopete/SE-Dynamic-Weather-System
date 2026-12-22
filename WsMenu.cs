@@ -881,8 +881,6 @@ namespace WeatherSurfaces
                 "Sky light where the sun is kept off cloud: shaded sides, hollows, creases. Over 1 fills hollows and creases in. Sunlit tops stay.");
             AddSlider(ref y, "Ground light on cloud", 0f, 2f, 2, () => WeatherState.CloudGroundLight, v => WeatherState.CloudGroundLight = v, 0.2f, null,
                 "Light from sunlit ground on cloud's underside.");
-            AddSlider(ref y, "Shade in creases (x)", 0f, 2f, 2, () => WeatherState.CloudCreases, v => WeatherState.CloudCreases = v, 1f, null,
-                "How dark the hollows and folds of a cloud's surface are. 0: smooth and pale. 2: deeply carved.");
             AddSlider(ref y, "Cloud interior depth (x)", 0f, 2f, 2, () => WeatherState.CloudInterior, v => WeatherState.CloudInterior = v, 1f, null,
                 "Dims the soft light in dense cloud pockets over the near shadow range. Zero keeps the original fill light.");
 

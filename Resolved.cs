@@ -542,7 +542,7 @@ namespace WeatherSurfaces
         public float SkyFillCloud;
 
         // Light in cloud, off ground and walls, in the shade and in haze (the LIGHTING page's finer rows; each 1 as built in).
-        public float CloudScatter, CloudScatterDepth, CloudGlow, CloudCreases, CloudNight, BounceLight, BounceColour, ShadeColour, CornerShade, HazeGlow;
+        public float CloudScatter, CloudScatterDepth, CloudGlow, CloudNight, BounceLight, BounceColour, ShadeColour, CornerShade, HazeGlow;
         public float FlatFarCloud;
         public bool SkyFillLooks;
         public bool CloudDrawNew;

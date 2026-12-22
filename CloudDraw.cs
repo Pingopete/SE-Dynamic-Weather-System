@@ -50,7 +50,7 @@ namespace WeatherSurfaces
             private static int LitBy(Resolved use)
             {
                 int n = WeatherState.SkyFillLooks ? 1 : 0;
-                foreach (float one in new[] { use.CloudScatter, use.CloudScatterDepth, use.CloudGlow, use.CloudCreases, use.CloudNight, use.SilverLining, use.SilverSpread,
+                foreach (float one in new[] { use.CloudScatter, use.CloudScatterDepth, use.CloudGlow, use.CloudNight, use.SilverLining, use.SilverSpread,
                     use.CloudSkyLight, use.CloudSkyColour, use.CloudGroundLight, use.SkyFillCloud, use.WxCloudBright })
                     n = unchecked(n * 31 + one.GetHashCode());
                 return n;

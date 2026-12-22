@@ -168,7 +168,6 @@
             float d = Cloud(p, through > 0.25 && (inside || icy || hitAt >= 0.0), t, h, rainy, open), deep = CloudIn;
             IceView = false;
             LookSeeks = false;
-            open = max(open + (open - 1.0) * airy.w, -0.4);     // ("Shade in creases")
             float3 looked = LookTint;
             LookRise = 0.0;
             [branch] if (icy)

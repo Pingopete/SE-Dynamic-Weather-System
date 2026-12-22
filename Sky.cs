@@ -4971,7 +4971,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 RoomsLit = new Vector4(frame.RoomsLit, FarPlanets.Held, Math.Max(WeatherState.SunOnWorld, 0f), LightLattice.Flat),
                 Rooms = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Fills), instead?.AirStepsFar ?? use.AirStepsFar, 0f, frame.CloudShown ? 1f : 0f),
                 Falls4 = new Vector4(instead?.StreakBend ?? use.RainStreakBend, frame.NearLamps, 0f, frame.DriftStep),
-                Airy = new Vector4(use.AirHorizon, use.AirMistHeight, use.CloudGlow - 1f, use.CloudCreases - 1f),
+                Airy = new Vector4(use.AirHorizon, use.AirMistHeight, use.CloudGlow - 1f, 0f),
                 TuneG = new Vector4(use.AirBright, use.AirMist, instead?.StepGrows ?? StepGrows(use), WorldRatio(use, frame.LowRadius)),
                 TuneD = new Vector4(0f, frame.FrameNumber, frame.Kept ? 1f : 0f, frame.KeepShare),
                 TuneE = new Vector4(use.CloudGroundShadow, use.CloudRays, use.CloudHaze, use.CloudSunset),
