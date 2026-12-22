@@ -75,21 +75,29 @@ float FallDepthOpen(int e, float3 cell, int which, float3 face)
 // Whether nothing stands over a place on (or over) a level face of a ship, by what is kept of each cell (RainPaths.cs): nothing straight over it from the next cell up (nor, on a grid that
 // lies on its side, in a cone about that), or else nothing at all on the whole side that the rain comes from. The step along the level in a map with a block to a texel passes over the walls close by, and would
 // rain into a shut cabin: it counts only here. 0: something may stand over it, and the map's first word holds. 1: nothing does. 2: the rain comes to it past the grid's box.
+// A ship that has pitched so far that its slopes lie level has no straight way up: there the cones about each axis that the face leans to must all be clear, from the next cell across the corner.
 // `face`: the way out of the face, in the grid's cells, length 1. `up`: back up the rain's way (FallUp).
 uint FallNothingOver(int e, float3 cell, float3 face, float3 up)
 {
     float3 box = fallBox[e].xyz, a = abs(face);
-    float3 over = a.x > max(a.y, a.z) ? float3(sign(face.x), 0.0, 0.0) : a.y > a.z ? float3(0.0, sign(face.y), 0.0) : float3(0.0, 0.0, sign(face.z)), next = cell + over;
+    float3 over = a.x > max(a.y, a.z) ? float3(sign(face.x), 0.0, 0.0) : a.y > a.z ? float3(0.0, sign(face.y), 0.0) : float3(0.0, 0.0, sign(face.z)), more = a > 0.35 ? sign(face) : 0.0;
+    bool slopes = dot(abs(more), 1.0) > 1.5;
+    float3 next = cell + (slopes ? more : over);
     [branch] if (any((cell < 0.0 && up <= 0.0) || (cell >= box && up >= 0.0)))
         return 2u;
     bool clear = false;
     [branch] if (all(cell >= 0.0) && all(cell < box) && FallLevelAt(e, over != 0.0 ? floor(cell) + 0.5 + 0.375 * over : cell) == 0)
     {
-        clear = any(next < 0.0) || any(next >= box);
+        bool past = any(next < 0.0) || any(next >= box);
+        clear = past && !slopes;
         [branch] if (!clear && (((uint)fallGoes[FALL_LASTING].w >> e) & 1u) != 0)
         {
             int3 first = int3((int)(fallBox[e].w + 0.5), 0, 0);
-            uint above = FallPaths.Load(int4((int3)next + first, 0)) >> (over.y > 0.0 ? 14u : over.y < 0.0 ? 15u : (over.x != 0.0 ? 0u : 8u) + (over.x + over.z < 0.0 ? 2u : 0u));
+            uint above = past ? 0u : FallPaths.Load(int4((int3)next + first, 0));
+            [branch] if (slopes)
+                above = (more.x != 0.0 ? above >> (more.x < 0.0 ? 2u : 0u) : 1u) & (more.y != 0.0 ? above >> (more.y < 0.0 ? 6u : 4u) : 1u) & (more.z != 0.0 ? above >> (more.z < 0.0 ? 10u : 8u) : 1u);
+            else
+                above >>= over.y > 0.0 ? 14u : over.y < 0.0 ? 15u : (over.x != 0.0 ? 0u : 8u) + (over.x + over.z < 0.0 ? 2u : 0u);
             uint side = FallPaths.Load(int4((int3)cell + first, 0)) >> (16u + (up.x < 0.0 ? 2u : 0u) + (up.y < 0.0 ? 4u : 0u) + (up.z < 0.0 ? 8u : 0u));
             clear = ((above | side) & 1u) != 0;
         }

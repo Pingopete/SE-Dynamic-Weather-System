@@ -51,6 +51,8 @@ namespace WeatherSurfaces
                     Under(hardware);
                     Drops(hardware);
                     Rooms(hardware);
+                    Fleet(hardware);
+                    FleetMoves(hardware);
                     Drips();
                 }
                 catch (Exception ex)
