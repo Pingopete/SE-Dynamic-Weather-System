@@ -574,6 +574,8 @@ namespace WeatherSurfaces
         // balls of cloud, where one bubble of rising air after another has come up and rolled out, and on those still smaller ones; and for a medium cell its part of a sheet.
         private static readonly int[] Ring = { 3, 4, 5 }, Outer = { 0, 4, 6 }, Second = { 9, 30, 44 }, Third = { 0, 40, 60 }, Sheet = { 0, 10, 0 }, Near = { 60, 282, 464 }, Sides = { 60, 162, 288 };     // (Sides: how many of the near ones lie on the columns; the rest lie on the second lot of balls.)
 
+        internal static float LobeSlim = 5f;     // how many times as high as half its width a lobe of a sheet may stand
+
         /// <summary>How many domes a cell of a kind is made of at the most.</summary>
         public static int DomesOf(int kind) => 1 + Ring[kind] + Outer[kind] + Second[kind] + Third[kind] + Sheet[kind] + Near[kind];
 
@@ -646,7 +648,7 @@ namespace WeatherSurfaces
 
                         // (None is a flat brim: each is at least nearly as high as it is wide, as long as that is not the whole cell.)
                         high = Math.Max(high, Math.Min(0.95f * wide, 0.7f * tall));
-                        high = FilledHeight(ref cell, tall, high);
+                        high = Math.Min(FilledHeight(ref cell, tall, high), Math.Max(high, 4f * wide));     // (nor a pole: a sheet raises it to twice as high as wide and no further)
                     }
                     made[n] = new Piece { X = x, Y = y, Wide = wide, High = high };
                     if (wide < Math.Max(n == 0 ? 0f : least, 5f))
@@ -742,7 +744,9 @@ namespace WeatherSurfaces
                     float turn = first + (k + 0.8f * a) * 0.69813f, off = k == 0 ? 0f : (0.5f + 0.16f * b) * cell.Spread;
                     x = off * (float)Math.Cos(turn); y = off * (float)Math.Sin(turn);
                     wide = (k == 0 ? 0.62f : 0.22f + 0.16f * c) * cell.Spread * cell.Filled;
-                    high = cell.Body * (0.9f + 0.14f * d);
+                    // (A cell that begins or ends in a sheet, or where the sheet closes over it, loses its spread long before its height: its lobes were left as needles, 1,800 m high and 80 m wide, wherever the
+                    // sheet round them had an edge, and so thin that the cloud's maps drew them as torn fins.)
+                    high = Math.Min(cell.Body * (0.9f + 0.14f * d), LobeSlim * wide);
                     if (wide < Math.Max(least, 5f))
                         continue;
                     wide *= Ease(least, 1.5f * least, wide);
