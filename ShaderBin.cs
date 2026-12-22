@@ -140,6 +140,7 @@ namespace WeatherSurfaces
             string projection = ShaderText.Get("RainProject.hlsl");
             wanted.Add(new[] { projection, "CSClearProjection", "cs_5_0" });
             wanted.Add(new[] { projection, "CSProjectRain", "cs_5_0" });
+            TinyTest.Shaders(wanted);
             string lighting = null;
             try
             {

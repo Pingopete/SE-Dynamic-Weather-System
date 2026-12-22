@@ -240,6 +240,8 @@ namespace WeatherSurfaces
             foreach (Control control in All)
                 if (control.Shown && AsSet(control) > 0)
                     rows.Add(control.Label + " " + control.Names[AsSet(control)]);
+            if (GameTextures.Stands() is string textures)
+                rows.Add(textures);
             return rows.Count == 0 ? null : string.Join(", ", rows);
         }
 

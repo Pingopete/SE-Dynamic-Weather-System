@@ -259,6 +259,10 @@ namespace WeatherSurfaces
             Diag.Drawing();
             Perf.FrameMark();
             PerfTrace.BeginFrame();
+            // (Here because nothing of this frame is being drawn or recorded yet: a texture of the ground can be exchanged now.)
+            GameTextures.OnFrame();
+            if (MemoryTest.Running)
+                MemoryTest.OnFrame(CurrentDevice(), camera);
             CameraNow = camera;
             WetKept.Rest();     // (nothing is handed on in a frame that does not get so far as to say so below)
             if (Ready)

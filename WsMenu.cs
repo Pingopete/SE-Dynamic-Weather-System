@@ -1087,6 +1087,15 @@ namespace WeatherSurfaces
                 }
             }
 
+            AddSection(ref y, "The card's memory");
+            AddUsed(y, GameTextures.Beside);
+            AddSteps(ref y, "Game texture memory", GameTextures.Names, () => WeatherState.GameTextureMemory, v => WeatherState.GameTextureMemory = v, GameTextures.Hint);
+            MyGuiControlLabel memory = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            memory.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(memory);
+            _readouts.Add(new ReadoutBinding(memory, GpuMemory.Brief));
+            y += 0.022f;
+
             AddSection(ref y, "Cloud detail");
             if (WeatherState.CloudDrawNew)
             {

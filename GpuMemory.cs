@@ -21,6 +21,10 @@ namespace WeatherSurfaces
     ///     (IDXGIAdapter3.QueryVideoMemoryInfo) on a thread of its own every five seconds, so that a reading that is held up
     ///     while the card is paging stops nobody: the watchdog only looks at the last reading and says how old it is.
     ///     Process private memory is read at the same time.
+    ///   - Where that memory really is, once a second on the same thread (CardGauge.cs): DXGI goes on counting as "on the card" what
+    ///     Windows has pushed out into the PC's memory, and its figure for the card falls when things are merely not drawn. What lies
+    ///     in the PC's memory by Windows' own count, less what was put there on purpose (DXGI's shared figure, which is right about
+    ///     that), is what was pushed out. It is said in the log when it is over 100 MB for three seconds, and when it is over.
     ///   - What the plugin itself has made on the card: every texture and buffer it keeps goes through Made at the place it
     ///     is made, with a name; its size comes from its description. Nothing needs to be said when one is freed: it is
     ///     dropped from the count once it is disposed (or collected).
@@ -33,7 +37,8 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class GpuMemory
     {
-        private const double Every = 5.0;              // seconds between readings
+        private const double Every = 5.0;              // seconds between readings of the plugin's own and of the last minute's
+        private const int ToEach = 5;                  // the card is read so many times in that time: once a second
         private const int MinuteReadings = 13;         // the readings of the last minute or so
         private const long Mb = 1048576, Gb = 1073741824;
         private const long ShowChange = 64 * Mb;       // the plugin's own total is said again when it moves this much
@@ -47,6 +52,8 @@ namespace WeatherSurfaces
             public long LocalUsed, LocalBudget, SharedUsed, SharedBudget;
             public long Private;               // process private memory, -1 when unknown
             public long Ours;                  // the plugin's own on the card
+            public CardGauge.Reading True;     // Windows' own count of where it lies, and how full the card is (There: whether it could be read)
+            public long Pushed => True.There && Card ? Math.Max(0, True.Main - SharedUsed) : 0;     // in the PC's memory and not on purpose
         }
 
         private static volatile Reading _last;
@@ -67,6 +74,7 @@ namespace WeatherSurfaces
 
         private static readonly ConcurrentQueue<Entry> New = new ConcurrentQueue<Entry>();
         private static readonly List<Entry> Held = new List<Entry>();     // the reading thread's only
+        private static volatile Entry[] _held = new Entry[0];             // the same for the others, as last counted
 
         /// <summary>Notes a texture or buffer the plugin has just made (on the thread that made it), and hands it back.</summary>
         public static T Made<T>(T made, string name) where T : Resource
@@ -134,6 +142,7 @@ namespace WeatherSurfaces
             while (New.TryDequeue(out var one))
                 Held.Add(one);
             Held.RemoveAll(e => !e.Of.TryGetTarget(out var r) || r.IsDisposed);
+            _held = Held.ToArray();
             long sum = 0;
             foreach (var e in Held)
                 sum += e.Bytes;
@@ -162,15 +171,18 @@ namespace WeatherSurfaces
         private static void Run()
         {
             Adapter3 adapter = null;
-            bool noAdapter = false, saidFull = false;
+            bool noAdapter = false, saidFull = false, saidBroken = false;
             long saidMinute = 0, saidFullAt = 0;
-            long saidOwn = -1;
+            long saidOwn = -1, ours = 0;
+            string top = "";
+            var pushedOut = new PushedOut();
             double perSecond = Stopwatch.Frequency;
             try
             {
-                while (!_stop)
+                for (int turn = 0; !_stop; turn++)
                 {
-                    if (adapter == null && !noAdapter)
+                    bool whole = turn % ToEach == 0;
+                    if (whole && adapter == null && !noAdapter)
                         adapter = FindAdapter(ref noAdapter);
 
                     var now = new Reading { Stamp = Stopwatch.GetTimestamp(), Private = PrivateBytes() };
@@ -193,11 +205,28 @@ namespace WeatherSurfaces
                             adapter = null;
                             noAdapter = true;
                         }
+
+                        now.True = CardGauge.Read();
+                        if (CardGauge.Broken != null && !saidBroken)
+                        {
+                            saidBroken = true;
+                            Diag.Say("Video memory: Windows' own count of what lies on the card cannot be read (" + CardGauge.Broken + "); going on without.");
+                        }
+
+                        if (now.True.There && pushedOut.Take(now.Stamp / perSecond, now.Pushed, now.True) is string pushed)
+                            Diag.Say("Video memory: " + pushed);
                     }
 
-                    now.Ours = CountOwn(out string top);
-                    _ownTop = top;
+                    if (whole)
+                        _ownTop = top = ReadOwn(out ours);
+                    now.Ours = ours;
                     _last = now;
+                    if (!whole)
+                    {
+                        Rest();
+                        continue;
+                    }
+
                     var minute = _minute;
                     var next = new Reading[Math.Min(MinuteReadings, minute.Length + 1)];
                     Array.Copy(minute, Math.Max(0, minute.Length + 1 - MinuteReadings), next, 0, next.Length - 1);
@@ -230,8 +259,7 @@ namespace WeatherSurfaces
                         saidOwn = now.Ours;
                     }
 
-                    for (int i = 0; i < (int)(Every * 4) && !_stop; i++)
-                        Thread.Sleep(250);
+                    Rest();
                 }
             }
             catch (Exception ex)
@@ -241,6 +269,59 @@ namespace WeatherSurfaces
             finally
             {
                 adapter?.Dispose();
+            }
+        }
+
+        private static void Rest()
+        {
+            for (int i = 0; i < (int)(Every * 4) / ToEach && !_stop; i++)
+                Thread.Sleep(250);
+        }
+
+        private static string ReadOwn(out long bytes)
+        {
+            bytes = CountOwn(out string top);
+            return top;
+        }
+
+        /// <summary>
+        /// Says when data has been pushed out of the card, and when it is over: over 100 MB for three seconds together, and under it for as
+        /// long. Never more than one line a minute: what turns meanwhile is said when the minute is up, if it still stands.
+        /// </summary>
+        internal sealed class PushedOut
+        {
+            internal const long Much = 100 * Mb;
+            private const double Long = 3.0, Between = 60.0;
+            private bool _out, _told;           // whether it is out now, and what was last said
+            private double _turned, _saidAt = double.NegativeInfinity, _began;
+            private long _most;
+
+            /// <summary>One reading, `at` in seconds. The line to be said, or null.</summary>
+            internal string Take(double at, long pushed, CardGauge.Reading card)
+            {
+                bool isOut = pushed > Much;
+                if (isOut != _out)
+                {
+                    _out = isOut;
+                    _turned = at;
+                    if (isOut && !_told)
+                    {
+                        _began = at;
+                        _most = 0;
+                    }
+                }
+
+                if (isOut)
+                    _most = Math.Max(_most, pushed);
+                if (_out == _told || at - _turned < Long || at - _saidAt < Between)
+                    return null;
+                _told = _out;
+                _saidAt = at;
+                string full = " " + Full(card) + ".";
+                return _told
+                    ? Size(pushed) + " of the game's data has been pushed out of the card into the PC's own memory" + (at - _turned > Long + 2.0 ? " for " + (at - _turned).ToString("0", CultureInfo.InvariantCulture) + " s now" : "")
+                        + ". Whatever is drawn with it is much slower until it is back." + full + " To see what it is: /ws memory test."
+                    : "what was pushed out of the card is back on it: under 100 MB is left, after " + (_turned - _began).ToString("0", CultureInfo.InvariantCulture) + " s with up to " + Size(_most) + " out." + full;
             }
         }
 
@@ -255,6 +336,7 @@ namespace WeatherSurfaces
                 using (var dxgi = device.QueryInterface<SharpDX.DXGI.Device>())
                 using (var adapter = dxgi.Adapter)
                 {
+                    CardGauge.Use(adapter.Description.Luid);
                     var three = adapter.QueryInterfaceOrNull<Adapter3>();
                     if (three == null)
                     {
@@ -327,6 +409,42 @@ namespace WeatherSurfaces
             return p;
         }
 
+        /// <summary>
+        /// As it is at this moment, not a second ago, for `/ws memory test`: what is pushed out of the card, by Windows' own count, and
+        /// the whole card. -1 when that cannot be read. (What lies in the PC's memory on purpose is from the last reading: it hardly changes.)
+        /// </summary>
+        internal static long PushedNow(out CardGauge.Reading card)
+        {
+            card = CardGauge.Read();
+            var last = _last;
+            return card.There && last != null && last.Card ? Math.Max(0, card.Main - last.SharedUsed) : -1;
+        }
+
+        internal static string Full(CardGauge.Reading card) => "The card holds " + Size(card.Fill) + " of the " + Size(card.Usable) + " that can be used";
+
+        /// <summary>For the menu, in one line: how full the card is and what was pushed out of it.</summary>
+        internal static string Brief()
+        {
+            var now = _last;
+            if (now == null || !now.True.There)
+                return CardGauge.Broken != null ? "The card's memory cannot be read here." : "The card's memory: not read yet.";
+            return "The card holds " + Size(now.True.Fill) + " of " + Size(now.True.Usable) + " usable. Pushed out: " + (now.Pushed > PushedOut.Much ? Size(now.Pushed) + "." : "next to nothing.");
+        }
+
+        /// <summary>The largest textures of the plugin's own that a shader can read, for `/ws memory test`. Any thread.</summary>
+        internal static List<KeyValuePair<string, Resource>> Largest(int most, long least)
+        {
+            var found = new List<KeyValuePair<string, Resource>>();
+            var sizes = new List<KeyValuePair<long, KeyValuePair<string, Resource>>>();
+            foreach (Entry e in _held)
+                if (e.Bytes >= least && e.Of.TryGetTarget(out Resource r) && !r.IsDisposed && !(r is SharpDX.Direct3D11.Buffer))
+                    sizes.Add(new KeyValuePair<long, KeyValuePair<string, Resource>>(e.Bytes, new KeyValuePair<string, Resource>(e.Name, r)));
+            sizes.Sort((a, b) => b.Key.CompareTo(a.Key));
+            for (int n = 0; n < sizes.Count && n < most; n++)
+                found.Add(sizes[n].Value);
+            return found;
+        }
+
         /// <summary>The five largest of the plugin's own, by name.</summary>
         internal static string OwnTop => _ownTop;
 
@@ -348,6 +466,9 @@ namespace WeatherSurfaces
                     .Append(Size(r.SharedUsed)).Append(" shared in system memory, ");
             else
                 sb.Append("card not read, ");
+            if (r.True.There)
+                sb.Append("by Windows' own count ").Append(Size(r.True.Card)).Append(" of it on the card and ").Append(Size(r.True.Main)).Append(" in the PC's memory (").Append(Size(r.Pushed))
+                    .Append(" pushed out), the card holds ").Append(Size(r.True.Fill)).Append(" of the ").Append(Size(r.True.Usable)).Append(" that can be used, ");
             sb.Append("process private ").Append(Size(r.Private)).Append(", the plugin's own on the card ").Append(Size(r.Ours));
             return sb.ToString();
         }

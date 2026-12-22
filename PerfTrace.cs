@@ -209,6 +209,7 @@ namespace WeatherSurfaces
         {
             var s = Volatile.Read(ref _active);
             if (s == null) return;
+            if (MemoryTest.Running && kind == "stage" && name == "legacy geometry and materials") MemoryTest.Ground(a);
             long id = frame < 0 ? Frame : frame;
             if (id < s.FirstFrame) return; // stale GPU answers from a previous session
             s.Add(new Entry { Frame = id, Kind = kind, Name = name, A = a, B = b, C = c, D = d, E = e, F = f });
@@ -305,6 +306,11 @@ namespace WeatherSurfaces
                 w.WriteLine();
             }
 
+            // Where our data really lies, by Windows' own count (CardGauge.cs): what is in the PC's memory and was not put there on purpose was pushed out of the card.
+            private static Entry CardMemory(GpuMemory.Reading m) => new Entry { Tick = Stopwatch.GetTimestamp(), Frame = PerfTrace.Frame, Kind = "card_memory",
+                Name = "pushed_out_bytes,own_card_bytes,own_pc_bytes,card_fill_bytes,card_size_bytes,game_textures_bytes",
+                A = m.True.There ? m.Pushed : -1, B = m.True.There ? m.True.Card : -1, C = m.True.There ? m.True.Main : -1, D = m.True.There ? m.True.Fill : -1, E = m.True.There ? m.True.Size : -1, F = GameTextures.Now };
+
             private void Write(FileStream output)
             {
                 string result, end = null;
@@ -335,6 +341,9 @@ namespace WeatherSurfaces
                                     Name = "own_bytes,local_bytes,budget_bytes,shared_bytes,private_bytes,age_ms",
                                     A = m.Ours, B = m.Card ? m.LocalUsed : -1, C = m.Card ? m.LocalBudget : -1,
                                     D = m.Card ? m.SharedUsed : -1, E = m.Private, F = Ms(Stopwatch.GetTimestamp() - m.Stamp) });
+                                Entry card = CardMemory(m);
+                                Line(w, card);
+                                sums?.Take(card.Frame, card.Kind, card.Name, card.A, card.B, card.C, card.D, card.E, card.F);
                             }
                             w.Flush();
                             if (end == null && output.Position < Limit) continue;
