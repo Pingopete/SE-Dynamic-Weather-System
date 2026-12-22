@@ -218,10 +218,10 @@ single duration in milliseconds for a named timing.
   the widest rays, read a few frames late), `corner_x` and `corner_y` where its
   first corner stands in pixels (0 to 16), `tolerance` how many display steps a
   square may differ by before it is cut, `ease` the work governor's factor on
-  that (1 when there is room) and `moved_m` the camera step
-  as the drifting cloud sees it. With a steady view
-  the corner should creep. A corner that leaps between frames, or `ride_m` near
-  1 while standing in cloud, mist or fog, means the grid is riding with the
+  that (1 when there is room) and `moved_m` the camera's step since the last
+  frame. While the camera stands the corner stands still, and while it moves or
+  turns slowly the corner should creep. A corner that leaps between frames, or
+  `ride_m` near 1 while in cloud, mist or fog, means the grid is riding with the
   wrong thing. `tolerance` above the Detail setting's (24 at Detail 1) means the
   governor is coarsening the near cloud.
 - **ray_faults** shares the delayed source frame of **rays**. `began_inside`
