@@ -6075,6 +6075,39 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestTerrain = 0f, TestRelief = 2000f, TestHillWide = 20000f, TestFlatten = 0f, TestAverage = 0f, TestShadow = 0f, TestTruthLooks = 256f, TestFarFrom = 40000f, TestFarTo = 150000f, TestFarWide = 0f, TestFarCover = 0.9f;
         //   TestFlickerSays  1 (with TestFlicker and the new drawing): a line for every measured picture, of what the new drawing says of itself and the work the card last told.
         public static float TestFlickerSays = 0f;
+        //   TestGameMaps  1 (with TestFlicker and TestTerrain): the game's shadow maps are there, laid out and marked by the game's own code each frame (MoonCheck.Maps.cs), with the made-up ground in them.
+        //                 TestGameMapsNear: how many of the first maps stay in use whatever is looked at (the game's mirror picture sees the ground round the camera to 130 m). TestGameMapsLate: frames
+        //                 the count of pixels takes to come back.
+        //   TestTipTo     over -900: the view tips from TestPitch to this many degrees up, TestTip degrees a frame after the first TestTipFrom frames, standing for TestTipHold frames at every
+        //                 whole TestTipEvery degrees (0: no stops).
+        //   TestFlashGrid 1: the light in view, mean of each of 16 x 9 parts of the picture and frame by frame, goes to <name>.grid, with what the maps were.
+        public static float TestGameMaps = 0f, TestGameMapsNear = 3f, TestGameMapsLate = 3f, TestTip = 1f, TestTipTo = -999f, TestTipFrom = 30f, TestTipHold = 0f, TestTipEvery = 0f, TestFlashGrid = 0f;
+        internal static DepthStencilState TestNoDepth => _noDepth;
+
+        private static float[] TipMake(int shots)
+        {
+            if (TestTipTo < -900f || TestPitch < -900f)
+                return null;
+            var by = new float[shots];
+            float at = TestPitch, way = Math.Sign(TestTipTo - TestPitch);
+            int hold = (int)TestTipFrom;
+            for (int n = 0; n < shots; n++)
+            {
+                by[n] = MathHelper.ToRadians(at - TestPitch);
+                if (hold-- > 0 || at == TestTipTo)
+                    continue;
+                float next = at + way * TestTip, stop = TestTipEvery > 0f ? (way > 0f ? (float)Math.Floor(at / TestTipEvery + 1.0001) : (float)Math.Ceiling(at / TestTipEvery - 1.0001)) * TestTipEvery : TestTipTo;
+                if (way * (stop - TestTipTo) > 0f)
+                    stop = TestTipTo;
+                if (way * (next - stop) >= -1e-4f)
+                {
+                    next = stop;
+                    hold = (int)TestTipHold;
+                }
+                at = next;
+            }
+            return by;
+        }
         private static readonly System.Text.StringBuilder _flickerLines = new System.Text.StringBuilder();
         private static double _walkMs;
         private static string _tallySaid = "";
@@ -6875,6 +6908,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         Vector3 flightAhead = Vector3.Normalize(startForward - out_ * Vector3.Dot(startForward, out_) + startUp * 1e-5f);
                         if (flight != null && TestFlightSeen > 0.5f)
                             SeenBegin(path, wide, tall, shots);
+                        float[] tips = flicker ? TipMake(shots) : null;
+                        System.Text.StringBuilder grid = flicker && TestFlashGrid > 0.5f ? new System.Text.StringBuilder() : null;
+                        Vector3 stoodAt = new Vector3(float.NaN), stoodTo = new Vector3(float.NaN);
+                        using (MoonCheck.GameMaps gameMaps = TestGameMaps > 0.5f && flicker && terrainOn
+                            ? new MoonCheck.GameMaps(device, new Vector3D(out_.X, out_.Y, out_.Z) * ((double)low + height), low, hill, (int)TestGameMapsNear, (int)TestGameMapsLate) : null)
                         for (int shot = 0; shot < shots; shot++)
                         {
                         // Where the camera has got to by this measured frame, and which way it has turned (it stands still while the picture is first built up).
@@ -6888,6 +6926,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         forward = TurnedAbout(startForward, out_, turned);
                         right = TurnedAbout(startRight, out_, turned);
                         up = TurnedAbout(startUp, out_, turned);
+                        if (tips != null)
+                        {
+                            forward = TurnedAbout(forward, right, tips[shot]);
+                            up = TurnedAbout(up, right, tips[shot]);
+                        }
                         double seconds = flight != null && shot > 0 ? flight[shot].Passed : 1.0 / 60.0;
                         float weatherRate = Math.Max(TestClockRate, 0f);
                         if (sunset != null)
@@ -6921,8 +6964,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         // the two parts taken away from each other as floats would each have lost that much already.
                         var middleExact = new Vector3D(out_.X, out_.Y, out_.Z) * -((double)low + (double)height) - new Vector3D(gone.X, gone.Y, gone.Z);
                         var middle = new Vector3((float)middleExact.X, (float)middleExact.Y, (float)middleExact.Z);
-                        if (terrainOn)
+                        if (terrainOn && (stoodAt != gone || stoodTo != forward || TestBench > 0.5f || wall || TestRoof > 2.5f))
                         {
+                            stoodAt = gone;
+                            stoodTo = forward;
                             // The made-up ground, as the game would hand it over: for each pixel, one over how far in front of the camera it is (0: sky).
                             if (!wall)
                                 Array.Clear(wallDepths, 0, wallDepths.Length);
@@ -6999,7 +7044,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 WasAt = wasGone - gone,
                                 Stirred = stirredNow,
                                 CloudShown = true,      // (the air and the rain are put together in the keeping, as in the game, and read from there)
+                                Mapped = gameMaps != null,
                             };
+                            gameMaps?.Step(-middleExact, right, up, forward, lensX, lensY, sun, wallDepths, wide, tall);
                             if (TestBlown > 0f)
                             {
                                 frame.NearAt = new Vector4(0f, 0f, 0f, 400f);
@@ -7075,13 +7122,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             parts?.Mark("the light volume");
                             LightUnder(device, context);
                             parts?.Mark("what light the cloud lets down");
-                            AirRun(device, context, ref data, null, null, wide, tall);
+                            AirRun(device, context, ref data, gameMaps?.View, gameMaps?.Settings, wide, tall);
                             parts?.Mark("the air grid");
                             ShapeRun(device, context, ref data, round == 0 || TestDriftStep != 0f);
                             _testData = data;
 
                             int into = 1 - kept;
                             context.OutputMerger.SetBlendState(null);
+                            context.PixelShader.SetConstantBuffer(4, gameMaps?.Settings);
+                            context.PixelShader.SetShaderResource(8, gameMaps?.View);
                             if (_rainShader != null)
                             {
                                 context.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainNowTarget, _rainFarTarget);
@@ -7209,6 +7258,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             foreach (int slot in new[] { 3, 4, 5, 6, 11, 16, 17, 18, 19, 20, 23, 24, 25 })
                                 context.PixelShader.SetShaderResource(slot, null);
                             context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                            context.PixelShader.SetConstantBuffer(4, null);
+                            context.PixelShader.SetShaderResource(8, null);
                             kept = into;
                             wasGone = gone;
                             wasRightNow = right;
@@ -7240,7 +7291,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Ahead = forward, Right = right, Upward = up, Sun = sunNow, TanX = lensX, TanY = lensY,
                                 Low = _testData.Planet.W, Depth = Math.Max(CloudMaps.SlabHigh - CloudMaps.SlabLow, 1000f), Seconds = seconds, Rate = weatherRate,
                                 Velocity = (Vector3D)(gone - oneWas) * 60.0, Wind = (Vector3D)right * TestDrawWind, Jumped = shot == 0,
-                                Depth3D = solidView, Maps = null, MapSettings = null, Moved = oneWas - gone, WasBack = -oneForward,
+                                Depth3D = solidView, Maps = gameMaps?.View, MapSettings = gameMaps?.Settings, Moved = oneWas - gone, WasBack = -oneForward,
                             };
                             if (flight != null || sunset != null)
                             {
@@ -7501,6 +7552,27 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         {
                         if (floaty && TestRaw > 0.5f && shot == shots - 1)
                             RawLight(path, (byte*)box.DataPointer, box.RowPitch, wide, tall, wallDepths);
+                        if (grid != null)
+                        {
+                            grid.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "{0}\t{1:0.###}\t{2}", shot, TestPitch + (tips != null ? MathHelper.ToDegrees(tips[shot]) : 0f), gameMaps != null ? gameMaps.Said : "-");
+                            for (int gy = 0; gy < 9; gy++)
+                                for (int gx = 0; gx < 16; gx++)
+                                {
+                                    double sum = 0.0;
+                                    int x0 = wide * gx / 16, x1 = wide * (gx + 1) / 16, y0 = tall * gy / 9, y1 = tall * (gy + 1) / 9;
+                                    for (int y = y0; y < y1; y++)
+                                    {
+                                        byte* line = (byte*)box.DataPointer + y * box.RowPitch;
+                                        for (int x = x0; x < x1; x++)
+                                            sum += floaty ? ((float*)line)[x * 4] * 0.3 + ((float*)line)[x * 4 + 1] * 0.6 + ((float*)line)[x * 4 + 2] * 0.1 : (line[x * 4] * 0.3 + line[x * 4 + 1] * 0.6 + line[x * 4 + 2] * 0.1) / 255.0;
+                                    }
+                                    grid.Append('\t').Append((sum / ((x1 - x0) * (y1 - y0))).ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture));
+                                }
+                            grid.Append('\n');
+                            if (shot == shots - 1)
+                                System.IO.File.WriteAllText(System.IO.Path.ChangeExtension(path, ".grid"), grid.ToString());
+                        }
+
                         if (TestScreen > 0.5f)
                             flickerSaid += string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  as the game shows it: the light in view is {0:0.00} on the mean (a white surface in the sun: 16; from 0.5 up every view is shown equally bright)",
                                 TourScreen.Show((byte*)box.DataPointer, box.RowPitch, wide, tall, 0.8f, solid ? wallDepths : null, pixels));
