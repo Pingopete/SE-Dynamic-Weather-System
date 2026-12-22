@@ -9242,7 +9242,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static readonly Texture3D[] AirFlashFlat = new Texture3D[2];
         private static readonly RenderTargetView[] AirFlashFlatTarget = new RenderTargetView[2];
         private static readonly ShaderResourceView[] AirFlashFlatView = new ShaderResourceView[2];
-        private static long _airFlashAsked;
+        private static long _airFlashAsked, _airFlashFailed;
         private static PixelShader _airFillShader;
         private static int _airWide, _airTall, _airDeep;
         public static string AirStatus = "off";
@@ -9296,34 +9296,50 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         }
 
         // The picture for lightning's light: made when a thunderstorm comes into reach (Lightning.Near; at the latest with the flash itself), and let go of a while after
-        // the last one has gone.
-        private static void AirFlashRoom(Device device, bool wanted)
+        // the last one has gone. False: it is wanted and the card would not give it. The air then goes without lightning's light on it for as long, and it is asked for again every ten
+        // seconds: made in play as it is, an error in the making would otherwise stop the whole grid.
+        private static bool AirFlashRoom(Device device, bool wanted)
         {
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
             if (!wanted)
             {
                 if (_airFlashBox != null && !_airFlashed && (now - _airFlashAsked) / (double)System.Diagnostics.Stopwatch.Frequency > AirFlashKept)
                     AirFlashRelease();
-                return;
+                return true;
             }
 
             _airFlashAsked = now;
             if (_airFlashBox != null)
-                return;
+                return true;
+            if (_airFlashFailed != 0 && (now - _airFlashFailed) / (double)System.Diagnostics.Stopwatch.Frequency < 10.0)
+                return false;
             long step = PerfTrace.On ? Perf.Now() : 0;
-            _airFlashBox = AirPicture(device, _airWide, _airTall, _airDeep, "Sky.AirFlash");
-            _airFlashView = new ShaderResourceView(device, _airFlashBox);
-            _airFlashSheet = new RenderTargetView[_airDeep];
-            for (int k = 0; k < _airDeep; k++)
-                _airFlashSheet[k] = AirInto(device, _airFlashBox, k);
-            for (int f = 0; f < 2; f++)
+            try
             {
-                AirFlashFlat[f] = AirPicture(device, _airWide, _airTall, 1, "Sky.AirFlat[]");
-                AirFlashFlatTarget[f] = new RenderTargetView(device, AirFlashFlat[f]);
-                AirFlashFlatView[f] = new ShaderResourceView(device, AirFlashFlat[f]);
+                _airFlashBox = AirPicture(device, _airWide, _airTall, _airDeep, "Sky.AirFlash");
+                _airFlashView = new ShaderResourceView(device, _airFlashBox);
+                _airFlashSheet = new RenderTargetView[_airDeep];
+                for (int k = 0; k < _airDeep; k++)
+                    _airFlashSheet[k] = AirInto(device, _airFlashBox, k);
+                for (int f = 0; f < 2; f++)
+                {
+                    AirFlashFlat[f] = AirPicture(device, _airWide, _airTall, 1, "Sky.AirFlat[]");
+                    AirFlashFlatTarget[f] = new RenderTargetView(device, AirFlashFlat[f]);
+                    AirFlashFlatView[f] = new ShaderResourceView(device, AirFlashFlat[f]);
+                }
+            }
+            catch (Exception ex)
+            {
+                AirFlashRelease();
+                if (_airFlashFailed == 0)
+                    Plugin.Log("No room on the graphics card for lightning's light on the air (" + ex.Message + "): the air goes without it, and it is asked for again every ten seconds.");
+                _airFlashFailed = now;
+                return false;
             }
 
+            _airFlashFailed = 0;
             PerfTrace.Leg(ref step, "air: room for lightning");
+            return true;
         }
 
         // The grid's pictures, for whoever reads it (AirRead, at t30 to t32). Lightning's only while there is some in it: nothing bound reads nought.
@@ -9405,7 +9421,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
 
                 bool flash = WeatherSurfaces.Lightning.Active || data.FlashAt0.W + data.FlashAt1.W > 0f;      // (the one is set anew on this thread while the other is a frame's own: either)
-                AirFlashRoom(device, flash || WeatherSurfaces.Lightning.Near);
+                flash &= AirFlashRoom(device, flash || WeatherSurfaces.Lightning.Near);
 
                 context.OutputMerger.SetBlendState(null);
                 context.Rasterizer.SetViewport(0, 0, wide, tall);

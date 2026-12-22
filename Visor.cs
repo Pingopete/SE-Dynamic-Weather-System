@@ -1845,7 +1845,8 @@ float4 PSBake(VOut i) : SV_Target
                 if (Math.Abs(projection.M11) < 1e-4f || Math.Abs(projection.M22) < 1e-4f)
                     return;
 
-                MakePictures(device);
+                if (!MakePictures(device))
+                    return;
 
                 DropSim.Set set = DropSim.Visor;
                 float focus = _coarse ? MathHelper.Clamp(WeatherState.VisorFocus, 0f, 5f) : 0f;
@@ -2056,7 +2057,8 @@ float4 PSBake(VOut i) : SV_Target
                 // (Once, when the game's picture is first taken up, which is where they were always made: the first visor of a session then finds the way of making them already walked. It is
                 // some milliseconds of processor time the first time ever, and a tenth of one after that.)
                 _rehearsed = true;
-                MakePictures(device);
+                if (!MakePictures(device))
+                    Faults.Clear(Faults.VisorGlass);        // (a card with no room for them now is no fault yet: there may be no visor for hours)
                 ReleasePictures();
                 ReleaseWear();
             }
@@ -2072,21 +2074,39 @@ float4 PSBake(VOut i) : SV_Target
         // or no visor. Now they are made in the frame that first draws a visor, all at once, so that it is whole
         // from that frame on, and are let go of when none has been drawn for a while (RestPictures).
         // Nothing in them is older than the frame but the wear, and that is drawn anew.
+        // A card that has no room for them costs the visor alone, and it is tried again (Faults): made in play as they are now, an
+        // error in the making would otherwise put out the sky, which is drawn from the same place (WorldFinished).
 
         private const float PicturesKept = 120f;        // seconds without a visor, as the maps of its water (DropSim.RestMaps): the helmet opened and closed again finds them there
         private static float _unseen;
         private static bool _rehearsed;
 
-        private static void MakePictures(Device device)
+        private static bool MakePictures(Device device)
         {
             if (_copy != null && _wearTexture != null)
-                return;
+                return true;
+            if (Faults.Holds(Faults.VisorGlass))
+                return false;
             long step = PerfTrace.On ? Perf.Now() : 0;
-            if (_wearTexture == null)
-                MakeWear(device);
-            if (_copy == null)
-                MakeCopies(device);
+            try
+            {
+                if (_wearTexture == null)
+                    MakeWear(device);
+                Faults.Trip(Faults.VisorGlass);
+                if (_copy == null)
+                    MakeCopies(device);
+            }
+            catch (Exception ex)
+            {
+                // (All or none of them: half of them would be taken for the whole by the next frame.)
+                ReleasePictures();
+                ReleaseWear();
+                Plugin.Log("The visor's pictures could not be made: " + ex.Message + " " + Faults.Stop(Faults.VisorGlass, ex));
+                return false;
+            }
+
             PerfTrace.Leg(ref step, "visor: allocate scene buffers");
+            return true;
         }
 
         private static void ReleasePictures()
