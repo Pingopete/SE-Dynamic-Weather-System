@@ -55,10 +55,6 @@ namespace WeatherSurfaces
         private static string _rainPartText;
         private static string RainPartText => _rainPartText ?? (_rainPartText = NearText + "\n" + ShaderText.Get("CloudDrawRainPart.hlsl"));
 
-        // (And the finest picture filled in place, by itself for the same reason.)
-        private static string _fillHereText;
-        private static string FillHereText => _fillHereText ?? (_fillHereText = NearText + "\n" + ShaderText.Get("CloudDrawFillHere.hlsl"));
-
         // The most looks a near ray may have, and a place of the map's, at each step of "Cloud coarseness" (PerfPage.CloudCoarse). A lot of rays takes the card as long as its longest line, however many or
         // few there are of the rest: letting four times as much pass before a square is cut left a third of the near rays out and saved nothing that could be measured, and "Cloud detail" hardly moves the
         // cost for the same reason. From half of these looks on the line's steps grow (CloudWalk.hlsl), so it still comes to its end;
@@ -76,7 +72,6 @@ namespace WeatherSurfaces
 
             into.Add(new[] { RainPartText, "PSOneRainPart", "ps_5_0" });
             into.Add(new[] { RainPartText, "PSOneRainCarry", "ps_5_0" });
-            into.Add(new[] { FillHereText, "CSOneFillHere", "cs_5_0" });
         }
 
         // ---- in the game's frame, and in the offline pictures --------------------------------------------------------
@@ -205,10 +200,8 @@ namespace WeatherSurfaces
             private readonly Tile[] _tiles = new Tile[4];       // 4, 8, 16 and 32 pixels wide
             private readonly PixelShader _tile, _nextTile, _rain, _rainSoft;
             public readonly PixelShader Draw;
-            private readonly ComputeShader _cut, _spread, _fillHere, _walkList, _far, _pattern, _wish, _enough;
-            // The rays' own answers, each at its place among the finest corners (two lots). It is the finest of _levels as well: what the wider squares say is filled in round the
-            // answers (CloudDrawFillHere.hlsl). Its picture 5 tells where a ray stands, and is not filled.
-            private readonly Level _told;
+            private readonly ComputeShader _cut, _spread, _walkList, _far, _pattern, _wish, _enough;
+            private readonly Level _told;                       // the rays' own answers, each at its place among the finest corners (two lots)
             private const int ListMost = 524288;
             private readonly Buffer _numbers, _list, _args, _asked, _sums, _sumsRead, _shots;
             private readonly UnorderedAccessView _sumsTo, _shotsTo;
@@ -294,7 +287,7 @@ namespace WeatherSurfaces
                     _tiles[k] = t;
                 }
 
-                _told = _levels[count - 1];
+                _told = Answers(device, _levels[count - 1].Step, _levels[count - 1].Across, _levels[count - 1].Down);
                 _wasFar = Answers(device, _levels[0].Step, _levels[0].Across, _levels[0].Down, 5);
 
                 Level last = _levels[count - 1];
@@ -340,7 +333,6 @@ namespace WeatherSurfaces
                 Draw = Pixel(device, "PSDraw");
                 _cut = Compute(device, "CSOneCut");
                 _spread = Compute(device, "CSOneSpread");
-                _fillHere = Compute(device, "CSOneFillHere", FillHereText);
                 _walkList = Compute(device, "CSNear");
                 _far = Compute(device, "CSOneFar");
                 _dummy = Compute(device, "CSNearDummy");
@@ -381,16 +373,16 @@ namespace WeatherSurfaces
                     return new PixelShader(device, built.Bytecode);
             }
 
-            private ComputeShader Compute(Device device, string entry, string text = null)
+            private ComputeShader Compute(Device device, string entry)
             {
-                using (ShaderBin.Built built = ShaderBin.Compile(text ?? _text, entry, "cs_5_0"))
+                using (ShaderBin.Built built = ShaderBin.Compile(_text, entry, "cs_5_0"))
                     return new ComputeShader(device, built.Bytecode);
             }
 
             public void Dispose()
             {
-                foreach (Level l in _levels) l.Dispose();       // (_told is the last of them)
-                _fillHere?.Dispose(); _wasFar?.Dispose(); _pattern?.Dispose(); _wish?.Dispose(); _enough?.Dispose();
+                foreach (Level l in _levels) l.Dispose();
+                _told?.Dispose(); _wasFar?.Dispose(); _pattern?.Dispose(); _wish?.Dispose(); _enough?.Dispose();
                 foreach (Tile t in _tiles) t.Dispose();
                 foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainPart, _rainCarry, _rainPartNumbers, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
@@ -825,8 +817,6 @@ namespace WeatherSurfaces
                 GpuTime.Detail(c, "judge");
                 if (TestNearLots < 1.5f && _n.WasBack.W > 0.5f)
                 {
-                    if (ReferenceEquals(last, _told))
-                        Fill(c, last, _use > 1 ? _levels[_use - 2] : null, false);       // (it is filled the second time only)
                     Told(c, false);
                     return;
                 }
@@ -867,18 +857,9 @@ namespace WeatherSurfaces
                 Solids(c, TileOf(l.Step * 2));
                 _n.Tile.W = asks ? 0f : 1f;
                 Put(c);
-                // (The finest corners are filled where the rays' answers stand, the second time only: of the answers only the picture that says where there is one is read.)
-                bool here = ReferenceEquals(l, _told);
-                Told(c, !here);
+                Told(c, true);
                 See(c, before);
                 To(c, l, true);
-                if (here)
-                {
-                    // (Let go of as an output first: Direct3D takes a picture out of the inputs, without a word, when it is bound as an output.)
-                    c.ComputeShader.SetUnorderedAccessView(4, null);
-                    c.ComputeShader.SetShaderResource(95, l.See[5]);
-                }
-
                 if (!asks)
                 {
                     c.ComputeShader.SetUnorderedAccessView(6, null);
@@ -886,7 +867,7 @@ namespace WeatherSurfaces
                     c.ComputeShader.SetShaderResource(78, _argsSee);
                 }
 
-                c.ComputeShader.Set(here ? _fillHere : _spread);
+                c.ComputeShader.Set(_spread);
                 c.Dispatch((l.Across + 7) / 8, (l.Down + 7) / 8, 1);
                 To(c, null, false);
                 c.ComputeShader.SetShaderResource(78, null);
@@ -894,7 +875,7 @@ namespace WeatherSurfaces
 
             private void Told(DeviceContext c, bool on)
             {
-                for (int n = 0; n < 6; n++) c.ComputeShader.SetShaderResource(90 + n, on ? _told.See[n] : null);
+                for (int n = 0; n < 6; n++) c.ComputeShader.SetShaderResource(90 + n, on ? _told.See[n == 4 ? 4 : n] : null);
             }
 
             // The list walked, and its answers put at their places among the finest corners.
