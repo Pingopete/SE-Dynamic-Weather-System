@@ -29,7 +29,8 @@
         float towards = dot(dir, sun.xyz);
         float onward = 0.64 / pow(max(1.36 - 1.2 * towards, 0.05), 1.5);
         float phase = 0.7 + 0.3 * min(onward / 0.4, 6.0);
-        phase += (phase - 1.0) * airy.z;            // ("Cloud glow towards sun")
+        [flatten] if (airy.z != 0.0)                // ("Cloud glow towards sun"; asked first, so that the sum above keeps its last bit where nothing is set)
+            phase += (phase - 1.0) * airy.z;
         // Scaling squared chord distance widens the lining without changing its peak.
         float rimDistance = 0.0025 + 1.9 * max(1.0 - towards, 0.0) * tuneB.y;
         float rim = tuneB.x * min(0.00195 / pow(rimDistance, 1.5), 9.0);

@@ -496,7 +496,10 @@ float HazeWay(float towards)
 {
     float way = 0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5);
     way = lerp(min(way, 12.0), way / sqrt(1.0 + way * way / 144.0), airOver.w);
-    return way + max(way - 1.0, 0.0) * hazy.z;      // (Haze glow towards sun, less 1: only where it is over the even share)
+    [flatten] if (hazy.z != 0.0)        // (Haze glow towards sun, less 1: only where it is over the even share)
+        way += max(way - 1.0, 0.0) * hazy.z;
+
+    return way;
 }
 
 // What a stretch of air lets through of what is seen behind it, colour by colour, made more even. The stock Earth-like
