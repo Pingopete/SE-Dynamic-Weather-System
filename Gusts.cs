@@ -100,7 +100,7 @@ namespace WeatherSurfaces
         // features and same two noise evaluations, more frequent peaks.
         internal static float LocalSignal(Vector3 p, float gain)
         {
-            float broad = Noise(p / 128f, 32), fine = Noise(p / 32f, 128);
+            float broad = Noise(p / 128f, Broad), fine = Noise(p / 32f, Fine);
             float field = 0.6f * broad + 0.4f * fine + 0.8f * Math.Max(gain, 0f) * (fine - broad);
             return MathHelper.Clamp((field - 0.5f) * 3f, -1f, 1f);
         }
@@ -142,6 +142,18 @@ namespace WeatherSurfaces
             float c = MathHelper.Lerp(Hash(x, y, z + 1, period), Hash(x + 1, y, z + 1, period), fx);
             float d = MathHelper.Lerp(Hash(x, y + 1, z + 1, period), Hash(x + 1, y + 1, z + 1, period), fx);
             return MathHelper.Lerp(MathHelper.Lerp(a, b, fy), MathHelper.Lerp(c, d, fy), fz);
+        }
+
+        /// <summary>How many places the two noises of the signal have before they repeat.</summary>
+        internal const int Broad = 32, Fine = 128;
+
+        /// <summary>Every throw of the dice of one of them, as the card is given it (CloudDrawNear.cs, Dice): x quickest, then y. Hash is this over 65,535.</summary>
+        internal static ushort[] Throws(int period)
+        {
+            var all = new ushort[period * period * period];
+            for (int n = 0; n < all.Length; n++)
+                all[n] = (ushort)(Hash(n % period, n / period % period, n / period / period, period) * 65535f + 0.5f);
+            return all;
         }
 
         private static float Hash(int x, int y, int z, int period)

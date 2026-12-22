@@ -558,7 +558,7 @@ namespace WeatherSurfaces
                     Release();
             }
 
-            /// <summary>A frame without the new drawing: the rain that is carried from frame to frame ("Rain in the air" of the PERFORMANCE page) is not of the frame before when it is next drawn.</summary>
+            /// <summary>A frame without the new drawing: the rain that is carried from frame to frame ("Rain volume refresh" of the PERFORMANCE page) is not of the frame before when it is next drawn.</summary>
             internal static void Skipped() => _nearRays?.Rested();
 
             /// <summary>Drop all near and far GPU resources on shutdown, device change or prolonged disuse.</summary>

@@ -6173,6 +6173,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestScreen    1: the picture as the player sees it, with the game's own exposure and its way of bringing light down to what a screen shows (TourScreen.cs). Otherwise it is the plain light, cut off
         //                 at the top: good for comparing two builds, and for telling how far apart two lights are, but far darker in the dark than the game.
         public static float TestScreen = 0f;
+        //   TestGusts     how strong the gusts near the ground are (Gusts.Strength; in heavy rain at the owner's settings about 1.5): the sheets in falling rain are made by them. 0, as every picture
+        //                 before 22 December 2026 had it: none, and rain without its sheets, which is also far less work for the card than the game's.
+        public static float TestGusts = 0f;
         public static float TestSunUp = -999f, TestSunAside = 90f, TestRaw = 0f;
         public static float TestTerrain = 0f, TestRelief = 2000f, TestHillWide = 20000f, TestFlatten = 0f, TestAverage = 0f, TestShadow = 0f, TestTruthLooks = 256f, TestFarFrom = 40000f, TestFarTo = 150000f, TestFarWide = 0f, TestFarCover = 0.9f;
         //   TestFlickerSays  1 (with TestFlicker and the new drawing): a line for every measured picture, of what the new drawing says of itself and the work the card last told.
@@ -6236,6 +6239,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestPerf      the steps of the PERFORMANCE page's rows that act on the sky, a digit for each: rain in the air, air and haze, cloud shadow, cloud refresh, cloud coarseness (30001: the first at 3, the last at 1; under 0: as the settings say).
         //   TestPerfFrom, TestPerfTo   the measured pictures they hold for; before and after, everything is at full quality. (A row changed in the middle of a moving picture.)
         //   TestPerfTurns (with TestTime) so many rounds, in each of which every step up to TestPerf's is timed in its turn, so that other work on the card falls on all of them alike; the quickest and the middle one of each are said.
+        //   TestRainFine, TestRainDeep   the steps of "Rain volume detail" and "Rain volume depth" with TestPerf.
+        public static float TestRainFine = 0f, TestRainDeep = 0f;
         public static float TestPerf = -1f, TestPerfFrom = 0f, TestPerfTo = 1e6f, TestPerfTurns = 0f;
         //   TestFlash     how bright a flash of lightning is, three kilometres ahead and to the right, in the measured pictures TestFlashAt and the one after, and again half as bright three pictures on (0: none).
         //   TestWallBars  over 0: the wall (TestWall) is a railing of bars so many metres apart, each a tenth of that thick, and open between them.
@@ -6322,6 +6327,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static void TestPerfSet(int steps, int most)
         {
             WeatherState.PerfRain = Math.Min(most, steps / 10000 % 10);
+            WeatherState.PerfRainFine = Math.Min(most, (int)TestRainFine);
+            WeatherState.PerfRainDeep = Math.Min(most, (int)TestRainDeep);
             WeatherState.PerfAir = Math.Min(most, steps / 1000 % 10);
             WeatherState.PerfSkyLight = Math.Min(most, steps / 100 % 10);
             WeatherState.PerfCloudRefresh = Math.Min(most, steps / 10 % 10);
@@ -7271,6 +7278,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 Stirred = stirredNow,
                                 CloudShown = true,      // (the air and the rain are put together in the keeping, as in the game, and read from there)
                                 Mapped = gameMaps != null,
+                                Gusty = new Vector4(Gusts.Wrapped((Vector3D)(east * 12f + north * 5f) * ((shot + TestStart) / 60.0 * TestClockRate), Gusts.Wrap), TestGusts),
+                                HerePos = TestGusts > 0f ? new Vector4(Gusts.Wrapped((Vector3D)gone, Gusts.Wrap), 0f) : Vector4.Zero,
                             };
                             gameMaps?.Step(-middleExact, right, up, forward, lensX, lensY, sun, wallDepths, wide, tall);
                             if (TestBlown > 0f)

@@ -31,11 +31,39 @@ namespace WeatherSurfaces
         {
             On = true,
             Section = Often,
-            Label = "Rain in the air",
-            Names = new[] { "every frame", "every 2nd", "every 3rd", "every 4th" },
-            Values = new[] { 1f, 2f, 3f, 4f },
-            Hint = "How often far rain, snow curtains and dust in the air are worked out. Each frame does a share of the picture, and the rest moves on with the camera and the wind. A flash shows at once. Lost at the left: a touch of grain in rain, and rain just uncovered is coarser for a moment.",
-            Quality = new[] { 0, 1, 1, 2, 3, 3 },
+            Label = "Rain volume refresh",
+            Names = new[] { "every frame", "every 2nd", "every 3rd", "every 4th", "every 6th", "every 8th" },
+            Values = new[] { 1f, 2f, 3f, 4f, 6f, 8f },
+            Hint = "How often far rain, snow curtains and dust in the air are worked out. Each frame does a share of the picture, and the rest moves on with the camera and the wind. A flash shows at once. What comes into view is worked out at once too. Lost at the left: a slight unrest where rain meets the ground while you move.",
+            Quality = new[] { 0, 2, 3, 4, 5, 5 },
+            Card = FrameTest.OurSky,
+            NearFarOnly = true,
+        };
+
+        // ---- the same picture's size. Value: how many times as wide a cell of it is as at full, 6 pixels at 3840 x 2160 (CloudDrawNear.cs, RainSized).
+        internal static readonly Control RainFine = new Control("perfRainFine", nameof(WeatherState.PerfRainFine), () => WeatherState.PerfRainFine, v => WeatherState.PerfRainFine = v)
+        {
+            On = true,
+            Section = Fewer,
+            Label = "Rain volume detail",
+            Names = new[] { "full", "three quarters", "half", "three eighths" },
+            Values = new[] { 1f, 4f / 3f, 2f, 8f / 3f },
+            Hint = "How finely the picture of far rain, snow curtains and dust is drawn. They are soft, and the edges of ships and hills in front of them stay sharp at every step. Lost at the left: the edge of a shower and the sheets in it grow a little softer.",
+            Quality = new[] { 0, 0, 1, 1, 2, 3 },
+            Card = FrameTest.OurSky,
+            NearFarOnly = true,
+        };
+
+        // ---- the steps along each line of it. Value: how many times as fast they grow with distance as at full; at the camera they are as fine at every step (CloudDrawRain.hlsl).
+        internal static readonly Control RainDeep = new Control("perfRainDeep", nameof(WeatherState.PerfRainDeep), () => WeatherState.PerfRainDeep, v => WeatherState.PerfRainDeep = v)
+        {
+            On = true,
+            Section = Reach,
+            Label = "Rain volume depth",
+            Names = new[] { "full", "fine", "medium", "coarse" },
+            Values = new[] { 1f, 2f, 4f, 8f },
+            Hint = "How many places are looked at from front to back through far rain and snow curtains. The first of them, close to you, stay as fine at every step. Lost at the left: the front and back of a shower far off are less exact, with a touch of grain.",
+            Quality = new[] { 0, 0, 0, 1, 2, 3 },
             Card = FrameTest.OurSky,
             NearFarOnly = true,
         };
@@ -172,6 +200,6 @@ namespace WeatherSurfaces
         };
 
         // ======== the list ======== (in the order the page has them, each section's rows together)
-        internal static readonly Control[] All = { Rain, Air, SkyLight, Bounce, WetPixels, CloudRefresh, LightPixels, CloudCoarse, WetFar, Grids };
+        internal static readonly Control[] All = { Rain, Air, SkyLight, Bounce, WetPixels, CloudRefresh, RainFine, LightPixels, RainDeep, CloudCoarse, WetFar, Grids };
     }
 }
