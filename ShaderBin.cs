@@ -36,6 +36,13 @@ namespace WeatherSurfaces
         private static string _folder;
         private static int _built, _read;
 
+        // For the notice on the screen (ShaderNotice.cs): how many real builds have begun and ended since loading (they differ while one is going on),
+        // and how many times the driver is being given shaders right now.
+        private static int _begun, _ended, _meeting;
+        internal static int Begun => System.Threading.Volatile.Read(ref _begun);
+        internal static int Ended => System.Threading.Volatile.Read(ref _ended);
+        internal static int Meeting => System.Threading.Volatile.Read(ref _meeting);
+
         // Where each shader is kept, by its text: worked out once. (The name is made from the whole text, which takes longer than to read what is kept under it, and
         // some thirty shaders are asked for at once, on the drawing thread, each time the weathers are switched.)
         private static readonly ConditionalWeakTable<string, ConcurrentDictionary<string, string>> Paths = new ConditionalWeakTable<string, ConcurrentDictionary<string, string>>();
@@ -204,6 +211,7 @@ namespace WeatherSurfaces
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var held = new System.Collections.Generic.List<IDisposable>();
             T Hold<T>(T one) where T : IDisposable { held.Add(one); return one; }
+            System.Threading.Interlocked.Increment(ref _meeting);
             try
             {
                 SharpDX.DXGI.Adapter card = Hold(Hold(device.QueryInterface<SharpDX.DXGI.Device>()).Adapter);
@@ -265,6 +273,7 @@ namespace WeatherSurfaces
             }
             finally
             {
+                System.Threading.Interlocked.Decrement(ref _meeting);
                 for (int n = held.Count - 1; n >= 0; n--)
                     held[n]?.Dispose();
             }
@@ -321,6 +330,19 @@ namespace WeatherSurfaces
                 return new Built { Bytecode = new ShaderBytecode(built) };
             }
 
+            System.Threading.Interlocked.Increment(ref _begun);
+            try
+            {
+                return Make(source, entry, profile, path);
+            }
+            finally
+            {
+                System.Threading.Interlocked.Increment(ref _ended);
+            }
+        }
+
+        private static Built Make(string source, string entry, string profile, string path)
+        {
             using (CompilationResult result = ShaderBytecode.Compile(source, entry, profile))
             {
                 byte[] made = result.Bytecode.Data;

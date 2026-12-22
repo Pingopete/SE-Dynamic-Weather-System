@@ -30,6 +30,9 @@ namespace WeatherSurfaces
         /// <summary>Off unless asked for with "/ws perf on". Off, each timer is one test and nothing is logged.</summary>
         public static volatile bool Enabled;
 
+        /// <summary>The timers run for the watch alone (PerfTrace.Frame.cs): nothing of theirs goes to the log.</summary>
+        public static volatile bool Quiet;
+
         public static long Now()
         {
             return Stopwatch.GetTimestamp();
@@ -54,7 +57,7 @@ namespace WeatherSurfaces
                 if (ms > stat.Worst)
                     stat.Worst = ms;
 
-                if (ms > slowMs)
+                if (ms > slowMs && !Quiet)
                 {
                     // At most eight of these a second, so a bad patch cannot flood the log.
                     if (now - _slowWindow > Stopwatch.Frequency)
@@ -105,6 +108,9 @@ namespace WeatherSurfaces
 
         private static bool MayLogGap(long now)
         {
+            if (Quiet)
+                return false;
+
             if (now - _gapWindow > Stopwatch.Frequency * 10)
             {
                 _gapWindow = now;
@@ -169,11 +175,12 @@ namespace WeatherSurfaces
                 return;
 
             double ms = (now - last) * 1000.0 / Stopwatch.Frequency;
+            FrameLimits.Update(ms);
             if (ms > 40.0 && ms < 5000.0 && MayLogGap(now))
                 Plugin.Log("Hitch: the game went " + ms.ToString("0", CultureInfo.InvariantCulture) + " ms between two updates (usual 16.7). This plugin's work in the update before: "
                     + (spent * 1000.0 / Stopwatch.Frequency).ToString("0.0", CultureInfo.InvariantCulture) + " ms.");
 
-            if (ms > 100.0 && ms < 5000.0)
+            if (ms > 100.0 && ms < 5000.0 && !Quiet)
                 Scripts.LogSlowest();
         }
 
@@ -221,7 +228,8 @@ namespace WeatherSurfaces
             _gc0 = gc0;
             _gc1 = gc1;
             _gc2 = gc2;
-            Plugin.Log(text.ToString());
+            if (!Quiet)
+                Plugin.Log(text.ToString());
         }
     }
 }

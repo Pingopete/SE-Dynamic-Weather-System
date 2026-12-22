@@ -9,7 +9,7 @@ namespace WeatherSurfaces
 {
     // One optional recording per logic generation. Render and game hooks only enqueue numeric
     // events. No file I/O, waits for GPU results or formatting under the producer lock.
-    internal static class PerfTrace
+    internal static partial class PerfTrace
     {
         private static Session _active;
         private static volatile string _status = "No recording yet.";
@@ -31,6 +31,20 @@ namespace WeatherSurfaces
         internal static string Command(string option, string[] args)
         {
             Session s = Volatile.Read(ref _active);
+            if (option == "watch") return Watch(s, args.Length > 2 ? args[2].ToLowerInvariant() : null);
+            // The watch makes way for a recording: it need not be stopped first.
+            string ended = "";
+            if (s != null && s.Watching && option != "mark" && option != "status" && option != "stop")
+            {
+                Finish(s, "a recording began");
+                ended = "The watch has ended. ";
+                s = null;
+            }
+            return ended + Order(option, args, s);
+        }
+
+        private static string Order(string option, string[] args, Session s)
+        {
             switch (option)
             {
                 case "start":
@@ -51,6 +65,11 @@ namespace WeatherSurfaces
                 case "flash":
                     if (s != null) return "Already recording. Use /ws perf stop first.";
                     return StartFlash(Path.Combine(DataFolder.Weather, "perf"));
+                case "frame":
+                    if (s != null) return "Already recording. Use /ws perf stop first.";
+                    if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
+                        return "Wait for the built-in overlay and shader reload to finish before testing the frame.";
+                    return BeginFrameTest(Path.Combine(DataFolder.Weather, "perf"));
                 case "mark":
                     if (s == null) return "Start with /ws perf start.";
                     string label = args.Length > 2 ? string.Join(" ", args, 2, args.Length - 2) : "mark";
@@ -58,11 +77,11 @@ namespace WeatherSurfaces
                     s.Add(new Entry { Frame = Frame, Kind = "mark", Name = label });
                     return "Marked " + label;
                 case "status":
-                    return s == null ? _status : "Recording " + s.Name + " (dropped " + s.Dropped + ")";
+                    return s == null ? _status : s.Watching ? "Watching for a part of the frame that gets slower (dropped " + s.Dropped + ")." : "Recording " + s.Name + " (dropped " + s.Dropped + ")";
                 case "stop":
                     return Stop("stop");
                 default:
-                    return "Use /ws perf start, flash, materials, shelter, faces, pixels, directions, mark <text>, status, stop, on or off.";
+                    return "Use /ws perf frame, watch, start, flash, materials, shelter, faces, pixels, directions, mark <text>, status, stop, on or off.";
             }
         }
 
@@ -87,6 +106,11 @@ namespace WeatherSurfaces
                 s.Begin(directory);
                 if (s.Flash)
                     return "Recording the flash for ten seconds. Hold the view at which the sky flashes. Cancel with /ws perf stop.";
+                if (s.Watching)
+                    return "Watching. When a part of the frame gets slower and stays so, it is said here and saved with the 20 seconds before it. It times every frame as a recording does, so end it when done: /ws perf watch off. Leaving the world ends it too.";
+                if (s.Frames)
+                    return "Frame test started. Hold this view for " + Math.Ceiling(FrameTest.DurationMs / 1000.0).ToString("0", CultureInfo.InvariantCulture)
+                        + " seconds. Parts of the picture switch off for a second each and come back by themselves. Cancel with /ws perf stop.";
                 if (s.Directions)
                     return "Comparing rain shadows with normal rendering for 59 seconds. Keep this view still. Cancel with /ws perf stop.";
                 if (s.Pixels)
@@ -99,7 +123,7 @@ namespace WeatherSurfaces
             }
             catch
             {
-                if (ReferenceEquals(Interlocked.CompareExchange(ref _active, null, s), s)) Perf.Enabled = s.WasEnabled;
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _active, null, s), s)) Restore(s);
                 throw;
             }
         }
@@ -125,6 +149,7 @@ namespace WeatherSurfaces
             var s = Volatile.Read(ref _active);
             // Bit 4 selects projection, independent of the low four material switches.
             // Only explicit comparisons with the old trace need its original path.
+            if (s != null && s.Frames) return RainDirections.Selector | FrameTest.Material;
             if (s == null || !s.Materials || Frame < s.FirstFrame) return RainDirections.Selector;
             double elapsed = Ms(Stopwatch.GetTimestamp() - s.Started);
             if (s.Pixels) return elapsed >= 500 && elapsed < 7000 ? RainFaces.Selector : 0;
@@ -141,6 +166,7 @@ namespace WeatherSurfaces
         {
             var s = Volatile.Read(ref _active);
             if (s != null && s.Flash && Ms(Stopwatch.GetTimestamp() - s.Started) >= FlashMs) return Finish(s, "flash complete");
+            if (s != null && s.Frames) return CheckFrameTest(s);
             if (s == null || !s.Materials) return null;
             if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
                 return Finish(s, "material test interrupted");
@@ -155,9 +181,10 @@ namespace WeatherSurfaces
         private static string Finish(Session s, string reason)
         {
             if (s == null || !ReferenceEquals(Interlocked.CompareExchange(ref _active, null, s), s)) return _status;
-            Perf.Enabled = s.WasEnabled;
-            _status = "Finishing " + s.Name;
+            Restore(s);
+            _status = s.Watching ? "The watch is ending." : "Finishing " + s.Name;
             s.Finish(reason);
+            if (s.Watching) return "The watch has ended.";
             return "Recording stopped. " + s.Name + " (dropped " + s.Dropped + ")";
         }
 
@@ -189,22 +216,29 @@ namespace WeatherSurfaces
             public double A, B, C, D, E, F;
         }
 
-        private sealed class Session
+        private sealed partial class Session
         {
-            internal bool Flash, Materials, Shelter, Faces, Pixels, Directions;
+            internal bool Flash, Materials, Shelter, Faces, Pixels, Directions, Frames, Watching;
             internal readonly long Started = Stopwatch.GetTimestamp(), FirstFrame = Frame + 1;
-            internal readonly bool WasEnabled = Perf.Enabled;
-            internal readonly string Name = "flight-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)
+            internal bool WasEnabled = Perf.Enabled;
+            internal readonly string Name = NewName();
+            private static string NewName() => "flight-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)
                 + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tsv";
             private readonly object _gate = new object();
             private Entry[] _pending = new Entry[8192], _batch = new Entry[8192];
             private int _count;
             private string _end;
             internal int Dropped;
+            private const string Head = "elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf";
             private const long Limit = 256L * 1024 * 1024;
 
             internal void Begin(string directory)
             {
+                if (Watching)
+                {
+                    BeginWatch(directory);
+                    return;
+                }
                 Directory.CreateDirectory(directory);
                 var output = new FileStream(Path.Combine(directory, Name), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536);
                 try
@@ -251,9 +285,11 @@ namespace WeatherSurfaces
                 writer.Write(_digits, pos, _digits.Length - pos);
             }
 
-            private void Line(TextWriter w, in Entry r)
+            private void Line(TextWriter w, in Entry r) => Line(w, in r, Started);
+
+            private void Line(TextWriter w, in Entry r, long zero)
             {
-                Number(w, Ms(r.Tick - Started)); w.Write('\t'); Number(w, r.Frame); w.Write('\t');
+                Number(w, Ms(r.Tick - zero)); w.Write('\t'); Number(w, r.Frame); w.Write('\t');
                 Number(w, r.Thread); w.Write('\t'); w.Write(r.Kind); w.Write('\t'); w.Write(r.Name);
                 w.Write('\t'); Number(w, r.A); w.Write('\t'); Number(w, r.B); w.Write('\t'); Number(w, r.C);
                 w.Write('\t'); Number(w, r.D); w.Write('\t'); Number(w, r.E); w.Write('\t'); Number(w, r.F);
@@ -262,18 +298,18 @@ namespace WeatherSurfaces
 
             private void Write(FileStream output)
             {
-                string result;
+                string result, end = null;
+                FrameSums sums = Frames ? new FrameSums() : null;
                 try
                 {
                     using (output)
                     using (var w = new StreamWriter(output, new UTF8Encoding(false), 32768))
                     {
-                        w.WriteLine("elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf");
+                        w.WriteLine(Head);
                         long lastMemory = 0;
                         while (true)
                         {
                             int n;
-                            string end;
                             lock (_gate)
                             {
                                 if (_end == null) Monitor.Wait(_gate, 200);
@@ -281,6 +317,7 @@ namespace WeatherSurfaces
                                 n = _count; _count = 0; end = _end;
                             }
                             for (int i = 0; i < n; i++) Line(w, in _batch[i]);
+                            if (sums != null) Sum(sums, n);
                             var m = GpuMemory.Last;
                             if (m != null && lastMemory != m.Stamp)
                             {
@@ -303,8 +340,14 @@ namespace WeatherSurfaces
                         }
                     }
                 }
-                catch (Exception ex) { result = "Recording failed: " + ex.Message; }
-                if (ReferenceEquals(Interlocked.CompareExchange(ref _active, null, this), this)) Perf.Enabled = WasEnabled;
+                catch (Exception ex)
+                {
+                    result = "Recording failed: " + ex.Message;
+                    if (sums != null) Say("The frame test ended. " + result);
+                    sums = null;
+                }
+                if (ReferenceEquals(Interlocked.CompareExchange(ref _active, null, this), this)) Restore(this);
+                if (sums != null) result += " " + Tell(sums, output.Name, end);
                 _status = result;
                 try { Plugin.Log(result); } catch { }
             }

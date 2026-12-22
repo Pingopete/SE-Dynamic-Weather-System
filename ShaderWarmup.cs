@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -36,6 +37,9 @@ namespace WeatherSurfaces
             public string Skipped;
         }
 
+        // How far the run below has got, for the notice on the screen (ShaderNotice.cs).
+        internal static int Done, Total;
+
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
         /// <summary>Background thread. Never throws.</summary>
@@ -43,6 +47,8 @@ namespace WeatherSurfaces
         {
             var outcome = new Outcome();
             var timer = Stopwatch.StartNew();
+            Volatile.Write(ref Done, 0);
+            Volatile.Write(ref Total, 0);
 
             List<Func<string>> jobs;
             try
@@ -61,13 +67,15 @@ namespace WeatherSurfaces
             try
             {
                 outcome.Total = jobs.Count;
+                Volatile.Write(ref Total, jobs.Count);
 
                 int failed = 0;
                 string firstError = null;
 
                 // A few at a time: enough to finish soon, not so many that the game stutters.
                 var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2)) };
-                Parallel.ForEach(jobs, options, job =>
+                // (Handed out one by one in the list's order, which has the longest first: see CollectJobs.)
+                Parallel.ForEach(Partitioner.Create(jobs, EnumerablePartitionerOptions.NoBuffering), options, job =>
                 {
                     string error;
                     try
@@ -80,6 +88,7 @@ namespace WeatherSurfaces
                         error = inner.Message;
                     }
 
+                    Interlocked.Increment(ref Done);
                     if (error != null)
                     {
                         Interlocked.Increment(ref failed);
@@ -158,9 +167,14 @@ namespace WeatherSurfaces
         }
 
         // Each job compiles one shader and returns null, or a description of what failed.
+        // The terrain's pixel shaders come first in the list, those of the main pass before the others. They are the long ones, 30 to 50 s
+        // each when they really have to be built; begun last, as they used to be, one of them alone held the whole step up for 40 s after
+        // everything else was done (82 s where 48 would have done, 21 Dec).
         private static List<Func<string>> CollectJobs()
         {
             var jobs = new List<Func<string>>();
+            var longest = new List<Func<string>>();
+            var longer = new List<Func<string>>();
 
             Type compiler = AccessTools.TypeByName("VRageRender.MyShaderCompiler");
             Type shaders = AccessTools.TypeByName("VRageRender.MyShaders");
@@ -264,7 +278,8 @@ namespace WeatherSurfaces
 
                     object profile = stage.Value;
                     string description = name + " " + stage.Key;
-                    jobs.Add(() =>
+                    bool terrain = stage.Key == "Pixel.hlsl" && materialName.StartsWith("Triplanar", StringComparison.OrdinalIgnoreCase);
+                    (!terrain ? jobs : passName == "GBuffer" ? longest : longer).Add(() =>
                     {
                         object result = compileFile.Invoke(null, new[] { path, macroArray, profile, description, (object)false });
                         return result == null ? description : null;
@@ -272,7 +287,9 @@ namespace WeatherSurfaces
                 }
             }
 
-            return jobs;
+            longest.AddRange(longer);
+            longest.AddRange(jobs);
+            return longest;
         }
     }
 }

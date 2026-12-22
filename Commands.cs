@@ -260,14 +260,14 @@ namespace WeatherSurfaces
                     break;
 
                 case "perf":
-                    if (option == "stop" || option == "start" || option == "flash" || option == "materials" || option == "shelter" || option == "faces" || option == "pixels" || option == "directions" || option == "mark" || option == "status")
+                    if (option == "stop" || option == "start" || option == "flash" || option == "materials" || option == "shelter" || option == "faces" || option == "pixels" || option == "directions" || option == "mark" || option == "status" || option == "frame" || option == "watch")
                     {
                         Say(PerfTrace.Command(option, args));
                         break;
                     }
                     if (option != null && option != "on" && option != "off")
                     {
-                        Say("Use /ws perf on, off, start, flash, materials, shelter, faces, pixels, directions, mark <text>, status or stop.");
+                        Say("Use /ws perf frame, watch, on, off, start, flash, materials, shelter, faces, pixels, directions, mark <text>, status or stop.");
                         break;
                     }
                     if (PerfTrace.On && option != "on")
@@ -276,6 +276,8 @@ namespace WeatherSurfaces
                         Perf.Enabled = false;
                         break;
                     }
+                    if (PerfTrace.On)
+                        PerfTrace.Aloud();
                     Perf.Enabled = option == null ? !Perf.Enabled : option == "on";
                     Say(Perf.Enabled ? "Timing on: slow work, late frames and late game updates go to the game log, with a summary every ten seconds, and the graphics card's time on each part of the plugin's drawing." : "Timing off.");
                     break;

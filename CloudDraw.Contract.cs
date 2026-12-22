@@ -81,7 +81,31 @@ namespace WeatherSurfaces
 
         /// <summary>The work budget (section 6): the lid at a given detail and window. Work = rays + looks / 55. 109,800 is today's walk at draw scale 8 beside a cloud at the
         /// owner's 2740 x 1434; the near rays go in one lot since 16 December and take half the time for the same work, so half as much again is allowed and the whole is still cheaper than that.</summary>
-        public static double Lid(double detail, int width, int height) => LidToday * 1.5 * detail * (width * (double)height / 3.93e6);
+        public static double Lid(double detail, int width, int height) => LidToday * 1.5 * detail * (width * (double)height / LidPixels);
+
+        /// <summary>The window the lid was measured at: the owner's 2740 x 1434 of December 2026.</summary>
+        public const double LidPixels = 3.93e6;
+
+        /// <summary>
+        /// The far map's work, of the lid (section 6; Govern). The near rays have what they ask for first, up to three quarters; the map has the rest, never less than a quarter,
+        /// or than half while it is filling. That share grows with the window as the lid does, but a photograph is 5,184 rays at any size of window: at 3840 x 2160 the map was
+        /// given 2.1 times what it was measured with and spent it (review of 21 December 2026). So while nothing presses it has the share of the measured window and no more
+        /// (`lift` 0), and the whole of today's when something does (`lift` 1: MapLift).
+        /// </summary>
+        public static double MapWork(double lid, double nearWork, bool filling, double pixels, double lift)
+        {
+            double far = lid / 1.5, share = Math.Min(Math.Max(far - nearWork, far * (filling ? 0.5 : 0.25)), far * 0.75);
+            double measured = Math.Min(1.0, LidPixels / Math.Max(pixels, 1.0));
+            return share * (measured + (1.0 - measured) * Saturate(lift));
+        }
+
+        /// <summary>
+        /// When the far map is given more than the measured window's share (0: not, 1: all of today's): where leaves in view have nothing to be drawn with (`empty`, their
+        /// share: all of it from a twentieth), where the camera goes fast past the cloud (m/s, from 10 to 30) or turns (degrees a second, from 10 to 30: new leaves come into
+        /// view), and where the photographs that are clearly wrong (MapPlan.Urgent) would wait longer for the measured share than a tenth of a second (all of it from three tenths).
+        /// </summary>
+        public static double MapLift(double empty, double speed, double turn, double urgentSeconds) =>
+            Math.Max(Math.Max(Saturate(empty / 0.05), Saturate((speed - 10.0) / 20.0)), Math.Max(Saturate((turn - 10.0) / 20.0), Saturate((urgentSeconds - 0.1) / 0.2)));
     }
 
     /// <summary>The constants of every shader of the new drawing, b8 (the same order as Shaders/CloudDraw.hlsl).</summary>

@@ -399,6 +399,17 @@ public static class WsSettingsCheck
         foreach (string name in fresh.Keys) { if (freshOld.ContainsKey(name)) common.Add(name); else onlyNow.Add(name); }
         foreach (string name in freshOld.Keys) if (!fresh.ContainsKey(name)) onlyOld.Add(name);
         foreach (object def in wider) common.Remove((string)Get(def, "Field"));
+        // (And names whose meaning this build has changed, SettingDef.Was: the reference writes the old name and this build the new one, with the value worked
+        // over. Neither line is compared, nor the field; each is looked at by itself at the end.)
+        var changedNames = new List<object>();
+        foreach (object def in Table(now))
+        {
+            FieldInfo wasKey = def.GetType().GetField("WasKey");
+            string was = wasKey == null ? null : (string)wasKey.GetValue(def);
+            if (was == null || ranges.ContainsKey((string)Get(def, "Key")) || !ranges.ContainsKey(was)) continue;
+            changedNames.Add(def); _retired.Add(was); common.Remove((string)Get(def, "Field"));
+            Say("name with a changed meaning (not compared; see the end): " + was + " is now " + Get(def, "Key"));
+        }
         // The old eight-slot array had an unused slot at index 7.
         // Only compare the persisted position when both builds have Player.
         if (!freshOld.ContainsKey("(menu) player page")) common.Remove("(menu) scroll 7");
@@ -541,6 +552,61 @@ public static class WsSettingsCheck
             }
 
             Say("wider range, by itself: " + key + " was " + was[0] + " to " + was[1] + ", is " + min + " to " + max + "; the same as the reference inside its range, and held at its own limits past it");
+        }
+
+        // Each name with a changed meaning by itself: the old name's value is worked over once, the new name's is read as it is, and where a file has both the new one stands.
+        foreach (object def in changedNames)
+        {
+            string key = (string)Get(def, "Key"), was = (string)Get(def, "WasKey");
+            var then = (Func<float, float>)Get(def, "WasThen");
+            float min = (float)Get(def, "Min"), max = (float)Get(def, "Max");
+            // (What must come of it, said here and not asked of the build: "Sky light on cloud": the night kept, the day at most the built-in 0.36; 0.8 and over by its share of the old built-in 0.8.)
+            var must = new Dictionary<string, float[]>(StringComparer.Ordinal);
+            must["cloudSkyLight"] = new[] { 0f, 0f, 0.01f, 0.054f, 0.05f, 0.27f, 0.0667f, 0.36f, 0.07f, 0.36f, 0.1953f, 0.36f, 0.3f, 0.36f, 0.8f, 0.36f, 0.81f, 0.3645f, 2f, 0.9f, 8f, 3.6f, 99f, 8f, -3f, 0f };
+            float[] pairs;
+            if (!must.TryGetValue(was, out pairs)) { Fault(was + ": its meaning has changed, and this check does not know what its values must come to"); continue; }
+            for (int n = 0; n < pairs.Length; n += 2)
+            {
+                string ask = was + "=" + pairs[n].ToString("R", CultureInfo.InvariantCulture), want = key + "=" + pairs[n + 1].ToString("0.####", CultureInfo.InvariantCulture);
+                for (int mode = 0; mode < 2; mode++)
+                {
+                    now.Put(fresh);
+                    if (mode == 0) { File.WriteAllText(file, ask + "\r\n"); now.Read(now.Load, null, null); }
+                    else now.Read(now.Restore, null, new object[] { ask + "\n" });
+                    string wrote = LineOf(now.Text(), key);
+                    if (wrote != want) Fault("a " + (mode == 0 ? "file" : "preset") + " with " + ask + " is written as " + wrote + " and not " + want);
+                    if (LineOf(now.Text(), was) != "(no line)" || LineOf(now.Snap(), was) != "(no line)") Fault("this build still writes " + was);
+                    // (Once only: what is written reads back as it is.)
+                    string all = now.Text();
+                    now.Put(fresh);
+                    File.WriteAllText(file, all);
+                    now.Read(now.Load, null, null);
+                    if (LineOf(now.Text(), key) != want) Fault(ask + ": written as " + want + ", which reads back as " + LineOf(now.Text(), key));
+                }
+            }
+
+            // (Both names in one file, either way round: the new name's line stands.)
+            foreach (string both in new[] { was + "=0.05\r\n" + key + "=1.25\r\n", key + "=1.25\r\n" + was + "=0.05\r\n" })
+            {
+                now.Put(fresh);
+                File.WriteAllText(file, both);
+                now.Read(now.Load, null, null);
+                if (LineOf(now.Text(), key) != key + "=1.25") Fault("a file with both " + was + " and " + key + " is written as " + LineOf(now.Text(), key));
+                now.Put(fresh);
+                now.Read(now.Restore, null, new object[] { both.Replace("\r", "") });
+                if (LineOf(now.Text(), key) != key + "=1.25") Fault("a preset with both " + was + " and " + key + " is written as " + LineOf(now.Text(), key));
+            }
+
+            // (An unreadable value leaves the setting as it is; one line of it given straight, as the offline tools give it, is worked over too.)
+            now.Put(fresh);
+            string builtIn = LineOf(now.Text(), key);
+            now.Apply.Invoke(null, new object[] { was, "rubbish" });
+            if (LineOf(now.Text(), key) != builtIn) Fault(was + "=rubbish changed " + key);
+            now.Apply.Invoke(null, new object[] { was, "0.0667" });
+            if (LineOf(now.Text(), key) != key + "=0.36") Fault(was + "=0.0667 given as one line is written as " + LineOf(now.Text(), key));
+            // (The reference with the old name, and this build with what it makes of it: said, for the eye.)
+            old.Put(freshOld); now.Put(fresh);
+            Say("changed meaning, by itself: " + was + " (" + min + " to " + max + ") is read as " + key + ": " + pairs.Length / 2 + " values, as a file and as a preset, each worked over once and read back the same; both names in one file: the new one stands");
         }
 
         // Each added name by itself: a file that sets it changes what is written for it, and what is written reads back.

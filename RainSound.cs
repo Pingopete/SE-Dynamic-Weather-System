@@ -25,10 +25,24 @@ namespace WeatherSurfaces
             public IMySourceVoice Voice;
             public float Volume;
             public int Wait, Silent;
+            private MyCueId _as;
+            private SoundGuard.Watch _watch;
 
             public Loop(string cue)
             {
                 Cue = cue;
+            }
+
+            /// <summary>The gain asked for on the voice as it stands (what went straight to SetVolume before the sound guard): nothing while it has no voice.</summary>
+            public float Asked => Voice != null ? Math.Max(Volume, 0.004f) * 0.8f : 0f;
+
+            /// <summary>Sets the gain the sound guard allows, and has the low-pass RSP may have left on the voice looked at.</summary>
+            public void Set(float gain)
+            {
+                if (Voice == null)
+                    return;
+                Voice.SetVolume(gain);
+                SoundGuard.Keep(Voice, Cue, ref _watch);
             }
 
             public void Follow(float wanted)
@@ -39,6 +53,11 @@ namespace WeatherSurfaces
                     Stop();
                     return;
                 }
+
+                // (The game hands its voices out again once a sound has ended: one that has since become some other
+                // sound is no longer ours, and is neither set nor stopped from here.)
+                if (Voice != null && Voice.IsPlaying && Voice.CueEnum.Hash != _as.Hash)
+                    Voice = null;
 
                 // Started once and left running; started again only after a second of silence.
                 Silent = Voice != null && !Voice.IsPlaying ? Silent + 1 : 0;
@@ -58,16 +77,17 @@ namespace WeatherSurfaces
                         Wait = 300;
                         return;
                     }
-                }
 
-                Voice.SetVolume(Math.Max(Volume, 0.004f) * 0.8f);
+                    _as = Voice.CueEnum;
+                    Voice.SetVolume(0.004f * 0.8f);
+                }
             }
 
             public void Stop(bool forget = true)
             {
                 try
                 {
-                    if (Voice != null && Voice.IsPlaying)
+                    if (Voice != null && Voice.IsPlaying && Voice.CueEnum.Hash == _as.Hash)
                         Voice.Stop(true);
                 }
                 catch
@@ -87,7 +107,7 @@ namespace WeatherSurfaces
 
         /// <summary>How hard it is raining for the ear, 0 to 1: nothing where the storm does not act (StormHere), which is wherever there is no air; near freezing, the rain's share of what falls.</summary>
         internal static float Heard => WeatherState.RainVolume > 0.001f
-            ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * WeatherState.ShareWhere(LoopsFor) * (WeatherState.IndoorsHere ? 0.45f : 1f) : 0f;
+            ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * WeatherState.ShareWhere(LoopsFor) * (WeatherState.IndoorsHere || LocalWeatherSound.InSealedSeat ? 0.45f : 1f) : 0f;
 
         private static readonly Func<Material, bool> LoopsFor = m => m.RainLoops;
 
@@ -110,13 +130,20 @@ namespace WeatherSurfaces
                 Loudness(Heard, WeatherState.DropKind, out float light, out float heavy);
                 Light.Follow(light * setting);
                 Heavy.Follow(heavy * setting);
+
+                // How loud the two are set is the sound guard's to allow: all the rain voices together under one ceiling.
+                float lightGain = Light.Asked, heavyGain = Heavy.Asked;
+                SoundGuard.Cues(ref lightGain, ref heavyGain);
+                Light.Set(lightGain);
+                Heavy.Set(heavyGain);
                 // (For the status page alone: put together only while the menu is open, not at every update as it was.)
                 if (!WsMenu.IsOpen)
                     return;
 
                 Status = "Rain sound: light " + (Light.Volume * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
                     + "%, heavy " + (Heavy.Volume * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"
-                    + (WeatherState.IndoorsHere ? " (indoors)." : ".");
+                    + (WeatherState.IndoorsHere ? " (indoors)." : LocalWeatherSound.InSealedSeat ? " (sealed cockpit)." : ".")
+                    + "\n" + SoundGuard.Status;
             }
             catch (Exception ex)
             {
@@ -129,6 +156,8 @@ namespace WeatherSurfaces
         {
             Light.Stop();
             Heavy.Stop();
+            float none = 0f, nothing = 0f;
+            SoundGuard.Cues(ref none, ref nothing);
         }
     }
 }

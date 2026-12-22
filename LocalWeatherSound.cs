@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.Reflection;
+using Sandbox.Game.Entities;
+using Sandbox.Game.Entities.Character;
 using Sandbox.Game.World;
 using DataStream = SharpDX.DataStream;
 using SharpDX.Multimedia;
@@ -11,17 +13,32 @@ namespace WeatherSurfaces
 {
     // Character exposure is shared by falling rain, snow and blowing powder.
     // RainSound handles the game's broader camera-based rain ambience.
+    //
+    // Rain at the character's own place is one sound with two voices: the
+    // recording of it landing on them, and the recording of it heard from
+    // under cover (a sealed room, a roof, a sealed cockpit). Both go by how
+    // hard it rains outside at that place, and change places in half a second.
     internal static class LocalWeatherSound
     {
         internal const int Rate = 48000;
-        private static readonly Loop Snow = new Loop(false);
-        private static readonly Loop Rain = new Loop(true);
+        internal const float SwitchSeconds = 0.5f;
+        private static readonly Loop Snow = new Loop("Snow hiss", null, true);
+        private static readonly Loop Rain = new Loop("Local rain", "RainLocal.wav", true);
+        // Recorded indoors: no thin-air or open-air low-pass on top of it.
+        private static readonly Loop Inside = new Loop("Interior rain", "RainInteriorLoop.wav", false);
         private static long _last, _next, _retry;
-        private static float _fall, _powder, _rain, _air, _tone;
-        private static bool _open, _rsp;
+        private static float _fall, _powder, _rain, _air, _tone, _level, _mix;
+        private static int _place;
+        private static bool _open, _rsp, _seat, _room;
+
+        /// <summary>The character sits in a sealed cockpit and the camera is with them: the general rain round the camera is heard as from indoors (RainSound).</summary>
+        internal static bool InSealedSeat { get; private set; }
         public static string Status = "Local precipitation idle.";
         private static float _atPlayer = -1f;
         internal static float SnowAtPlayer => _atPlayer >= 0f ? _atPlayer : WeatherState.LocalSnow;
+
+        /// <summary>How many voices of our own are on the game's effects bus now: never more than one for each loop (snow, local rain, interior rain).</summary>
+        internal static int Voices { get; private set; }
 
         internal static float[] Noise()
         {
@@ -46,10 +63,14 @@ namespace WeatherSurfaces
 
         // Embedded in the byte-loaded logic image, so the recording travels
         // with a hot reload and never needs a path to the source recording.
-        internal static DataStream Recording()
+        internal static DataStream Recording() => Embedded("RainLocal.wav");
+
+        internal static DataStream InteriorRecording() => Embedded("RainInteriorLoop.wav");
+
+        private static DataStream Embedded(string name)
         {
-            using (var file = typeof(LocalWeatherSound).Assembly.GetManifestResourceStream("RainLocal.wav"))
-            using (var wave = new SoundStream(file ?? throw new InvalidOperationException("Missing local rain recording.")))
+            using (var file = typeof(LocalWeatherSound).Assembly.GetManifestResourceStream(name))
+            using (var wave = new SoundStream(file ?? throw new InvalidOperationException("Missing recording " + name + ".")))
             {
                 if (wave.Format.Encoding != WaveFormatEncoding.Pcm || wave.Format.SampleRate != Rate ||
                     wave.Format.Channels != 2 || wave.Format.BitsPerSample != 16)
@@ -62,7 +83,8 @@ namespace WeatherSurfaces
         // buffer through brief lulls, changing only the gain and filter.
         private sealed class Loop
         {
-            private readonly bool _rain;
+            private readonly string _name, _recording;
+            private readonly bool _airTone;
             private DataStream _data;
             private SourceVoice _voice;
             private object _audio;
@@ -72,7 +94,8 @@ namespace WeatherSurfaces
             private float _quiet;
             internal float Level { get; private set; }
 
-            internal Loop(bool rain) { _rain = rain; }
+            /// <summary>recording: the embedded loop, or none for the made hiss. airTone: the low-pass of thin air (or of RSP's listener) is put on it while the character is out in the open.</summary>
+            internal Loop(string name, string recording, bool airTone) { _name = name; _recording = recording; _airTone = airTone; }
 
             private void Start(object audio)
             {
@@ -86,8 +109,8 @@ namespace WeatherSurfaces
 
                 if (_data == null)
                 {
-                    if (_rain)
-                        _data = Recording();
+                    if (_recording != null)
+                        _data = Embedded(_recording);
                     else
                     {
                         var noise = Noise();
@@ -96,8 +119,11 @@ namespace WeatherSurfaces
                     }
                 }
                 _data.Position = 0;
-                var format = _rain ? new WaveFormat(Rate, 16, 2) : WaveFormat.CreateIeeeFloatWaveFormat(Rate, 2);
+                var format = _recording != null ? new WaveFormat(Rate, 16, 2) : WaveFormat.CreateIeeeFloatWaveFormat(Rate, 2);
+                if (_voice != null)
+                    throw new InvalidOperationException("This loop has a voice already.");
                 _voice = new SourceVoice(_engine, format, VoiceFlags.UseFilter);
+                Voices++;
                 _voice.SetOutputVoices(sends);
                 _voice.SetVolume(0f);
                 _voice.SubmitSourceBuffer(new AudioBuffer
@@ -107,27 +133,34 @@ namespace WeatherSurfaces
                 _voice.Start();
             }
 
-            internal void Update(object audio, long now, float target, float dt, bool refresh)
+            // direct: the level is already shaped (the two rain voices changing places), set it as given.
+            // keep: the other voice of the pair is sounding, so this one stays where it is in its loop
+            // though silent, and comes back in without starting again from its first sample.
+            internal void Update(object audio, long now, float target, float dt, bool refresh, bool direct = false, bool keep = false)
             {
                 if (now < _retry) return;
                 try
                 {
                     if (_voice != null && (_audio != audio || _engine.IsDisposed || _mixer.GetValue(audio) != _engine))
                         Stop();
-                    Level = Follow(Level, target, dt);
-                    _quiet = target > 0f ? 0f : _quiet + dt;
+                    Level = direct ? target : Follow(Level, target, dt);
+                    _quiet = target > 0f || keep ? 0f : _quiet + dt;
                     if (_voice == null)
                     {
                         if (Level <= 0.00001f) return;
                         Start(audio);
                         refresh = true;
                     }
-                    if (refresh && _open)
+                    if (refresh && _open && _airTone)
+                    {
+                        // (Near the top of its range the engine's low-pass raises what is at half the sample rate, without
+                        // end at the very corner: its Q is eased there by just enough. See SoundGuard.)
+                        float frequency = SoundGuard.Frequency(MathHelper.Clamp(_tone, 30f, 8000f), Rate);
                         _voice.SetFilterParameters(new FilterParameters
                         {
-                            Type = FilterType.LowPassFilter, OneOverQ = 1.4142f,
-                            Frequency = (float)(2 * Math.Sin(Math.PI * MathHelper.Clamp(_tone, 30f, 8000f) / Rate))
+                            Type = FilterType.LowPassFilter, OneOverQ = SoundGuard.SafeOneOverQ(frequency, 1.4142f), Frequency = frequency
                         }, 0);
+                    }
                     _voice.SetVolume(Level);
                     if (_quiet > 2f) ReleaseVoice();
                 }
@@ -135,7 +168,7 @@ namespace WeatherSurfaces
                 {
                     Stop();
                     _retry = now + 10 * Stopwatch.Frequency;
-                    Plugin.Log((_rain ? "Local rain" : "Snow hiss") + " unavailable. " + ex.Message);
+                    Plugin.Log(_name + " unavailable. " + ex.Message);
                 }
             }
 
@@ -146,6 +179,7 @@ namespace WeatherSurfaces
                     try { if (!_engine.IsDisposed) _voice.DestroyVoice(); } catch { }
                     try { _voice.Dispose(); } catch { }
                     _voice = null;
+                    Voices--;
                 }
                 _engine = null;
                 _audio = null;
@@ -235,18 +269,47 @@ namespace WeatherSurfaces
             }
         }
 
-        private static void Measure(long now, Vector3D head, Vector3D feet, Vector3D camera)
+        // A seat that keeps the weather off whoever sits in it. Two things are asked of the block's definition,
+        // both the game's own: it can fly the ship (EnableShipControl: passenger seats, benches and the like are
+        // left to the roof over them), and it is closed (IsPressurized: what the game's own weather goes by to stop
+        // its rain round a pilot, MySectorWeatherComponent.m_insideClosedCockpit, and the suit to breathe the
+        // cockpit's air).
+        internal static bool SeatKeepsOut(bool fliesShip, bool pressurized) => fliesShip && pressurized;
+
+        private static Vector3D Head(MyCharacter person) => person.PositionComp.WorldAABB.Center + (Vector3D)person.WorldMatrix.Up * 0.6;
+
+        private static bool SealedSeat(MyCharacter person)
+        {
+            var seat = (person.Parent as MyCockpit)?.BlockDefinition;
+            return seat != null && SeatKeepsOut(seat.EnableShipControl, seat.IsPressurized);
+        }
+
+        /// <summary>
+        /// What the rain at the character's place is to them: 0 nothing to hear (none falls there, or there is no air
+        /// to carry it), 1 it lands on them, 2 it falls there and they are out of it (a sealed room, a sealed cockpit,
+        /// or something solid in its way). rate: how hard it rains outside at that place, whatever is overhead.
+        /// </summary>
+        internal static int Place(float rate, float air, bool sealedRoom, bool sealedSeat, bool openSky) =>
+            rate <= 0.0001f || air <= 0.05f ? 0 : sealedRoom || sealedSeat || !openSky ? 2 : 1;
+
+        private static void Measure(long now, MyCharacter person, Vector3D head, Vector3D feet, Vector3D camera)
         {
             bool nearby = Vector3D.DistanceSquared(head, camera) <= 4.0;
             _air = nearby ? WeatherState.WeatherAir : MathHelper.Clamp(Planets.Now.Sky?.Planet?.GetAirDensity(head) ?? 0f, 0f, 1f);
-            _open = _rsp = false;
+            _open = _rsp = _room = false;
+            _place = 0;
             _fall = _powder = _rain = 0f;
+            _seat = SealedSeat(person);
+            InSealedSeat = _seat && nearby;
             if (_air <= 0.05f) return;
 
+            _room = nearby ? WeatherState.IndoorsHere : Scene.SealedAt(head);
             if (nearby)
             {
+                // Snow is asked only for what lands. Rain is asked as it falls outside, roof or none:
+                // under cover it is still heard.
                 _fall = WeatherState.LocalSnow;
-                _rain = WeatherState.LocalRain;
+                _rain = WeatherState.RainOutside;
             }
             else
                 Sky.FallingAt(head, out _rain, out _fall);
@@ -265,15 +328,40 @@ namespace WeatherSurfaces
                     _fall = 0f;
                 }
             }
-            if (_rain + _fall + _powder <= 0.0001f || (nearby ? WeatherState.IndoorsHere : Scene.SealedAt(head)))
+            if (_rain + _fall + _powder <= 0.0001f)
                 return;
-            _open = Visor.OpenAt(head);
+            _open = !_room && !_seat && Visor.OpenAt(head);
+            _place = Place(_rain, _air, _room, _seat, _open);
             _tone = 80f * (float)Math.Pow(100.0, _air);
             _rsp = Listener.Read(now, ref _air, ref _tone);
         }
 
         internal static float RainGain(float rate, float air, bool exposed) =>
             exposed ? 0.7f * MathHelper.Clamp(WeatherState.LocalRainVolume, 0f, 2f) * air * rate : 0f;
+
+        /// <summary>The interior voice's gain under cover: the local rain's own, times the interior sound's own setting.</summary>
+        internal static float InteriorGain(float rate, float air, bool covered) =>
+            RainGain(rate, air, covered) * MathHelper.Clamp(WeatherState.InteriorRainVolume, 0f, 2f);
+
+        /// <summary>
+        /// One step of the two rain voices. level follows how loud the rain at the character's place is (place 1 or
+        /// 2 alike; 0: it dies away). mix is whose turn it is, 0 the local voice and 1 the interior one: it crosses
+        /// in SwitchSeconds either way, at equal power, with both voices sounding on the way. Nothing crosses while
+        /// nothing is heard: rain that begins over a roof begins as the interior sound.
+        /// </summary>
+        internal static void RainMix(ref float level, ref float mix, float rate, float air, int place, float dt, out float local, out float interior)
+        {
+            bool silent = level <= 0.00001f;
+            level = Follow(level, RainGain(rate, air, place != 0), dt);
+            if (level < 0.000001f) level = 0f;
+            if (place != 0)
+            {
+                float to = place == 2 ? 1f : 0f, step = dt / SwitchSeconds;
+                mix = silent ? to : mix + MathHelper.Clamp(to - mix, -step, step);
+            }
+            local = mix >= 1f ? 0f : level * (float)Math.Cos(mix * Math.PI / 2);
+            interior = mix <= 0f ? 0f : level * MathHelper.Clamp(WeatherState.InteriorRainVolume, 0f, 2f) * (float)Math.Sin(mix * Math.PI / 2);
+        }
 
         public static void Update()
         {
@@ -289,6 +377,9 @@ namespace WeatherSurfaces
                 if ((!listen && !WsMenu.IsOpen) || person == null || camera == null || Sandbox.MySandboxGame.IsPaused)
                 {
                     Stop();
+                    // The general rain (RainSound) goes by the seat whether or not the sounds here are turned up.
+                    if (person != null && camera != null && !Sandbox.MySandboxGame.IsPaused)
+                        InSealedSeat = SealedSeat(person) && Vector3D.DistanceSquared(Head(person), camera.Position) <= 4.0;
                     return;
                 }
                 float dt = _last == 0 ? 1f / 60f : Math.Min(0.1f, (float)(now - _last) / Stopwatch.Frequency);
@@ -298,20 +389,28 @@ namespace WeatherSurfaces
                 {
                     _next = now + Stopwatch.Frequency / 12;
                     var feet = person.PositionComp.GetPosition();
-                    Measure(now, person.PositionComp.WorldAABB.Center + (VRageMath.Vector3D)person.WorldMatrix.Up * 0.6, feet, camera.Position);
+                    Measure(now, person, Head(person), feet, camera.Position);
                 }
                 _atPlayer = WeatherState.FlakesAuto ? (_open ? _fall : 0f) : -1f;
                 if (audio == null)
                 {
                     Snow.Stop();
                     Rain.Stop();
+                    Inside.Stop();
                     return;
                 }
                 float hit = _open ? Math.Min(_fall + _powder * 0.6f, 1f) : 0f;
                 Snow.Update(audio, now, 0.075f * snow * _air * hit, dt, measure);
-                Rain.Update(audio, now, RainGain(_rain, _air, _open), dt, measure);
+                RainMix(ref _level, ref _mix, _rain, _air, _place, dt, out float local, out float interior);
+                bool sounding = _level > 0f;
+                // (All the rain voices together under one ceiling: the sound guard allows what is set.)
+                SoundGuard.Local(ref local, ref interior);
+                Rain.Update(audio, now, local, dt, measure, true, sounding);
+                Inside.Update(audio, now, interior, dt, false, true, sounding);
                 if (measure && WsMenu.IsOpen)
-                    Status = $"Local rain {(_open ? _rain : 0f):P0}, gain {Rain.Level:F4} | Snow hiss {_fall:P0}, drift {_powder:P0}, gain {Snow.Level:F4}" + (_rsp ? " (RSP)" : "");
+                    Status = $"Rain here {_rain:P0}: local {Rain.Level:F4}, interior {Inside.Level:F4}"
+                        + (_place == 2 ? _seat ? " (sealed cockpit)" : _room ? " (sealed room)" : " (under cover)" : "")
+                        + $" | Snow hiss {_fall:P0}, drift {_powder:P0}, gain {Snow.Level:F4}" + (_rsp ? " (RSP)" : "");
             }
             catch (Exception ex)
             {
@@ -326,9 +425,14 @@ namespace WeatherSurfaces
         {
             Snow.Stop();
             Rain.Stop();
+            Inside.Stop();
+            float none = 0f, nothing = 0f;
+            SoundGuard.Local(ref none, ref nothing);
             _atPlayer = -1f;
             _last = _next = 0;
-            _rsp = _open = false;
+            _level = _mix = 0f;
+            _place = 0;
+            _rsp = _open = _seat = _room = InSealedSeat = false;
             Status = "Local precipitation idle.";
         }
     }

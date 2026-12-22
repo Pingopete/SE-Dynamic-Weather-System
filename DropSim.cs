@@ -82,6 +82,13 @@ namespace WeatherSurfaces
         private const int HashSide = 512;           // buckets across one period, 8 mm each
         private const int Slices = 15;              // a sitting drop is looked at once in this many frames
 
+        // A map that is short of drops is begun anew once the camera has come to rest: after so long without travel. One step without travel is
+        // not rest: the game moves the camera at its updates, and a frame drawn between two of them finds it where it was. (That one step used to
+        // count: in flight 193502 it began 77 to 80 maps anew in 113 s while the player was moving, some 6 ms and 6 to 7 MB to send each, and each
+        // time the drops on the glass changed places.) A fifth of a second is a dozen updates on end, and less than the quarter second after which
+        // a paused game is given no more steps (ShelterFeed.RunDrops), so glass that is short when the game is paused is still made good.
+        private const float RestSeconds = 0.2f;
+
         public struct Inputs
         {
             public long Grid;               // which grid the maps belong to; they start afresh when it changes
@@ -147,6 +154,9 @@ namespace WeatherSurfaces
             public readonly float[] Sizes = new float[128];     // and how large some of them were: for glass that comes into the square when there is nothing in it to go by
             public int SizesKnown;
             public bool Thin;           // it has gone faster than it could be filled, and is short of drops
+            public float Rest;          // for so many seconds on end the square has stayed where it was (see RestSeconds)
+            public float ShortX, ShortY;    // where the square was when it was found short
+            public bool Renewed;        // since then it has gone further than it is wide: all it holds has been laid as on a map begun anew
             public readonly Drop[] Moving = new Drop[MaxMoving];
             public int MovingCount;
 
@@ -164,8 +174,8 @@ namespace WeatherSurfaces
             {
                 Used = FreeCount = Count = Cursor = MovingCount = 0;
                 Landing = 0f;
-                HiddenSeconds = 0f;
-                Placed = Thin = false;
+                HiddenSeconds = Rest = 0f;
+                Placed = Thin = Renewed = false;
                 Seeding = SeedingRuns = Dense = DenseRuns = 0f;
                 SizesKnown = 0;
             }
@@ -180,6 +190,14 @@ namespace WeatherSurfaces
             public float Height, BackRatio, Trail, Pad; // height at the middle; how drawn out its back is; how much trail it lays
         }
 
+        // A sitting drop as the graphics card gets it: a round stamp is all it is, so four numbers say it all (Sit). A third of the bytes of an
+        // Instance, and sitting drops are nearly all there is to send when a map begins: some 2 MB then, where it was 6 to 7.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Stamp
+        {
+            public float U, V, Long, Height;            // middle (0 to 1 across the map), half-size in map units, height at the middle
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         private struct Vertex
         {
@@ -192,8 +210,12 @@ namespace WeatherSurfaces
         // (Made on first use and let go in Reset: a hot reload leaves the old copy of this class loaded for good, and with it whatever its
         // statics still hold, some 48 MB with the two sets' drops.)
         private static Instance[] _instances;
+        private static Stamp[] _stampList;
         private static Vertex[] _flat;
+        // Moving drops (and the paths laid behind them when a map begins) are listed in Instances, sitting drops in Stamps. First* and *Drawn count
+        // in each list's own records. Together they never hold more than MaxInstances (_drawn counts both, _sat the stamps among them).
         private static Instance[] Instances => _instances ?? (_instances = new Instance[MaxInstances]);
+        private static Stamp[] Stamps => _stampList ?? (_stampList = new Stamp[MaxInstances]);
         private static Vertex[] Flat => _flat ?? (_flat = new Vertex[MaxFlat]);
         private static readonly int[] FirstFlat = new int[Maps], BandVertices = new int[Maps];
         private static readonly int[] FirstSitting = new int[Maps], SittingDrawn = new int[Maps], FirstMoving = new int[Maps], MovingDrawn = new int[Maps];
@@ -297,18 +319,32 @@ namespace WeatherSurfaces
         private static Device _device;
         private static DeviceContext _context;
         private static SamplerState _sampler;
-        // Avoid asking the driver to rename the maximum-size allocation twice
-        // per frame. Three ordinary uploads per set, plus the full cold path.
-        private const int StreamCount = 3, Ordinary = 49152, VisorCount = 16384;
-        private static readonly Buffer[] Flats = new Buffer[2 * StreamCount], Streams = new Buffer[2 * StreamCount];
-        private static int _glassSlot, _visorSlot;
-        private static Buffer _large;
-        private static VertexShader _vsFlat, _vsDrop;
+        // What is to be drawn goes up into the next buffer of one ring that every frame uses: stamps first, instances after them, in one piece
+        // whenever both fit (nearly always: a map that begins sends some 2.3 MB). What does not fit goes up in pieces, each list in its own, a piece
+        // filling at most one buffer. So no buffer is ever larger than an ordinary frame's, and none is used only now and then. (A maximum-size
+        // buffer used only when a map began stalled the drawing thread for up to 56 ms in its copy: flight 193502, 12 times in 113 s. The 3,638
+        // ordinary uploads of that flight never took over 4.1 ms.) A small visor frame keeps its own small buffers.
+        // Ring: enough that the largest frames of both sets together (five pieces and three) never write one buffer twice.
+        private const int StreamCount = 3, Ordinary = 49152, VisorCount = 16384, Ring = 8;
+        private static readonly Buffer[] Flats = new Buffer[2 * StreamCount], Streams = new Buffer[Ring + StreamCount];
+        private static int _glassSlot, _visorSlot, _ringSlot;
+
+        // One list as it lies on the graphics card this frame: the buffers its pieces went into, how many records a piece holds, how long a
+        // record is, and where in the first buffer it begins. Draw picks the piece a range lies in.
+        private struct Sent
+        {
+            public Buffer[] Pieces;
+            public int PieceSize, Stride, Offset;
+        }
+
+        private static Sent _sentStamps = new Sent { Pieces = new Buffer[(MaxInstances * sizeof(Stamp) + Ordinary * sizeof(Instance) - 1) / (Ordinary * sizeof(Instance))], Stride = sizeof(Stamp) };
+        private static Sent _sentInstances = new Sent { Pieces = new Buffer[(MaxInstances + Ordinary - 1) / Ordinary], Stride = sizeof(Instance) };
+        private static VertexShader _vsFlat, _vsDrop, _vsSit;
         private static PixelShader _psMoving, _psSitting, _psRub, _psFlat;
-        private static InputLayout _flatLayout, _dropLayout;
+        private static InputLayout _flatLayout, _dropLayout, _sitLayout;
         private static BlendState _blendMoving, _blendSitting, _blendRub, _blendFade, _blendOff;
         private static RasterizerState _raster;
-        private static int _drawn;
+        private static int _drawn, _sat;
 
         /// <summary>The main maps, for the shader. Null until the first step.</summary>
         public static ShaderResourceView View => _main?.View;
@@ -353,6 +389,22 @@ DropOut VSDrop(DropIn i)
     return o;
 }
 
+// A sitting drop, from its four numbers: middle, half-size, height. The same corners, to the last bit, as VSDrop makes of a drop that looks along
+// (1, 0), is as wide as it is long and has its edge at 1: every product there is by one or by nothing.
+struct SitIn { float4 a : TEXCOORD0; uint id : SV_VertexID; };
+
+DropOut VSSit(SitIn i)
+{
+    float2 c = corners[i.id];
+    float2 p = i.a.xy + c * i.a.z;
+
+    DropOut o;
+    o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+    o.loc = c;
+    o.par = float3(i.a.w, 1.0, 0.0);
+    return o;
+}
+
 // loc: x along the drop's travel, y across, its edge at 1. par: x = height at its middle,
 // y = how much longer its back is than its front (1 = round), z = how much trail it lays.
 float Shape(DropOut i)
@@ -390,7 +442,7 @@ float4 PSRub(DropOut i) : SV_Target
         /// <summary>Every shader this draws with: its text, its name in the text, and what kind it is.</summary>
         internal static void Shaders(System.Collections.Generic.List<string[]> into)
         {
-            foreach (string one in new[] { "VSFlat:vs_5_0", "VSDrop:vs_5_0", "PSMoving:ps_5_0", "PSSitting:ps_5_0", "PSRub:ps_5_0", "PSFlat:ps_5_0" })
+            foreach (string one in new[] { "VSFlat:vs_5_0", "VSDrop:vs_5_0", "VSSit:vs_5_0", "PSMoving:ps_5_0", "PSSitting:ps_5_0", "PSRub:ps_5_0", "PSFlat:ps_5_0" })
                 into.Add(new[] { ShaderSource, one.Split(':')[0], one.Split(':')[1] });
         }
 
@@ -480,7 +532,7 @@ float4 PSRub(DropOut i) : SV_Target
             bool trace = PerfTrace.On;
             int wanted = 0, stepped = 0, starts = 0, paused = 0, resumed = 0, stale = 0;
             long moving = 0, sitting = 0, seeding = 0, arrivals = 0, packing = 0;
-            _drawn = 0;
+            _drawn = _sat = 0;
             for (int map = 0; map < set.MapCount; map++)
             {
                 Plane plane = set.Planes[map];
@@ -500,6 +552,18 @@ float4 PSRub(DropOut i) : SV_Target
                     continue;
                 }
 
+                // Each level is worked in its own lengths: real metres divided by its scale. In
+                // those lengths every level is the same size and holds drops of the same sizes,
+                // so one set of rules serves them all.
+                int level = map / 3, axis = map % 3;
+                Vector2 centre = Across(input.Camera, axis) / Scales[level];
+
+                // How long the square has stayed where it was. (Measured from where it was last worked out. So while nothing looks at it the time counts only
+                // if the camera has not left that place: then a short map is begun anew the moment it is looked at again. If the camera went on a little
+                // while it was hidden and then stopped, the count begins when it is looked at again, and it is begun anew a fifth of a second later.)
+                float wentX = Math.Abs(centre.X - plane.LastX), wentY = Math.Abs(centre.Y - plane.LastY);
+                plane.Rest = plane.Placed && Math.Max(wentX, wentY) < 0.01f * set.Reach ? plane.Rest + seconds : 0f;
+
                 // Leave both the detailed state and its texture in place. The
                 // compact pane history still tracks exposure in PaneShadow.
                 wanted++;
@@ -511,18 +575,17 @@ float4 PSRub(DropOut i) : SV_Target
                     continue;
                 }
 
-                // Each level is worked in its own lengths: real metres divided by its scale. In
-                // those lengths every level is the same size and holds drops of the same sizes,
-                // so one set of rules serves them all.
-                int level = map / 3, axis = map % 3;
-                Vector2 centre = Across(input.Camera, axis) / Scales[level];
-
                 // It begins anew when something near comes to read it, and when the camera has gone further than the square is wide at one go (into a
                 // seat, to another camera, out of the ship in third person): there it is given all the drops that the rain has put on things by now.
-                // (And when it has come to rest after going faster than the strip it newly takes in could be filled: see SeedEntered.)
-                float wentX = Math.Abs(centre.X - plane.LastX), wentY = Math.Abs(centre.Y - plane.LastY);
+                // (And when it has come to rest after going faster than the strip it newly takes in could be filled: see SeedEntered. That one can
+                // wait its turn as it is, with the drops it has: only one map is begun at a step, and the others used to stand empty until theirs.)
+                // (And one that has gone further than it is wide since it was found short holds nothing from before: every strip of it has been
+                // filled as a map begun anew is. It is short no longer, and there is nothing to begin anew.)
                 bool expired = plane.HiddenSeconds >= PaneShadow.Dries;
-                bool begins = !plane.Placed || expired || wentX > set.Reach || wentY > set.Reach || plane.Thin && Math.Max(wentX, wentY) < 0.01f * set.Reach;
+                bool rested = plane.Thin && plane.Rest >= RestSeconds;
+                if (rested && plane.Renewed)
+                    rested = plane.Thin = plane.Renewed = false;
+                bool begins = !plane.Placed || expired || wentX > set.Reach || wentY > set.Reach || rested && begun == 0;
                 if (plane.HiddenSeconds > 0f)
                 {
                     if (!begins) resumed++;
@@ -553,7 +616,7 @@ float4 PSRub(DropOut i) : SV_Target
                     starts++;
                     if (trace)
                         PerfTrace.Put("drop_start", set.Name, !plane.Placed ? 1 : expired ? 2 :
-                            wentX > set.Reach || wentY > set.Reach ? 3 : 4, map);
+                            wentX > set.Reach || wentY > set.Reach ? 3 : 4, map, plane.Rest);
                 }
                 MapStep job = set.Jobs[map];
                 job.Prepare(plane, map, ref input, begins, elapsed, drawn, trace);
@@ -701,10 +764,45 @@ float4 PSRub(DropOut i) : SV_Target
             if (grid) _glassSlot = (_glassSlot + 1) % StreamCount;
             else _visorSlot = (_visorSlot + 1) % StreamCount;
             Buffer flat = Flats[slot];
-            bool large = _drawn > (grid ? Ordinary : VisorCount);
-            Buffer instances = large ? _large : Streams[slot];
-            Upload(flat, Flat, _flatUsed * sizeof(Vertex), "flat", slot);
-            Upload(instances, Instances, _drawn * sizeof(Instance), "instances", large ? -1 : slot);
+            fixed (Vertex* vertices = Flat)
+                Upload(flat, vertices, _flatUsed * sizeof(Vertex), null, 0, "flat", slot);
+            int sat = _sat, moved = _drawn - _sat, room = Ordinary * sizeof(Instance);
+            int satBytes = sat * sizeof(Stamp), movedBytes = moved * sizeof(Instance);
+            bool small = !grid && satBytes + movedBytes <= VisorCount * sizeof(Instance);
+            fixed (Stamp* stamps = Stamps)
+            fixed (Instance* instances = Instances)
+            {
+                if (small || satBytes + movedBytes <= room)
+                {
+                    // One buffer for both: the stamps, and after them the instances.
+                    int ring = small ? slot : NextInRing();
+                    Buffer both = small ? Streams[Ring + slot - StreamCount] : Streams[ring];
+                    _sentStamps.Pieces[0] = _sentInstances.Pieces[0] = both;
+                    _sentStamps.PieceSize = _sentInstances.PieceSize = int.MaxValue;
+                    _sentStamps.Offset = 0;
+                    _sentInstances.Offset = satBytes;
+                    Upload(both, stamps, satBytes, instances, movedBytes, "instances", ring);
+                }
+                else
+                {
+                    _sentStamps.PieceSize = room / sizeof(Stamp);
+                    _sentInstances.PieceSize = Ordinary;
+                    _sentStamps.Offset = _sentInstances.Offset = 0;
+                    for (int first = 0, piece = 0; first < sat; first += _sentStamps.PieceSize, piece++)
+                    {
+                        int ring = NextInRing();
+                        _sentStamps.Pieces[piece] = Streams[ring];
+                        Upload(Streams[ring], stamps + first, Math.Min(_sentStamps.PieceSize, sat - first) * sizeof(Stamp), null, 0, "instances", ring);
+                    }
+
+                    for (int first = 0, piece = 0; first < moved; first += Ordinary, piece++)
+                    {
+                        int ring = NextInRing();
+                        _sentInstances.Pieces[piece] = Streams[ring];
+                        Upload(Streams[ring], instances + first, Math.Min(Ordinary, moved - first) * sizeof(Instance), null, 0, "instances", ring);
+                    }
+                }
+            }
             PerfTrace.Leg(ref step, grid ? "windows: buffers" : "visor: water buffers");
 
             GpuTime.Open(_context);
@@ -737,15 +835,11 @@ float4 PSRub(DropOut i) : SV_Target
                     }
                 }
 
-                _context.InputAssembler.InputLayout = _dropLayout;
-                _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(instances, sizeof(Instance), 0));
-                _context.VertexShader.Set(_vsDrop);
-
                 // Moving drops rub out the sitting water under them; then the sitting drops looked
                 // at this frame are redrawn; then the moving drops themselves.
-                Draw(_psRub, _blendRub, FirstMoving[map], MovingDrawn[map]);
-                Draw(_psSitting, _blendSitting, FirstSitting[map], SittingDrawn[map]);
-                Draw(_psMoving, _blendMoving, FirstMoving[map], MovingDrawn[map]);
+                Draw(ref _sentInstances, _dropLayout, _vsDrop, _psRub, _blendRub, FirstMoving[map], MovingDrawn[map]);
+                Draw(ref _sentStamps, _sitLayout, _vsSit, _psSitting, _blendSitting, FirstSitting[map], SittingDrawn[map]);
+                Draw(ref _sentInstances, _dropLayout, _vsDrop, _psMoving, _blendMoving, FirstMoving[map], MovingDrawn[map]);
             }
 
             GpuTime.Close(_context, ReferenceEquals(set, _main) ? "drops on glass and surfaces: their water maps" : "drops on the visor: their water map");
@@ -757,14 +851,31 @@ float4 PSRub(DropOut i) : SV_Target
             }
         }
 
-        private static void Draw(PixelShader shader, BlendState blend, int first, int count)
+        private static int NextInRing()
+        {
+            int ring = _ringSlot;
+            _ringSlot = (_ringSlot + 1) % Ring;
+            return ring;
+        }
+
+        private static void Draw(ref Sent sent, InputLayout layout, VertexShader vertex, PixelShader shader, BlendState blend, int first, int count)
         {
             if (count <= 0)
                 return;
 
+            _context.InputAssembler.InputLayout = layout;
+            _context.VertexShader.Set(vertex);
             _context.PixelShader.Set(shader);
             _context.OutputMerger.SetBlendState(blend);
-            _context.DrawInstanced(6, count, 0, first);
+            // A range across the end of a piece is drawn as two, one after the other with the same state: the same order of drops, the same picture.
+            while (count > 0)
+            {
+                int piece = first / sent.PieceSize, at = first - piece * sent.PieceSize, take = Math.Min(count, sent.PieceSize - at);
+                _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(sent.Pieces[piece], sent.Stride, piece == 0 ? sent.Offset : 0));
+                _context.DrawInstanced(6, take, 0, at);
+                first += take;
+                count -= take;
+            }
         }
 
         // The map repeats, so a drop that reaches over an edge of it must be drawn at the far edge as well: those few are listed again there. (Every
@@ -772,7 +883,7 @@ float4 PSRub(DropOut i) : SV_Target
         private static void OverEdges(int first)
         {
             Instance[] list = Instances;
-            for (int i = first, end = _drawn; i < end; i++)
+            for (int i = first, end = _drawn - _sat; i < end; i++)
             {
                 float reach = list[i].Long + list[i].Wide, u = list[i].U, v = list[i].V;
                 float du = u < reach ? 1f : u > 1f - reach ? -1f : 0f, dv = v < reach ? 1f : v > 1f - reach ? -1f : 0f;
@@ -784,7 +895,32 @@ float4 PSRub(DropOut i) : SV_Target
                     float addU = (copy & 1) != 0 ? du : 0f, addV = (copy & 2) != 0 ? dv : 0f;
                     if ((copy & 1) != 0 && du == 0f || (copy & 2) != 0 && dv == 0f)
                         continue;
-                    ref Instance o = ref list[_drawn++];
+                    ref Instance o = ref list[_drawn++ - _sat];
+                    o = list[i];
+                    o.U += addU;
+                    o.V += addV;
+                }
+            }
+        }
+
+        // The same for the sitting drops. (As wide as long: what was Long + Wide.)
+        private static void StampsOverEdges(int first)
+        {
+            Stamp[] list = Stamps;
+            for (int i = first, end = _sat; i < end; i++)
+            {
+                float reach = list[i].Long + list[i].Long, u = list[i].U, v = list[i].V;
+                float du = u < reach ? 1f : u > 1f - reach ? -1f : 0f, dv = v < reach ? 1f : v > 1f - reach ? -1f : 0f;
+                if (du == 0f && dv == 0f)
+                    continue;
+
+                for (int copy = 1; copy < 4 && _drawn < MaxInstances; copy++)
+                {
+                    float addU = (copy & 1) != 0 ? du : 0f, addV = (copy & 2) != 0 ? dv : 0f;
+                    if ((copy & 1) != 0 && du == 0f || (copy & 2) != 0 && dv == 0f)
+                        continue;
+                    _drawn++;
+                    ref Stamp o = ref list[_sat++];
                     o = list[i];
                     o.U += addU;
                     o.V += addV;
@@ -864,7 +1000,7 @@ float4 PSRub(DropOut i) : SV_Target
             private Plane _plane;
             private bool _begin, _trace;
             private float _drawSize;
-            private Instance[] _stamps;
+            private Stamp[] _stamps;
             private int _stampCount;
             internal long Moving, Sitting, Seeding, Arrivals, ContactTicks;
             internal int ContactSamples, MovingSteps;
@@ -872,7 +1008,7 @@ float4 PSRub(DropOut i) : SV_Target
 
             // At most one map begins in Move. Its much larger scratch buffers
             // are shared across frames and never accessed by ongoing maps.
-            private static Instance[] _cold;
+            private static Stamp[] _cold;
             internal MapStep(int seed)
             {
                 Rng = new Random(seed);
@@ -899,7 +1035,7 @@ float4 PSRub(DropOut i) : SV_Target
                 long stamp = _trace ? Perf.Now() : 0;
                 if (_begin)
                 {
-                    if (_cold == null) _cold = new Instance[MaxSitting];
+                    if (_cold == null) _cold = new Stamp[MaxSitting];
                     plane.Clear();
                     plane.Placed = true;
                     plane.LastX = _centre.X;
@@ -923,30 +1059,33 @@ float4 PSRub(DropOut i) : SV_Target
             internal void Pack()
             {
                 int map = Map;
-                FirstSitting[map] = _drawn;
+                FirstSitting[map] = _sat;
                 int take = Math.Min(_stampCount, MaxInstances - MaxMoving - _drawn);
                 if (take > 0)
                 {
-                    Array.Copy(_begin ? _cold : _stamps, 0, Instances, _drawn, take);
+                    Array.Copy(_begin ? _cold : _stamps, 0, Stamps, _sat, take);
+                    _sat += take;
                     _drawn += take;
                 }
-                OverEdges(FirstSitting[map]);
-                SittingDrawn[map] = _drawn - FirstSitting[map];
-                FirstMoving[map] = _drawn;
+                StampsOverEdges(FirstSitting[map]);
+                SittingDrawn[map] = _sat - FirstSitting[map];
+                FirstMoving[map] = _drawn - _sat;
+                Instance[] instances = Instances;
                 for (int i = 0; i < _plane.MovingCount && _drawn < MaxInstances; i++)
-                    Describe(ref _plane.Moving[i], ref Instances[_drawn++], _seconds, _drawSize);
+                    Describe(ref _plane.Moving[i], ref instances[_drawn++ - _sat], _seconds, _drawSize);
                 if (_begin)
                     for (int i = 0; i < _laidCount && _drawn < MaxInstances; i++)
-                        Instances[_drawn++] = _laid[i];
+                        instances[_drawn++ - _sat] = _laid[i];
                 OverEdges(FirstMoving[map]);
-                MovingDrawn[map] = _drawn - FirstMoving[map];
+                MovingDrawn[map] = _drawn - _sat - FirstMoving[map];
                 _surface = null;
                 _shade = _shadeLate = _soakMask = null;
             }
 
             internal static void ReleaseScratch()
             {
-                _cold = _laid = null;
+                _cold = null;
+                _laid = null;
                 _passed = null;
             }
             private float _downX, _downY, _airX, _airY, _shearPerSize, _seconds;
@@ -1310,7 +1449,15 @@ float4 PSRub(DropOut i) : SV_Target
             // that glass has been out in the same rain as the rest. So the strip is given drops at once,
             // as many to the square metre as the rest of the square holds, each the size of a drop
             // picked from those already there. They are ordinary drops from then on.
-            private const int MostSeeded = 4000;
+            //
+            // A strip that wants more than MostSeeded marks the map as short (Thin): it has gone too fast for what is left of it to say what the
+            // new glass should hold, and it is begun anew once the camera is at rest (RestSeconds). It used to be begun anew within a few frames,
+            // by the first drawn frame that found the camera where it was. So that glass in view is no barer until the rest than it was then, a
+            // map that is short is filled, strip by strip, as one begun anew is: with as many drops as that much rain leaves (Reckon, the sums
+            // of Soak), up to MostFilled a step; and the drops it has left behind give up their places at once (ClearLeft), not when their turn
+            // comes round. Once it has gone further than it is wide in this way, with no strip cut short, all it holds is new, and it need not
+            // be begun anew at all (Plane.Renewed). A map that is not short is filled as it always was.
+            private const int MostSeeded = 4000, MostFilled = 24000;
 
             private void SeedEntered(Plane plane, float drawn)
             {
@@ -1325,7 +1472,16 @@ float4 PSRub(DropOut i) : SV_Target
                 float areaX = ax * side, areaY = (side - ax) * ay, area = areaX + areaY;
                 // (As many as where nothing keeps the rain off, and then each only with the chance that the rain has had there: the rest of the square may lie
                 // under a roof and hold hardly any, and the glass that comes into it be out in the rain, or the other way about.)
-                if (_shade == null)
+                bool renewing = plane.Thin && _even;
+                if (renewing)
+                {
+                    if (Math.Abs(_centre.X - plane.ShortX) >= side || Math.Abs(_centre.Y - plane.ShortY) >= side)
+                        plane.Renewed = true;
+                    ClearLeft(plane, dx, dy);
+                    if (area > 0f)
+                        Reckon(plane, true);
+                }
+                else if (_shade == null)
                 {
                     plane.Dense = plane.Count / (side * side);
                     plane.DenseRuns = plane.MovingCount / (side * side);
@@ -1346,7 +1502,7 @@ float4 PSRub(DropOut i) : SV_Target
                     return;
 
                 // (With nearly all of the square under a roof there is nothing to count: it is reckoned, now and then.)
-                if (_shade != null && _shadeOpen <= 0.3f && (plane.Dense <= 0f || (_set.Frame & 63) < 2))
+                if (!renewing && _shade != null && _shadeOpen <= 0.3f && (plane.Dense <= 0f || (_set.Frame & 63) < 2))
                     Reckon(plane);
                 if (plane.Dense <= 0f)
                     return;
@@ -1354,24 +1510,56 @@ float4 PSRub(DropOut i) : SV_Target
                 plane.Seeding += plane.Dense * area;
                 int seed = (int)plane.Seeding;
                 plane.Seeding -= seed;
-                if (seed > MostSeeded)
+                if (!renewing && seed > MostSeeded)
                 {
                     seed = MostSeeded;
                     plane.Thin = true;
+                    if (_even)
+                    {
+                        // Short from this step on, and this strip is the first to be filled so.
+                        renewing = true;
+                        plane.ShortX = _centre.X - dx;
+                        plane.ShortY = _centre.Y - dy;
+                        plane.Renewed = false;
+                        ClearLeft(plane, dx, dy);
+                        Reckon(plane, true);
+                        seed = (int)(plane.Dense * area);
+                        plane.Seeding = 0f;
+                    }
+                }
+
+                if (renewing && seed > MostFilled)
+                {
+                    // (Not all that this strip wants: from here the map is short as if it had just been found so.)
+                    seed = MostFilled;
+                    plane.ShortX = _centre.X;
+                    plane.ShortY = _centre.Y;
+                    plane.Renewed = false;
                 }
 
                 for (int n = 0; n < seed; n++)
                 {
+                    // (No room left: a map that holds all it can. The rest would be turned away one by one.)
+                    if (renewing && plane.FreeCount == 0 && plane.Used >= MaxSitting)
+                        break;
+
                     InStrip(ax, ay, areaX, area, dx, dy, out float x, out float y);
                     if (_shadeLate != null && Rng.NextDouble() >= Shade(_shadeLate, x, y))
                         continue;
 
+                    // (A map that is short takes the sizes that Reckon has for it, and its drops are not kept off one another: as Soak lays them.)
                     float r = 0f;
-                    for (int tries = 0; tries < 4 && r <= 0f && (_shade == null || plane.Count > 200); tries++)
-                        r = plane.Sitting[Rng.Next(plane.Used)].R;
-                    if (r <= 0f && _shade != null && plane.SizesKnown > 0)
+                    if (renewing)
                         r = plane.Sizes[Rng.Next(plane.SizesKnown)];
-                    if (r <= 0f || Touching(plane, x, y, r) >= 0)
+                    else
+                    {
+                        for (int tries = 0; tries < 4 && r <= 0f && (_shade == null || plane.Count > 200); tries++)
+                            r = plane.Sitting[Rng.Next(plane.Used)].R;
+                        if (r <= 0f && _shade != null && plane.SizesKnown > 0)
+                            r = plane.Sizes[Rng.Next(plane.SizesKnown)];
+                    }
+
+                    if (r <= 0f || !renewing && Touching(plane, x, y, r) >= 0)
                         continue;
 
                     if (AddSitting(plane, x, y, r, 0.6f + 0.8f * (float)Rng.NextDouble()))
@@ -1392,6 +1580,59 @@ float4 PSRub(DropOut i) : SV_Target
                     d.Phase = (float)Rng.NextDouble();
                     d.KinkLeft = 0f;
                     plane.Moving[plane.MovingCount++] = d;
+                }
+            }
+
+            // The drops the square has left behind as it moved on by (dx, dy), let go at once: every one in the columns and rows of buckets that
+            // its trailing edges have crossed which now lies outside it. (StepSitting lets them go as it comes to them, within Slices steps; a
+            // map that holds all it can has no room for the new glass's drops until then.)
+            private void ClearLeft(Plane plane, float dx, float dy)
+            {
+                if (plane.Count == 0)
+                    return;
+
+                float reach = _set.Reach, scale = _set.HashScale;
+                int side = _set.HashSide, mask = side - 1;
+                if (dx != 0f)
+                {
+                    float edge = dx > 0f ? _centre.X - reach : _centre.X + reach;
+                    int from = FloorCell(Math.Min(edge, edge - dx) * scale), to = FloorCell(Math.Max(edge, edge - dx) * scale);
+                    if (to - from >= side) { from = 0; to = mask; }
+                    for (int column = from; column <= to; column++)
+                        for (int row = 0, bucket = column & mask; row < side; row++, bucket += side)
+                            if (plane.Buckets[bucket] != 0) ClearBucket(plane, bucket);
+                }
+
+                if (dy != 0f)
+                {
+                    float edge = dy > 0f ? _centre.Y - reach : _centre.Y + reach;
+                    int from = FloorCell(Math.Min(edge, edge - dy) * scale), to = FloorCell(Math.Max(edge, edge - dy) * scale);
+                    if (to - from >= side) { from = 0; to = mask; }
+                    for (int row = from; row <= to; row++)
+                        for (int column = 0, bucket = (row & mask) * side; column < side; column++, bucket++)
+                            if (plane.Buckets[bucket] != 0) ClearBucket(plane, bucket);
+                }
+            }
+
+            // (A bucket serves every place one period apart, so each drop in it is asked where it really is.)
+            private void ClearBucket(Plane plane, int bucket)
+            {
+                float reach = _set.Reach;
+                Bead[] beads = plane.Sitting;
+                int head = plane.Buckets[bucket], previous = 0;
+                while (head != 0)
+                {
+                    int next = beads[head - 1].Next;
+                    if (Math.Abs(beads[head - 1].X - _centre.X) > reach || Math.Abs(beads[head - 1].Y - _centre.Y) > reach)
+                    {
+                        if (previous == 0) plane.Buckets[bucket] = next;
+                        else beads[previous - 1].Next = next;
+                        FreeSitting(plane, head - 1);
+                    }
+                    else
+                        previous = head;
+
+                    head = next;
                 }
             }
 
@@ -1609,23 +1850,15 @@ float4 PSRub(DropOut i) : SV_Target
             {
                 if (!_begin)
                 {
-                    if (_stamps == null) _stamps = new Instance[MaxSitting / Slices + 4096];
+                    if (_stamps == null) _stamps = new Stamp[MaxSitting / Slices + 4096];
                     if (_stampCount == _stamps.Length) Array.Resize(ref _stamps, _stampCount * 2);
                 }
-                ref Instance o = ref (_begin ? _cold : _stamps)[_stampCount++];
+                ref Stamp o = ref (_begin ? _cold : _stamps)[_stampCount++];
                 float u = x * _set.InversePeriod, v = y * _set.InversePeriod;
                 o.U = u - FloorCell(u);
                 o.V = v - FloorCell(v);
-                o.AX = 1f;
-                o.AY = 0f;
                 o.Long = r * drawn * _set.InversePeriod;
-                o.Wide = o.Long;
-                o.LocX = 1f;
-                o.LocY = 1f;
                 o.Height = Math.Min(1f, r * (1f / FullRadius));
-                o.BackRatio = 1f;
-                o.Trail = 0f;
-                o.Pad = 0f;
             }
 
             // A moving drop as a rectangle along its travel.
@@ -1705,8 +1938,10 @@ float4 PSRub(DropOut i) : SV_Target
                 Quad(ref used, Math.Max(0f, u0 - su), Math.Max(0f, w0 - sw), Math.Min(1f, u1 - su), Math.Min(1f, w1 - sw), 0f, 0f, 0f, 0f);
         }
 
-        private static void Upload<T>(Buffer buffer, T[] data, int bytes, string kind, int slot) where T : unmanaged
+        // One buffer, filled anew with one run of bytes, or with two, the second straight after the first.
+        private static void Upload(Buffer buffer, void* first, int firstBytes, void* second, int secondBytes, string kind, int slot)
         {
+            int bytes = firstBytes + secondBytes;
             if (bytes == 0) return;
             bool trace = PerfTrace.On;
             long begin = trace ? Perf.Now() : 0, mapped = 0, copied = 0;
@@ -1714,8 +1949,8 @@ float4 PSRub(DropOut i) : SV_Target
             try
             {
                 if (trace) mapped = Perf.Now();
-                fixed (T* from = data)
-                    System.Buffer.MemoryCopy(from, (void*)box.DataPointer, bytes, bytes);
+                if (firstBytes > 0) System.Buffer.MemoryCopy(first, (void*)box.DataPointer, firstBytes, firstBytes);
+                if (secondBytes > 0) System.Buffer.MemoryCopy(second, (byte*)box.DataPointer + firstBytes, secondBytes, secondBytes);
                 if (trace) copied = Perf.Now();
             }
             finally { _context.UnmapSubresource(buffer, 0); }
@@ -1776,16 +2011,15 @@ float4 PSRub(DropOut i) : SV_Target
                 MaximumLod = float.MaxValue,
             });
 
-            for (int i = 0; i < Streams.Length; i++)
-            {
+            for (int i = 0; i < Flats.Length; i++)
                 Flats[i] = GpuMemory.Made(new Buffer(device, new BufferDescription(
                     MaxFlat * sizeof(Vertex), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.flatBuffer");
-                int count = i < StreamCount ? Ordinary : VisorCount;
+            for (int i = 0; i < Streams.Length; i++)
+            {
+                int count = i < Ring ? Ordinary : VisorCount;
                 Streams[i] = GpuMemory.Made(new Buffer(device, new BufferDescription(
                     count * sizeof(Instance), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.stream");
             }
-            _large = GpuMemory.Made(new Buffer(device, new BufferDescription(
-                MaxInstances * sizeof(Instance), ResourceUsage.Dynamic, BindFlags.VertexBuffer, CpuAccessFlags.Write, ResourceOptionFlags.None, 0)), "DropSim.instanceBuffer");
 
             using (ShaderBin.Built vsFlat = ShaderBin.Compile(ShaderSource, "VSFlat", "vs_5_0"))
             using (ShaderBin.Built vsDrop = ShaderBin.Compile(ShaderSource, "VSDrop", "vs_5_0"))
@@ -1796,6 +2030,14 @@ float4 PSRub(DropOut i) : SV_Target
             {
                 _vsFlat = new VertexShader(device, vsFlat.Bytecode);
                 _vsDrop = new VertexShader(device, vsDrop.Bytecode);
+                using (ShaderBin.Built vsSit = ShaderBin.Compile(ShaderSource, "VSSit", "vs_5_0"))
+                {
+                    _vsSit = new VertexShader(device, vsSit.Bytecode);
+                    _sitLayout = new InputLayout(device, vsSit.Bytecode, new[]
+                    {
+                        new InputElement("TEXCOORD", 0, Format.R32G32B32A32_Float, 0, 0, InputClassification.PerInstanceData, 1),
+                    });
+                }
                 _psMoving = new PixelShader(device, moving.Bytecode);
                 _psSitting = new PixelShader(device, sitting.Bytecode);
                 _psRub = new PixelShader(device, rub.Bytecode);
@@ -1904,14 +2146,16 @@ float4 PSRub(DropOut i) : SV_Target
             ReleaseMaps(_visor);
             if (_set != _main && _set != _visor) ReleaseMaps(_set);
             Dispose(ref _sampler);
-            for (int i = 0; i < Streams.Length; i++)
-            {
+            for (int i = 0; i < Flats.Length; i++)
                 Dispose(ref Flats[i]);
+            for (int i = 0; i < Streams.Length; i++)
                 Dispose(ref Streams[i]);
-            }
-            Dispose(ref _large);
+            Array.Clear(_sentStamps.Pieces, 0, _sentStamps.Pieces.Length);
+            Array.Clear(_sentInstances.Pieces, 0, _sentInstances.Pieces.Length);
             Dispose(ref _vsFlat);
             Dispose(ref _vsDrop);
+            Dispose(ref _vsSit);
+            Dispose(ref _sitLayout);
             Dispose(ref _psMoving);
             Dispose(ref _psSitting);
             Dispose(ref _psRub);
@@ -1936,6 +2180,7 @@ float4 PSRub(DropOut i) : SV_Target
             _visor = null;
             _set = null;
             _instances = null;
+            _stampList = null;
             Array.Clear(Steps, 0, Steps.Length);
             MapStep.ReleaseScratch();
             _flat = null;

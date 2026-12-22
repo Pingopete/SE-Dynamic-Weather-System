@@ -489,7 +489,9 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Rain sound", 0f, 2f, 2, () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, null,
                     "General rain around the camera. Still audible indoors. Zero mutes this layer.");
                 AddSlider(ref y, "Local rain", 0f, 2f, 2, () => WeatherState.LocalRainVolume, v => WeatherState.LocalRainVolume = v, 0.6f, null,
-                    "Recorded rain hitting your character. Fades under cover. Zero mutes this layer.");
+                    "Recorded rain at your character. Under cover it changes to the interior sound. Zero mutes both.");
+                AddSlider(ref y, "Interior rain (x)", 0f, 2f, 2, () => WeatherState.InteriorRainVolume, v => WeatherState.InteriorRainVolume = v, 1f, null,
+                    "Rain heard from under cover: a sealed room, a roof or a sealed cockpit. Times Local rain. 1 is normal.");
             }
             else if (_playerKind == KindSnow)
             {
@@ -819,12 +821,12 @@ namespace WeatherSurfaces
         private void LightingPage(ref float y)
         {
             AddSection(ref y, "The light of sun and sky");
-            AddSlider(ref y, "Sky light on cloud", 0f, 3f, 2, () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.8f, null,
-                "How strongly the sky lights cloud.");
+            AddSlider(ref y, "Sky light on cloud", 0f, 3f, 2, () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.36f, null,
+                "How strongly the sky lights cloud by day and at sunset. Once the sun's light is gone, and at night, cloud takes under a fifth of it.");
             AddSlider(ref y, "Sky light colour on cloud", 0f, 2.5f, 2, () => WeatherState.CloudSkyColour, v => WeatherState.CloudSkyColour = v, 0.8f, null,
                 "0: white. 1: the sky's own colour.");
             AddSlider(ref y, "Sky fill in cloud shade", 0f, 3f, 2, () => WeatherState.SkyFillCloud, v => WeatherState.SkyFillCloud = v, 1f, null,
-                "Sky light in the cloud's shaded parts, by how much sky each spot sees. 1: about as bright as before, with shape.");
+                "Sky light where the sun is kept off cloud: shaded sides, hollows, creases. Over 1 fills hollows and creases in. Sunlit tops stay.");
             AddToggle(ref y, "Sky fill: look around", () => WeatherState.SkyFillLooks, v => WeatherState.SkyFillLooks = v,
                 "On: looks toward the sky for the fill (more shape, 2-4 ms at 4K in shade). Off: cheaper, flatter.");
             AddSlider(ref y, "Ground light on cloud", 0f, 2f, 2, () => WeatherState.CloudGroundLight, v => WeatherState.CloudGroundLight = v, 0.2f, null,

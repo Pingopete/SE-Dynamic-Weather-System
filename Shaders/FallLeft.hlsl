@@ -25,6 +25,14 @@ static const float2 FallLeftLines[9] = { float2(0.17, 0.98), float2(-0.94, -0.34
 // The spare w of the lasting fall marks the grids ready in this frame.
 Texture3D<uint> FallPaths : register(t86);
 
+// What the maps of the ground are gathered through (FallLeftGround). Any sampler does: a Gather takes four places as they are. The surfaces name one that the plugin
+// binds (Overlay.hlsli); elsewhere it is a slot that neither the game (0 to 5, 15) nor the plugin (12, 13) puts anything in, and an empty slot reads the same.
+// (A slot of its own, so that a text of the overlay from before this, which names none, still builds with it.)
+#ifndef FALL_GATHER_SAMPLER
+SamplerState FallPlacesAsTheyAre : register(s11);
+#define FALL_GATHER_SAMPLER FallPlacesAsTheyAre
+#endif
+
 #ifdef WS_FACE_TEST
 // Only /ws perf faces and pixels bind these. The first word identifies the owner,
 // followed by a dense cell-to-page index (zero means no page).
@@ -89,6 +97,19 @@ float FallReadFace(int e, float3 place, float3 normal)
 // The offset disk has radius extent. The difference of any two absolute
 // components changes by at most sqrt(2) * extent. Only reuse one answer
 // when every one of the nine rays stays inside the same cone.
+// The octants alone: what stands anywhere in the part of the box that lies the way the bundle goes, from the cell on. 1: nothing at all.
+uint FallOctantAnswer(uint paths, float3 way, float extent)
+{
+    float3 a = abs(way);
+    // When the bundle straddles a sign plane, intersect both octants.
+    uint oct = (way.x < 0.0 ? 1u : 0u) | (way.y < 0.0 ? 2u : 0u) | (way.z < 0.0 ? 4u : 0u);
+    uint signs = paths >> 16;
+    if (a.x <= extent) signs &= ((signs & 0x3333u) << 2) | ((signs & 0xccccu) >> 2);
+    if (a.y <= extent) signs &= ((signs & 0x0f0fu) << 4) | ((signs & 0xf0f0u) >> 4);
+    if (a.z <= extent) signs &= (signs << 8) | (signs >> 8);
+    return (signs >> (oct * 2u)) & 3u;
+}
+
 uint FallPathAnswer(uint paths, float3 way, float extent)
 {
     float3 a = abs(way);
@@ -97,13 +118,7 @@ uint FallPathAnswer(uint paths, float3 way, float extent)
     float along = shift == 0u ? way.x : (shift == 4u ? way.y : way.z);
     float across = max(min(a.x, a.y), min(max(a.x, a.y), a.z));
     uint answer = (paths >> (shift + (along < 0.0 ? 2u : 0u))) & 3u;
-    // When the bundle straddles a sign plane, intersect both octants.
-    uint oct = (way.x < 0.0 ? 1u : 0u) | (way.y < 0.0 ? 2u : 0u) | (way.z < 0.0 ? 4u : 0u);
-    uint signs = paths >> 16;
-    if (a.x <= extent) signs &= ((signs & 0x3333u) << 2) | ((signs & 0xccccu) >> 2);
-    if (a.y <= extent) signs &= ((signs & 0x0f0fu) << 4) | ((signs & 0xf0f0u) >> 4);
-    if (a.z <= extent) signs &= (signs << 8) | (signs >> 8);
-    return ((signs >> (oct * 2u)) & 3u) | (across + 1.42 * extent < 0.98 * abs(along) ? answer : 0u);
+    return FallOctantAnswer(paths, way, extent) | (across + 1.42 * extent < 0.98 * abs(along) ? answer : 0u);
 }
 
 // The lasting rain can reuse static space all the way along a ray, even if
@@ -188,12 +203,18 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
     }
 
     knows = lands || own >= 0;
+    // 32 and over (RainDirections.Safe): the maps of the fall were wanted in this frame and are not to be had. No line is ever gone along through the blocks
+    // for that. A place is in the rain only where what is kept of each grid proves the way to it clear; anywhere else something may stand over it, and it is
+    // dry. And nothing is said to be known of the thing it is on, so that whatever the maps of the rooms have under a roof stays dry as they have it.
+    bool safe = WS_SHELTER_TEST >= 32;
 #ifdef WS_FACE_TEST
-    [branch] if (WS_SHELTER_TEST >= 16)
+    [branch] if (!safe && WS_SHELTER_TEST >= 16)
         return FallProjectedExposure(place, normal, own, count);
 #endif
-    if (!knows)
+    if (!knows && !safe)
         return 1.0;
+    bool free = lands || own < 0;       // (of no grid here: the ground, and when nothing is traced anything else that is of none)
+    knows = knows && !safe;
 #ifdef WS_FACE_TEST
     wsFaceReason = 4u; // known receiver beyond the near radius
     [branch] if (!lands && near && WS_SHELTER_TEST == 15)
@@ -206,8 +227,8 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
 #endif
     if (!lands && WS_SHELTER_TEST == 12)
         return 1.0;
-    float stands = lands ? 1.0 : fallStands[max(own, 0)].w;
-    float3 slowly = lands ? float3(0.0, 0.0, 0.0) : fallStands[max(own, 0)].xyz;
+    float stands = free ? 1.0 : fallStands[max(own, 0)].w;
+    float3 slowly = free ? float3(0.0, 0.0, 0.0) : fallStands[max(own, 0)].xyz;
 
     // Each candidate uses the velocity of the surface receiving the rain.
     float3 up = slowly - fallGoes[FALL_LASTING].xyz;
@@ -271,6 +292,20 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
             // (The six others only where the first do not agree: most of a floor is wholly in the rain or wholly out of it.)
             if (!lands && WS_SHELTER_TEST == 11)
                 continue;
+            [branch] if (safe)
+            {
+                // Nothing has proved the way clear from inside this grid's box. From outside it the fall comes in by the cell of its rim nearest the place, and
+                // the octants of that cell say whether anything at all stands in the part of the box it comes through. Failing that its blocks stand over the place.
+                bool clear = false;
+                [branch] if (cached && (any(cell < 0.0) || any(cell >= box)))
+                    clear = FallOctantAnswer(FallPaths.Load(int4(clamp((int3)floor(cell), 0, (int3)(box + 0.5) - 1) + int3((int)(fallBox[e].w + 0.5), 0, 0), 0)), centre, extent) == 1u;
+                if (clear)
+                    continue;
+                through *= 1.0 - counts;
+                if (through.x <= 0.0)
+                    return 0.0;
+                continue;
+            }
             int lines = near ? 3 : 1;
             [loop] for (int n = 0; n < lines; n++)
             {
@@ -299,7 +334,7 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
         }
     }
 
-    if (!near)
+    if (!near || safe)
         return through.x;
     float first = dot(through, 1.0 / 3.0);
     return all(through > 0.98) || all(through < 0.02) ? first : dot(through + more + rest, 1.0 / 9.0);
@@ -325,10 +360,15 @@ float FallLeftGround(float3 place, float3 normal, uint way)
                 float2 off = at.xy - middle - 0.5;
                 float3 x = float3(0.5 * (0.5 - off.x) * (0.5 - off.x), 0.75 - off.x * off.x, 0.5 * (0.5 + off.x) * (0.5 + off.x));
                 float3 y = float3(0.5 * (0.5 - off.y) * (0.5 - off.y), 0.75 - off.y * off.y, 0.5 * (0.5 + off.y) * (0.5 + off.y));
+                // (Read by four Gathers, each the four places round one corner of the middle place, as they are: the same nine heights as nine Loads gave. The
+                // corners lie half a place from every middle, and all nine are inside the map wherever it is trusted at all, so nothing is blended and nothing goes round.)
+                float3 corner = float3(middle * (1.0 / FALL_PLACES), map);
+                float4 low = FallGround.Gather(FALL_GATHER_SAMPLER, corner), east = FallGround.Gather(FALL_GATHER_SAMPLER, corner, int2(1, 0));
+                float4 north = FallGround.Gather(FALL_GATHER_SAMPLER, corner, int2(0, 1)), far = FallGround.Gather(FALL_GATHER_SAMPLER, corner, int2(1, 1));
                 float got = 0.0;
                 [unroll] for (int n = 0; n < 3; n++)
                 {
-                    float3 tops = float3(FallGround.Load(int4(middle + int2(-1, n - 1), map, 0)), FallGround.Load(int4(middle + int2(0, n - 1), map, 0)), FallGround.Load(int4(middle + int2(1, n - 1), map, 0)));
+                    float3 tops = n == 0 ? float3(low.wz, east.z) : n == 1 ? float3(low.xy, east.y) : float3(north.xy, far.y);
                     got += dot(tops > at.z ? 0.0 : x, 1.0) * (n == 0 ? y.x : n == 1 ? y.y : y.z);
                 }
 

@@ -212,6 +212,7 @@ namespace WeatherSurfaces
                     mapWork = TestDrawWork;
                 // (The plan reckons a photograph's cost by its distance alone; what they really cost is counted, some frames late.)
                 _mapOn = WeatherState.DrawShow != 4 && MapPlan(ref f, mapWork / _mapDearer);
+                _map?.Plan.Kept(_frames, _mapOn);
                 MapTook[(int)(_frames++ % MapTook.Length)] = _mapOn ? _map.Plan.Took : 0.0;
 
                 // b8: the cut's numbers for every shader of the new drawing.
@@ -279,6 +280,23 @@ namespace WeatherSurfaces
 
                 c.Rasterizer.SetViewport(0, 0, f.Width, f.Height);
                 Said = Tell(ref f, lid, mapWork);
+                _filled = _nearRays;
+                return true;
+            }
+
+            private static NearRays _filled;        // the near rays whose pictures hold a whole frame
+
+            /// <summary>
+            /// The frame test (FrameTest.cs): in place of Frame, and Lay then draws the last picture again. False if there is none of this size: Frame is
+            /// to draw. What is kept from frame to frame stays as it was left.
+            /// </summary>
+            internal static bool Rests(ref DrawFrame f)
+            {
+                if (_nearRays == null || !ReferenceEquals(_filled, _nearRays) || _nearRays.Wide != f.Width || _nearRays.Tall != f.Height || Faults.NearRays.Stopped)
+                    return false;
+                _clock += Math.Min(Math.Max(f.Seconds, 0.0), 0.25);
+                f.Context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                f.Context.OutputMerger.SetBlendState(null);
                 return true;
             }
 
@@ -303,6 +321,8 @@ namespace WeatherSurfaces
                     _nearWork = _nearWork <= 0.0 ? near : _nearWork + (near - _nearWork) * 0.25;
                     _mapWork = _mapWork <= 0.0 ? map : _mapWork + (map - _mapWork) * 0.25;
                     double took = MapTook[(int)((_frames + MapTook.Length - (_nearRays.Waits ? 1 : NearRays.Later)) % MapTook.Length)];
+                    // (And what that frame's photographs hold: by that the plan knows how long each keeps while the camera goes on.)
+                    _map?.Plan.Told(_frames - (_nearRays.Waits ? 1 : NearRays.Later), _nearRays.MapSeen);
                     if (took > 0.0 && map > 0.0)
                         _mapDearer += (Math.Min(Math.Max(map / took, 0.5), 2.5) - _mapDearer) * 0.1;
                     double over = _nearWork / Math.Max(lid - (_mapOn ? _mapWork : 0.0), lid / 4.0);
@@ -310,10 +330,31 @@ namespace WeatherSurfaces
                 }
 
                 bool filling = _mapOn && _map != null && _map.Plan.Empty > 0.1;
-                // (The map's share is reckoned from the smaller lid it has had all along: it spends all it is given, on younger photographs, and these are young enough.)
-                double far = lid / 1.5;
-                return Math.Min(Math.Max(far - _nearWork, far * (filling ? 0.5 : 0.25)), far * 0.75);
+                // (The map's share is reckoned from the smaller lid it has had all along.)
+                double pixels = f.Width * (double)f.Height, seconds = Math.Min(Math.Max(f.Seconds, 1e-3), 0.25), turn = 0.0, urgent = 0.0;
+                if (!f.Jumped && _aheadWas.LengthSquared() > 0.5)
+                    turn = Math.Acos(Math.Max(-1.0, Math.Min(1.0, Vector3D.Dot(_aheadWas, f.Ahead)))) * 180.0 / Math.PI / seconds;
+                _aheadWas = f.Ahead;
+                MapPlan plan = _mapOn && _map != null ? _map.Plan : null;
+                double lift = 1.0;
+                if (plan != null && !plan.Live && !f.Jumped)
+                {
+                    // (How long the photographs that are clearly wrong would wait for the measured share alone, as the plan counts work.)
+                    double measured = DrawContract.MapWork(lid, _nearWork, filling, pixels, 0.0) / _mapDearer;
+                    urgent = plan.Urgent / Math.Max(measured, 1.0) * seconds;
+                    lift = DrawContract.MapLift(plan.Empty, (f.Velocity - f.Wind).Length(), turn, urgent);
+                }
+
+                // (Up at once, down over half a second: a turn of the head comes in jerks.)
+                _mapLift = Math.Max(lift, _mapLift - 2.0 * seconds);
+                double work = DrawContract.MapWork(lid, _nearWork, filling, pixels, _mapLift);
+                if (PerfTrace.On)
+                    PerfTrace.Put("map_share", "work,lift,turn_deg_s,urgent_s,urgent_work", work, _mapLift, turn, urgent, plan?.Urgent ?? 0.0);
+                return work;
             }
+
+            private static double _mapLift = 1.0;
+            private static Vector3D _aheadWas;
 
             /// <summary>Pass 14: what the near rays' PSDraw reads besides what the sky's drawing always reads (on), and lets go of it again (off).</summary>
             internal static void Lay(DeviceContext c, bool on)
@@ -493,6 +534,8 @@ namespace WeatherSurfaces
                 _places = 0;
                 _speed = Vector3D.Zero;
                 Array.Clear(MapTook, 0, MapTook.Length);
+                _mapLift = 1.0;
+                _aheadWas = Vector3D.Zero;
             }
 
             // Count only frames with the option off. A transient fallback or an
@@ -510,6 +553,7 @@ namespace WeatherSurfaces
             {
                 _idle = 0;
                 Dispose(ref _nearRays);
+                _filled = null;
                 ForgetPlanet();
                 ReleaseCut();
                 Dispose(ref _cutFill);

@@ -234,6 +234,12 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             public readonly List<KeyValuePair<string, string>> Files = new List<KeyValuePair<string, string>>();
             public string Fingerprint;
             public bool AlreadyLive;
+
+            /// <summary>What the fingerprint is made from, part by part (ShaderPass.Parts).</summary>
+            public string[] Parts;
+
+            /// <summary>True when this very set passed the check before and was not compiled again (ShaderPass.TryUse).</summary>
+            public bool CheckedBefore;
         }
 
         /// <summary>True when the last successful <see cref="Build"/> wrote new files, false when the live folder was already current.</summary>
@@ -342,8 +348,10 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 plan.Files.Add(new KeyValuePair<string, string>(TerrainRelativePath, patchedTerrain));
                 plan.Files.Add(new KeyValuePair<string, string>(GlassRelativePath, patchedGlass));
                 plan.Files.Add(new KeyValuePair<string, string>(OverlayRelativePath, overlaySource));
-                plan.Fingerprint = Fingerprint(vanillaShadersDir, plan.Files);
-                plan.AlreadyLive = IsLiveCurrent(liveDir, plan.Files, plan.Fingerprint);
+                plan.Parts = FingerprintParts(vanillaShadersDir, liveDir, plan.Files);
+                plan.Fingerprint = ShaderPass.NameOf(plan.Parts);
+                // (If the game's own shader files could not all be read, the name says nothing about them, and nothing is taken as current.)
+                plan.AlreadyLive = !Array.Exists(plan.Parts, part => part.StartsWith("game=unknown", StringComparison.Ordinal)) && IsLiveCurrent(liveDir, plan.Files, plan.Fingerprint);
 
                 log = null;
                 return plan;
@@ -359,8 +367,13 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
         /// Step 2, slow, safe to run on a background thread: compiles the game's material shaders against the
         /// planned files in a scratch folder. Touches nothing the game reads.
         /// </summary>
+        // How far the check below has got, for the notice on the screen (ShaderNotice.cs).
+        internal static volatile int CheckDone, CheckTotal;
+
         internal static bool Validate(string vanillaShadersDir, string liveDir, Plan plan, out string log)
         {
+            CheckDone = 0;
+            CheckTotal = Variants.Length;
             var sb = new StringBuilder();
             var timings = new StringBuilder();
             string stagingDir = liveDir.TrimEnd('\\', '/') + ".staging-" + Guid.NewGuid().ToString("N").Substring(0, 8);
@@ -370,6 +383,9 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 ResetDirectory(stagingDir);
                 foreach (KeyValuePair<string, string> file in plan.Files)
                     WriteFile(Path.Combine(stagingDir, file.Key), file.Value);
+
+                // Every build the check will ask for is begun now, several at a time (ShaderOverride.Ahead.cs); below they are taken as they were before.
+                _current = Ahead.Start(vanillaShadersDir, stagingDir, plan);
 
                 var total = System.Diagnostics.Stopwatch.StartNew();
                 int checkedCount = 0;
@@ -382,6 +398,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                         if (!TryCompile(vanillaShadersDir, null, variant, out _, out _))
                         {
                             sb.AppendLine("skipped (not a valid vanilla combination): " + variant);
+                            CheckDone++;
                             continue;
                         }
 
@@ -393,6 +410,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
 
                     timings.AppendLine("  " + timer.ElapsedMilliseconds + " ms, " + instructions + " instructions: " + variant);
                     checkedCount++;
+                    CheckDone++;
                 }
 
                 // The grass, which is drawn by a shader of another kind. If it will not build with
@@ -484,6 +502,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
 
                 sb.AppendLine("Override validated against " + checkedCount + " shader variants in " + (total.ElapsedMilliseconds / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s.");
                 sb.Append(timings);
+                sb.Append(_current?.Report());
                 log = sb.ToString();
                 return true;
             }
@@ -495,6 +514,8 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             }
             finally
             {
+                _current?.Stop();
+                _current = null;
                 try
                 {
                     if (Directory.Exists(stagingDir))
@@ -733,6 +754,9 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
         // a shader that builds but never got our change is no use, and building alone does not tell the two apart.
         private static bool TryCompileStage(string vanillaDir, string overrideDir, string file, string entry, string profile, out string error, string mustRead = null, string[] macros = null)
         {
+            if (overrideDir != null && _current != null && _current.Take(KeyOf(overrideDir, file, entry, profile, mustRead, macros), out bool built, out error, out _))
+                return built;
+
             string path = Path.Combine(vanillaDir, file);
             try
             {
@@ -787,6 +811,9 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
         // `instructions`: how many the built shader has, which says what it costs to draw with better than how long it took to build.
         private static bool TryCompile(string vanillaDir, string overrideDir, Variant variant, out string error, out int instructions)
         {
+            if (overrideDir != null && _current != null && _current.Take(KeyOf(overrideDir, variant), out bool built, out error, out instructions))
+                return built;
+
             instructions = 0;
             string path = Path.Combine(vanillaDir, variant.File);
             if (!File.Exists(path))
@@ -897,9 +924,9 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
             }
         }
 
-        // Covers our files and the game headers the overlay relies on, so a game update
-        // that changes any of them forces a fresh validation.
-        private static string Fingerprint(string vanillaDir, List<KeyValuePair<string, string>> files)
+        // Covers everything the compiler is given and the compiler itself (see ShaderPass), so that an update of the
+        // game, of the plugin or of the compiler forces a fresh validation, and nothing else does.
+        private static string[] FingerprintParts(string vanillaDir, string liveDir, List<KeyValuePair<string, string>> files)
         {
             var sb = new StringBuilder();
 
@@ -911,20 +938,22 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
 
             foreach (KeyValuePair<string, string> file in files)
                 sb.Append(file.Key).Append('\0').Append(file.Value).Append('\0');
+            string plugin = ShaderPass.Sha(Encoding.UTF8.GetBytes(sb.ToString()));
 
-            foreach (string dependency in new[] { "Frame.hlsli", @"Geometry\PixelTemplateBase.hlsli", "Common.hlsli", @"Math\Math.hlsli",
-                BufferWriter, @"GBuffer\GBuffer.hlsli", @"Geometry\Passes\GBuffer\PixelStage.hlsli", @"Geometry\VertexTemplateBase.hlsli",
-                LightingShader, @"Lighting\LightDefs.hlsli", GrassShader, @"Foliage\GrassFoliage.hlsli", @"Foliage\RockFoliage.hlsli" })
-            {
-                string path = Path.Combine(vanillaDir, dependency);
-                sb.Append(File.Exists(path) ? File.ReadAllText(path) : "<missing>").Append('\0');
-            }
-
+            // What the check builds: a pass says nothing about a shader it did not build.
+            // (Bump the number when the check's RULES change, what it demands of a build, without the lists below changing.)
+            sb.Clear();
+            sb.Append("rules:1").Append('\0');
             foreach (Variant variant in Variants)
                 sb.Append(variant).Append('\0');
+            foreach (string[] reader in CsmReaders)
+                sb.Append(string.Join("|", reader)).Append('\0');
+            foreach (string[] form in LightingForms)
+                sb.Append("light ").Append(string.Join("|", form)).Append('\0');
+            sb.Append(GrassShader).Append('|').Append(GrassMacro).Append("|ROCK_FOLIAGE").Append('\0');
+            string checks = ShaderPass.Sha(Encoding.UTF8.GetBytes(sb.ToString()));
 
-            using (SHA1 sha = SHA1.Create())
-                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()))).Replace("-", "");
+            return ShaderPass.Parts(vanillaDir, liveDir, plugin, checks);
         }
 
         private static int CountOccurrences(string text, string value)

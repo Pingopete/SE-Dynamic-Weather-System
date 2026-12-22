@@ -562,6 +562,14 @@ namespace WeatherSurfaces
         private static float _idleFor;      // seconds the visor has been down in rain weather with no rain reaching it and nothing left on it
         private static bool _waterStale;    // the water's picture on the graphics card is of water since thrown away: not to be shown
 
+        /// <summary>The frame test (FrameTest.cs), in place of Step: the water stands still, and the visor is drawn if it was.</summary>
+        internal static void Rests()
+        {
+            _draw = _drew;
+        }
+
+        private static bool _drew;      // whether there was a visor to draw in the last frame
+
         /// <summary>Once a frame, before anything is drawn. `level` is how hard it is raining (eased), `frost` how much frost has built up.</summary>
         public static void Step(Device device, float seconds, float level, float frost)
         {
@@ -1795,8 +1803,10 @@ float4 PSBake(VOut i) : SV_Target
                 return;
 
             // The weather map is drawn from here too, whether or not there is a visor to draw.
-            bool visor = _draw;
+            bool visor = _drew = _draw;
             _draw = false;
+            if (FrameTest.Skips(FrameTest.VisorPicture))
+                visor = false;
             if (!visor && !WeatherState.SkyModel)
                 return;
 

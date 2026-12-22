@@ -312,7 +312,11 @@
 
                 // (Light straight from the sun, and light that has been thrown about once, twice, many times, each further in and fainter: the same sum as for the old cloud.)
                 float soft = 0.9 + 0.1 * phase + 0.12 * max(-towards, 0.0);
-                float sunlight = (exp(-between) * (phase + rim * (icy ? 1.25 : 1.0)) * 0.5 + (0.5 * exp(-0.35 * between) + 0.25 * exp(-0.12 * between) + 0.08 * exp(-0.04 * between)) * soft * 1.4) / 1.66;
+                float thrown = 0.5 * exp(-0.35 * between) + 0.25 * exp(-0.12 * between) + 0.08 * exp(-0.04 * between);
+                float sunlight = (exp(-between) * (phase + rim * (icy ? 1.25 : 1.0)) * 0.5 + thrown * soft * 1.4) / 1.66;
+                // (How much of the sun's thrown-about light an open crown has here, of what it has in full sun: 1 there, less the more cloud is in the sun's way,
+                // 0 in a crease and behind the ground. Where it is wanting is where the sky's fill goes: CloudSkyFill.hlsl.)
+                float sunKept = sunShows * open * thrown * (1.0 / 0.83);
                 sunlight *= sunShows * (0.45 + 0.55 * open);
 
                 // How much open sky there is over this place: from the volume, or two looks up and outwards.
@@ -364,10 +368,10 @@
                     }
 
                     float shape = (1.0 - 0.3 * rainy) * (0.3 + 0.7 * open);
-                    // (The sky's fill: by how much of the whole sky above the place sees through the cloud round it, not by the column straight over it alone; and as strong
-                    // as set where the sun's own beam does not get to. CloudSkyFill.hlsl.)
+                    // (The sky's light: by how much of the whole sky above the place sees through the cloud round it, not by the column straight over it alone; and as
+                    // strong as set where the sun's light is kept off, hollows and creases filled in. CloudSkyFill.hlsl.)
                     float groundSeen = 1.0, belowFar = below;
-                    shade.y = SkyFillShade(p, rel, t, icy, inVolume, shape, below, above, d, deep, exp(-between) * sunShows, groundSeen, belowFar);
+                    shade.y = SkyFillShade(p, rel, t, icy, inVolume, shape, below, above, d, deep, exp(-between) * sunShows, sunKept, open, groundSeen, belowFar);
                     // (Deep under cloud the sky's light has been thrown about so often that it has no colour of its own left, only its brightness: kept apart for WalkTint.)
                     shade.z = shade.y * (recOn.w * recGrey.x * (1.0 - exp(-0.12 * above)));
                     shade.y -= shade.z;

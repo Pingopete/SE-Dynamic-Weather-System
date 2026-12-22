@@ -209,7 +209,6 @@ namespace WeatherSurfaces
         private static double _clock;
         private static int _turn;
         // Inputs at the last actual draw of the innermost square. Keep these fixed during reuse.
-        private static Vector3 _fineFoot;
         private static Vector4 _mapEye;
         private static float _fineHeight, _fineOutward, _fineTrail, _fineLift;
         private static long _fineInterval, _fineEven;
@@ -236,7 +235,7 @@ namespace WeatherSurfaces
         private static RasterizerState _clipped;
         private static Square _prepared;
         private static float _preparedSince, _preparedAbove;
-        private static double _published, _preparedRate;
+        private static double _preparedRate;
         private static bool _pending;
         private static float _resizeHalf;
         private static long _owner;
@@ -305,27 +304,38 @@ namespace WeatherSurfaces
                 into.Add(new[] { Text, one.Split(':')[0], one.Split(':')[1] });
         }
 
-        // Keep the outer turns and the once-per-cycle refresh. Skip the mid-cycle
-        // rebuild only for a steady view with spare time before the 100 ms age cap.
-        // Measure motion since the last actual draw, including vertical motion.
-        internal static bool CanReuseFine(int turn, bool same, double age, double rate, float moveSquared, float half, double preparation = 0)
+        /// <summary>The innermost square is drawn again on its turn once it is older than this, seconds of the weather's clock (FineAge: it is then shown two frames
+        /// longer at the most); and half of it is drawn a frame ahead only when a frame is no more of the weather's seconds than SplitStep.</summary>
+        internal const double FineAge = 0.175, SplitStep = 0.1;
+
+        // The innermost square is drawn again by its age on the weather's clock, not by the turn (21 December 2026). What goes stale in it is the cloud's own growing and
+        // dying: its drift with the wind and the shear are carried on every frame (PutNest), and it stands in its own place on the planet, which the camera's going does
+        // not touch until the square is moved (SameGrid: a thirty-second of its half width, 100 m). In 0.2 s a dome grows a metre or two against spots of 12.5 m; the
+        // squares outside it are drawn once in eight frames and have always been older than that under 40 frames a second. (Kept by the age at its turn, as before,
+        // and not by the age it will be shown at: at 25 frames a second that came to more drawings than there were, each two frames sooner than it need be.)
+        // Before, it was kept at most 0.1 s, and only 0.065 at turn 4, so under 61 frames a second it was drawn twice in eight frames and under 40 the split was refused
+        // as well: the dearest map came most often, and in one piece, just when there was least time (flight of 20 December: 32 frames a second, 5.3 ms each time). And
+        // the camera's going more than half a spot (6 m) ended the keeping, so in flight it was drawn on every even turn for nothing.
+        // Turns 0, 4 and 6 follow a light outer square (L4, L2, L3), where half of it can be drawn a frame ahead (CanSplitFine); turn 2 follows L1, which is as dear as
+        // itself. So on turn 0 it is drawn again already when it would be too old by turn 2 (two frames on, and a half for frames that come uneven), and on turn 2 only
+        // if it must.
+        // `age`: the weather's seconds since it was drawn; `step`: those of this frame; `climb`: how much higher the camera is than when it was drawn.
+        internal static bool CanReuseFine(int turn, bool same, double age, double step, float climb, float half)
         {
-            bool middle = turn == 4;
-            float limit = (middle ? 0.5f : 1f) * half / Texels;
-            return (middle || (turn & 3) == 2) && same && age >= 0.0 && age <= 0.1
-                && (!middle || age - preparation <= 0.065)
-                && rate >= 0.0 && rate <= 1.001 && moveSquared <= limit * limit;
+            return (turn & 1) == 0 && same && age >= 0.0 && step >= 0.0 && age + (turn == 0 ? 2.5 : 0.0) * step <= FineAge + 1e-4
+                && Math.Abs(climb) <= half / 32f;
         }
 
         // Only prepare on L2-L4 turns. L1 is already expensive. The old map
         // stays live and the normal reuse test still decides whether L0 is due.
-        internal static bool CanSplitFine(int target, bool same, double dt, double rate,
-            float travelSquared, float climb, float half)
+        // Both halves are drawn for the one instant of the first, so a long frame between them tears nothing: it only makes the map that much older when it is shown.
+        // (It was refused over 25 ms a frame, and a frame just over that threw the first half away and barred the split for eight frames.)
+        internal static bool CanSplitFine(int target, bool same, double dt, float travelSquared, float climb, float half)
         {
             float reach = half / 32f;
             return (target == 0 || target == 4 || target == 6) && same &&
-                dt >= 0 && dt <= 0.025 && rate >= 0 && rate <= 1.001 &&
-                travelSquared <= reach * reach && Math.Abs(climb) <= half / Texels;
+                dt >= 0 && dt <= SplitStep &&
+                travelSquared <= reach * reach && Math.Abs(climb) <= reach;
         }
 
         // Advancing by one short weather step is covered by PutNest's wind
@@ -417,7 +427,7 @@ namespace WeatherSurfaces
                 // complete prior maps live for one frame while filling L0 scratch.
                 bool resize = other && big < 0.5f && _good && !wait && _baseRef == held && fade.X == FlatFrom &&
                     half >= oldHalf * 0.83f && half <= oldHalf * 1.20f && _shown.Number == now.Number &&
-                    CanSplitFine(0, same, _clock - before, view.Rate, (eye - lastEye).LengthSquared(),
+                    CanSplitFine(0, same, _clock - before, (eye - lastEye).LengthSquared(),
                         (float)far - lastEye.Length(), half);
                 bool stage = resize && _resizeHalf == 0f && _cooldown == 0;
                 bool publish = resize && _resizeHalf == half && _prepared.Drawn == before &&
@@ -429,33 +439,42 @@ namespace WeatherSurfaces
                 if (all) Array.Clear(DomesDrawn, 0, Levels);
                 bool reused = false, prepare = false, finish = false;
                 int next = (_turn + 1) % (2 * (Levels - 1));
-                _nextLoad = next == 1 ? Load.Second : Load.Normal;
+                _nextLoad = next == 1 && DomesDue(1, foot, half, view, since, fade, before) ? Load.Second : Load.Normal;
                 if (_cooldown > 0) _cooldown--;
                 if (!all && Squares[0].Good && _clock >= before)
                 {
                     float climb = height - _fineHeight;
-                    float moved = (foot - _fineFoot).LengthSquared() * view.LowGround * view.LowGround + climb * climb;
-                    reused = CanReuseFine(_turn, same, _clock - Squares[0].Drawn, view.Rate, moved, half,
-                        _published - Squares[0].Drawn);
+                    double dt = _clock - before, age = _clock - Squares[0].Drawn;
+                    // (Where Place would move the square now, it is drawn again: it stays round the camera.)
+                    bool stays = same && SameGrid(Squares[0], foot, half, view);
+                    // (A half drawn ahead for this turn is finished on it, whatever the frame's length has turned out to be.)
+                    bool waiting = _pending && _preparedTurn == _turn;
+                    reused = !waiting && CanReuseFine(_turn, stays, age, dt, climb, half);
                     if (reused)
                         due = -1;
-                    double dt = _clock - before;
-                    double age = _clock - Squares[0].Drawn, lead = _published - Squares[0].Drawn;
-                    if ((next & 1) == 0 && !CanReuseFine(next, same, age + dt, view.Rate, moved, half, lead))
+                    if ((next & 1) == 0 && !CanReuseFine(next, stays, age + dt, dt, climb, half))
                     {
                         // Turn zero is immediately followed by the other dense, 43-slice map.
-                        _nextLoad = next == 0 ? Load.FineBeforeSecond : Load.Fine;
-                        // Do not speculate on a borderline reuse or while a new list is uploading.
+                        _nextLoad = !DomesDue(0, foot, half, view, since, fade, before) ? Load.Normal : next == 0 ? Load.FineBeforeSecond : Load.Fine;
+                        // Not while a new list is uploading.
                         prepare = _cooldown == 0 && _shown.DomeCount >= 8192 && _shown.Number == now.Number &&
-                            !CanReuseFine(next, same, age, view.Rate, moved, half, lead) &&
-                            CanSplitFine(next, same, dt, view.Rate, (eye - lastEye).LengthSquared(),
+                            CanSplitFine(next, same, dt, (eye - lastEye).LengthSquared(),
                                 (float)far - lastEye.Length(), half);
                     }
                     finish = due == 0 && _pending && _preparedTurn == _turn && _prepared.Drawn == before &&
                         _preparedRate == view.Rate && _preparedFade == fade && _preparedRadius == view.LowGround &&
-                        _preparedDepth == view.Depth && CanSplitFine(_turn, same, dt, view.Rate,
+                        _preparedDepth == view.Depth && CanSplitFine(_turn, same, dt,
                             (foot - _preparedFoot).LengthSquared() * view.LowGround * view.LowGround, height - _preparedHeight, half) &&
                         SameGrid(_prepared, foot, half, view);
+                }
+                // The frame test (FrameTest.cs): the maps as they stand go on being read and carried by the wind.
+                // (And nothing heavy is announced for the frame to come: while they rest they grow old, and the light from all round would make room on five turns
+                // in eight for domes that are not drawn.)
+                if (!all && FrameTest.Skips(FrameTest.Maps))
+                {
+                    due = -1;
+                    prepare = finish = false;
+                    _nextLoad = Load.Normal;
                 }
                 // Do not start a scratch half for unchanged geometry. A snap,
                 // clock advance or changed input on the next frame still draws in full.
@@ -487,8 +506,6 @@ namespace WeatherSurfaces
 
                 if ((draw & 1u) != 0)
                 {
-                    _published = _clock;
-                    _fineFoot = finish ? _preparedFoot : foot;
                     _fineHeight = finish ? _preparedHeight : height;
                     _fineInterval = _shown.Number;
                     _fineEven = _evenOf;
@@ -1120,7 +1137,6 @@ namespace WeatherSurfaces
             _resizeHalf = _ownerLow = 0f;
             _cooldown = 0;
             _nextLoad = Load.Normal;
-            _published = 0;
             _evenOf = -1;
             _half = 0f;
             SlabLow = SlabHigh = BaseHigh = BaseHere = 0f;

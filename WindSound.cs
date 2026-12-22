@@ -47,6 +47,7 @@ namespace WeatherSurfaces
             public IMySourceVoice Voice;
             public float Volume;
             public int Silent, Wait;
+            public SoundGuard.Watch Watch;
 
             public Layer(string cue, string name, float gain)
             {
@@ -192,6 +193,7 @@ namespace WeatherSurfaces
             // put their own gain on a sound (Realistic Sound Plus writes it for every weather sound, to muffle it by the air
             // and by what you are inside). Set this way the two multiply, and its muffling is kept.
             one.Voice.SetVolume(Math.Max(one.Volume * one.Gain, 0.004f));
+            SoundGuard.Keep(one.Voice, one.Cue, ref one.Watch);     // (the low-pass RSP may have left on it: see SoundGuard)
         }
 
         // The game's own sound of the place: turned right down while it is one of the wind loops and ours are playing, and put

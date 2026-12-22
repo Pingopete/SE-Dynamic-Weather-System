@@ -18,6 +18,284 @@ by parts in every frame, for ten seconds, and stops by itself. The picture
 does not change. If the parts are steady while the screen flashes, the cause
 comes after the sky: the game's exposure, bloom or flare.
 
+## Where a frame goes, and what each part of ours costs
+
+Stand where the frame rate matters, with the weather that matters. Set
+the weather speed to 0x. Run `/ws perf frame` and keep the view still
+for 75 seconds. Parts of the picture go off for a little over a second
+each and come back by themselves. No setting is touched and no shader
+is changed or rebuilt. `/ws perf stop` cancels it. So do a hot reload,
+leaving the world, a shader reload and any part of the plugin stopping
+on an error. Whatever ends it, the full picture is back on the next frame.
+
+When it ends, the chat gives the answer:
+
+- the frame time and FPS with the full picture
+- what holds the frame up (see the next section)
+- what everything of ours costs together, by the whole frame's time
+- the five largest savings, each with a +/-, by the card's time in the
+  parts of the frame where that part of ours works
+- the parts that made no clear difference, or were slower when off
+- the parts not counted, with the reason
+- any part that took work off the drawing thread, which the frame's
+  time cannot show while the card holds the frame up
+
+The whole table is saved beside the recording under the same name with
+`.txt`. It adds the ledger of the frame on the card, both trials of
+every part, what the whole frame's time fell by, the drawing thread's
+share, the part of the frame each saving came out of, and our own
+passes. `node tools/perf-report.js <flight.tsv>` prints the same table
+from the recording, and with two recordings holds them against each other.
+
+| Left out | What rests |
+| --- | --- |
+| Surface effects on objects | Wet, snow and dust on blocks and characters, with their rain shelter |
+| Surface effects on terrain | Wet, snow and dust on the ground |
+| Lighting: sun colour by place | The sun's colour worked out for each lit pixel. The sky light by place needs it and goes with it. Terrain and plants read the one sky light for all and the plain daylight in their place, so the figure is the difference |
+| Lighting: sky light by place | The sky's light for each place on terrain and plants (`WS_LocalSky`). The one sky light for all and the plain daylight are read in its place, so the figure is the difference |
+| Lighting: bounce light read | Reading the lattices of bounce light on each lit pixel. Mirrored light is then worked out as it is without lattices (five more reads of the sky's light), so the figure is the difference |
+| Lighting: all of ours | The three above and our sky light and mirrors. The game's own surrounding light is worked out in their place |
+| Bounce light refresh | Bringing the lattices up to date. The last ones are still read |
+| Cloud drawing | Near cloud rays, the far cloud map and the rain in the air. Their last picture is still laid over the world |
+| Cloud maps refresh | Redrawing the cloud maps. The last ones are still read and still move with the wind |
+| Air grid | Working out haze and light shafts. The last grid is still read |
+| Rain in the air | Far rain, dust and drifting snow. It is inside cloud drawing too |
+| Falling rain and snow | Drops and flakes close by, drips from edges, and the copy of the screen they bend on every second frame |
+| Glass drops | Moving the drops on glass and visor, their water maps, the effects on panes and the visor's own picture |
+| Everything of ours | All of the above, the cloud shadow on the ground and laying our sky over the world |
+
+The lighting trials work through numbers the lighting shader already
+tests each frame: a share of zero for the sun by place, a slab radius of
+zero for the sky by place, and unbound buffers and pictures for the
+bounce light and our sky light. The parts that keep something from frame
+to frame (lattices, cloud pictures, maps, air grid, water) skip their
+work and keep what they have, so the picture comes back at once. The
+full hold after such a part is half a second longer and its first 850 ms
+are dropped.
+
+With everything of ours off, these still run: the plugin's work on the
+game thread and its workers, handing constants, room maps, the ground
+record and rain shelter to the card, the branch in each shader that
+chooses to do nothing, the moon's shadow at night and the recording
+itself. The game's own air and clouds are not put back. An unmodified
+game would cost a little more than that figure says.
+
+### How the figures are made
+
+There are 57 holds of 1.2 seconds: the full picture, a part off, the
+full picture, the next part off, and so on, then the same parts in the
+opposite order. The first 350 ms and last 150 ms of every hold are
+dropped. A hold counts by the mean time of the frames left, without any
+frame over 1.75 times the hold's median. A hold needs eight frames.
+
+A part's saving is the mean of the full holds on either side of it less
+its own hold. Each part has two such trials and the table gives both.
+The same sum with a full hold in the middle, where nothing was left
+out, measures the noise. One trial can be out by the largest of those
+but a twentieth. The +/- of a part is that over the root of two, or half
+of what its two trials differ by, whichever is more. **A saving no
+larger than its +/- is given as "no clear difference".** On made-up
+tests with nothing saved, 7 trials in 280 were called a difference.
+
+That sum is done three times, and the table gives all three.
+
+- **Saved** is the judged figure. For each part of ours it is the
+  card's time in the parts of the frame where its work is done (By:
+  card): the lighting trials in "game lighting", clouds, maps, air grid
+  and rain in "our sky", surface effects in the two object parts (terrain
+  in the older objects and foliage), bounce light refresh and glass drops
+  in setup and the end of the frame. "Everything of ours" is judged by
+  the whole frame's time (By: frame). A part whose card times are
+  missing falls back to the whole frame.
+- **Frame** is what the whole frame's time fell by. It is the
+  cross-check.
+- **Drawing** is how much less the drawing thread worked.
+
+The reason is the noise. In three real one-minute recordings at a fixed
+view (flights 195858, 071410 and 063926) the same null sum came to 0.7
+to 1.6 ms for the whole frame. It came to 0.04 to 0.12 ms for game
+lighting and about 0.1 ms for our sky (1.5 ms in one flight). The two
+object parts together gave 0.15 to 1.1 ms, and setup with the end of
+the frame 0.01 to 1.6 ms. Judged by the whole frame, the air grid, the
+cloud maps, the shadow mask and every lighting part would mostly read
+"no clear difference". Expect a +/- near 0.1 ms for lighting and sky
+parts and a wider one for surface effects, bounce light refresh and
+glass drops. Those figures are from recordings of the materials test,
+15 null sums each. The frame test has not yet been run in the game.
+
+The "from:" line under a row names the parts of the frame that moved
+most, wherever they are. If a part of ours shows there outside the
+parts it is judged by, the list in `FrameTest.cs` is wrong for it.
+
+A trial is not counted if the view turned by more than a degree, the
+camera moved faster than half a metre a second on average, the rain or
+cloud at the camera changed by more than 0.05, the picture changed size,
+or the part said it could not rest. Only that trial is lost. The others
+stand. With one trial left the row says so and its +/- is wider.
+
+Read it with these limits in mind.
+
+- The parts overlap. Never add savings up. "Everything of ours" is the
+  measure of the whole.
+- A frame held up by something other than the card does not get shorter
+  when the card saves time. That is the frame cap, the drawing thread,
+  the game thread, or VSync holding frames to the screen's refresh. The
+  parts of ours are still measured, since they go by the card's own
+  time. The chat then says that the frame cannot show them, and gives
+  "everything of ours" by the card's time too. Read them as time on the
+  card and not as frame rate. The Waits column shows how long the
+  drawing thread still waited for the card with the part off.
+- While the card holds the frame up, work taken off the drawing thread
+  only makes it wait longer in Present. The Drawing column and one line
+  in chat show it. It starts to count once the card's savings bring the
+  frame down to what the drawing thread needs.
+- The three lighting parts and "lighting: all of ours" each put a
+  cheaper path in place of what they leave out. Their figures are the
+  difference and not the full cost of the feature.
+- Bounce light refresh and glass drops are judged in setup and the end
+  of the frame. Those two parts also hold the card's idle time. If the
+  card is not the limit their saving turns into idle time and reads as
+  nothing.
+- The frame time is the time between two frames starting on the drawing
+  thread. The ledger is the card's own clock. The two agree when the
+  card is what holds the frame up.
+- The test needs our sky to be drawn. In space the view is not recorded
+  and every trial reads "the view is not known".
+- A running weather clock moves the clouds during the test. The chat
+  says so. Use speed 0.
+
+### The ledger
+
+Eleven parts cover the frame on the card from its first command to the
+next frame's first. Each begins where the one before ends: setup, older
+objects and terrain, newer objects, decals, foliage and what is hidden,
+resolve before lighting, moon and cloud shadow on the ground, game
+lighting, between lighting and sky, our sky, end of the frame. Time the
+card stands idle waiting for work is in the first or the last. "Not
+measured" under the ledger is the frame time less their sum. It is near
+zero when the card is the limit. `tools/perf-report.js` prints the
+ledger for every recording, marked section by marked section.
+
+## What holds a frame up
+
+While anything records, two rows a frame say where the time went
+off the card.
+
+- **limits** has the drawing thread's time at work (`draw_ms`), its wait
+  in the game's Present (`present_ms`), its wait at the first list handed
+  to the card (`stall_ms`), any other wait between two frames
+  (`between_ms`), the game's frame cap and the VSync setting. The game
+  times its own drawing thread. Our two clock reads round Present split
+  the wait. They run only while recording.
+- **game** has the time between two game updates, how long the last one
+  took, the workers' time in it, and whether frames wait for updates.
+
+The verdict uses means over the full picture. The card holds the frame
+up when the wait for it (Present and stall) is at least 5% of the frame
+and half a millisecond, and no smaller than the other waits. Otherwise a
+wait between frames of that size is the frame cap if the frame time is
+at the cap, or the game thread if frames wait for its updates and come
+at its pace. Otherwise it is the drawing thread. This is a rule of
+thumb. A driver can also make the drawing thread wait inside an
+ordinary call, and that time counts as drawing here. Check it against
+the ledger: a card busy for the whole frame is the limit.
+
+The limits row of a frame carries the Present of the frame before it,
+while the frame's own interval covers its own Present. Over a hold the
+means agree. One frame's row does not add up to that frame's interval.
+
+**These rows have not yet been produced in the game.** The frame test's
+table prints a check under the verdict: drawing plus waiting for the
+card plus other waits, against the time the frames took. They should
+agree within 0.3 ms. If they do not, the table says so in capitals and
+the verdict is not to be trusted. The same line gives the wait for the
+card with everything of ours off. If the card is the limit and that
+wait is still long, the game's own drawing fills the card. If "the
+drawing thread" is the verdict while the ledger shows the card busy for
+the whole frame, the driver is making the thread wait somewhere other
+than Present, and the "FPS with a card that took no time" figure is
+too low.
+
+## Watching for a slow state
+
+Some slow states come and go: a part of the frame takes several times
+its usual time for a while, with nothing recording. `/ws perf watch`
+stands by for that. `/ws perf watch off`, `/ws perf stop`, a hot
+reload or leaving the world ends it. It is off unless asked for.
+Starting any recording ends it first.
+
+**Do not leave it on for a whole session yet.** It costs what a
+recording costs without the writing, and that cost has not been
+measured in the game. Before relying on it, fly the same minute at the
+base once with it on and once with it off and compare the frame rate.
+`/ws perf status` says whether it is on.
+
+The watch keeps the last 20 seconds of the recorder's rows in memory
+and writes nothing. Five times a second it looks at each part of the
+ledger and at the drawing thread's own work. It speaks when a part's
+median over the last second is over 1.8 times its median of the 25
+seconds before and over 2 ms more, the cheapest tenth of its frames has
+risen too (by 1.4 times and 1 ms), and all of that has held for 2
+seconds. It needs 10 seconds of history first. One line in chat names
+the part, its time before and now, the whole frame's, any other part
+up with it, and how far the view turned and moved in the seconds before.
+It then saves those 20 seconds and the next 10 as an ordinary flight
+file whose second row (`watch`) repeats the message's figures. It says
+nothing more of that part for two minutes and saves at most one file in
+two minutes.
+
+A turned view trips such a rule by itself, so the watch holds like
+against like. It looks for the last time the view pointed within 12
+degrees of where it points now, at most 50 m back along the way and at
+least two seconds before the part got slower, and takes the part's
+median over that second.
+
+- If the part took about as much then (not 1.8 times and 2 ms less), it
+  is the view. Nothing is said and nothing is saved.
+- If it took less, the message gives that time and says the turn is not
+  why. This is the real slow state.
+- If there is no such earlier view in the hundred seconds or so kept,
+  the message says the turn may be why. Fast flight to a new place
+  always reads like this.
+
+Setup and the end of the frame hold the time the card stands idle.
+They count only when the drawing thread's wait for the card rose by at
+least half as much, which shows the card at work. A slower drawing
+thread is reported by its own time, with a note that the card only
+waits for it. Recordings made before the limits rows existed cannot
+tell the two apart, so the rule says nothing of those two parts there.
+
+Run over the 29 recordings on the disc (about an hour and a half), the rule
+speaks 12 times and holds back 8 for the view. Two of the 12 are the
+materials test's own switching. Six are fast flight or a turn to a new
+view and say so. In flight 193502 it names the older objects, 2.2 to
+7.0 ms, with the same view 4 s earlier at 2.4 ms.
+
+The step is about three seconds before the `watch` row's time. Mark
+both sides and compare with `node tools/perf-report.js`.
+
+Its cost is that of a recording without the writing. Each of about 155
+rows a frame costs the thread that makes it some 85 ns (measured outside
+the game on the development machine), 13 microseconds a frame in all.
+The card is asked the time over a hundred times a frame, as in any
+recording. That cost on the card and in the driver has not been
+measured, and feeding the watch from the stage rows alone would cut most
+of it. Memory
+is 23 MB, taken when the watch begins and given back when it ends. The
+ten-second summaries stay out of the game log unless `/ws perf on` asks
+for them. With no recording and no watch, each hook costs one read of a
+flag, as before.
+
+`tools/frame-test-check.ps1` checks all of this outside the game: the
+schedule, each hold's switches, every way a test can end, the sums
+against made-up tests with known answers and against the report
+(among them a frame that sways by 0.7 ms from hold to hold and one held
+to the frame cap), the watch's rule with views seen before and a card
+that only waits, a watch run in real time, and that the game still has the
+two methods the limit rows hook. `-Flight <file>` runs the rule over a
+real recording and prints what the watch would have said. It cannot
+show what the card saves or how the picture looks while a part rests.
+
 ## Measuring material costs at a fixed view
 
 After the built-in overlay has finished loading, face the base and run
@@ -201,11 +479,14 @@ single duration in milliseconds for a named timing.
   the distance fade is disabled, whether the nearest map skipped its scheduled
   rebuild, and the age of its weather in seconds. The optional fifth value
   `split_half` is 1 for preparation, 2 for publication and 0 otherwise.
-  Split refresh requires the `WS_SPLIT_FINE` build symbol. The default build
-  uses the original schedule and allocates no scratch layers for the split.
-  With a stationary eye and stable weather, turn seven can draw the first
-  half of the nearest domes into a 30 MiB scratch texture. Turn zero
-  finishes the other half or falls back to a whole refresh if inputs changed.
+  The nearest map is drawn again on its own turn once its weather is older
+  than 0.175 s (`CloudMaps.FineAge`; on turn zero already when it would be so
+  by turn two), when its square moves (a thirty-second of its half width) or
+  when its inputs change. Until then it keeps, at any frame rate and speed.
+  On turns seven, three and five the first half of the nearest domes is drawn
+  into a 30 MiB scratch texture a frame ahead, when a frame is no more than
+  0.1 s of the weather. The next turn finishes the other half or falls back
+  to a whole refresh if inputs changed.
   Map age counts from preparation. Only publication sets bit zero of
   `level_mask` for a split. Count both frames when comparing GPU cost.
   Use `tools/dome-compare.ps1 -Before <old> -After <new> -SplitAcrossFrames`
@@ -259,6 +540,15 @@ single duration in milliseconds for a named timing.
   far map scheduling. **node_limit** reports creation of the last node in the
   budget. A full tile list ends traversal without a timeout. **cut** reports the first successful cutoff check. Compare those
   counters with the totals at the end of the walk.
+- **frame_test** is on every frame of `/ws perf frame`: the part left out
+  by name, the hold's number, the part's number (0 is the full picture),
+  milliseconds into the hold, how much of its start is dropped, its
+  length and the number of holds. **frame_refused** names a part that
+  was asked to rest and could not.
+- **limits** and **game** are described under "What holds a frame up".
+- **watch**, the second row of a file the watch saved, names the part
+  that got slower with its time before and now, the whole frame's time
+  before and now, degrees the view turned and metres it moved.
 - **view**, **direction**, **weather**, **settings** and **drawing** describe
   the camera and active render options. Altitude is relative to the planet's
   lowest ground. **memory** reuses the latest memory report. Age is in ms

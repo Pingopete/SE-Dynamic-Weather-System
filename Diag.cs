@@ -237,7 +237,7 @@ namespace WeatherSurfaces
                 {
                     // Looking every 20 ms while hitches are being hunted (a few are caught, then it
                     // goes back to twice a second).
-                    bool hunting = Perf.Enabled && _hitches < MaxHitches;
+                    bool hunting = Perf.Enabled && !Perf.Quiet && _hitches < MaxHitches;
                     Thread.Sleep(hunting ? 20 : 500);
                     if (_stop)
                         return;

@@ -22,6 +22,13 @@ namespace WeatherSurfaces
         /// <summary>Once a frame, before anything is drawn. Drawing thread. An error in it stops it alone, and the light from all round is then as it was before.</summary>
         public static void OnFrame(Vector3D camera)
         {
+            // The frame test (FrameTest.cs): the light as it stands is read on, and nothing more of it is worked out.
+            if (FrameTest.Skips(FrameTest.LatticeRun) && _handed && WeatherState.Lattice)
+            {
+                FallShadow.Keep(FallShadow.Straight);
+                return;
+            }
+
             Flat = 0f;
             if (!WeatherState.Lattice)
             {
@@ -85,7 +92,10 @@ namespace WeatherSurfaces
                 // (The sun's beam under cloud goes by paper 7's rule only while this light is shown: the rest of the cloud's light is in the sky's light here, and
                 // without it a closed deck would leave the land near black. Faded in with it.)
                 Flat = told.Amount * MathHelper.Clamp(WeatherState.OvercastFlat, 0f, 1f);
-                told.Budget = (int)(14336f * MathHelper.Clamp(WeatherState.LatticeWork, 0.1f, 4f));
+                float work = MathHelper.Clamp(WeatherState.LatticeWork, 0.1f, 4f);
+                told.Budget = (int)(14336f * work);
+                // (Of the card's time, for what can wait: two and a half milliseconds a frame at the owner's 1.69. What cannot wait has all of Budget.)
+                told.WaitMs = 1.5f * work;
                 CloudMaps.Load next = CloudMaps.TakeLoad();
                 told.CloudWork = bare ? CloudMaps.Load.Normal : next;
                 Run(device, told);

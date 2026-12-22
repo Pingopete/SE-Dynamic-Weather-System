@@ -25,6 +25,10 @@ namespace WeatherSurfaces
         /// <summary>True while a new override is being checked or the game's shader cache is being filled, in the background.</summary>
         public static bool Checking => _pending != null || _warming != null;
 
+        /// <summary>The two halves of <see cref="Checking"/>, for the notice on the screen (ShaderNotice.cs), which shows how far each has got.</summary>
+        internal static bool CheckRunning => _pending != null;
+        internal static bool WarmRunning => _warming != null;
+
         /// <summary>What the background work is doing right now, for the menu.</summary>
         public static string Phase => _pending != null ? "Checking the new overlay shader in the background..."
             : _warming != null ? "Overlay passed; preparing the game's shaders in the background..." : null;
@@ -67,6 +71,7 @@ namespace WeatherSurfaces
         {
             if (_loaded != null)
                 ReloadRecord.Leave("shaders loaded", _loaded);
+            ShaderList.Flush();     // (the game's shader requests of this session, for the build that prepares them ahead)
         }
 
         /// <summary>On load, before the folder is looked at: takes up what the copy before left. (It belongs to the game as it runs, not to a world.)</summary>
@@ -130,7 +135,7 @@ namespace WeatherSurfaces
                 var result = new Result { Plan = plan };
                 try
                 {
-                    result.Ok = ShaderOverride.Validate(vanillaDir, liveDir, plan, out result.Log);
+                    result.Ok = ShaderPass.Check(vanillaDir, liveDir, plan, out result.Log);
                 }
                 catch (Exception ex)
                 {
@@ -202,6 +207,7 @@ namespace WeatherSurfaces
             if (outcome.Failed > 0)
             {
                 ShaderMemo.Stop();
+                ShaderPass.Void(LiveDir, Fingerprint);      // (whatever passed it before: the game's own shaders say otherwise)
                 // Reloading now would make the game hit the same failure on its render thread, which is fatal.
                 Restore();
                 message = "New overlay not applied: " + outcome.Failed + " of the game's " + outcome.Total

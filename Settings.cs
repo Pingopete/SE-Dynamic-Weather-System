@@ -113,6 +113,9 @@ namespace WeatherSurfaces
                         continue;
                     }
                     if (key == "horizonPlumeKm") hasPlumeKm = true;
+                    // (A name with an old meaning, where the same file has the setting under its new name too: the new one stands.)
+                    if (ByWas.TryGetValue(key, out SettingDef renamed) && HasLine(lines, renamed.Key))
+                        continue;
                     Apply(key, line.Substring(split + 1).Trim());
                     if (key.StartsWith("wxEdge", StringComparison.Ordinal))
                         edges.Add(key);
@@ -140,6 +143,18 @@ namespace WeatherSurfaces
                 if (i < 3 && !edges.Contains("wxEdgeCrown" + suffix))
                     ByKey["wxEdgeCrown" + suffix].SetNumber(value);
             }
+        }
+
+        private static bool HasLine(string[] lines, string key)
+        {
+            foreach (string line in lines)
+            {
+                int split = line.IndexOf('=');
+                if (split > 0 && line.Substring(0, split).Trim() == key)
+                    return true;
+            }
+
+            return false;
         }
 
         private static string PresetDir => Path.Combine(ShaderInstaller.DataDir, "presets");
@@ -292,6 +307,21 @@ namespace WeatherSurfaces
         /// </summary>
         private static void Apply(string key, string value)
         {
+            // (A name earlier builds wrote for a number that meant something else: worked over into what the setting means now. SettingsTable.cs, ByWas.)
+            if (key != null && ByWas.TryGetValue(key, out SettingDef was))
+            {
+                if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float old) && !float.IsNaN(old))
+                {
+                    float now = MathHelper.Clamp(was.WasThen(MathHelper.Clamp(old, was.Min, was.Max)), was.Min, was.Max);
+                    if (now != old)
+                        Plugin.Log("Settings: " + key + "=" + Text(old) + " is read as " + was.Key + "=" + Text(now) + ": the setting's meaning has changed, and this keeps its look.");
+                    was.SetNumber(now);
+                    was.AfterRead?.Invoke();
+                }
+
+                return;
+            }
+
             if (key == null || !ByKey.TryGetValue(key, out SettingDef def))
                 return;
 

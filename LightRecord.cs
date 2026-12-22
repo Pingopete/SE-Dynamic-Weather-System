@@ -49,6 +49,26 @@ namespace WeatherSurfaces
         public static float TestFillOld = 0f;
         /// <summary>For the pictures and the cost: 1 = the sky's fill on cloud goes by how deep each place is under the cloud's face, with no looks (the cheaper way).</summary>
         public static float TestFillNear = 0f;
+        /// <summary>
+        /// How much of "Sky light on cloud" the sky's light takes where no sunlight gets to the cloud, after sunset and at night (CloudSkyStrength,
+        /// LightRecord.hlsl). The sky's light on cloud in shade is raised some four times for the daylight the sun's own sum leaves out there
+        /// (CloudSkyFill.hlsl), and the cloud's brightness raises it again: at night, where all of the cloud is in shade, that made it many times
+        /// brighter than the ground under the same stars. The owner found the night's level by eye (21 December 2026: 0.0667 with the old one strength).
+        /// The built-in day level, 0.36, is the one at which the sky's light and the sun's on cloud stand to each other as they do on white snow under
+        /// the same sky (at 0.8 the sky's was twice too strong against the sun's and washed the colour out of the sunset; measured 21 December 2026).
+        /// So the night's share of it is 0.0667 / 0.36.
+        /// </summary>
+        internal const float NightOnCloud = 5f / 27f;
+        /// <summary>For the pictures: that share, if 0 or more (1: the night takes all of the slider, as it did before 21 December).</summary>
+        public static float TestNightOnCloud = -1f;
+        /// <summary>
+        /// How many times the sky's light the sun's must be where the cloud is for all of "Sky light on cloud" (CloudSkyStrength): under that the
+        /// strength falls to the night's share as the sun's light fails. By day and until the sun is nearly down the sun's light is some ten times
+        /// the sky's and more, so the day and the sunset keep all of it.
+        /// </summary>
+        internal const float SunOnCloud = 4f;
+        /// <summary>For the pictures: that figure, if over 0 (very small: all of the slider wherever any sunlight gets to).</summary>
+        public static float TestSunOnCloud = -1f;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RecNow { public Vector4 On, Tab, Cloud, Grey; public NightNow Night; public Vector4 Fill; }
@@ -161,8 +181,8 @@ namespace WeatherSurfaces
                         now.Tab.W = copy.World;
                         now.Cloud = new Vector4(use.CloudSkyLight, use.CloudSkyColour, use.CloudGroundLight, 1.2f);
                         now.Grey = new Vector4(use.GreyUnderCloud, use.BrightUnderCloud, 2f, copy.Dusk);
-                        // (The sky's fill on cloud, CloudSkyFill.hlsl: how strong in shade, and whether each place's view of the sky is looked for.)
-                        now.Fill = new Vector4(use.SkyFillCloud, TestFillOld > 0.5f ? 0f : TestFillNear > 0.5f || !use.SkyFillLooks ? 2f : 1f, 0f, 0f);
+                        // (The sky's fill on cloud, CloudSkyFill.hlsl: how strong where the sun's light is kept off, and whether each place's view of the sky is looked for.)
+                        now.Fill = new Vector4(use.SkyFillCloud, TestFillOld > 0.5f ? 0f : TestFillNear > 0.5f || !use.SkyFillLooks ? 2f : 1f, TestNightOnCloud >= 0f ? TestNightOnCloud : NightOnCloud, TestSunOnCloud > 0f ? TestSunOnCloud : SunOnCloud);
                         now.Night = NightSet(use, ref data, copy, (float)inAir);
                         LightStatus = "in use" + (_recStep >= 0 ? ", being made anew (" + Math.Min(_recStep, RecRounds + 2) + " of " + (RecRounds + 2) + ")" : string.Empty);
                     }
@@ -535,6 +555,11 @@ namespace WeatherSurfaces
                     _volSpread, Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f ? -1f : cover ? 1f : 0f),
                 Grey = new Vector4(_recData.Grey.X, _recData.Grey.Y, use.AirBright * _skyReaches, _recData.Grey.W),
             };
+            // The frame test (FrameTest.cs): the shaders' own ways of saying there is no light by place.
+            if (FrameTest.Skips(FrameTest.SunByPlace))
+                data.Raw.W = 0f;
+            if (FrameTest.Skips(FrameTest.LocalSky) && data.Weather.X > 0f)
+                data.Weather.X = 0f;
             if (WeatherSurfaces.Lightning.Active)
             {
                 WeatherSurfaces.Lightning.Fill(ShelterFeed.CameraNow, out data.FlashAt0, out _, out data.FlashHue0,

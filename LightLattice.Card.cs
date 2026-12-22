@@ -18,16 +18,16 @@ namespace WeatherSurfaces
         private static Device _device;
         private static DeviceContext _context;
         private static Buffer _numbers, _run, _discs, _sky;
-        private static ShaderResourceView _skyView, _litView, _clearView, _blocksView, _brightView, _landNow, _landBrightView;
+        private static ShaderResourceView _skyView, _litView, _clearView, _clearHadView, _blocksView, _brightView, _landNow, _landBrightView;
         private static UnorderedAccessView _skyTo, _litTo, _clearTo;
-        private static Texture3D _lit, _clear, _blocks, _bright, _land3, _landBright;
+        private static Texture3D _lit, _clear, _clearHad, _blocks, _bright, _land3, _landBright;
         private static Vector3I _room;                  // points the pictures have room for: the widest, the highest, and all depths together
         private static FallShadow.Blocks _sent, _sentLand;
         private static readonly ComputeShader[] Parts = new ComputeShader[7];
         private static volatile bool _handed;           // this frame's light is made and may be bound
 
         private const int HeadAt = 0, RowsAt = 6, LowAt = RowsAt + Grids * 3, CellsAt = LowAt + Grids, SizeAt = CellsAt + Grids, TurnAt = SizeAt + Grids, FromAt = TurnAt + 1,
-            ManyAt = FromAt + Fields, PlaceAt = ManyAt + Fields, WrapAt = PlaceAt + Fields, OrderAt = WrapAt + Fields, MoreAt = OrderAt + 4, Vectors = MoreAt + 1;
+            ManyAt = FromAt + Fields, PlaceAt = ManyAt + Fields, WrapAt = PlaceAt + Fields, OrderAt = WrapAt + Fields, MoreAt = OrderAt + 4, DoubtAt = MoreAt + 1, Vectors = DoubtAt + Fields * 2;
         private static readonly Vector4[] Numbers = new Vector4[Vectors];
         private static readonly Vector4[] Discs = new Vector4[1 + LightDiscs.Most * 2];
 
@@ -48,10 +48,13 @@ namespace WeatherSurfaces
                 Release();
             _device = device;
             Ready(device);
+            TimeOpen(device);
             GpuTime.Open(_context);
             CommonShaderStage stage = _context.ComputeShader;
+            _lagOn = (Vector3)(told.Camera - told.CameraThen);
             Meet(told);
             Rest(told);
+            Resettle(told);
             SendBlocks(told);
             Changes(told);
             Sunward(told);
@@ -85,7 +88,11 @@ namespace WeatherSurfaces
             stage.SetShaderResource(1, null);
             GpuTime.Close(_context, "light by lattices: the sky as numbers");
 
+            // (The card's own time for the asking, which the next frames' share of work that can wait goes by: LightLattice.Pace.cs.)
+            Timed timing = _timing;
+            TimeMark(timing?.From);
             Ask(told);
+            TimeMark(timing?.To);
             GpuTime.Close(_context, "light by lattices: asking anew");
             Relight();
             GpuTime.Close(_context, "light by lattices: lit by the sky of now");
@@ -96,7 +103,7 @@ namespace WeatherSurfaces
             stage.SetConstantBuffer(RunSlot, null);
             stage.SetConstantBuffer(DiscsSlot, null);
             using (CommandList commands = _context.FinishCommandList(false))
-                device.ImmediateContext.ExecuteCommandList(commands, true);
+                Hand(device, commands);
             _handed = true;
         }
 
@@ -109,7 +116,7 @@ namespace WeatherSurfaces
                 using (ShaderBin.Built built = ShaderBin.Compile(TextOf(part), "main", "cs_5_0"))
                     Parts[part] = new ComputeShader(device, built.Bytecode);
             _numbers = new Buffer(device, new BufferDescription(Vectors * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
-            _run = new Buffer(device, new BufferDescription(48, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _run = new Buffer(device, new BufferDescription(64, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
             _discs = new Buffer(device, new BufferDescription(Discs.Length * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
             Array.Clear(Discs, 0, Discs.Length);
             _context.UpdateSubresource(Discs, _discs);
@@ -275,13 +282,58 @@ namespace WeatherSurfaces
                 for (int n = 0; n < Grids; n++)
                     if (Now[n] != null && Now[n].Rests && Now[n].Of[l] != null && Now[n].Of[l].Ready > 0f)
                         order[count++] = (uint)(n * 2 + l);
+            int rests = count;
             for (int n = 0; n < Grids; n++)
                 for (int l = 0; l < 2; l++)
                     if (Now[n] != null && !Now[n].Rests && Now[n].Of[l] != null && Now[n].Of[l].Ready > 0f)
                         order[count++] = (uint)(n * 2 + l) + 256u;
+            // (What spares the shader going through the list where it has nothing to find: how many of them rest, in the fifteenth place, which is no lattice's; and
+            // how far from the camera the farthest corner of any of them lies, with a little over so that rounding never leaves a surface out that is in one.)
+            order[14] = (uint)rests;
+            for (int k = 0; k < count; k++)
+                Numbers[WrapAt + k].W = order[k];
+            double reach = 0.0;
+            for (int k = 0; k < count; k++)
+            {
+                int f = (int)(order[k] & 255u), n = f / 2;
+                Vector4 from = Numbers[FromAt + f], many = Numbers[ManyAt + f];
+                var at = new Vector3D(Numbers[RowsAt + n * 3].W, Numbers[RowsAt + n * 3 + 1].W, Numbers[RowsAt + n * 3 + 2].W);
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    var far = new Vector3D(from.X + ((corner & 1) != 0 ? (many.X - 1.0) * from.W : 0.0), from.Y + ((corner & 2) != 0 ? (many.Y - 1.0) * from.W : 0.0), from.Z + ((corner & 4) != 0 ? (many.Z - 1.0) * from.W : 0.0));
+                    reach = Math.Max(reach, (far - at).Length());
+                }
+            }
+
+            Numbers[TurnAt] = new Vector4(0f, 0f, 0f, count > 0 ? (float)(reach * 1.001 + 0.05) : 0f);
             for (int k = 0; k < 4; k++)
                 Numbers[OrderAt + k] = new Vector4(Bits(order[k * 4]), Bits(order[k * 4 + 1]), Bits(order[k * 4 + 2]), Bits(order[k * 4 + 3]));
             Numbers[HeadAt] = new Vector4(1f, told.Amount, told.Floor, count);
+            Doubts(told, Numbers, DoubtAt);
+        }
+
+        /// <summary>For the check: one lattice as the shaders are told of it now (false: not in use), and how far the list reaches.</summary>
+        internal static bool LatticeNow(int f, out Vector4 from, out Vector4 many, out float ready, out Vector4[] rows)
+        {
+            from = Numbers[FromAt + f];
+            many = Numbers[ManyAt + f];
+            ready = Numbers[PlaceAt + f].W;
+            rows = new[] { Numbers[RowsAt + f / 2 * 3], Numbers[RowsAt + f / 2 * 3 + 1], Numbers[RowsAt + f / 2 * 3 + 2] };
+            return many.X > 0f;
+        }
+
+        internal static float ReachNow => Numbers[TurnAt].W;
+
+        /// <summary>For the check: in how many lattices what LLClear says of the blocks is not gone by somewhere this frame (Doubts).</summary>
+        internal static int DoubtedNow
+        {
+            get
+            {
+                int count = 0;
+                for (int f = 0; f < Fields; f++)
+                    count += Numbers[DoubtAt + f * 2 + 1].X > Numbers[DoubtAt + f * 2].X ? 1 : 0;
+                return count;
+            }
         }
 
         private static int Wrapped(int at, int many) => (at % many + many) % many;
@@ -293,29 +345,29 @@ namespace WeatherSurfaces
         private struct Job
         {
             public int Field, First, Count, Sweep, LowX, LowY, LowZ, Mix, ManyX, ManyY, ManyZ, Rays;
+            public float LagX, LagY, LagZ, LagW;
         }
+
+        // How far the camera has gone since the grids were placed, this frame: what LLClear says of the land in a grid's cubes is worked out without it (LL_PART 4, LLOtherIn).
+        private static Vector3 _lagOn;
 
         private static void Tell(int f, in Asked ask, Field of, int first, int count, int sweep)
         {
             Vector3I low = ask.Low - of.First;
             var job = new Job
             {
-                Field = f, First = first, Count = count, Sweep = sweep, LowX = low.X, LowY = low.Y, LowZ = low.Z, Mix = !ask.Again ? 0 : ask.Mix > 0f ? (int)(1000f * ask.Mix) : (int)(1000f / (2f + 0.6f * ask.Sweep)),
-                ManyX = ask.Size.X, ManyY = ask.Size.Y, ManyZ = ask.Size.Z, Rays = Rays,
+                Field = f, First = first, Count = count, Sweep = sweep, LowX = low.X, LowY = low.Y, LowZ = low.Z, Mix = !ask.Again ? 0 : ask.Mix > 0f ? (int)(1000f * ask.Mix) : ask.Anew ? 1000 / Math.Max(ask.Sweep, 1) : (int)(1000f / (2f + 0.6f * ask.Sweep)),
+                ManyX = ask.Size.X, ManyY = ask.Size.Y, ManyZ = ask.Size.Z, Rays = Rays, LagX = _lagOn.X, LagY = _lagOn.Y, LagZ = _lagOn.Z,
             };
             _context.UpdateSubresource(ref job, _run);
         }
 
-        // Only the tail of a repeat sweep can borrow time. Debt is one frame
-        // deep, repaid in full on the next call, never accumulated. The cursor
-        // in Asked keeps every sample, including those spanning several frames.
-        private static int _carry;
+        // How much of an allowance is held back in a frame the cloud maps have announced as heavy: half before a fine square's domes, a quarter where a
+        // half-drawn one or the second fine square follows. Ask holds back so much of the time for work that can wait, and owes none of it to a later
+        // frame: what waits is done at its own pace anyway. (`carry`: from when it was owed. Ask gives nought.)
         internal static int Reserve(int budget, int carry, CloudMaps.Load load)
         {
             if (carry != 0) return 0;
-            // A large repayment on L1 simply transfers the spike from L0.
-            // Keep more work on L0 when L1 follows and spread an unencumbered
-            // L1 over its cheaper successor. Never borrow on a repayment frame.
             if (load == CloudMaps.Load.Fine || load == CloudMaps.Load.Second) return budget / 2;
             if (load == CloudMaps.Load.Split || load == CloudMaps.Load.FineBeforeSecond) return budget / 4;
             return 0;
@@ -346,6 +398,7 @@ namespace WeatherSurfaces
                     Sweep(f, field, ask, 0, ask.Count, 99);
                     if (!all)
                         Link(f, field, ask, 0, ask.Size.Z + 1);
+                    Spent[f] += ask.Count / 64 + (all ? 0 : (ask.Size.Z + 1) * ask.Size.X * ask.Size.Y / 8) + 64;
                     ask.Sweep = 0;
                     field.Asks[n] = ask;
                 }
@@ -355,16 +408,21 @@ namespace WeatherSurfaces
                 field.Unlinked = false;
             }
 
-            int repay = Math.Min(_carry, told.Budget / 2);
-            int reserve = Reserve(told.Budget, repay, told.CloudWork);
-            int left = told.Budget + repay;
-            _carry = 0;
+            // What cannot wait (MayWait: points that know nothing, what lies between them, lattices not ready) has the whole count of points and goes first. What can
+            // wait has a share of the card's time of its own, by what a point of each lattice is found to cost (LightLattice.Pace.cs), and less of it in a frame the
+            // cloud maps have announced as heavy. Nothing is owed to a later frame.
+            int left = told.Budget, spent = 0, waited = 0;
+            // (A look at what is said of the blocks alone, Relink, has a count of its own: it takes nothing from the points, which ask as they would without it.)
+            int keepLeft = told.Budget;
+            bool limited = told.WaitMs > 0f;
+            float waitMs = told.WaitMs * (1f - Reserve(1024, 0, told.CloudWork) / 1024f), allowed = waitMs, costly = 0f;
+            // (So many points of it whatever they cost: it must come to an end, and the card must go on being asked what it costs.)
+            int waitLeast = told.Budget / 32;
             while (left > 0)
             {
                 Field best = null;
                 int bestF = 0, bestN = 0;
                 float least = float.MaxValue;
-                bool protectedWork = false;
                 for (int f = 0; f < Fields; f++)
                 {
                     Field field = Now[f / 2]?.Of[f % 2];
@@ -372,12 +430,13 @@ namespace WeatherSurfaces
                     {
                         // (The wide lattice of a grid a little before its fine one: it has few points and stands in for it. The nearest grid before the others, but not by more than two goes.)
                         Asked one = field.Asks[n];
-                        // Keep the full allowance while any new points, changed
-                        // blocks, links or initial light fields are still waiting.
-                        if (reserve != 0 && !MayWait(one.Settled, one.Linking, one.Sweep, field.Begun))
-                            protectedWork = true;
+                        if (one.Keeps && keepLeft <= 0)
+                            continue;
+                        bool wait = MayWait(one.Settled, one.Linking, one.Anew ? one.Sweep - 1 : one.Sweep, field.Begun);
+                        if (wait && limited && waitMs <= 0f && waitLeast <= 0)
+                            continue;
                         // (And what only follows the sun when nothing else waits.)
-                        float key = (one.Settled ? 20f : 0f) + one.Sweep + f / 2 * 0.3f + (f % 2 == 0 ? 0.2f : 0f) + (one.Linking ? 0.4f : 0f);
+                        float key = (wait ? 1000f : 0f) + (one.Settled ? 20f : 0f) + one.Sweep + f / 2 * 0.3f + (f % 2 == 0 ? 0.2f : 0f) + (one.Linking ? 0.4f : 0f);
                         if (key >= least)
                             continue;
                         least = key;
@@ -390,20 +449,29 @@ namespace WeatherSurfaces
                 if (best == null)
                     break;
                 Asked ask = best.Asks[bestN];
-                int available = protectedWork ? left : left - reserve;
-                if (available <= 0)
+                bool waits = least >= 1000f && limited;
+                int available = left;
+                float cost = 0f;
+                if (waits)
                 {
-                    _carry = left;
-                    break;
+                    cost = costly = CostOf(best, bestF);
+                    available = Pace.Points(Math.Max(waitMs, 0f), cost, Math.Max(waitLeast, 0), left);
                 }
+
                 if (ask.Linking)
                 {
                     // (Looking at what lies between the points costs about an eighth of asking them.)
-                    int slice = ask.Size.X * ask.Size.Y, slices = Math.Min(Math.Max(left * 8 / slice, 1), ask.Size.Z + 1 - ask.At);
+                    int slice = ask.Size.X * ask.Size.Y, slices = Math.Min(Math.Max((ask.Keeps ? keepLeft : left) * 8 / slice, 1), ask.Size.Z + 1 - ask.At);
                     if (slices > 0)
                     {
                         Link(bestF, best, ask, ask.At, slices);
-                        left -= slices * slice / 8 + 64;
+                        int took = slices * slice / 8 + 64;
+                        if (ask.Keeps)
+                            keepLeft -= took;
+                        else
+                            left -= took;
+                        spent += took;
+                        Spent[bestF] += took;
                     }
                     ask.At += slices;
                     if (ask.At > ask.Size.Z)
@@ -420,7 +488,16 @@ namespace WeatherSurfaces
                     if (count > 0)
                     {
                         Sweep(bestF, best, ask, ask.At, count, ask.Again ? 100 + best.Turns % 1000 : ask.Sweep);
-                        left -= count + 64;
+                        int took = count + 64;
+                        left -= took;
+                        spent += took;
+                        Spent[bestF] += took;
+                        if (waits)
+                        {
+                            waited += took;
+                            waitMs -= took * cost;
+                            waitLeast -= took;
+                        }
                     }
                     ask.At += count;
                     if (ask.At >= ask.Count)
@@ -434,7 +511,9 @@ namespace WeatherSurfaces
                     }
                 }
 
-                if (ask.Sweep >= 2 && ask.Size == best.Many)
+                // (Begun: every point has had two goes. A lattice that goes along with the camera may be clipped while it is being asked for the first time; what is left
+                // of its first ask and the sides that came in still cover it all, so it is begun once none of those is short of two goes.)
+                if (ask.Sweep >= 2 && (ask.Size == best.Many || ask.Founding && !Founding(best, bestN)))
                     best.Begun = true;
                 if (ask.Sweep >= ask.Last && !ask.Again && !ask.Settled && ask.Size == best.Many && bestF / 2 != Land)
                 {
@@ -457,13 +536,72 @@ namespace WeatherSurfaces
                 for (int n = 0; field != null && n < field.Asks.Count; n++)
                     _asksLeft += field.Asks[n].Count * (field.Asks[n].Last - field.Asks[n].Sweep) - (field.Asks[n].Linking ? 0 : field.Asks[n].At);
             }
+            LastSpent = spent;
+            LastWaited = waited;
             if (PerfTrace.On)
-                PerfTrace.Put("light_schedule", "cloud_load,budget,repaid,deferred,spent,queued",
-                    (int)told.CloudWork, told.Budget, repay, _carry, told.Budget + repay - left, _asksLeft);
+            {
+                // (Nothing is put off and repaid any more: those two stay nought, for the reports that read them.)
+                PerfTrace.Put("light_schedule", "cloud_load,budget,repaid,deferred,spent,queued", (int)told.CloudWork, told.Budget, 0, 0, spent, _asksLeft);
+                PerfTrace.Put("light_pace", "wait_ms,waited,first,point_cost_ms_per_million,answer_ms,answered", allowed, waited, spent - waited, costly * 1e6f, _answer, Answered ? 1 : 0);
+            }
         }
+
+        private static void TimeMark(Query at)
+        {
+            if (at == null || _timing == null)
+                return;
+            try
+            {
+                _context.End(at);
+            }
+            catch (Exception ex)
+            {
+                TimeRefused(ex);
+            }
+        }
+
+        // Whether any other of the asks that first cover a lattice is short of two goes.
+        private static bool Founding(Field field, int except)
+        {
+            for (int n = 0; n < field.Asks.Count; n++)
+                if (n != except && field.Asks[n].Founding && field.Asks[n].Sweep < 2)
+                    return true;
+            return false;
+        }
+
+        /// <summary>For the check: the lattices in use that are not begun yet, by grid and kind; empty when all are.</summary>
+        internal static string Unbegun()
+        {
+            var said = new System.Text.StringBuilder();
+            for (int f = 0; f < Fields; f++)
+            {
+                Field field = Now[f / 2]?.Of[f % 2];
+                if (field != null && !field.Begun)
+                    said.Append(f / 2 == Land ? "land" : "grid " + Now[f / 2].Id).Append(f % 2 == 0 ? " fine" : " wide").Append(" (").Append(field.Asks.Count).Append(" asks); ");
+            }
+
+            return said.ToString();
+        }
+
+        /// <summary>For the check: how many points all the lattices in use have, and how many have been asked since everything was let go (each go of a point counts).</summary>
+        internal static long PointsInUse
+        {
+            get
+            {
+                long all = 0;
+                foreach (Own own in Owns)
+                    foreach (Field one in own.Of)
+                        all += one?.Count ?? 0;
+                return all;
+            }
+        }
+
+        internal static long PointsAsked;
 
         private static void Sweep(int f, Field field, in Asked ask, int first, int count, int sweep)
         {
+            if (sweep != 99)
+                PointsAsked += count;
             // (In the first two goes the mean of the goes is begun; see the shader for how a later one is added.)
             for (int done = 0; done < count; done += 65536)
             {
@@ -485,13 +623,27 @@ namespace WeatherSurfaces
             Asked box = ask;
             box.Low = ask.Low - 1 + new Vector3I(0, 0, fromZ);
             box.Size = new Vector3I(ask.Size.X + 1, ask.Size.Y + 1, slices);
-            Tell(f, box, field, 0, 0, 0);
+            Tell(f, box, field, 0, 0, ask.Keeps ? 1 : 0);
+            if (ask.Keeps)
+            {
+                // (Only what is said of the blocks is written anew. The rest is kept as it stands: read from a copy, since a picture of bytes cannot be read where it is written.)
+                if (_clearHad == null)
+                {
+                    _clearHad = Picture(_room.X, _room.Y, _room.Z, Format.R8_UInt, false);
+                    _clearHadView = new ShaderResourceView(_device, _clearHad);
+                }
+
+                _context.CopyResource(_clear, _clearHad);
+                _context.ComputeShader.SetShaderResource(3, _clearHadView);
+            }
+
             _context.ComputeShader.SetShaderResource(0, field.PointsView);
             _context.ComputeShader.SetUnorderedAccessView(0, _clearTo);
             _context.ComputeShader.Set(Parts[4]);
             _context.Dispatch((box.Size.X + 3) / 4, (box.Size.Y + 3) / 4, (box.Size.Z + 3) / 4);
             _context.ComputeShader.SetUnorderedAccessView(0, null);
             _context.ComputeShader.SetShaderResource(0, null);
+            _context.ComputeShader.SetShaderResource(3, null);
         }
 
         // Every lattice that is in use, lit by the sky and the sun of this frame.
@@ -540,9 +692,9 @@ namespace WeatherSurfaces
         // ---- handed to the game's lighting ------------------------------------------------------------------------------
 
         /// <summary>Puts this frame's light where the game's lighting looks for it, or empties the slots. Any context, any thread.</summary>
-        public static void Bind(CommonShaderStage stage)
+        public static void Bind(CommonShaderStage stage, bool empty = false)
         {
-            bool on = _handed && _litView != null;
+            bool on = _handed && _litView != null && !empty;
             stage.SetConstantBuffer(NumbersSlot, on ? _numbers : null);
             stage.SetShaderResource(LitSlot, on ? _litView : null);
             stage.SetShaderResource(ClearSlot, on ? _clearView : null);
@@ -559,8 +711,10 @@ namespace WeatherSurfaces
 
         private static void LetPictures()
         {
-            foreach (IDisposable one in new IDisposable[] { _litView, _litTo, _clearView, _clearTo, _lit, _clear })
+            foreach (IDisposable one in new IDisposable[] { _litView, _litTo, _clearView, _clearTo, _lit, _clear, _clearHadView, _clearHad })
                 try { one?.Dispose(); } catch { }
+            _clearHadView = null;
+            _clearHad = null;
             _litView = _clearView = null;
             _litTo = _clearTo = null;
             _lit = _clear = null;
@@ -578,8 +732,14 @@ namespace WeatherSurfaces
         /// <summary>Everything of it on the card, and all that is known. (Begun again from nothing with the next frame that wants it.)</summary>
         public static void Release()
         {
-            _carry = 0;
             _handed = false;
+            LetClocks();
+            _timing = null;
+            _clockRefused = false;
+            _unanswered = Pace.Stale;
+            _answer = -1f;
+            Array.Clear(KindCost, 0, KindCost.Length);
+            LastSpent = LastWaited = 0;
             foreach (Own own in Owns)
                 foreach (Field field in own.Of)
                     Let(field);
@@ -603,6 +763,7 @@ namespace WeatherSurfaces
 
             _device = null;
             _asksLeft = 0;
+            PointsAsked = 0;
         }
     }
 }
