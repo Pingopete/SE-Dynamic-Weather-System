@@ -61,13 +61,43 @@ namespace WeatherSurfaces
             string result = null;
             var thread = new Thread(() =>
             {
+                // One preparation at a time on this machine (two builds begun close together, say). Two at once would each build every
+                // shader, and could leave the two files of one shader in the cache from different builds, which the game then throws away.
+                // The second waits for the first and then finds the work done. (A first one that was killed gives its turn up.)
+                Mutex turn = null;
+                bool mine = false;
                 try
                 {
+                    if (!planOnly)
+                    {
+                        turn = new Mutex(false, "WeatherSurfaces.ShaderPrep");
+                        try
+                        {
+                            mine = turn.WaitOne(TimeSpan.FromMinutes(45));
+                        }
+                        catch (AbandonedMutexException)
+                        {
+                            mine = true;
+                        }
+                    }
+
                     result = Work(gameBin, dataDir, cacheDir, overlayPath, listPath, shadersBase, Math.Max(1, workers), planOnly);
                 }
                 catch (Exception ex)
                 {
                     result = "FAILED\n" + ex;
+                }
+                finally
+                {
+                    try
+                    {
+                        if (mine)
+                            turn.ReleaseMutex();
+                        turn?.Dispose();
+                    }
+                    catch
+                    {
+                    }
                 }
             }, 64 * 1024 * 1024) { Name = "WS shader prep" };
             thread.Start();
@@ -193,6 +223,8 @@ namespace WeatherSurfaces
 
                 string shipped = Path.Combine(content, "ShaderCache");
                 string scratchCache = Path.Combine(MyFileSystem.UserDataPath, "ShaderCache2");
+                if (!planOnly)
+                    Tidy(cacheDir);
                 var fillTimer = Stopwatch.StartNew();
                 int next = -1;
                 var threads = new List<Thread>();
@@ -311,7 +343,44 @@ namespace WeatherSurfaces
                 return;
             }
 
+            // Its place in the cache may hold something the game would not accept (that is why it was built): one file of the two, as a run
+            // that was stopped half way leaves it, or a damaged one. The game deletes such a pair when it meets it and builds the shader
+            // itself; here it is taken away for the new pair, so that the game does not have to. Not if it was written in the last seconds:
+            // then somebody (the game) may be in the middle of writing it, and it is left alone.
             Directory.CreateDirectory(cacheDir);
+            if (Present(cacheDir, name, profile, text))
+            {
+                job.State = "ready";    // (somebody put it there while this one was being built)
+                return;
+            }
+
+            bool settled = true;
+            foreach (string kind in new[] { ".hash", ".cache" })
+            {
+                var there = new FileInfo(Path.Combine(cacheDir, name + "." + profile + kind));
+                if (there.Exists && (DateTime.UtcNow - there.LastWriteTimeUtc).TotalSeconds < 10)
+                    settled = false;
+            }
+
+            if (!settled)
+            {
+                job.State = "left";
+                job.Note = "its place in the cache is being written by somebody else just now; left to them";
+                return;
+            }
+
+            foreach (string kind in new[] { ".hash", ".cache" })
+            {
+                try
+                {
+                    File.Delete(Path.Combine(cacheDir, name + "." + profile + kind));
+                }
+                catch
+                {
+                    // (In use: MoveIn leaves it, and the test below says so.)
+                }
+            }
+
             foreach (string kind in new[] { ".hash", ".cache" })
             {
                 string file = name + "." + profile + kind;
@@ -326,6 +395,32 @@ namespace WeatherSurfaces
             {
                 job.State = "left";
                 job.Note = "built, but its place in the cache holds something else; the game will sort that out itself";
+            }
+        }
+
+        // What a run that was stopped half way left behind: its spare files in the cache folder (the game never reads them: their names end
+        // otherwise) and its scratch folder. Only old ones, so that nothing of a run in progress is touched.
+        private static void Tidy(string cacheDir)
+        {
+            try
+            {
+                if (Directory.Exists(cacheDir))
+                {
+                    foreach (string spare in Directory.GetFiles(cacheDir, "*.ws-????????.tmp"))
+                    {
+                        if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(spare)).TotalHours >= 1)
+                            File.Delete(spare);
+                    }
+                }
+
+                foreach (string old in Directory.GetDirectories(Path.GetTempPath(), "ws-prep-??????????"))
+                {
+                    if ((DateTime.UtcNow - Directory.GetCreationTimeUtc(old)).TotalHours >= 6)
+                        Directory.Delete(old, true);
+                }
+            }
+            catch
+            {
             }
         }
 

@@ -147,7 +147,7 @@
 
   <!-- The check of a changed overlay, and the game's own shaders built against it, are done here too, before the new plugin is put where the game reads it: so the game does not spend minutes on them with the player waiting (tools/prep-game-shaders.ps1). Only for a build that is put there: it writes to the game's shader cache. -->
   <Target Name="PrepGameShaders" AfterTargets="WarmShaders" BeforeTargets="DeployToPulsar" Condition="'$(DeployToPulsarOnBuild)' == 'true' And Exists('tools/prep-game-shaders.ps1')">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File tools/prep-game-shaders.ps1" ContinueOnError="true" StandardOutputImportance="high" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File tools/prep-game-shaders.ps1 -PluginDll &quot;$(TargetPath)&quot; -GameBin &quot;$(GameBin)&quot;" ContinueOnError="true" StandardOutputImportance="high" />
   </Target>
 
   <Target Name="DeployToPulsar" AfterTargets="Build" Condition="'$(DeployToPulsarOnBuild)' == 'true'">

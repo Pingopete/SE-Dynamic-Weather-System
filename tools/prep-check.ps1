@@ -15,6 +15,8 @@
 #   3. A second run with nothing changed: no check, nothing built, ready in seconds.
 #   4. What voids what: one byte of the overlay; one define of one shader; another game (its programs; one byte of one
 #      of its shader files); another compiler.
+#   5. A cache with damaged entries (a changed byte, half a pair, a file cut short) is mended; two runs at once do not
+#      get in each other's way.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\prep-check.ps1 [-RenderLog <VRageRender-DirectX11_*.log>] [-Cores 4]
 param(
@@ -319,6 +321,46 @@ Expect "a pass file whose recorded list of checked shaders and defines is anothe
 [IO.File]::WriteAllText($pass.FullName, $whole)
 $r = Run-Prep @("-PlanOnly")
 Expect "the pass as it was: no check" ($r.CheckSkipped)
+
+# --- 5. a damaged cache; two runs at once -----------------------------------------------------------------------------------
+# (The game throws a pair of files away when one is missing or they do not belong together, and builds the shader itself. The tool has to
+# mend such a place, or the wait it is there to save comes back; and two runs at once must not leave such pairs behind.)
+Write-Host "`n== A damaged cache; two runs at once ==" -ForegroundColor Cyan
+$whole = $cache
+$cache = Join-Path $Work "ShaderCache2.damaged"
+if (Test-Path $cache) { Remove-Item $cache -Recurse -Force }
+Copy-Item $whole $cache -Recurse
+$small = @(Get-ChildItem $cache -Filter "*.cache" | Sort-Object Length | Select-Object -First 4)
+$stamp = $small[0].LastWriteTimeUtc
+$bytes = [IO.File]::ReadAllBytes($small[0].FullName); $at = [int]($bytes.Length / 2); $bytes[$at] = $bytes[$at] -bxor 0x5A
+[IO.File]::WriteAllBytes($small[0].FullName, $bytes); [IO.File]::SetLastWriteTimeUtc($small[0].FullName, $stamp)       # one byte, the same size and date
+Remove-Item $small[1].FullName                                                                                       # half a pair, as a run stopped half way leaves it
+Remove-Item ($small[2].FullName -replace "\.cache$", ".hash")
+$stamp = $small[3].LastWriteTimeUtc; $bytes = [IO.File]::ReadAllBytes($small[3].FullName)
+[IO.File]::WriteAllBytes($small[3].FullName, $bytes[0..([int]($bytes.Length / 2))]); [IO.File]::SetLastWriteTimeUtc($small[3].FullName, $stamp)   # cut short
+$r = Run-Prep @("-PlanOnly")
+Expect "a changed byte, a missing half and a file cut short are each seen as not ready" ($r.State -eq "NOT READY" -and $r.Built -eq 4 -and $r.Ready -eq $lines.Count - 4) ("{0} to build" -f $r.Built)
+$r = Run-Prep @()
+Expect "  and are built again and put in their place" ($r.State -eq "READY" -and $r.Built -eq 4 -and $r.Left -eq 0 -and $r.Failed -eq 0) ("{0}: {1} built, {2} left to the game" -f $r.State, $r.Built, $r.Left)
+$r = Run-Prep @("-PlanOnly")
+Expect "  after which all are ready" ($r.State -eq "READY" -and $r.Ready -eq $lines.Count)
+
+$cache = Join-Path $Work "ShaderCache2.twice"
+if (Test-Path $cache) { Remove-Item $cache -Recurse -Force }
+New-Item -ItemType Directory -Force $cache | Out-Null
+$lightList = Join-Path $Work "GameShaders.light.txt"
+$light = @([IO.File]::ReadAllLines($list) | Where-Object { $_ -notmatch "Triplanar" })
+[IO.File]::WriteAllLines($lightList, $light)
+$arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $tool, "-PluginDll", $PluginDll, "-GameBin", $GameBin, "-DataDir", $data, "-CacheDir", $cache, "-Cores", $Cores, "-Overlay", $Overlay, "-List", $lightList)
+$jobs = @(1, 2 | ForEach-Object { Start-Job -ScriptBlock { param($x) (& powershell @x 2>&1 | Out-String) } -ArgumentList (, $arguments) })
+$texts = @($jobs | ForEach-Object { Receive-Job $_ -Wait }); $jobs | Remove-Job
+$states = @($texts | ForEach-Object { if ($_ -match "prepared ahead: (READY|NOT READY|FAILED)") { $Matches[1] } else { "?" } })
+$builtEach = @($texts | ForEach-Object { if ($_ -match "(\d+) built now") { [int]$Matches[1] } else { -1 } })
+Expect "two runs at once: both end ready, and each shader was built by one of them only" ($states[0] -eq "READY" -and $states[1] -eq "READY" -and $builtEach[0] + $builtEach[1] -eq $light.Count) ("{0} and {1}; {2} and {3} built of {4}" -f $states[0], $states[1], $builtEach[0], $builtEach[1], $light.Count)
+$r = Run-Prep @("-PlanOnly", "-List", $lightList)
+Expect "  and every pair in the cache is one the game would take" ($r.State -eq "READY" -and $r.Ready -eq $light.Count)
+Expect "  and no spare file is left" (@(Get-ChildItem $cache -Filter "*.tmp").Count -eq 0)
+$cache = $whole
 
 Write-Host ""
 Write-Host ("work folder: " + $Work)

@@ -273,11 +273,19 @@ namespace WeatherSurfaces
                 // Any doubt about a pass: the check itself.
             }
 
+            int planned = plan.Files.Count;
             bool ok = ShaderOverride.Validate(vanillaDir, stagingBase, plan, out log);
             if (changed != null)
                 log = changed + "\r\n" + log;
-            if (ok)
+
+            // Only a check that kept every file and built every shader it meant to is remembered. One that left a part out (the grass, the
+            // sky's light, the moon's mark) or skipped a shader may have done so for a passing reason, the game's process short of memory
+            // say; remembered, that part would stay out for as long as nothing else changed. Not remembered, it is checked again next
+            // time, as every set was before there were passes.
+            if (ok && plan.Files.Count == planned && (log == null || log.IndexOf("skipped (", StringComparison.Ordinal) < 0))
                 Write(passDir, plan, where);
+            else if (ok)
+                log += "\r\n(This check left something out, so it is not remembered: it runs again next time.)";
             return ok;
         }
 
@@ -337,7 +345,10 @@ namespace WeatherSurfaces
                     left.Add(file.Key);
             }
 
-            plan.Files.RemoveAll(file => !kept.Contains(file.Key));
+            // (A check that left a file out is not remembered, see Check; a record of one is not taken either.)
+            if (left.Count > 0)
+                return false;
+
             plan.CheckedBefore = true;
             log = "Overlay shader already checked with exactly these files, this game and this compiler (" + when + "): not compiled again."
                 + (left.Count > 0 ? "\r\nLeft out, as that check found: " + string.Join(", ", left) + "." : "");

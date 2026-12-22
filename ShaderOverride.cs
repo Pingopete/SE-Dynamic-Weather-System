@@ -350,7 +350,8 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 plan.Files.Add(new KeyValuePair<string, string>(OverlayRelativePath, overlaySource));
                 plan.Parts = FingerprintParts(vanillaShadersDir, liveDir, plan.Files);
                 plan.Fingerprint = ShaderPass.NameOf(plan.Parts);
-                plan.AlreadyLive = IsLiveCurrent(liveDir, plan.Files, plan.Fingerprint);
+                // (If the game's own shader files could not all be read, the name says nothing about them, and nothing is taken as current.)
+                plan.AlreadyLive = !Array.Exists(plan.Parts, part => part.StartsWith("game=unknown", StringComparison.Ordinal)) && IsLiveCurrent(liveDir, plan.Files, plan.Fingerprint);
 
                 log = null;
                 return plan;
@@ -933,7 +934,9 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
             string plugin = ShaderPass.Sha(Encoding.UTF8.GetBytes(sb.ToString()));
 
             // What the check builds: a pass says nothing about a shader it did not build.
+            // (Bump the number when the check's RULES change, what it demands of a build, without the lists below changing.)
             sb.Clear();
+            sb.Append("rules:1").Append('\0');
             foreach (Variant variant in Variants)
                 sb.Append(variant).Append('\0');
             foreach (string[] reader in CsmReaders)
