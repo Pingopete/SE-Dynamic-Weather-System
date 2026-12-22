@@ -27,7 +27,7 @@ namespace WeatherSurfaces
     /// For that the lighting has a shader of its own here: the game's text as this plugin patches it, with the reading of the lattices taken out and the fetching put in
     /// (Shaders\SurfaceFew.hlsli). It is put in the place of the game's in the moment before the game draws with it. Left in one shader with the reading, the fetching saved a third to a half
     /// as much: a shader is given room for the most it may ever need, and the whole of it ran as slowly as the reading had it run. So the game's own shader has nothing of this in
-    /// it, and at the first step nothing here runs: the picture and its cost are what they were.
+    /// it, and at the first step nothing here runs, but that this shader is made ready once in the background: the picture and its cost are what they were.
     ///
     /// If anything it needs is missing, or not ready yet, or fails, the game's shader is left in its place and every pixel asks for itself.
     /// </summary>
@@ -81,6 +81,7 @@ namespace WeatherSurfaces
                 if (_few != null && ++_idle > KeptFrames)
                     lock (Gate)
                         LetPictures();
+                Prepare();
                 return;
             }
 
@@ -131,6 +132,23 @@ namespace WeatherSurfaces
             {
                 _failed = true;
                 Plugin.Log("Bounce and sky light for fewer pixels stopped; every pixel works it out: " + ex);
+            }
+        }
+
+        // The lighting's own shader made ready beforehand, off to the side and once, so that the row works as soon as it is moved (it takes the best part of a second, and
+        // `/ws perf levels` would else measure the full picture for most of the row's first hold).
+        private static void Prepare()
+        {
+            if (_lighting != null || _failed || !LightLattice.Handed || !Patched())
+                return;
+            try
+            {
+                LightingReady(ShelterFeed.CurrentDevice());
+            }
+            catch (Exception ex)
+            {
+                _failed = true;
+                Plugin.Log("Bounce and sky light for fewer pixels cannot be had: " + ex);
             }
         }
 
@@ -191,9 +209,12 @@ namespace WeatherSurfaces
                 DeviceContext game = SunShadow.ContextOf(list);
                 var its = _gamesShader.Invoke(null, new[] { _gamesId.GetValue(null) }) as PixelShader;
                 using (PixelShader now = game.PixelShader.Get())
-                    if (_lighting == null || its == null || now == null || now.NativePointer != its.NativePointer)
+                    if (its == null || now == null || now.NativePointer != its.NativePointer)
                         return;
-                game.PixelShader.Set(_lighting);
+                // (Not while the drawing thread lets go of it: the world would be lit by no shader at all.)
+                lock (Gate)
+                    if (_lighting != null)
+                        game.PixelShader.Set(_lighting);
             }
             catch (Exception ex)
             {
@@ -220,11 +241,13 @@ namespace WeatherSurfaces
         private static string _patchedOf;
         private static bool _patched;
 
-        // Made off to the side, the first time it is wanted. Until it is there the light is worked out for every pixel.
-        private static bool LightingReady(Device device)
+        // Made off to the side (Prepare). Until it is there the light is worked out for every pixel.
+        internal static bool LightingReady(Device device)
         {
             if (_lighting != null)
                 return true;
+            if (device == null)
+                return false;
             if (_making == null)
                 _making = Task.Run(() =>
                 {
@@ -241,7 +264,8 @@ namespace WeatherSurfaces
                 });
             if (!_making.IsCompleted)
                 return false;
-            _lighting = new PixelShader(device, _making.GetAwaiter().GetResult());
+            lock (Gate)
+                _lighting = new PixelShader(device, _making.GetAwaiter().GetResult());
             return true;
         }
 
@@ -480,6 +504,9 @@ namespace WeatherSurfaces
             _context = null;
             _device = null;
         }
+
+        /// <summary>For the check: whether its pictures are on the card.</summary>
+        internal static bool Holds => _few != null;
 
         /// <summary>For the check, which times them apart: how many of the four parts are done.</summary>
         internal static int PartsDone = 4;

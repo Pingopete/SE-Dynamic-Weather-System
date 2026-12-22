@@ -285,6 +285,20 @@ namespace WeatherSurfaces
             });
         }
 
+        // The worst there can be for neighbours to answer for each other: blades of grass a pixel wide, each on a depth of its own and facing its own way.
+        private static void Blades(Pictured p)
+        {
+            var any = new Random(7);
+            for (int k = 0; k < p.Depth.Length; k++)
+            {
+                if (p.Depth[k] <= 0f)
+                    continue;
+                double round = any.NextDouble() * 2.0 * Math.PI, off = 0.3 * any.NextDouble();
+                p.Depth[k] *= (float)(1.0 + 0.2 * any.NextDouble());
+                p.Normal[k] = (uint)((0.5 + off * Math.Cos(round)) * 1023.0) | (uint)((0.5 + off * Math.Sin(round)) * 1023.0) << 10 | 1023u << 20;
+            }
+        }
+
         private static double Tone(double v)
         {
             v = Math.Max(v, 0.0);
@@ -413,6 +427,8 @@ namespace WeatherSurfaces
                 {
                     MatrixD look = MatrixD.CreateWorld(view.At, Vector3D.Transform(Vector3D.Normalize(view.To - view.At), MatrixD.CreateRotationY(turned)), new Vector3D(0, 1, 0));
                     Picture(view, look, tanX, tanY, near, p);
+                    if (Environment.GetEnvironmentVariable("WS_LIGHT_GRASS") == "1")
+                        Blades(p);
                     c.UpdateSubresource(p.Depth, depth, 0, wide * 4);
                     c.UpdateSubresource(p.Colour, colour, 0, wide * 4);
                     c.UpdateSubresource(p.Normal, normal, 0, wide * 4);
@@ -632,6 +648,69 @@ namespace WeatherSurfaces
                     double count = (double)lit * Math.Max(sway - 1, 1);
                     for (int step = 1; step <= steps; step++)
                         _say("      one in " + (int)PerfPage.LightPixels.Values[step] + ", the camera turning a third of a pixel a frame: what is off changes by " + F(Math.Sqrt(sum[step] / count), "0.000") + " steps from frame to frame (the full picture itself by " + F(Math.Sqrt(own / count), "0.00") + "), by more than 4 at " + F(100.0 * jumps[step] / count, "0.0000") + "% of the pixels");
+                }
+
+                // The step moved up and down in flight, with the bounce light brought up to date every eighth frame: each picture must be what it would be had that step always been
+                // set. (Drawn again with everything of LightFew's own made anew: what a frame before had left behind would show as a difference.)
+                int flips = int.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_FLIPS") ?? "0");
+                if (flips > 0)
+                {
+                    int hadBounce = WeatherState.PerfBounce, left = 0;
+                    Vector3D at = view.At, to = view.To, along = Vector3D.Normalize(to - at);
+                    along.Y = 0.0;
+                    var steps = new[] { 1, 2, 1, 0, 2, 2, 0, 1, 1 };
+                    string worst16 = "";
+                    try
+                    {
+                        for (int n = 0; n < flips; n++)
+                        {
+                            WeatherState.PerfBounce = PerfPage.Bounce.Last;
+                            view.At = at + along * (0.4 * n);
+                            view.To = to + along * (0.4 * n);
+                            Look(n * 0.02);
+                            int step = steps[n % steps.Length];
+                            Shade(step, pixel, 1);
+                            Vector3[] got = Read(device, target, wide, high);
+                            LightFew.Release();
+                            Light(c, step, pixel);
+                            c.ClearState();
+                            Vector3[] anew = Read(device, target, wide, high);
+                            Shade(0, pixel, 1);
+                            Vector3[] every = Read(device, target, wide, high);
+                            int other = 0, far16 = 0;
+                            for (int k = 0; k < got.Length; k++)
+                            {
+                                other += got[k] != anew[k] ? 1 : 0;
+                                far16 += Math.Abs(Tone(Lum((Vector3D)got[k]) * shown) - Tone(Lum((Vector3D)every[k]) * shown)) > 16.0 ? 1 : 0;
+                            }
+
+                            left += other > 0 ? 1 : 0;
+                            worst16 += " " + far16;
+                        }
+                    }
+                    finally
+                    {
+                        WeatherState.PerfBounce = hadBounce;
+                        view.At = at;
+                        view.To = to;
+                    }
+
+                    _failed |= left > 0;
+                    _say("      the step moved up and down in flight, bounce light every eighth frame: " + (left == 0 ? "nothing left over from a frame before in any of " + flips + " frames" : left + " OF " + flips + " FRAMES SHOW SOMETHING OF A FRAME BEFORE") + "; pixels off by more than 16 against every pixel asking, frame by frame:" + worst16);
+
+                    // And the memory: given back once every pixel has asked for itself for so many frames.
+                    Shade(PerfPage.LightPixels.Last, pixel, 1);
+                    bool held = LightFew.Holds;
+                    Shade(0, pixel, 1);
+                    for (int n = 0; n < 700; n++)
+                        LightFew.BeforeLighting(null);
+                    bool still = LightFew.Holds;
+                    _failed |= !held || still;
+                    _say("      its pictures: " + (held && !still ? "given back 600 frames after the first step is set again" : "HELD " + held + ", STILL HELD " + still));
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    while (!LightFew.LightingReady(device) && watch.ElapsedMilliseconds < 60000)
+                        Thread.Sleep(1);
+                    _say("      its shader, kept from before, is ready " + watch.ElapsedMilliseconds + " ms after it is first asked for");
                 }
 
                 frame?.Dispose();

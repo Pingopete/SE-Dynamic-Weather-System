@@ -13,6 +13,7 @@ namespace WeatherSurfaces
     internal static partial class LightLattice
     {
         private static int _sinceSky;                   // frames since the sky was last taken
+        private static int _flashLeft;                  // frames yet for which it is taken every frame, for lightning
         private static readonly Vector4[] WasDiscs = new Vector4[LightDiscs.Most * 2];
         private static int _wasDiscs;
         private static Vector3 _wasAround, _wasBeam, _wasSun, _wasUp, _wasGround;
@@ -29,7 +30,9 @@ namespace WeatherSurfaces
         {
             int every = (int)PerfPage.Value(PerfPage.Bounce);
             _sinceSky++;
-            if (every <= 1 || _sinceSky >= every || _sinceSky < 1 || Lightning.Active || SkyChanged(told))
+            // (Lightning, and a few frames past its end: the picture of the sky it lit is drawn one frame in four, and the last of the flash must not stay on in rooms.)
+            _flashLeft = Lightning.Active ? 6 : Math.Max(_flashLeft - 1, 0);
+            if (every <= 1 || _sinceSky >= every || _sinceSky < 1 || _flashLeft > 0 || SkyChanged(told))
                 return true;
             return false;
         }
