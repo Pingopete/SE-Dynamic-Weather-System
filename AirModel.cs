@@ -72,6 +72,26 @@ namespace WeatherSurfaces
         public static float StormsElse = 0.2f;                      // the share of the instability above the lid that the others get: they stay heaps, some with a shower
         public static float StormsMore = 0.25f;                     // how much more the low air is worth for each 1 of Thunderstorms over 1
         public static float FlashFrom = 0.5f, FlashTo = 0.68f;      // share of a storm's life at which its lightning begins to go, and is gone: its rain has choked what rose into it
+        // (trials of the water of the air higher up: at these values the model is as it was)
+        public static float TryHighGo = 0.6f;                       // share of the wind up there that carries that air
+        public static float TryBack = 0f;                           // how much of what flows across the lines of pressure low down comes back higher up and carries that air
+        public static float TryBackLows = 0f;                       // the same with the lows' own inflow in it
+        public static float TryKeen = 0f;                           // 1: that air is read off a smooth curve when it is carried (cubic, held between its neighbours) and so is not smeared out
+        public static float TryEvery = 1f;                          // it is carried once in so many steps
+        public static float TryFreeze = 0f;                         // how much of the water itself, not of the fullness, is what is carried: air that gets into colder country fills up
+        public static float TryHighFrom = 0.45f, TryHighFull = 1f;   // fullness from which there is high cloud, and where it closes
+        public static float TryHighLift = 4f, TryHighTo = 1.15f, TryHighRest = 0.25f, TryHighRain = 1.2f, TryHighSink = 0.8f;
+        public static float TryGets = 0f;                           // share of the water the low air loses by stirring that the air higher up gets
+        // (trials of the low water and the low sheets)
+        public static float TryBetween = 0f;                        // where the sun throws heaps up, how much of the cover goes: the air that rises in them sinks again between them, and is clear there
+        public static float TryClimbs = 0.25f;                      // how much of the broad lift is air blown up a slope
+        public static float TrySlopeRain = 0f;                      // how much of the water that air blown up a slope can no longer hold falls there
+        public static float TryVents = 0.5f;                        // water that the heaps take up out of the low air
+        public static float TrySource = 0f;                         // 1: the control Moisture says how much water the ground has to give, and not how full it can fill the air
+        public static float TryHighRoot = 0f;                       // 1: how much of the sky the high cloud hides goes by the usual rule for cloud in air that is not equally full everywhere, 1 - root((1 - h) / (1 - from)), and not by an S curve
+        public static float TryBackWarm = 1f;                       // the warmth up there goes with that return flow too (0: what the flow brings and what its sinking and rising do to the warmth cancel out)
+        public static float TrySlopeShown = 0f;                     // over 0: what of that rain of the slopes goes over this much is told as steady rain too
+        public static float TryPlain = 0f;                          // (trial: the plain form only, for what has not been put into the wide one)
         // anvils
         public static float AnvilFrom = 0.55f;                      // share of the room under the top of the weather from which a tower through its lid begins to spread
         public static float AnvilBegins = 1.2f, AnvilSpreads = 0.6f, AnvilStretch = 4f; // half-widths of its tower that it begins with, and that it grows by while that stands; and how much longer it gets down the wind for each of its lean
@@ -352,6 +372,6 @@ namespace WeatherSurfaces
 
         private float Sizes => Math.Max(By.LowsSize, 0.1f);
         /// <summary>How near to full the ground can bring the air: less in thin air and on a planet with little water, more by the owner's moisture.</summary>
-        private float Holds => Math.Min(0.9f * (float)Math.Sqrt(Math.Min(Air, 1f)) * Supply * By.Moisture, 1.25f);
+        private float Holds => Math.Min(0.9f * (float)Math.Sqrt(Math.Min(Air, 1f)) * Supply * (AirRules.TrySource > 0f ? 1f : By.Moisture), 1.25f);
     }
 }
