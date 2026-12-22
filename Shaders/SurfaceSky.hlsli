@@ -192,10 +192,11 @@ void WS_AskSky(float3 position, float3 normal, float3 view, float kind)
 
 float WS_CornerLeft(float occluded)
 {
-    float left = max(saturate(1.0 - (1.0 - occluded) * frame_.Light.aoIndirectLight), 0.02), shows = left;
-    [branch] if (wsFlashHue[1].w != 0.0)        // ("Corner shade", less 1)
-        shows = pow(left, 1.0 + wsFlashHue[1].w);
-    return lerp(shows, 1.0, wsLattice.room) / left;
+    float left = max(saturate(1.0 - (1.0 - occluded) * frame_.Light.aoIndirectLight), 0.02), k = wsFlashHue[1].w;
+    // ("Corner shade", less 1. In rooms and by walls the lattice finds the shade of corners and the game's is left out: there it can only be made more.)
+    [branch] if (k != 0.0)
+        return (k < 0.0 ? lerp(pow(left, 1.0 + k), 1.0, wsLattice.room) : lerp(left, 1.0, wsLattice.room) * pow(left, k)) / left;
+    return lerp(left, 1.0, wsLattice.room) / left;
 }
 
 float3 WS_AmbientDiffuse(float3 albedo, float3 normal, float farFactor, float3 position, float3 view, float occluded, float kind)

@@ -890,7 +890,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Shade", 0f, 1f, 2, () => WeatherState.SkyShade, v => WeatherState.SkyShade = v, 1f, null,
                 "How much walls and roofs keep the sky's light off.");
             AddSlider(ref y, "Corner shade (x)", 0f, 3f, 2, () => WeatherState.CornerShade, v => WeatherState.CornerShade = v, 1f, null,
-                "How dark corners and seams are, where surfaces meet. 0: none. Uses the game's ambient occlusion, which must be on.");
+                "How dark small corners and seams are, where surfaces meet, and grass at its foot. Over 1 deepens them indoors too. Needs the game's ambient occlusion on.");
             AddSubtitle(ref y, "Under cloud");
             AddSlider(ref y, "Cloud shadow", 0f, 1f, 2, () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 1f, null,
                 "How dark cloud shadows are.");

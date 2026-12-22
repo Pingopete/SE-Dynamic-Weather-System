@@ -100,6 +100,8 @@ namespace WeatherSurfaces
                 }
             });
 
+            // (WS_LIGHT_SHADE: "Shade colour" and "Corner shade" as set, and how much the game's corner darkening finds open, 0 to 1, everywhere alike.)
+            float[] shade = Set("WS_LIGHT_SHADE");
             DeviceContext c = device.ImmediateContext;
             var owned = new List<IDisposable>();
             try
@@ -119,11 +121,19 @@ namespace WeatherSurfaces
                 var pictures = new Dictionary<int, ShaderResourceView>
                 {
                     [0] = Sent(depth, wide, high, Format.R32_Float, 4), [1] = Sent(colour, wide, high, Format.R8G8B8A8_UNorm_SRgb, 4), [2] = Sent(normal, wide, high, Format.R10G10B10A2_UNorm, 4),
-                    [3] = Sent(more, wide, high, Format.R8G8B8A8_UNorm, 4), [4] = Sent(new ushort[wide * high], wide, high, Format.R8G8_UInt, 2), [12] = Sent(new byte[] { 255 }, 1, 1, Format.R8_UNorm, 1),
+                    [3] = Sent(more, wide, high, Format.R8G8B8A8_UNorm, 4), [4] = Sent(new ushort[wide * high], wide, high, Format.R8G8_UInt, 2), [12] = Sent(new byte[] { (byte)(shade.Length > 2 ? 255f * shade[2] : 255f) }, 1, 1, Format.R8_UNorm, 1),
                     [19] = Sent(sunlit, wide, high, Format.R8_UNorm, 1), [15] = Sent(Lut(), 64, 64, Format.R32G32_Float, 8),
                     [ShaderOverride.SkyLightSlot] = Sent(SkyCells(), 8, 7, Format.R32G32B32A32_Float, 16), [ShaderOverride.SkySeenSlot] = Weather == 3 ? null : _skyView,
                 };
 
+                // (All else in it nought, which is what the shader has with nothing there.)
+                var numbers = new Vector4[System.Runtime.InteropServices.Marshal.SizeOf(Sky.SurfaceLightKind) / 16];
+                int hue = (int)System.Runtime.InteropServices.Marshal.OffsetOf(Sky.SurfaceLightKind, "FlashHue0") / 16;
+                numbers[hue].W = shade.Length > 0 ? shade[0] - 1f : 0f;
+                numbers[hue + 1].W = shade.Length > 1 ? shade[1] - 1f : 0f;
+                Buffer dials = shade.Length == 0 ? null : Buffer.Create(device, numbers, new BufferDescription(numbers.Length * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+                if (dials != null)
+                    owned.Add(dials);
                 Buffer frame = Buffer.Create(device, Frame(look, tanX, tanY, near, wide, high), new BufferDescription(2048, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
                 owned.Add(frame);
                 VertexShader whole;
@@ -182,6 +192,8 @@ namespace WeatherSurfaces
                         foreach (KeyValuePair<int, ShaderResourceView> one in pictures)
                             c.PixelShader.SetShaderResource(one.Key, one.Value);
                         LightLattice.Bind(c.PixelShader);
+                        if (dials != null)
+                            c.PixelShader.SetConstantBuffer(Sky.SurfaceLightSlot, dials);
                         c.OutputMerger.SetRenderTargets(into);
                         c.Draw(3, 0);
                     }, () => c.ClearState());
@@ -391,6 +403,32 @@ namespace WeatherSurfaces
 
         private static void Sheet(View view, MatrixD look, double tanX, double tanY, Vector3[] today, Vector3[] ours, int wide, int high, string folder)
         {
+            // (WS_LIGHT_ALONE: no sheet, but our picture's own light, three floats a pixel at half the size each way, with those words on the end of its name: for setting several beside each other.)
+            string alone = Environment.GetEnvironmentVariable("WS_LIGHT_ALONE");
+            if (alone != null)
+            {
+                using (var file = new BinaryWriter(File.Create(Path.Combine(folder, "light-" + SkyNames[view.Weather] + "-" + view.Name.Replace(",", "").Replace(" ", "-") + alone + ".raw"))))
+                    for (int y = 0; y + 1 < high; y += 2)
+                        for (int x = 0; x + 1 < wide; x += 2)
+                        {
+                            Vector3 one = Vector3.Zero;
+                            double seen = 1.0;
+                            for (int k = 0; k < 4; k++)
+                            {
+                                int from = x + (k & 1) + wide * (y + (k >> 1));
+                                bool sky = ours[from] == Vector3.Zero;
+                                Vector3D way = sky ? Vector3D.Normalize(Ray(look, tanX, tanY, (x + 0.5) / wide, (y + 0.5) / high)) : Vector3D.Zero;
+                                one += (sky && way.Y > 0.0 && !Nearest(view.At, way, 2000.0, out _, out _, out _, ref seen) ? (Vector3)SkyFrom(way) : ours[from]) * 0.25f;
+                            }
+
+                            file.Write(one.X);
+                            file.Write(one.Y);
+                            file.Write(one.Z);
+                        }
+
+                return;
+            }
+
             int paths = int.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_TRUTH") ?? "60");
             const int w = 685, h = 358;
             var lines = new Vector3[3 * w * h];

@@ -442,7 +442,17 @@ namespace WeatherSurfaces
                 told.Discs[1] = new Vector4(BallGives, 0f);
             }
 
+            // (WS_LIGHT_BOUNCE: "Bounce light" and "Bounce colour" as set, the second left out: 1.)
+            float[] bounce = Set("WS_LIGHT_BOUNCE");
+            told.Bounce = bounce.Length > 0 ? bounce[0] : 1f;
+            told.BounceColour = bounce.Length > 1 ? bounce[1] : 1f;
             return told;
+        }
+
+        private static float[] Set(string name)
+        {
+            string said = Environment.GetEnvironmentVariable(name);
+            return string.IsNullOrEmpty(said) ? new float[0] : said.Split(',').Select(s => float.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
         }
 
         internal static bool WithLand = true;
