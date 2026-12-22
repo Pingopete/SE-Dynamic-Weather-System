@@ -76,7 +76,7 @@ namespace WeatherSurfaces
         private sealed class FarFlashes : IDisposable
         {
             private const int Slot = 9;                                     // (b9: the borders' numbers take it up after this, their own way)
-            private const double Reach = 6500.0;                            // FarFlashReach
+            private const double Reach = 7000.0;                            // FarFlashReach
             // Flashes that are so near that their light is over a good part of the picture: no more of them at once than so many times the whole picture. The rest wait until one is over: each lasts
             // a few tenths of a second.
             private const double PicturesMost = 1.5;

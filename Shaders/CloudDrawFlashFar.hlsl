@@ -5,8 +5,8 @@
 // side and so far under its top. All else is as CloudDrawFlash.hlsl has it: the light goes by where the cloud of this pixel really stands, through the air before it, and over the cloud's own shape.
 #include "CloudDrawFlashFarList.hlsl"
 
-// The furthest from a flash that its cheap light goes, metres: there it is under a hundredth of what it is on the cloud over the flash. (As FarReach in CloudDrawFar.cs.)
-static const float FarFlashReach = 6500.0;
+// The furthest from a flash that its cheap light goes, metres: there it is a hundredth of what it is close by, and it goes out softly on the way (on an even veil of cloud its edge was seen, as that of a disc). (As FarReach in CloudDrawFar.cs.)
+static const float FarFlashReach = 7000.0;
 
 // How much of what is so far off is seen through the rain in front of it.
 float FarFlashRain(float2 pos, float far)
@@ -30,7 +30,7 @@ float3 FarFlashLit(uint n, float3 p)
     // (How many times as far off as the edge of its cloud the place is, that way.)
     float out1 = length(float2(side / farBody[n].x, h / (h > 0.0 ? farBody[n].y : farBody[n].z)));
     float thick = 0.008 * FarFlashFilled * ground.w * sqrt(far2) / max(out1, 1.0);
-    return farHue[n].rgb * (farAt[n].w * FlashReach(far2) * left * rsqrt(1.0 + 0.25 * thick));
+    return farHue[n].rgb * (farAt[n].w * FlashReach(far2) * left * left * rsqrt(1.0 + 0.25 * thick));
 }
 
 // What there is of cloud at this pixel. The near rays': `near`, how much each of the four lines round the pixel counts here, times how much its first body of cloud hides and how much the rest behind that does; and

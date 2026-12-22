@@ -48,7 +48,7 @@ namespace WeatherSurfaces
         }
 
         internal static List<double[]> TestSpots(Vector3D camera) =>
-            FarSpots.Select(one => new[] { Vector3D.Distance(one.Ground, camera), one.Strength, one.Often, one.Tall, one.Wide, FarRate(Resolved.Now.Lightning, one.Strength, _farClock) * one.Often }).ToList();
+            FarSpots.Select(one => new[] { Vector3D.Distance(one.Ground, camera), one.Strength, one.Often / Math.Max(FarRate(Resolved.Now.Lightning, one.Strength, _farClock), 1e-9), one.Tall, one.Wide, one.Often }).ToList();
 
         /// <summary>For the checks: a flash in the middle of a storm, as Update puts one there.</summary>
         internal static FarLight TestLight(Vector3D from, Vector3D camera, Vector3 up, float wide, float tall, float power, bool bolt)
@@ -70,6 +70,9 @@ namespace WeatherSurfaces
         internal static int TestFarTime;
         internal static string TestFarSaid = "";
         internal static Vector3D TestFarCentre;
+
+        /// <summary>For the checks: what the middle of a made-up scene stands over, and which way is right there (nought: under the camera, and as the picture has it).</summary>
+        internal static Vector3 TestSceneAt, TestSceneRight;
 
         // In the offline picture, where the game has CloudDraw.Distant.
         private static void TestDistant(Device device, DeviceContext context, Vector3D middle, int wide, int tall, Texture2D picture, bool floaty)
@@ -248,12 +251,20 @@ namespace WeatherSurfaces
             Sky.TestFarCentre = centre;
 
             Vector3 foot = plan.Word("way").Length > 0 ? WayOf(plan.Word("way")) : real ? -sun : Vector3.Normalize(new Vector3(1f, 0.35f, 0.2f)), forward = Vector3.Zero;
+            Cell beside = default(Cell);
             // The cells there are all round, and where the camera goes by them.
             int passes = plan.Word("way").Length > 0 && plan.Number("storm", 0f) <= 0f ? 1 : 3;
             for (int pass = 0; pass < passes; pass++)
             {
                 Vector3 right = Vector3.Normalize(Vector3.Cross(forward != Vector3.Zero ? forward : Math.Abs(foot.Y) < 0.9f ? Vector3.Up : Vector3.Right, foot));
-                ConditionScenes.ForPicture(foot, right, low, 3500f * Resolved.Now.Planet.AirDepth);
+                if (pass == 0)
+                {
+                    Sky.TestSceneAt = plan.Number("stays", 0f) > 0f ? foot : Vector3.Zero;
+                    Sky.TestSceneRight = right;
+                }
+
+                bool stays = Sky.TestSceneAt != Vector3.Zero;
+                ConditionScenes.ForPicture(stays ? Sky.TestSceneAt : foot, stays ? Sky.TestSceneRight : right, low, 3500f * Resolved.Now.Planet.AirDepth);
                 CloudInterval cells;
                 using (ConditionsView view = Conditions.Take())
                 {
@@ -279,6 +290,7 @@ namespace WeatherSurfaces
                             back = back * (float)Math.Cos(turn) + Vector3.Cross(best.Way, back) * (float)Math.Sin(turn);
                             foot = Vector3.Normalize(best.Way * (float)Math.Cos(off) + back * (float)Math.Sin(off));
                             forward = Vector3.Normalize(best.Way - foot * Vector3.Dot(best.Way, foot));
+                            beside = best;
                             said.AppendFormat(c, "\n  the storm: charge {0:0.00}, base {1:0} m, height {2:0} m, half as wide {3:0} m, {4:0.0} km off along the ground; it shows over the edge of the planet: {5}", best.Charge, best.Base, best.Height, best.Radius,
                                 off * low / 1000f, Lightning.OverTheEdge(Vector3.Dot(best.Way, foot), low + high, low, best.Base + best.Height) ? "yes" : "no");
                         }
@@ -354,10 +366,8 @@ namespace WeatherSurfaces
                     for (int kind = 2; kind > 0; kind--)
                         for (int n = 0; n < Math.Min(cells.A.Count[kind], cells.B.Count[kind]); n++)
                         {
-                            if (Vector3.Dot(cells.A.Cells[kind][n].Way, foot) < low / (low + high) * 1.02)
-                                continue;
                             Cell s = cells.At(kind, n, view.Clock);
-                            if (s.Height > 1500f && (plan.Number("within", 0f) <= 0f || Vector3D.Distance(centre + (Vector3D)s.Way * low, camera) < plan.Number("within", 0f)))
+                            if (s.Height > 1500f && Lightning.OverTheEdge(Vector3.Dot(s.Way, foot), low + high, low, s.Base + s.Height - 1500f) && (plan.Number("within", 0f) <= 0f || Vector3D.Distance(centre + (Vector3D)s.Way * low, camera) < plan.Number("within", 0f)))
                                 all.Add(s);
                         }
 
@@ -374,6 +384,21 @@ namespace WeatherSurfaces
                 }
 
                 Sky.TestFarLights = into.ToArray();
+            }
+
+            // (One flash in the storm the camera stands by, by the cheap light or, with full=1, by the full one: they should look alike.)
+            Sky.TestFlash = 0f;
+            if (plan.Number("one", 0f) > 0f)
+            {
+                bool full = plan.Number("full", 0f) > 0f;
+                Lightning.FarLight put = Lightning.TestLight(centre + (Vector3D)beside.Way * (low + beside.Base), camera, beside.Way, beside.Radius, beside.Height, plan.Number("one", 1f), false);
+                put.Hue = new Vector4(0.9f, 0.95f, 1.3f, 1f);
+                Sky.TestFarLights = full ? new Lightning.FarLight[0] : new[] { put };
+                Sky.TestFlash = full ? plan.Number("one", 1f) : 0f;
+                Sky.TestFlashAt = Sky.TestFlashAside = Sky.TestFlashBolt = Sky.TestFlashTwo = 0f;
+                Sky.TestFlashFor = 1000f;
+                Sky.TestFlashFar = plan.Number("storm", 0f);
+                Sky.TestFlashHigh = beside.Base + 0.45f * beside.Height;
             }
 
             string path = plan.Word("path");
@@ -398,6 +423,7 @@ namespace WeatherSurfaces
                 Sky.TestFarTime = 0;
                 Lightning.Stop();
                 Lightning.TestNow = 0;
+                Sky.TestSceneAt = Vector3.Zero;
             }
 
             return (drawn.StartsWith("ok") ? "ok" : drawn) + said + Sky.TestFarSaid + string.Join("", drawn.Split('\n').Where(l => l.Contains("as the game shows it") || l.Contains("light ") && Sky.TestHash > 0.5f).Select(l => "\n" + l));

@@ -80,7 +80,7 @@ namespace WeatherSurfaces
         }
 
         // Goes through the cells that can make lightning (CloudInterval.Charged: they are known one by one all over the side of the planet that is in view), so many at each update, a round of them a second.
-        private static void FarStorms(Vector3D camera, long now)
+        private static void FarStorms(Vector3D camera, long now, float setting)
         {
             if (_farAt < 0 && _farAsked != 0 && Seconds(_farAsked, now) < 1.0)
                 return;
@@ -144,9 +144,9 @@ namespace WeatherSurfaces
                     if (one.Charge < CloudInterval.MinimumCharge || strength < 0.02f || !OverTheEdge(Vector3.Dot(one.Way, way), away, low, one.Base + one.Height))
                         continue;
                     Vector3D foot = centre + (Vector3D)one.Way * (low + one.Base);
-                    double share = FarShare(Math.Max(Vector3D.Distance(foot, camera) - one.Radius, 0.0));
-                    if (share > 0.0)
-                        FarFinding.Add(new Spot { Ground = foot, Cloud = foot, Strength = strength, Often = (float)share, Seen = now, Wide = one.Radius, Tall = one.Height, Lean = one.Lean, Up = one.Way });
+                    double often = FarShare(Math.Max(Vector3D.Distance(foot, camera) - one.Radius, 0.0)) * FarRate(setting, strength, _farClock);
+                    if (often > 0.0)
+                        FarFinding.Add(new Spot { Ground = foot, Cloud = foot, Strength = strength, Often = (float)often, Seen = now, Wide = one.Radius, Tall = one.Height, Lean = one.Lean, Up = one.Way });
                     FarLooked++;
                 }
 
@@ -154,6 +154,9 @@ namespace WeatherSurfaces
                 {
                     FarSpots.Clear();
                     FarSpots.AddRange(FarFinding);
+                    _farAll = 0.0;
+                    foreach (Spot spot in FarSpots)
+                        _farAll += spot.Often;
                     _farAt = -1;
                     _farAsked = now;
                     FarRounds++;
@@ -176,20 +179,17 @@ namespace WeatherSurfaces
                 return false;
             }
 
-            FarStorms(camera, now);
-            double all = 0.0;
-            foreach (Spot spot in FarSpots)
-                all += spot.Often * FarRate(setting, spot.Strength, _farClock);
-            if (all <= 0.0)
+            FarStorms(camera, now, setting);
+            if (_farAll <= 0.0)
                 return false;
-            _farRate = all / (1.0 + all / MostInView);
+            _farRate = _farAll / (1.0 + _farAll / MostInView);
             if (_farLit >= FarMost - 12 || Rng.NextDouble() >= _farRate * dt)
                 return false;
-            double pick = Rng.NextDouble() * all;
+            double pick = Rng.NextDouble() * _farAll;
             foreach (Spot spot in FarSpots)
             {
                 chosen = spot;
-                pick -= spot.Often * FarRate(setting, spot.Strength, _farClock);
+                pick -= spot.Often;
                 if (pick <= 0.0)
                     break;
             }
