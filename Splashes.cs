@@ -189,7 +189,7 @@ namespace WeatherSurfaces
             }
 
             float seconds = MathHelper.Clamp(now.Seconds, 0f, 0.1f);
-            _clock += seconds;
+            _clock += MathHelper.Clamp(now.Seconds, 0f, 1f);        // (all of it: those that were there when they were last drawn, before a pause in the rain, are over)
             if (_clock >= Begins + Round)
                 _clock -= Round;
 
@@ -255,6 +255,22 @@ namespace WeatherSurfaces
             context.VertexShader.SetConstantBuffer(2, null);
             FallShadow.Unbind(context.VertexShader);
             context.OutputMerger.SetBlendState(null);
+        }
+
+        /// <summary>Everything of theirs off the stages again, wherever an error stopped them: the falling drops come after them.</summary>
+        internal static void Unbind(DeviceContext context)
+        {
+            ComputeShaderStage card = context.ComputeShader;
+            card.SetUnorderedAccessView(5, null);
+            card.SetUnorderedAccessView(6, null);
+            card.SetShaderResource(77, null);
+            card.SetConstantBuffer(2, null);
+            context.VertexShader.SetShaderResource(76, null);
+            context.VertexShader.SetShaderResource(1, null);
+            context.VertexShader.SetConstantBuffer(2, null);
+            FallShadow.Unbind(context.VertexShader);
+            context.OutputMerger.SetBlendState(null);
+            context.OutputMerger.SetRenderTargets((RenderTargetView)null);
         }
 
         /// <summary>One splash as the card has it, for the checks.</summary>
@@ -347,6 +363,7 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
+                Splashes.Unbind(context);
                 Plugin.Log("The rain's splashes stopped (all else goes on). " + Faults.Stop(Faults.Splashes, ex) + " " + ex);
                 Splashes.Release();
             }
@@ -360,7 +377,7 @@ namespace WeatherSurfaces
             double passed = Math.Max(RainDrops.Passed - _splashedAt, 0.0);      // (by the drops' own clock: they stand still when it does)
             _splashedAt = RainDrops.Passed;
             Vector3 flow = RainDrops.Flow;
-            return new Splashes.Wanted { Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 0.1), Panes = PaneShadow.Main };
+            return new Splashes.Wanted { Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 1.0), Panes = PaneShadow.Main };
         }
     }
 }

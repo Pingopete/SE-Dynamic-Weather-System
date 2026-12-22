@@ -49,6 +49,7 @@ namespace WeatherSurfaces
         private static uint _dice = 2463534242u;
         private static float _facesAge = 1e9f;
         private static object _facesOf;
+        private static long _facesIn;           // which grids there were, and in which order: a face says by its number which it is of
         private static Vector3 _facesEye, _facesFlow;
 
         /// <summary>For the checks: how many faces of panes were gone by, and how many landed on them on the last frame.</summary>
@@ -75,11 +76,15 @@ namespace WeatherSurfaces
         {
             Vector3 falls = state.Goes[FallShadow.Falling], eye = net.Eye;
             object first = net.Glass.Count > 0 ? net.Glass[0].Items : null;
+            long grids = net.Grid;
+            for (int n = 0; n < state.Count && n < 6; n++)
+                grids = unchecked(grids * 1000003L + state.Grids[n].Id);
             _facesAge += seconds;
-            if (_facesAge < 0.2f && ReferenceEquals(first, _facesOf) && Vector3.DistanceSquared(eye, _facesEye) < 0.25f && Vector3.DistanceSquared(falls, _facesFlow) < 0.02f * falls.LengthSquared())
+            if (_facesAge < 0.2f && grids == _facesIn && ReferenceEquals(first, _facesOf) && Vector3.DistanceSquared(eye, _facesEye) < 0.25f && Vector3.DistanceSquared(falls, _facesFlow) < 0.02f * falls.LengthSquared())
                 return;
             _facesAge = 0f;
             _facesOf = first;
+            _facesIn = grids;
             _facesEye = eye;
             _facesFlow = falls;
             _facesNow = 0;

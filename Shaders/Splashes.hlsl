@@ -80,6 +80,23 @@ float SplashThins(float away)
     return max(full * full, splashReach.y * close * close * close * close) * saturate((splashReach.w - away) / (0.45 * splashReach.w));
 }
 
+// What share of the lamps' light at a place comes to the side of the surface that it is on. (A drop in the air is lit from all round. A splash on the outside of a wall or on a roof is not lit by the lamp
+// in the room behind it: the walls close round a lamp are not looked at for the drops, LampWalled. Glass lets it through.)
+float SplashFaced(float3 at, float3 normal)
+{
+    float all = 0.0, front = 0.0;
+    int count = (int)(falls4.y + 0.5);
+    [loop] for (int n = 0; n < count; n++)
+    {
+        float3 to = lampAt[n].xyz - at;
+        float far = max(length(to), 1e-3), reach = saturate(1.0 - far / max(lampAt[n].w, 0.01));
+        float lights = reach * reach * dot(lampHue[n].rgb, 1.0) * (lampHue[n].w > -0.5 ? smoothstep(lampHue[n].w, lampHue[n].w + 0.12, dot(-to / far, lampAim[n].xyz)) : 1.0);
+        all += lights;
+        front += lights * saturate(dot(to, normal) / far * 10.0 + 0.5);
+    }
+    return all > 0.0 ? front / all : 1.0;
+}
+
 // One written down, with its light: white water, thrown up in small drops. It scatters what comes to it, sun, sky, lamps and lightning, as a flake of snow does, though not all of it.
 // `at`: from the camera, along the world's axes; `p`: the same, metres east, north and up; `rides`: which grid it is on, under 0 none.
 void SplashBorn(float3 at, float3 normal, float3 p, float rains, uint4 chance, int rides, bool pane)
@@ -87,6 +104,8 @@ void SplashBorn(float3 at, float3 normal, float3 p, float rains, uint4 chance, i
     float away = length(at);
     float3 v = DropInView(at);
     DropShone on = DropLitAt(at, p, false);
+    if (!pane)
+        on.lamps *= SplashFaced(at, normal);
     float shade = recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
     float3 light = (on.sunlight * (0.9 * on.sunOn) + (on.fromSky + DropSky.Load(int3(2, 16, 0)).rgb) * (1.3 * shade)) * sunGives.rgb * (tuneG.x * 0.25 / 1.1)
         + on.lamps * (0.9 * rainWay.w) + Flashes(at) * (0.5 * ground.y);
@@ -232,7 +251,7 @@ struct SplashSeen
     float3 on : TEXCOORD0;                          // where in it, in sizes of its own: across, and up along the way its surface faces; and how far ahead of the camera
     nointerpolation float4 light : TEXCOORD1;       // its light, and how strongly it shows
     nointerpolation float4 how : TEXCOORD2;         // how far through its life it is; how flat its surface is seen (the sine of the angle); how much of its height is seen; how plain it is, 0 a few pixels to 1
-    nointerpolation float2 own : TEXCOORD3;         // its chance, as an angle; and how many of its sizes one pixel is
+    nointerpolation float3 own : TEXCOORD3;         // its chance, as an angle; how many of its sizes one pixel is; and how far behind its middle the surface under it can be, metres (a window: anything)
 };
 
 // Where a splash is now, from the camera, and which way its surface faces. False: it is no more.
@@ -300,7 +319,7 @@ SplashSeen VSSplash(uint id : SV_VertexID)
     o.on = float3(on, v.z);
     o.light = float4(f16tof32(s.light & 0xFFFF), f16tof32(s.light >> 16), f16tof32(s.more & 0xFFFF), f16tof32(s.more >> 16) * fainter * (pane && square > 0.0 ? 0.8 : 1.0));     // (from behind it is seen through the pane)
     o.how = float4(t, max(flat, 0.12), tall, saturate((drawn / pixel - 2.5) / 5.0));
-    o.own = float2(chance * 6.2831853, pixel / drawn);
+    o.own = float3(chance * 6.2831853, pixel / drawn, pane ? 1e9 : near + 2.0 * size);
     return o;
 }
 
@@ -320,6 +339,7 @@ float4 PSSplash(SplashSeen i) : SV_Target
         float2 lies = float2(i.on.x, i.on.y / i.how.y);
         float runs = 0.25 + 0.65 * sqrt(t), wide = 0.10 + 0.16 * fades;
         shape = saturate((wide + soft - abs(length(lies) - runs)) / (wide + soft)) * fades * fades * 0.55;
+        shape = solid > i.on.z + i.own.z ? 0.0 : shape;       // (there is no surface for it to lie on past the edge of a thing: round a railing it hung in the air)
 
         // The burst where the drop hit, at first; and what is thrown up from it: five drops that go up and outwards and come down again.
         float2 burst = (i.on.xy - float2(0.0, 0.25 * i.how.z * t)) / float2(0.34, 0.20 + 0.45 * i.how.z);

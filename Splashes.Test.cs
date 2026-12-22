@@ -89,12 +89,13 @@ namespace WeatherSurfaces
         {
             var hit = new YardHit { Far = -1f };
             var ray = new Ray(from, way);
-            for (int n = 0; n <= YardBlocks.Length; n++)
+            BoundingBox[] blocks = _yardRails ? YardRailed : YardBlocks;
+            for (int n = 0; n <= blocks.Length; n++)
             {
-                bool isRock = n == YardBlocks.Length;
+                bool isRock = n == blocks.Length;
                 if (isRock && !rock)
                     break;
-                BoundingBox box = isRock ? YardRock : YardBlocks[n];
+                BoundingBox box = isRock ? YardRock : blocks[n];
                 float? at = box.Intersects(ray);
                 if (!(at > 1e-4f) || hit.Far > 0f && at.Value >= hit.Far)
                     continue;
@@ -150,6 +151,8 @@ namespace WeatherSurfaces
                         full |= box.Contains(at) != ContainmentType.Disjoint;
                     if (full)
                         BlockCover.Put(cells, n, part, 3);
+                    else if (_yardRails && RailIn(at))
+                        BlockCover.Put(cells, n, part, 1);
                 }
             }
 
@@ -193,7 +196,7 @@ namespace WeatherSurfaces
                 // (Its cells: the deck's upper side is the top of the first row, and its middle the middle of the box across.)
                 state.Blocks = _yardBlocks;
                 state.Count = 1;
-                state.Grids[0] = new FallShadow.Grid { Id = 5, WorldInv = YardInv(now.Went), Size = 2.5, Dims = YardDims, Velocity = YardWorld(now.Speed) };
+                state.Grids[0] = new FallShadow.Grid { Id = 5, WorldInv = YardInv(now.Went), Size = 2.5, Dims = YardDims, Velocity = YardWorld(now.Speed), Mobile = _yardMaps == 2, Occupied = _yardMaps > 0 ? YardOccupied() : null };
             }
 
             if (_yardGround == null)
@@ -386,9 +389,11 @@ namespace WeatherSurfaces
             data.Back = new Vector4(back, data.Back.W);
             data.Lens = new Vector4(want.Lens.X, want.Lens.Y, 0f, 1f);
             data.Falls.Z = _yardMap ? 1f : 0f;
+            YardLamp(ref data, now);
             context.UpdateSubresource(ref data, _constants);
             _testState = YardState(now, falls, blocks);
             FallShadow.Send(device, context, _testState);
+            YardDrawMaps(device);
             _splashTest = new Splashes.Wanted { Camera = now.Camera, Flow = YardWorld(falls), Seconds = seconds, Panes = YardNet(now, blocks, seconds) };
             want.Wide = into.Wide;
             want.Tall = into.Tall;
@@ -532,6 +537,9 @@ namespace WeatherSurfaces
                         case "still": YardStill(device, context, want, falls); break;
                         case "panes": YardWindows(device, context, want, falls); break;
                         case "time": YardTimes(device, context, want, falls * pace); break;
+                        case "maps": YardOnMaps(device, context, want, falls); break;
+                        case "leaves": YardLeaves(device, context, want, falls); break;
+                        case "look": YardLooks(device, context, use, want, falls * pace); break;
                         case "pictures": YardPictures(device, context, use, want, falls * pace); break;
                     }
                 }
@@ -539,6 +547,10 @@ namespace WeatherSurfaces
             finally
             {
                 _splashTest = null;
+                _yardMaps = 0;
+                _yardRails = false;
+                _yardLampAt = null;
+                RainDirections.Release();
                 _testData = had;
                 context.UpdateSubresource(ref _testData, _constants);
                 TestSplashSaid = _yardSays.ToString();
@@ -651,6 +663,7 @@ namespace WeatherSurfaces
             {
                 foreach (var view in views)
                 {
+                    _yardNet = null;
                     YardSee(context, into, view.At, want.Lens, view.Hands);
                     int all = 0, wrong = 0, far = 0, tilted = 0, hands = 0, away = 0;
                     double off = 0.0, worst = 0.0;
