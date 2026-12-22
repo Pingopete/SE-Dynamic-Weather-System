@@ -170,7 +170,7 @@ Texture2DArray<float4> WS_RecordNear : register(t44);
 
 // And how much of what has fallen landed on one place of a surface, which is asked of it: what the wet on floors and ground and the puddles go by.
 #define WS_SHELTER_TEST ws_landAt.x
-#define WS_FACE_TEST
+#define FALL_BY_MAPS
 #define FALL_GATHER_SAMPLER WS_WaterSampler
 #include "RainDirections.hlsl"
 #include "FallLeft.hlsl"
@@ -749,7 +749,6 @@ void WS_Amount(float3 camRel, float3 n, float3 geomN, bool terrain, out float3 l
 // is not kept out for that, but by where it lands. A room stays dry, and with nothing known of what stands there all is as the maps have it.
 float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
 {
-    wsFaceReason = 2u; // no active rain paths, skinned or sealed
     float open = 1.0 - shelter.x;
     [branch]
     if (fallHead.y > 0.5 && fallHead.w > 0.0 && !WS_SKINNED && ws_tune.w > 0.5 && (open > 0.002 || WS_onlyCovered > 0.5))
@@ -758,12 +757,11 @@ float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
         float3 p = camRel + WS_CAM_MOD;
         float close = saturate(1.0 - length(camRel) / 80.0);
         float3 stray = 0.0;
-        [branch] if (close > 0.0 && (terrain || WS_SHELTER_TEST != 13))
+        [branch] if (close > 0.0)
             stray = (float3(WS_Noise512(p * 2.0), WS_Noise512(p.yzx * 2.0 + 61.0), WS_Noise512(p.zxy * 2.0 + 23.0)) - 0.5) * (0.5 * close);
         stray -= geomN * dot(stray, geomN);
 
         bool knows;
-        wsFaceReason = 3u; // no owning grid unless FallLeft finds one
         float left = FallLeft(camRel + stray, geomN, terrain, knows);
 
         // (It comes in ninths, which showed as fine lines along the edge like those of a map. Splashes are spots: so the edge is broken up by spots of a few centimetres, as strong as a ninth or two.)
