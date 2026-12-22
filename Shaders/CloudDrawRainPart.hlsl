@@ -49,8 +49,8 @@ OneRained PSOneRainCarry(VOut i)
     float solid = Solid(dir, uv, stretch);
 
     // The cells worked out just now round about that end at the same thing: their mean, their least and most.
-    float4 sum = 0.0, sumAt = 0.0, least = 1e9, more4 = 0.0, flash = 0.0, loose = 0.0, looseAt = 0.0;
-    float weight = 0.0, looseWeight = 0.0;
+    float4 sum = 0.0, sumAt = 0.0, least = 1e9, more4 = 0.0, flash = 0.0;
+    float weight = 0.0;
     [unroll] for (int y = -1; y <= 1; y++)
     {
         int row = clamp(cell.y + y, 0, most.y), first = FallFirst(row);
@@ -68,13 +68,6 @@ OneRained PSOneRainCarry(VOut i)
             flash += OneFallLit.Load(p) * w;
             weight += w;
             [flatten] if (w > 0.02) { least = min(least, r); more4 = max(more4, r); }
-            // (And what lies in front of this cell's own end on the lines that end elsewhere: for a cell with nothing of its own kind beside it, at the horizon, where each row ends far beyond the last.)
-            float much = r.a > 0.0005 && a.w > solid ? OneUpTo(a.x / r.a, a.y / r.a, r.a, solid) : 1.0;
-            float w2 = saturate(min(a.w, solid) / max(max(a.w, solid), 1.0));
-            w2 = (w2 * w2 + 1e-4) / (1.0 + (x - cell.x) * (x - cell.x) + y * y);
-            loose += r * (much * w2);
-            looseAt += float4(a.xyz, 0.0) * (much * w2);
-            looseWeight += w2;
         }
     }
 
@@ -140,8 +133,11 @@ OneRained PSOneRainCarry(VOut i)
         }
     }
 
-    // Nothing to carry: what stands round about, or, where that ends at other things, as much of it as is in front of this.
-    o.rain = found ? rain : loose / max(looseWeight, 1e-6);
-    o.at = float4(found ? at.xyz : looseAt.xyz / max(looseWeight, 1e-6), solid);
+    // Nothing to carry: what stands round about; or, where all of that ends at other things (a thin bar, a gap in a railing or at the window's edge that has just come into view), this cell
+    // worked out now, out of its turn. (It used to take as much of the others' rain as lies in front of its own end: too little of it by far where they end at a railing and this in the sky.)
+    [branch] if (!found)
+        return PSOneRain(i);
+    o.rain = rain;
+    o.at = float4(at.xyz, solid);
     return o;
 }
