@@ -6102,6 +6102,20 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestTerrain = 0f, TestRelief = 2000f, TestHillWide = 20000f, TestFlatten = 0f, TestAverage = 0f, TestShadow = 0f, TestTruthLooks = 256f, TestFarFrom = 40000f, TestFarTo = 150000f, TestFarWide = 0f, TestFarCover = 0.9f;
         //   TestFlickerSays  1 (with TestFlicker and the new drawing): a line for every measured picture, of what the new drawing says of itself and the work the card last told.
         public static float TestFlickerSays = 0f;
+        //   TestPerf      the steps of the PERFORMANCE page's rows that act on the sky, a digit for each: rain in the air, air and haze, cloud shadow, cloud refresh, cloud coarseness (30001: the first at 3, the last at 1; under 0: as the settings say).
+        //   TestPerfFrom, TestPerfTo   the measured pictures they hold for; before and after, everything is at full quality. (A row changed in the middle of a moving picture.)
+        public static float TestPerf = -1f, TestPerfFrom = 0f, TestPerfTo = 1e6f;
+
+        private static void TestPerfNow(int shot)
+        {
+            if (TestPerf < 0f) return;
+            int steps = shot >= TestPerfFrom && shot < TestPerfTo ? (int)(TestPerf + 0.5f) : 0;
+            WeatherState.PerfRain = steps / 10000 % 10;
+            WeatherState.PerfAir = steps / 1000 % 10;
+            WeatherState.PerfCloudShadow = steps / 100 % 10;
+            WeatherState.PerfCloudRefresh = steps / 10 % 10;
+            WeatherState.PerfCloudCoarse = steps % 10;
+        }
         private static readonly System.Text.StringBuilder _flickerLines = new System.Text.StringBuilder();
         private static double _walkMs;
         private static string _tallySaid = "";
@@ -6904,6 +6918,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             SeenBegin(path, wide, tall, shots);
                         for (int shot = 0; shot < shots; shot++)
                         {
+                        TestPerfNow(shot);
                         // Where the camera has got to by this measured frame, and which way it has turned (it stands still while the picture is first built up).
                         Vector3 gone = startForward * (TestMove * (shot + TestStart)) + startRight * (TestSide * (shot + TestStart));
                         float turned = MathHelper.ToRadians(TestPan) * (shot + TestStart);

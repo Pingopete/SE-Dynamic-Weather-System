@@ -19,15 +19,15 @@ namespace WeatherSurfaces
 
         // ======== SKY ======== (Sky.cs, CloudDraw*.cs, CloudMaps.cs, DustAir.cs and their shaders)
 
-        // ---- rain in the air: far rain, dust and drifting snow. Value: worked out every so many frames.
+        // ---- rain in the air: far rain, dust and drifting snow. Value: each place of its small picture is worked out every so many frames, a share of them in every frame (CloudDrawNear.cs, RainShare).
         internal static readonly Control Rain = new Control("perfRain", nameof(WeatherState.PerfRain), () => WeatherState.PerfRain, v => WeatherState.PerfRain = v)
         {
-            On = false,
+            On = true,
             Section = Often,
             Label = "Rain in the air",
             Names = new[] { "every frame", "every 2nd", "every 3rd", "every 4th" },
             Values = new[] { 1f, 2f, 3f, 4f },
-            Hint = "How often far rain, snow curtains and dust in the air are worked out. In between, the last picture moves with the camera and the wind. Lost at the left: rain behind something that has just moved away comes in late.",
+            Hint = "How often far rain, snow curtains and dust in the air are worked out. Each frame does a share of the picture, and the rest moves on with the camera and the wind. A flash shows at once. Lost at the left: a touch of grain in rain, and rain just uncovered is coarser for a moment.",
             Quality = new[] { 0, 1, 1, 1, 2, 3 },
             Card = FrameTest.OurSky,
             NearFarOnly = true,
