@@ -22,8 +22,6 @@ cbuffer WS_SnowNumbers : register(b12)
     float4 wsSnowAsk : packoffset(WS_SNOW_NUMBERS);     // x = light in the snow we lay, y = in the planet's own, z = sparkle
 };
 
-#define WS_SNOW_TAPS 8
-
 uint WS_SnowMark(int2 at)
 {
     return (uint)(Gbuffer2[at].a * 255.0 + 0.5);
@@ -55,11 +53,14 @@ float3 WS_SnowSunk(int2 at, float3 place, float3 facing, float3 sun, float here,
     float3 across = normalize(cross(facing, abs(facing.z) < 0.7 ? float3(0, 0, 1) : float3(1, 0, 0))), down = cross(facing, across);
     float3 sum = here, every = 1.0;
     float2 mid = place.xy / -place.z;
-    [loop] for (int k = 0; k < WS_SNOW_TAPS; k++)
+    float turn = ((at.x & 1) * 2 + ((at.x ^ at.y) & 1) + 0.5) * 0.25;
+    // (Close by it reaches over more pixels, and is asked for in more places.)
+    int taps = (int)clamp(reach * pixels / -place.z / 6.0, 6.0, 14.0);
+    [loop] for (int k = 0; k < taps; k++)
     {
-        // (Evenly outwards, turned each time by the golden angle.)
-        float r = (k + 0.5) / WS_SNOW_TAPS * reach, c, s;
-        sincos(k * 2.3999632, s, c);
+        // (Evenly outwards, turned each time by the golden angle; four pixels that lie in a square each look in other places, or the edge of a shadow would be seen many times over.)
+        float r = (k + turn) / taps * reach, c, s;
+        sincos((k + turn) * 2.3999632, s, c);
         float3 to = place + (across * c + down * s) * r;
         int2 there = at + (int2)round((to.xy / -to.z - mid) * float2(pixels, -pixels));
         uint mark = WS_SnowMark(there);
