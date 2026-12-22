@@ -191,7 +191,12 @@ namespace WeatherSurfaces
                     to.PixelShader.SetShaderResource(120, by == null ? null : table);
                     to.PixelShader.SetSampler(13, smooth);
                     if (w != wide || h != high || WeatherState.PerfLightPixels > 0)
+                    {
+                        LightFew.Always = true;
                         LightFew.Work(device, to, bound[0], bound[2], frame, w, h);
+                        LightFew.Always = false;
+                    }
+
                     to.OutputMerger.SetRenderTargets(on);
                     to.Draw(3, 0);
                 }

@@ -122,9 +122,9 @@ namespace WeatherSurfaces
             On = true,
             Section = Fewer,
             Label = "Bounce and sky light",
-            Names = new[] { "all pixels", "a quarter" },       // (half saved 0.01 to 0.3 ms since all pixels ask by the quicker way, LightLean.hlsli: no step worth having. LightFew.cs can still do it.)
+            Names = new[] { "all pixels", "a quarter" },       // (half saved 0.01 to 0.3 ms since all pixels ask by the quicker way, LightLean.hlsli: no step worth having.)
             Values = new[] { 1f, 4f },
-            Hint = "How many pixels work out the soft light on surfaces for themselves. The others take it from the pixels beside them. Edges, railings and grooves always work it out. Lost at the left: soft light is a trace smoother on fine bumps.",
+            Hint = "How many pixels work out the soft light on surfaces for themselves. The others take it from the pixels beside them. Edges, railings and grooves always work it out. Lost at the left: soft light is a trace smoother on fine bumps and among blades of grass.",
             Quality = new[] { 0, 0, 0, 1, 1, 1 },
             Card = FrameTest.Lighting,
         };

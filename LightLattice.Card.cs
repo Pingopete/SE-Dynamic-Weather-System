@@ -52,6 +52,7 @@ namespace WeatherSurfaces
             _device = device;
             Ready(device);
             TimeOpen(device);
+            LightFew.Hear(device.ImmediateContext);
             GpuTime.Open(_context);
             CommonShaderStage stage = _context.ComputeShader;
             _lagOn = (Vector3)(told.Camera - told.CameraThen);

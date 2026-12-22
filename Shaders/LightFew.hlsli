@@ -3,18 +3,19 @@
 #ifndef LL_FEW
 #define LL_FEW
 
-// llOrder[3].w: 0 every pixel reads the lattices for itself, 2 every second one does (as on a chessboard), 4 one in each square of four.
+// llOrder[3].w: 0 every pixel reads the lattices for itself, else one in each square of four does, the one at its low corner. Its answer is kept in a picture of half the screen's width and height.
 #define LL_FEW_IS (llOrder[3].w)
 
 // How far on each side of a pixel the two lie that answer for it (nought: it has asked for itself).
-int2 LLFewPair(int2 pixel, uint few) { return few == 2 ? int2((pixel.x ^ pixel.y) & 1, 0) : pixel & 1; }
+int2 LLFewPair(int2 pixel) { return pixel & 1; }
 
-// Where a pixel's answer is kept in a picture of the screen's size: those that ask lie close together at its low corner, for the card reads what lies together quickest.
-// Beside and above them the others have places of their own, for those that must ask after all.
-int3 LLFewCell(int2 pixel, uint few, float2 size)
+// By whom a pixel goes: two bits for each pixel of a tile of 8 x 4, the low ones in x, the high ones in y. 0 by both of the two, 1 by the one before it, 2 by the one after it, 3 by itself: then
+// it has been asked after all. z: where the answers of the tile's own begin in the list of them; they stand there one after another.
+uint LLFewWay(uint4 tile, int2 pixel, out uint own)
 {
-    int2 low = ((int2)(size + 0.5) + 1) >> 1, odd = LLFewPair(pixel, few);
-    return int3((pixel.x >> 1) + odd.x * low.x, few == 2 ? pixel.y : (pixel.y >> 1) + odd.y * low.y, 0);
+    uint bit = (pixel.y & 3) * 8 + (pixel.x & 7);
+    own = tile.z + countbits(tile.x & tile.y & ((1u << bit) - 1));
+    return (tile.x >> bit & 1) | (tile.y >> bit & 1) << 1;
 }
 
 // An answer in two whole numbers. x: the light over the open sky's light on the same face, three colours of nine bits with one exponent. y: the share of the open sky's light from

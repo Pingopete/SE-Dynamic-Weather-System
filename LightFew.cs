@@ -16,12 +16,14 @@ using Device = SharpDX.Direct3D11.Device;
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// The PERFORMANCE page's "Bounce and sky light": the light from all round read out of the lattices for one pixel in two or in four, and taken from the
+    /// The PERFORMANCE page's "Bounce and sky light": the light from all round read out of the lattices for one pixel in four, and taken from the
     /// neighbours by the rest.
     ///
-    /// Reading the lattices is the dear part of what this plugin adds to the game's lighting. Just before that lighting this asks them for every second pixel (as on a
-    /// chessboard) or for one in each square of four. Then it looks at each of the others: where the two beside it lie on its own surface, face as it does and say
+    /// Reading the lattices is the dear part of what this plugin adds to the game's lighting. Just before that lighting this asks them for one
+    /// pixel in each square of four. Then it looks at each of the others: where the two beside it lie on its own surface, face as it does and say
     /// nearly the same, it will go by them; where not (edges, railings, grooves, the rim of a shadow) it is put on a list, and those are asked as well (Shaders\LightFew.hlsl).
+    /// Grass and leaves, of which no two pixels lie on one surface, go by what grows or lies beside them about as far off. If the list still comes to more than one pixel in eight (Crowded), asking so
+    /// would take longer than every pixel asking by itself: then every pixel does, and once in two seconds it is looked whether that is still so.
     /// The lighting only fetches the answers. Everything else of it, the textures, the sun and its shadows, stays at full size.
     ///
     /// For that the lighting has a shader of its own here: the game's text as this plugin patches it, with the reading of the lattices taken out and the fetching put in
@@ -38,17 +40,17 @@ namespace WeatherSurfaces
     internal static class LightFew
     {
         /// <summary>Where the lighting looks for the answers, and for which pixels have one of their own. Must match SurfaceFew.hlsli.</summary>
-        private const int FewSlot = 122, AloneSlot = 123;
+        private const int FewSlot = 122, WaysSlot = 123, OwnSlot = 125;
         private const int KeptFrames = 600;             // how long the pictures are kept once every pixel asks for itself again: the test goes there and back
 
         private static Device _device;
         private static DeviceContext _context;
         private static readonly ComputeShader[] Parts = new ComputeShader[5];
         private static SamplerState _smooth;
-        private static Texture2D _few, _alone;
-        private static Buffer _list, _count, _groups;
-        private static ShaderResourceView _fewView, _aloneView, _listView, _countView;
-        private static UnorderedAccessView _fewTo, _aloneTo, _listTo, _countTo, _groupsTo;
+        private static Texture2D _few, _ways;
+        private static Buffer _own, _count, _groups;
+        private static ShaderResourceView _fewView, _waysView, _ownView, _countView;
+        private static UnorderedAccessView _fewTo, _waysTo, _ownTo, _countTo, _groupsTo;
         private static int _wide, _high, _idle;
         private static bool _failed, _sought, _told;
         [ThreadStatic] private static int _with;        // which of the two shaders here the list the game is now setting its lighting down in is ready for (what it reads is bound), and one more; 0: neither
@@ -67,15 +69,8 @@ namespace WeatherSurfaces
 
         private static string TextOf(int part) => ShaderText.Get("LightFew.hlsl", "#define LL_FEW_PART " + part);
 
-        /// <summary>For one pixel in how many the lattices are to be asked: 0 for every pixel, 2, 4. (LightLattice tells the shaders as the frame begins; in the rest of the frame what they were told counts.)</summary>
-        internal static uint Few
-        {
-            get
-            {
-                float one = PerfPage.Value(PerfPage.LightPixels);
-                return one > 3f ? 4u : one > 1.5f ? 2u : 0u;
-            }
-        }
+        /// <summary>For one pixel in how many the lattices are to be asked: 0 for every pixel, or 4. (LightLattice tells the shaders as the frame begins; in the rest of the frame what they were told counts.)</summary>
+        internal static uint Few => PerfPage.Value(PerfPage.LightPixels) > 1.5f ? 4u : 0u;
 
         /// <summary>Before the game lights the world, on whichever thread it sets its lighting down, into that list. The lattices are bound there already.</summary>
         internal static void BeforeLighting(object list)
@@ -129,10 +124,9 @@ namespace WeatherSurfaces
                     high = picture.Description.Height;
                 }
 
+                all = all || !Work(device, game, depth, faces, frame, wide, high);
                 if (all)
                     LightLattice.BindLean(game.PixelShader, FrameTest.Skips(FrameTest.LatticeRead));
-                else
-                    Work(device, game, depth, faces, frame, wide, high);
                 _with = 1 + (all ? Asks : Fetches);
             }
             catch (Exception ex)
@@ -368,15 +362,19 @@ namespace WeatherSurfaces
 
         // ---- what is asked each frame ---------------------------------------------------------------------------------------
 
-        /// <summary>Asks the lattices for the pixels that are to ask, and binds the answers for the lighting. (The check outside the game gives it pictures of its own.)</summary>
-        internal static void Work(Device device, DeviceContext game, ShaderResourceView depth, ShaderResourceView faces, Buffer frame, int wide, int high)
+        /// <summary>Asks the lattices for the pixels that are to ask, and binds the answers for the lighting. False: every pixel had better ask for itself. (The check outside the game gives it pictures of its own.)</summary>
+        internal static bool Work(Device device, DeviceContext game, ShaderResourceView depth, ShaderResourceView faces, Buffer frame, int wide, int high)
         {
             uint few = LightLattice.FewTold;
             lock (Gate)
             {
                 if (device == null || few == 0)
-                    return;
+                    return false;
                 Ready(device, wide, high);
+                bool crowded = _crowded && !Always;
+                if (crowded && ++_unlooked < LookAgain)
+                    return false;
+                _unlooked = 0;
                 CommonShaderStage stage = _context.ComputeShader;
                 LightLattice.Bind(stage);
                 LightLattice.BindLean(stage);
@@ -387,10 +385,10 @@ namespace WeatherSurfaces
                 ComputeShaderStage compute = _context.ComputeShader;
                 compute.SetUnorderedAccessView(0, _fewTo);
                 compute.Set(Parts[1]);
-                _context.Dispatch((_wide / 2 + 7) / 8, ((few == 2 ? high : (high + 1) / 2) + 7) / 8, 1);
+                _context.Dispatch((_wide / 2 + 7) / 8, (_high / 2 + 7) / 8, 1);
 
                 if (PartsDone > 1)
-                    LookAndAskAgain(stage, compute, wide, high);
+                    LookAndAskAgain(stage, compute, wide, high, !crowded);
                 compute.SetUnorderedAccessView(0, null);
 
                 // (Played on the game's list and not drawn into it straight, so that nothing the game has set there is lost; as the cloud's shadow is, Sky.Shadow.)
@@ -401,18 +399,22 @@ namespace WeatherSurfaces
                     GpuTime.Close(game, "light by lattices: read for one pixel in so many");
                 }
 
+                if (crowded)
+                    return false;
                 LightLattice.BindLean(game.PixelShader);
                 game.PixelShader.SetShaderResource(FewSlot, _fewView);
-                game.PixelShader.SetShaderResource(AloneSlot, _aloneView);
+                game.PixelShader.SetShaderResource(WaysSlot, _waysView);
+                game.PixelShader.SetShaderResource(OwnSlot, _ownView);
+                return true;
             }
         }
 
         // Which of the pixels that have not asked cannot go by those beside them, and those asked too.
-        private static void LookAndAskAgain(CommonShaderStage stage, ComputeShaderStage compute, int wide, int high)
+        private static void LookAndAskAgain(CommonShaderStage stage, ComputeShaderStage compute, int wide, int high, bool ask)
         {
             _context.ClearUnorderedAccessView(_countTo, new RawInt4(0, 0, 0, 0));
-            compute.SetUnorderedAccessView(0, _aloneTo);
-            compute.SetUnorderedAccessView(1, _listTo);
+            compute.SetUnorderedAccessView(0, _waysTo);
+            compute.SetUnorderedAccessView(1, _ownTo);
             compute.SetUnorderedAccessView(2, _countTo);
             stage.SetShaderResource(2, _fewView);
             compute.Set(Parts[2]);
@@ -421,16 +423,83 @@ namespace WeatherSurfaces
             stage.SetShaderResource(2, null);
             compute.SetUnorderedAccessView(1, null);
             compute.SetUnorderedAccessView(2, null);
+            compute.SetUnorderedAccessView(0, null);
+            Tell();
+            if (!ask)
+                return;
             compute.SetUnorderedAccessView(0, _groupsTo);
-            stage.SetShaderResource(2, _listView);
+            stage.SetShaderResource(2, _ownView);
             stage.SetShaderResource(3, _countView);
             compute.Set(Parts[4]);
             _context.Dispatch(1, 1, 1);
 
-            compute.SetUnorderedAccessView(0, _fewTo);
+            stage.SetShaderResource(2, null);
+            compute.SetUnorderedAccessView(0, _ownTo);
             compute.Set(Parts[3]);
             if (PartsDone > 2)
                 _context.DispatchIndirect(_groups, 0);
+        }
+
+        // ---- whether it is worth it -----------------------------------------------------------------------------------------
+
+        private const int LookAgain = 120;              // while every pixel asks for itself because too many would have had to: after how many frames it is looked again (that alone: 0.4 ms, and the picture has nothing of it)
+
+        // How many pixels had to ask after all, on its way back from the card: some frames late, and never waited for.
+        private sealed class Counted
+        {
+            public Buffer Copy;
+            public Query Done;
+            public bool Out;
+            public int Age, Room;
+        }
+
+        private static readonly Counted[] Counts = new Counted[4];
+        private static bool _crowded;
+        private static int _unlooked;
+
+        /// <summary>Whether so many pixels had to ask after all that every one asks for itself instead.</summary>
+        internal static bool Crowded => _crowded;
+
+        /// <summary>For the check: the answers are fetched whatever the count is.</summary>
+        internal static bool Always;
+
+        private static void Tell()
+        {
+            foreach (Counted one in Counts)
+            {
+                if (one.Out)
+                    continue;
+                _context.CopyResource(_count, one.Copy);
+                _context.End(one.Done);
+                one.Out = true;
+                one.Age = 0;
+                one.Room = _room;
+                return;
+            }
+        }
+
+        /// <summary>As a frame begins, on the drawing thread: what the card has to say of the frames before.</summary>
+        internal static void Hear(DeviceContext reads)
+        {
+            if (_context == null)
+                return;
+            lock (Gate)
+                foreach (Counted one in Counts)
+                {
+                    if (one == null || !one.Out)
+                        continue;
+                    if (reads.GetData(one.Done, AsynchronousFlags.DoNotFlush, out int ready) && ready != 0)
+                    {
+                        SharpDX.DataBox box = reads.MapSubresource(one.Copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                        int many = SharpDX.Utilities.Read<int>(box.DataPointer);
+                        reads.UnmapSubresource(one.Copy, 0);
+                        one.Out = false;
+                        // (Back only when it is well under: else it would go to and fro.)
+                        _crowded = many > (_crowded ? one.Room * 4L / 5 : one.Room);
+                    }
+                    else if (++one.Age > 60)
+                        one.Out = false;
+                }
         }
 
         private static void Ready(Device device, int wide, int high)
@@ -449,6 +518,12 @@ namespace WeatherSurfaces
                 _count = Room(4);
                 _countView = RawView(_count, 4);
                 _countTo = RawTo(_count, 4);
+                for (int n = 0; n < Counts.Length; n++)
+                    Counts[n] = new Counted
+                    {
+                        Copy = new Buffer(device, new BufferDescription(16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)),
+                        Done = new Query(device, new QueryDescription { Type = QueryType.Event }),
+                    };
                 _smooth = new SamplerState(device, new SamplerStateDescription { Filter = Filter.MinMagMipLinear, AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp, MaximumLod = float.MaxValue });
             }
 
@@ -458,14 +533,16 @@ namespace WeatherSurfaces
             LetPictures();
             _wide = across;
             _high = down;
-            Make(across, down, Format.R32G32_UInt, out _few, out _fewView, out _fewTo);
-            Make((wide + 7) / 8, (high + 7) / 8 * 2, Format.R32_UInt, out _alone, out _aloneView, out _aloneTo);
-            // (Room in the list for every pixel that does not ask in any case, though it never comes to that.)
-            int most = across * down / 4 * 3;
-            _list = Room(most);
-            _listView = RawView(_list, most);
-            _listTo = RawTo(_list, most);
+            Make(across / 2, down / 2, Format.R32G32_UInt, out _few, out _fewView, out _fewTo);
+            Make((wide + 7) / 8, (high + 7) / 8 * 2, Format.R32G32B32A32_UInt, out _ways, out _waysView, out _waysTo);
+            // (Room for one pixel in eight to be asked after all. Of plain ground and blocks it is one in fifty to one in ten; where it is more, every pixel asks for itself in less time.)
+            _room = across * down / 8;
+            _own = Room(_room * 2);
+            _ownView = RawView(_own, _room * 2);
+            _ownTo = RawTo(_own, _room * 2);
         }
+
+        private static int _room;
 
         private static Buffer Room(int words) => GpuMemory.Made(new Buffer(_device, new BufferDescription(words * 4, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0)), "LightFew.list");
 
@@ -490,12 +567,14 @@ namespace WeatherSurfaces
 
         private static void LetPictures()
         {
-            foreach (IDisposable one in new IDisposable[] { _fewView, _aloneView, _listView, _fewTo, _aloneTo, _listTo, _few, _alone, _list })
+            foreach (IDisposable one in new IDisposable[] { _fewView, _waysView, _ownView, _fewTo, _waysTo, _ownTo, _few, _ways, _own })
                 try { one?.Dispose(); } catch { }
-            _fewView = _aloneView = _listView = null;
-            _fewTo = _aloneTo = _listTo = null;
-            _few = _alone = null;
-            _list = null;
+            _fewView = _waysView = _ownView = null;
+            _fewTo = _waysTo = _ownTo = null;
+            _few = _ways = null;
+            _own = null;
+            _crowded = false;
+            _unlooked = 0;
         }
 
         private static void Let()
@@ -503,6 +582,12 @@ namespace WeatherSurfaces
             LetPictures();
             foreach (IDisposable one in new IDisposable[] { _groupsTo, _groups, _countView, _countTo, _count, _smooth, _context })
                 try { one?.Dispose(); } catch { }
+            for (int n = 0; n < Counts.Length; n++)
+            {
+                try { Counts[n]?.Copy.Dispose(); Counts[n]?.Done.Dispose(); } catch { }
+                Counts[n] = null;
+            }
+
             for (int n = 0; n < Parts.Length; n++)
             {
                 try { Parts[n]?.Dispose(); } catch { }

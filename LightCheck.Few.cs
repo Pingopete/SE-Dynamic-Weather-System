@@ -259,16 +259,26 @@ namespace WeatherSurfaces
                     into.Depth[k] = 0f;
                     into.Colour[k] = into.Normal[k] = into.More[k] = 0;
                     into.Sunlit[k] = 0;
-                    if (!Seen(view.At, way, 2000.0, out double far, out Vector3D n, out Vector3D gives, out int kind))
+                    bool seen = Seen(view.At, way, 2000.0, out double far, out Vector3D n, out Vector3D gives, out int kind);
+                    if (Meadow && Grass(view.At, way, far, out double blade, out Vector3D faces, out double shade))
+                    {
+                        seen = true;
+                        far = blade;
+                        n = faces;
+                        gives = new Vector3D(0.16, 0.24, 0.07) * shade;
+                        kind = 3;
+                    }
+
+                    if (!seen)
                         continue;
                     into.Depth[k] = (float)(near / (far / length));
-                    Vector3D at = view.At + way * far, shown = Bumped(at, n, kind, far * pixelWide, on);
+                    Vector3D at = view.At + way * far, shown = kind == 3 ? n : Bumped(at, n, kind, far * pixelWide, on);
                     into.Colour[k] = Srgb(gives.X) | Srgb(gives.Y) << 8 | Srgb(gives.Z) << 16;
                     Vector3D v = new Vector3D(Vector3D.Dot(shown, look.Right), Vector3D.Dot(shown, look.Up), Vector3D.Dot(shown, look.Backward));
                     double p = Math.Sqrt(Math.Max(v.Z, -0.999) * 8.0 + 8.0);
                     into.Normal[k] = (uint)Math.Min(Math.Max((v.X / p + 0.5) * 1023.0 + 0.5, 0), 1023) | (uint)Math.Min(Math.Max((v.Y / p + 0.5) * 1023.0 + 0.5, 0), 1023) << 10 | 1023u << 20;
                     // (Puddles where the ground and the decks lie level, wet gloss round them, and dry walls.)
-                    double wet = n.Y > 0.9 ? Noise(at / 1.7) : -1.0;
+                    double wet = kind == 3 ? -0.5 : n.Y > 0.9 ? Noise(at / 1.7) : -1.0;
                     into.More[k] = 0u | (wet > 0.25 ? 240u : wet > -0.4 ? 180u : 90u) << 8;
                     if (wet > 0.25)
                     {
@@ -278,11 +288,78 @@ namespace WeatherSurfaces
                         into.Normal[k] = (uint)Math.Min(Math.Max((v.X / p + 0.5) * 1023.0 + 0.5, 0), 1023) | (uint)Math.Min(Math.Max((v.Y / p + 0.5) * 1023.0 + 0.5, 0), 1023) << 10 | 1023u << 20;
                     }
 
+                    if (Meadow)
+                        into.Normal[k] |= kind == 3 ? 1u << 30 : kind == 0 ? 3u << 30 : 0u;
                     double lit = Vector3D.Dot(n, (Vector3D)Sun);
                     if (lit > 0.0 && Beam.X > 0f && !Nearest(at + n * 4e-3, (Vector3D)Sun, 2000.0, out _, out _, out _, ref sees))
                         into.Sunlit[k] = (byte)(255.0 * sees);
                 }
             });
+        }
+
+        // Grass as the game stands it on the ground (Foliage\GrassFoliage.hlsli): upright cards a tuft wide, turned any way about, cut out to blades, leaning in the wind, and facing about as the
+        // ground under them does with each blade's own roundness on it. ($env:WS_LIGHT_GRASS = 2. Marked as the game's grass is, and the ground as ground.)
+        private static double Wind;                     // seconds
+        private static readonly bool Meadow = Environment.GetEnvironmentVariable("WS_LIGHT_GRASS") == "2";
+
+        private static bool Grass(Vector3D from, Vector3D way, double most, out double far, out Vector3D normal, out double shade)
+        {
+            const double cell = 0.2, tall = 0.42, wide = 0.42;
+            far = Math.Min(most, 70.0);
+            normal = default;
+            shade = 0.0;
+            bool hit = false;
+            double high = GroundRelief * 1.4 + tall, s = 0.0, flat = Math.Max(Math.Sqrt(way.X * way.X + way.Z * way.Z), 0.3), reach = far;
+            if (from.Y > high)
+            {
+                if (way.Y >= -1e-6)
+                    return false;
+                s = (from.Y - high) / -way.Y;
+            }
+
+            for (; s < reach && s < far + 2.0 * cell; s += cell / flat)
+            {
+                Vector3D at = from + way * s;
+                double over = at.Y - Hill(at.X, at.Z);
+                if (over < -0.6)
+                    break;
+                if (over > tall + cell)
+                    continue;
+                int cx = (int)Math.Floor(at.X / cell), cz = (int)Math.Floor(at.Z / cell);
+                for (int k = 0; k < 9; k++)
+                {
+                    int x = cx + k % 3 - 1, z = cz + k / 3 - 1;
+                    double turn = Grain(x, 1, z) * Math.PI, size = tall * (0.75 + 0.25 * Grain(x, 2, z));
+                    var foot = new Vector3D((x + 0.5 + 0.5 * Grain(x, 3, z)) * cell, 0.0, (z + 0.5 + 0.5 * Grain(x, 4, z)) * cell);
+                    foot.Y = Hill(foot.X, foot.Z) - 0.02;
+                    double sway = 0.22 + 0.16 * Math.Sin(Wind * 2.3 + foot.X * 0.9 + foot.Z * 0.5) + 0.06 * Math.Sin(Wind * 7.1 + foot.X * 3.1);
+                    Vector3D along = new Vector3D(Math.Cos(turn), 0.0, Math.Sin(turn)), up = new Vector3D(sway, 1.0, 0.4 * sway), plane = Vector3D.Cross(along, up);
+                    double by = Vector3D.Dot(way, plane);
+                    if (Math.Abs(by) < 1e-6)
+                        continue;
+                    double t = Vector3D.Dot(foot - from, plane) / by;
+                    if (t <= 0.02 || t >= far)
+                        continue;
+                    Vector3D p = from + way * t - foot;
+                    double v = p.Y / size;
+                    if (v < 0.0 || v > 1.0)
+                        continue;
+                    double u = (Vector3D.Dot(p - up * p.Y, along) / wide + 0.5) * 16.0;
+                    if (u < 0.0 || u >= 16.0)
+                        continue;
+                    int blade = (int)u;
+                    double full = 0.7 + 0.3 * Grain(x * 16 + blade, 5, z), mid = u - blade - 0.5;
+                    if (v > full || Math.Abs(mid) > 0.42 * (1.0 - v / full))
+                        continue;
+                    const double e = 0.05;
+                    hit = true;
+                    far = t;
+                    shade = 0.6 + 0.4 * v + 0.15 * Grain(blade, 6, x + 31 * z);
+                    normal = Vector3D.Normalize(Vector3D.Normalize(new Vector3D(Hill(foot.X - e, foot.Z) - Hill(foot.X + e, foot.Z), 2.0 * e, Hill(foot.X, foot.Z - e) - Hill(foot.X, foot.Z + e))) + along * (mid * 1.3) + plane * (0.3 * Grain(blade, 7, x - 17 * z)));
+                }
+            }
+
+            return hit;
         }
 
         // The worst there can be for neighbours to answer for each other: blades of grass a pixel wide, each on a depth of its own and facing its own way.
@@ -478,7 +555,7 @@ namespace WeatherSurfaces
                     frame = Buffer.Create(device, Frame(look, tanX, tanY, near, wide, high), new BufferDescription(2048, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
                 }
 
-                bool noLattice = false, noDraw = false;
+                bool noLattice = false, noDraw = false, noWork = false;
                 Buffer world = null;
                 void Light(DeviceContext to, int step, PixelShader with)
                 {
@@ -495,7 +572,13 @@ namespace WeatherSurfaces
                     LightLattice.BindLean(to.PixelShader, noLattice);
                     to.PixelShader.SetConstantBuffer(13, world);
                     to.PixelShader.SetSampler(13, smooth);
-                    LightFew.Work(device, to, pictures[0], pictures[2], frame, wide, high);
+                    if (!noWork)
+                    {
+                        LightFew.Always = true;
+                        LightFew.Work(device, to, pictures[0], pictures[2], frame, wide, high);
+                        LightFew.Always = false;
+                    }
+
                     to.OutputMerger.SetRenderTargets(into);
                     if (!noDraw)
                         to.Draw(3, 0);
@@ -691,8 +774,55 @@ namespace WeatherSurfaces
                         continue;
                     int few = (int)PerfPage.LightPixels.Values[step];
                     Save(name + "-off", off);
-                    _say("      one in " + few + ": " + F(ms, "0.000") + " ms, " + F(fullMs - ms, "0.000") + " less (asking first " + F(firsts[step], "0.000") + ", looking " + F(looks[step] - firsts[step], "0.000") + ", asking after all " + F(asks[step] - looks[step], "0.000") + ", lighting " + F(ms - asks[step], "0.000") + "); " + F(100.0 * asked / lit, "0.0") + "% of the surfaces were asked after all; off by more than 1 step "
+                    _say("      one in " + few + ": " + F(ms, "0.000") + " ms, " + F(fullMs - ms, "0.000") + " less (asking first " + F(firsts[step], "0.000") + ", looking " + F(looks[step] - firsts[step], "0.000") + ", asking after all " + F(asks[step] - looks[step], "0.000") + ", lighting " + F(ms - asks[step], "0.000") + "); " + F(100.0 * asked / lit, "0.0") + "% of the surfaces were asked after all" + (asked > wide * high / 8 ? " (TOO MANY: in the game every pixel asks for itself)" : "") + "; off by more than 1 step "
                         + F(100.0 * over1 / lit, "0.00") + "%, more than 4 " + F(100.0 * over4 / lit, "0.000") + "%, more than 16 " + F(100.0 * over16 / lit, "0.0000") + "% (" + over16 + " pixels), at the most " + F(worst, "0.0"));
+                }
+
+                // As the game has it, which goes by how many had to ask: where they are too many, every pixel asks for itself after a few frames, and the picture is the full one to the last bit;
+                // and once they are few again (here: nothing in sight at all) it goes back.
+                {
+                    LightFew.Release();
+                    WeatherState.PerfLightPixels = PerfPage.LightPixels.Last;
+                    LightLattice.Run(device, Tell(view.At));
+                    int Until(bool crowded, int most)
+                    {
+                        for (int n = 1; n <= most; n++)
+                        {
+                            Light(c, 0, lean);
+                            LightFew.Work(device, c, pictures[0], pictures[2], frame, wide, high);
+                            c.ClearState();
+                            c.Flush();
+                            Thread.Sleep(20);
+                            LightFew.Hear(c);
+                            if (LightFew.Crowded == crowded)
+                                return n;
+                        }
+
+                        return -1;
+                    }
+
+                    noWork = true;
+                    int gone = Until(true, 12);
+                    int many = LightFew.AskedAfterAll(c);
+                    bool tooMany = many > wide * high / 8;
+                    _failed |= tooMany != gone > 0;
+                    string said = "      in the game: " + F(100.0 * many / (wide * high), "0.0") + "% of the picture would have to ask after all, " + (tooMany ? "too many; " : "few enough; ")
+                        + (gone > 0 ? "every pixel asks for itself from frame " + (gone + 1) + " on" : "it stays so");
+                    if (gone > 0)
+                    {
+                        Light(c, 0, lean);
+                        bool fetched = LightFew.Work(device, c, pictures[0], pictures[2], frame, wide, high);
+                        c.ClearState();
+                        c.UpdateSubresource(new float[wide * high], depth, 0, wide * 4);
+                        int back = Until(false, 200);
+                        c.UpdateSubresource(p.Depth, depth, 0, wide * 4);
+                        _failed |= fetched || back < 0 || back > 130;
+                        said += "; with nothing in sight it goes back after " + back + " frames";
+                    }
+
+                    noWork = false;
+                    _say(said);
+                    LightFew.Release();
                 }
 
                 // As the game does it: into a list, which is played afterwards. (The answers are asked for in a list of their own inside it.)
@@ -710,7 +840,8 @@ namespace WeatherSurfaces
 
                     Vector3[] listed = Read(device, target, wide, high);
                     int other = Enumerable.Range(0, listed.Length).Count(k => listed[k] != straight[k]);
-                    if (other == 0)
+                    // (Where more would have to ask than there is room for, which of them get it is any order the card works in; the game does not stay there.)
+                    if (other == 0 || LightFew.AskedAfterAll(c) > wide * high / 8)
                         continue;
                     _failed = true;
                     _say("      one in " + (int)PerfPage.LightPixels.Values[step] + " OUT OF A LIST: " + other + " PIXELS ARE NOT WHAT THEY ARE DRAWN STRAIGHT");
@@ -723,12 +854,14 @@ namespace WeatherSurfaces
                     var had = new float[steps + 1][];
                     var sum = new double[steps + 1];
                     var jumps = new long[steps + 1];
-                    var plain = new double[steps + 1];
+                    var each = new double[steps + 1];
+                    var hadNow = new float[steps + 1][];
                     float[] hadShown = null;
                     double own = 0.0;
                     for (int n = 0; n < sway; n++)
                     {
-                        Look(n * 0.33 * 2.0 * tanX / wide);
+                        Wind = n / 60.0;
+                        Look(Environment.GetEnvironmentVariable("WS_LIGHT_WIND") == "1" ? 0.0 : n * 0.33 * 2.0 * tanX / wide);
                         float[] now0 = null;
                         for (int step = 0; step <= steps; step++)
                         {
@@ -753,16 +886,18 @@ namespace WeatherSurfaces
                             {
                                 double d = gap[k] - had[step][k];
                                 sum[step] += d * d;
+                                each[step] += (now[k] - hadNow[step][k]) * (now[k] - hadNow[step][k]);
                                 jumps[step] += Math.Abs(d) > 4.0 ? 1 : 0;
                             }
 
                             had[step] = gap;
+                            hadNow[step] = now;
                         }
                     }
 
                     double count = (double)lit * Math.Max(sway - 1, 1);
                     for (int step = 1; step <= steps; step++)
-                        _say("      one in " + (int)PerfPage.LightPixels.Values[step] + ", the camera turning a third of a pixel a frame: what is off changes by " + F(Math.Sqrt(sum[step] / count), "0.000") + " steps from frame to frame (the full picture itself by " + F(Math.Sqrt(own / count), "0.00") + "), by more than 4 at " + F(100.0 * jumps[step] / count, "0.0000") + "% of the pixels");
+                        _say("      one in " + (int)PerfPage.LightPixels.Values[step] + ", " + (Environment.GetEnvironmentVariable("WS_LIGHT_WIND") == "1" ? "the grass moving in the wind" : "the camera turning a third of a pixel a frame") + ": what is off changes by " + F(Math.Sqrt(sum[step] / count), "0.000") + " steps from frame to frame (this picture itself by " + F(Math.Sqrt(each[step] / count), "0.000") + ", the full one by " + F(Math.Sqrt(own / count), "0.000") + "), by more than 4 at " + F(100.0 * jumps[step] / count, "0.0000") + "% of the pixels");
                 }
 
                 // The step moved up and down in flight, with the bounce light brought up to date every eighth frame: each picture must be what it would be had that step always been
