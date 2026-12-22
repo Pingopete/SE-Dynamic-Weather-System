@@ -2,7 +2,7 @@
 # the Earth's own figures, with three different weathers. Many small dry clouds, a few with a shower, a few thunderstorms most of them within
 # 20 degrees of the equator and in the afternoon, and lows with wide cloud and long rain in the middle latitudes.
 # Only the settings under GLOBAL that make the weather. To use it: copy this file into %AppData%\SpaceEngineers\WeatherSurfaces\presets and load
-# it by its name on the SETTINGS page (all other settings stay as they are), or set the sliders by hand.
+# it with the Presets button at the top of the menu (all other settings stay as they are), or set the sliders by hand.
 globalMoisture=1
 modelRain=1
 globalWind=1
@@ -11,7 +11,7 @@ modelHigh=2
 modelDust=1
 globalSpin=1.5
 modelRising=1
-modelInstability=2
+modelInstability=1.5
 modelLid=1
 globalCloudSize=1
 globalCloudLife=1

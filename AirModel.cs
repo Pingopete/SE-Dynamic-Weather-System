@@ -40,8 +40,8 @@ namespace WeatherSurfaces
         // the air above
         // K: how much colder than the air mass under it the air above would be by itself, over cold ground, and how much more over the hottest. Under 0 it lies warmer: that is the lid which most days
         // have in a temperate or cold country, so that low air wants more than its own warmth, a front or a wet hot day, to break through. (At 1.5 and 6 it thundered on 62 of 100 days there.)
-        // (14 over the hottest and not 10.5: the low air of the hot lands was worth less than nothing against the air above it, on the mean of a day, so the towers there stopped half way up.)
-        public static float HighCools = -7f, HighCoolsWarm = 14f;
+        // (13 over the hottest and not 10.5: the low air of the hot lands was worth less than nothing against the air above it, on the mean of a day, so the towers there stopped half way up. At 14 thunder was heard in 28 of 100 hours at the equator.)
+        public static float HighCools = -7f, HighCoolsWarm = 13f;
         public static float HighSinks = 7f, HighLifts = 3f;         // K: how much warmer air that sinks broadly gets it, and how much colder air that is lifted
         public static float HighWarms = 90f;                        // K a crossing that showers over the whole of a place would warm it
         public static float HighDries = 1f;                      // share a crossing in which it dries of itself
@@ -64,7 +64,7 @@ namespace WeatherSurfaces
         public static float LidMoist = 4f;                          // and so much more again where the air round the cloud is moist (fully where Condition.Dry is 0.3 and under, none from 0.5, and none over a desert): dry air mixed into a heap from above stops it, moist air lets it grow on, high enough to shower
         // storms by the hour
         public static float NightKept = 0.6f;                       // share of the ground's cooling at night that the air a storm feeds on does not have: only what lies on the ground cools so far, and the day's air keeps over it
-        public static float StormsKeep = 0.85f;                     // rising air that is left where the air goes on by itself (CellRule.GoesOn), when no sun stirs it: storms go on into the night
+        public static float StormsKeep = 0.7f;                      // rising air that is left where the air goes on by itself (CellRule.GoesOn), when no sun stirs it: storms go on into the night
         public static float StirsLag = 0.8f, StirsDeep = 3.3f;      // how much of the rising air over sunny ground goes by how high the air is stirred by now (1/StirsDeep of the depth for all of it): so heaps are strongest some hours after noon
         public static float CellRides = 1f;                         // ordinary lives: how far from the middle of its life a cell's way with the wind is reckoned at the most (CellRule.Rides)
         // anvils
