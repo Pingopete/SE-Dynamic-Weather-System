@@ -41,19 +41,34 @@ function limitedBy(ms, draw, waits, between, every, cap, vsync, held) {
     return "the drawing thread";
 }
 
+// What holds a frame to an even pace while the drawing thread waits and the card has nothing to do (FrameSums.Cap).
+function capName(ms, waits, between, cap, vsync) {
+    return vsync > 0 ? "the screen's refresh (VSync is on)" : cap > 0 && between >= waits && ms < 1000 / cap * 1.05 ? "the game's frame cap of " + cap.toFixed(0)
+        : "a frame cap outside the game (the graphics driver's), at about " + fps(ms) + " FPS";
+}
+// The game's own pace: how far apart its updates are and how long one takes. An update as long as a quarter of a second, or that long after the
+// one before it, is a pause or a stall and no part of it (FrameSums.PauseMs).
+const isPause = u => u.every >= 250 || u.busy >= 250;
+function gamePace(updates) {
+    const paced = updates.filter(u => !isPause(u));
+    return { pauses: updates.length - paced.length, gameEvery: mean(paced.filter(u => u.every > 0).map(u => u.every)), gameBusy: mean(paced.filter(u => u.busy >= 0).map(u => u.busy)) };
+}
+// How much longer the card stood idle with a part off, from what the parts of the frame saved (FrameSums.Idle).
+const idleOf = parts => Math.max(-parts[0], 0) + Math.max(-parts[parts.length - 1], 0);
+
 function limitLine(l) {
     let line = "Held up by " + l.limit + ".";
     if (Number.isNaN(l.draw)) return line;
-    line += " The drawing thread draws for " + l.draw.toFixed(1) + " ms a frame and waits for the card for " + l.waits.toFixed(1) + ".";
+    line += " The drawing thread draws for " + l.draw.toFixed(1) + " ms a frame and waits " + (l.limit.startsWith("a frame cap") ? "" : "for the card ") + "for " + l.waits.toFixed(1) + ".";
     if (l.limit.startsWith("the card") && l.draw > 0) line += " With a card that took no time it could reach about " + (1000 / (l.draw + Math.max(l.between, 0))).toFixed(0) + " FPS.";
-    if (!Number.isNaN(l.gameBusy)) line += " The game thread takes " + l.gameBusy.toFixed(1) + " ms of each " + l.gameEvery.toFixed(1) + ".";
+    if (!Number.isNaN(l.gameBusy)) line += " The game thread takes " + l.gameBusy.toFixed(1) + " ms of each " + l.gameEvery.toFixed(1) + (l.pauses > 0 ? ", with " + l.pauses + (l.pauses === 1 ? " pause" : " pauses") + " left out." : ".");
     return line;
 }
 
 // The sums of a `/ws perf frame` recording, as FrameSums.cs does them in the game (the reasons are there). `frames`: those
 // the test said something of, each with its hold, its time and its parts.
 function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
-    const last = 150, fewest = 8, hitchTimes = 1.75;
+    const last = 150, fewest = 8, hitchTimes = 1.75, leastTold = 0.3;
     const trials = (holdCount - 1) / 4;
     if (!Number.isInteger(trials) || trials < 1) return null;
     const holds = Array.from({ length: holdCount }, () => ({ frames: [], ms: NaN, draw: NaN, parts: ledgerNames.map(() => NaN) }));
@@ -107,9 +122,8 @@ function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
     out.waitShare = mean(full.map(f => Number.isNaN(waitsOf(f)) ? NaN : waitsOf(f) > 0.5 ? 1 : 0));
     const fullIds = new Map(frames.filter(f => f.mode === 0).map(f => [f.id, f]));
     const mine = updates.filter(u => fullIds.has(u.id));
-    out.gameEvery = mean(mine.filter(u => u.every > 0).map(u => u.every));
-    out.gameBusy = mean(mine.filter(u => u.busy >= 0).map(u => u.busy));
-    const held = mine.some(u => u.held > 0.5);
+    Object.assign(out, gamePace(mine));
+    const held = mine.some(u => u.held > 0.5 && !isPause(u));
     out.limit = limitedBy(out.fullMs, out.draw, out.waits, out.between, out.gameEvery, capNow, vsyncNow, held);
     out.weatherRan = full.some(f => f.clock > 0);
     const ours = new Map();
@@ -189,7 +203,42 @@ function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
         }
         out.rows.push(row);
     }
+
+    // Is it really the card (FrameSums.Finish)? Where a cap that the game does not know of holds the frame, what the parts save only leaves the card idle for longer.
+    let saved = 0, idle = 0;
+    for (const row of out.rows) {
+        const card = cardParts.get(row.name) || [];
+        if (row.onCard && !card.includes(0) && !card.includes(10) && row.card > Math.max(row.cardNoise, leastTold)) { saved += row.card; idle += idleOf(row.parts); }
+    }
+    if (out.limit.startsWith("the card") && saved > 0 && idle > 0.5 * saved) out.limit = capName(out.fullMs, out.waits, out.between, capNow, vsyncNow);
+    else if (out.limit.startsWith("the card")) for (const row of out.rows) if (wholeTrials.has(row.name)) uncap(row);
     return out;
+
+    // A trial judged by the whole frame whose frame came up against a cap: the time the card stood idle is time saved (FrameSums.Uncap).
+    function uncap(row) {
+        if (row.says === "invalid" || row.onCard) return;
+        const trial = [row.first, row.second];
+        let stoodAll = 0, between = 0, counted = 0, capped = 0;
+        [2 * row.mode - 1, 4 * trials - 2 * row.mode + 1].forEach((at, go) => {
+            if (Number.isNaN(trial[go])) return;
+            const [before, off, after] = [holds[at - 1], holds[at], holds[at + 1]];
+            const stood = idleOf(off.parts.map((x, k) => (before.parts[k] + after.parts[k]) / 2 - x)), least = Math.max(0.5, 0.05 * off.ms);
+            const other = mean(off.frames.map(f => f.between));
+            counted++;
+            between += Number.isNaN(other) ? 0 : other;
+            if (!(stood >= least) || !(mean(off.frames.map(waitsOf)) + other >= least)) return;
+            trial[go] += stood;
+            stoodAll += stood;
+            capped++;
+        });
+        if (!capped) return;
+        [row.saved, row.noise] = both(trial, out.noise);
+        [row.first, row.second] = trial;
+        row.idle = stoodAll / counted;
+        row.reach = row.ms - row.idle;
+        row.heldBy = capName(row.ms, row.waits, between / counted, capNow, vsyncNow);
+        row.says = Math.abs(row.saved) <= row.noise ? "none" : row.saved > 0 ? "saves" : "slower";
+    }
 }
 
 const dash = (x, digits = 2) => Number.isNaN(x) || x === undefined ? "-" : x.toFixed(digits);
@@ -229,7 +278,7 @@ function frameTestLines(t, end) {
     const order = t.rows.slice().sort((x, y) => (Number.isNaN(y.saved) ? -Infinity : y.saved) - (Number.isNaN(x.saved) ? -Infinity : x.saved) || x.mode - y.mode);
     for (const row of order) {
         let line = signed(row.saved).padStart(8) + dash(row.noise).padStart(8) + signed(row.first).padStart(10) + signed(row.second).padStart(10) +
-            (row.says === "invalid" ? "  -    " : row.onCard ? "  card " : "  frame") + signed(row.frame).padStart(8) + dash(row.frameNoise).padStart(8) +
+            (row.says === "invalid" ? "  -    " : row.onCard ? "  card " : row.heldBy ? "  uncap" : "  frame") + signed(row.frame).padStart(8) + dash(row.frameNoise).padStart(8) +
             dash(row.ms).padStart(10) + dash(row.waits).padStart(10) + signed(row.draw).padStart(10) + dash(row.drawNoise).padStart(8) + "  " + row.name;
         if (row.says === "none") line += ": no clear difference";
         else if (row.says === "invalid") line += ": not counted, " + row.why;
@@ -238,8 +287,10 @@ function frameTestLines(t, end) {
         out.push(line);
         const from = row.parts.map((ms, k) => [k, ms]).filter(([, ms]) => Math.abs(ms) >= 0.05).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1])).slice(0, 3);
         if (from.length) out.push(" ".repeat(101) + "from: " + from.map(([k, ms]) => ledgerNames[k] + " " + signed(ms)).join(", "));
+        if (row.heldBy) out.push(" ".repeat(101) + "The frame only came down to " + row.ms.toFixed(1) + " ms: " + row.heldBy + " held it there, with the card idle for " + row.idle.toFixed(1) +
+            " ms, which is counted as saved. Without the cap the card could draw about " + fps(row.reach) + " FPS.");
     }
-    out.push("Saved, by card: the card's time in the parts of the frame the part's work is done in, which is steady from hold to hold. By frame: the whole frame's time.",
+    out.push("Saved, by card: the card's time in the parts of the frame the part's work is done in, which is steady from hold to hold. By frame: the whole frame's time. By uncap: that, and the time the card stood idle because a frame cap held the frame up.",
         "Frame: what the whole frame's time fell by, as a cross-check. It sways far more from hold to hold, so a small part does not show in it.",
         "Drawing: how much less the drawing thread worked with the part off. While the card holds the frame up this cannot show in the frame's time: the thread only waits the longer.",
         "Waits: how long the drawing thread still waited for the card with the part off. Near nought, something else holds the frame up by then and the card gained more than is shown.",
@@ -526,6 +577,7 @@ async function analyse(read) {
                 g.vsync = numeric(row[10]);
                 break;
             case "game":
+                (g.updates || (g.updates = [])).push({ every: a, busy: b });
                 if (a > 0) sample(g, "Game   update interval", a);
                 if (b >= 0) sample(g, "Game   update at work", b);
                 if (c >= 0) sample(g, "Game   workers", c);
@@ -656,7 +708,7 @@ async function analyse(read) {
         for (const [name, values] of g.samples) g.samples.set(name, summary(values));
         const of = name => g.samples.has(name) ? g.samples.get(name).sum / g.samples.get(name).n : NaN;
         g.pace = { draw: of("Limit  drawing thread at work"), waits: of("Limit  drawing thread waiting for the card"),
-            between: of("Limit  drawing thread waiting between frames"), gameEvery: of("Game   update interval"), gameBusy: of("Game   update at work") };
+            between: of("Limit  drawing thread waiting between frames"), ...gamePace(g.updates || []) };
         g.frameMs = of("Frame  interval");
         g.pace.limit = limitedBy(g.frameMs, g.pace.draw, g.pace.waits, g.pace.between, g.pace.gameEvery, g.cap, g.vsync, !!g.held);
     }

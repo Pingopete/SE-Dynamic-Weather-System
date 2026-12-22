@@ -297,7 +297,7 @@ Write-Host "2. A test by the clock: every hold leaves out its own parts and no o
 # ---- 3. the sums --------------------------------------------------------------------------------------------------------
 $truth = (& $node -e "console.log(JSON.stringify(require(process.argv[1]).truth))" $maker | ConvertFrom-Json)
 $verdicts = @{ Saves = 'saves'; None = 'none'; Slower = 'slower'; Invalid = 'invalid' }
-$cases = @(@('plain', 1), @('plain', 11), @('nothing', 2), @('turned', 2), @('rain', 3), @('refused', 4), @('early', 5), @('cap', 6), @('busy', 7), @('sway', 9), @('idle', 10))
+$cases = @(@('plain', 1), @('plain', 11), @('nothing', 2), @('turned', 2), @('rain', 3), @('refused', 4), @('early', 5), @('cap', 6), @('busy', 7), @('sway', 9), @('idle', 10), @('driver', 12), @('driver all', 13), @('pause', 14))
 $results = @{}
 foreach ($case in $cases) {
     $kind = $case[0]; $seed = $case[1]
@@ -309,7 +309,7 @@ foreach ($case in $cases) {
     $js = $json | ConvertFrom-Json
     $rows = Read-Own $mine 'Rows'
     $ledger = Read-Own $mine 'Ledger'
-    foreach ($pair in @(@('FullMs', 'fullMs'), @('Null', 'noise'), @('DrawNull', 'drawNoise'), @('Paced', 'paced'), @('Draw', 'draw'), @('Waits', 'waits'), @('Between', 'between'), @('WaitShare', 'waitShare'), @('GameBusy', 'gameBusy'), @('GameEvery', 'gameEvery'))) {
+    foreach ($pair in @(@('FullMs', 'fullMs'), @('Null', 'noise'), @('DrawNull', 'drawNoise'), @('Paced', 'paced'), @('Draw', 'draw'), @('Waits', 'waits'), @('Between', 'between'), @('WaitShare', 'waitShare'), @('GameBusy', 'gameBusy'), @('GameEvery', 'gameEvery'), @('Pauses', 'pauses'))) {
         $a = Read-Own $mine $pair[0]; $b = $js.($pair[1])
         Must (Close-Enough $a $b) "$kind`: the build has $($pair[0]) $a, the report $b"
     }
@@ -325,6 +325,7 @@ foreach ($case in $cases) {
             Must (Close-Enough $a $b) "$kind, $($row.Name): $($pair[0]) is $a in the build and $b in the report"
         }
         Must ($verdicts[[string]$row.Says] -eq $other.says -and $row.Good -eq $other.good -and $row.OnCard -eq $other.onCard) "$kind, $($row.Name): the build says $($row.Says), the report $($other.says)"
+        Must ([string]$row.HeldBy -eq [string]$other.heldBy -and (-not $row.HeldBy -or ((Close-Enough $row.Idle $other.idle) -and (Close-Enough $row.Reach $other.reach)))) "$kind, $($row.Name): held by '$($row.HeldBy)' in the build and '$($other.heldBy)' in the report, or another idle time"
         Must ($other.says -ne 'invalid' -or [string]$row.Why -eq [string]$other.why) "$kind, $($row.Name): '$($row.Why)' against '$($other.why)'"
         for ($k = 0; $k -lt $ledger.Length; $k++) { Must (Close-Enough $row.Parts[$k] $other.parts[$k]) "$kind, $($row.Name): part $k differs" }
         # Never a difference within its noise called one, never one beyond it left unsaid.
@@ -389,6 +390,26 @@ Must ($idleJoined -match 'Everything of ours off saves \d\.\d\d \+/- \d\.\d\d ms
 $idleText = [string]$idle.GetType().GetMethod('Table', $own).Invoke($idle, @('x.tsv', 'frame complete'))
 Must ($idleText -match 'read the savings as time on the card, not as frame rate') 'idle: the table does not say that the savings are time on the card'
 
+# The graphics driver holds every frame to 13 ms, of which the game knows nothing (the owner's 117 FPS): with everything off the card stands idle at the end of the frame,
+# and the drawing thread in Present as if it waited for the card. The cap is not to be given out as what everything of ours costs.
+$driver = $results['driver-12']
+$rows = Read-Own $driver 'Rows'
+$all14 = $rows[13]
+Must ([string](Read-Own $driver 'Limit') -eq 'the card' -and (Near $all14.Saved 9.0 0.45) -and (Near $all14.Frame 7.0 0.45) -and (Near $all14.Idle 1.9 0.4) -and (Near $all14.Reach 11.1 0.4) -and $all14.HeldBy -match '^a frame cap outside the game \(the graphics driver''s\), at about 7[5-9] FPS$') "driver: everything of ours is to save 9.0 with 1.9 of it idle time: $($all14.Saved), $($all14.Frame), $($all14.Idle), held by '$($all14.HeldBy)'"
+Must (@($rows | Where-Object { $_.HeldBy }).Count -eq 1 -and @($results.Keys | Where-Object { $_ -notmatch '^driver' -and @((Read-Own $results[$_] 'Rows') | Where-Object { $_.HeldBy }).Count -gt 0 }).Count -eq 0) 'driver: a cap is seen where there is none'
+$driverChat = $driver.GetType().GetMethod('Chat', $own).Invoke($driver, @('x.txt', 'frame complete'))
+Must (($driverChat -join "`n") -match 'Everything of ours off saves [89]\.\d\d \+/- \d\.\d\d ms a frame \(to 1[01]\.\d ms\)\. The frame only came down to 1[23]\.\d ms: a frame cap outside the game') "driver: the chat gives the cap as the answer: $($driverChat[2])"
+$driverText = [string]$driver.GetType().GetMethod('Table', $own).Invoke($driver, @('x.tsv', 'frame complete'))
+Must ($driverText -match '(?m)  uncap +\S+ +\S+ +\S+ +\S+ +\S+ +\S+  everything of ours\r?$' -and $driverText -match 'which is counted as saved\. Without the cap') 'driver: the table does not say what the cap did'
+# And where the driver holds the full picture up too (22 ms), it is not called the card.
+$driver = $results['driver all-13']
+$rows = Read-Own $driver 'Rows'
+Must ([string](Read-Own $driver 'Limit') -match '^a frame cap outside the game .* 45 FPS$' -and (Near $rows[7].Saved 4.3 0.3)) "driver all: held up by '$(Read-Own $driver 'Limit')', cloud drawing $($rows[7].Saved)"
+Must ((($driver.GetType().GetMethod('Chat', $own).Invoke($driver, @('x.txt', 'frame complete'))) -join "`n") -match 'Everything of ours off saves \d\.\d\d \+/- \d\.\d\d ms on the card\. The frame does not show it here\.') 'driver all: the chat does not say that the frame cannot show it'
+# The game stood still for seven minutes between two updates: that is no part of its pace.
+$paused = $results['pause-14']
+Must ((Near (Read-Own $paused 'GameEvery') 16.67 0.1) -and (Near (Read-Own $paused 'GameBusy') 6 0.2) -and (Read-Own $paused 'Pauses') -eq 1 -and ($paused.GetType().GetMethod('Chat', $own).Invoke($paused, @('x.txt', 'frame complete')))[1] -match 'The game thread takes \d\.\d ms of each 16\.7, with 1 pause left out\.$') "a pause spoils the game thread's pace: $(Read-Own $paused 'GameEvery')"
+
 Must (($chat -join "`n") -match 'No clear difference: [^\n]*bounce light refresh' -and ($chat -join "`n") -match 'Slower with it off: glass drops') "the chat leaves out what made no difference or was slower: $($chat -join ' | ')"
 Must ($text -match 'bounce light refresh: no clear difference' -and $text -match 'WHAT WAS LEFT OUT' -and $text -match 'Still running with everything of ours off' -and $text -match 'from: our sky \+4\.\d\d') 'the table is not whole'
 $rows = Read-Own $results['nothing-2'] 'Rows'
@@ -423,7 +444,7 @@ foreach ($seed in 21..40) {
     Remove-Item -LiteralPath $file
 }
 Must ($wrongly * 20 -le $nothing) "with nothing saved, $wrongly of $nothing trials are called a difference: over one in twenty"
-Write-Host "3. The sums: the build and tools\perf-report.js agree on $($cases.Count) made-up tests; savings found within 0.45 ms of what was put in; none within its noise called a saving; with nothing saved $wrongly of $nothing trials called a difference; a turned view, changed weather, a part that could not rest and an early stop cost only their own trials"
+Write-Host "3. The sums: the build and tools\perf-report.js agree on $($cases.Count) made-up tests; savings found within 0.45 ms of what was put in; none within its noise called a saving; with nothing saved $wrongly of $nothing trials called a difference; a turned view, changed weather, a part that could not rest and an early stop cost only their own trials; a cap of the graphics driver that everything of ours off comes up against is taken out of its figure, one that holds the whole test is told from the card, and a pause of the game is left out of its pace"
 
 # ---- 4. the watch's rule ----------------------------------------------------------------------------------------------
 function Watch-Over([string]$kind, [int]$seed) {

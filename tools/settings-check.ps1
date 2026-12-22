@@ -930,7 +930,7 @@ public static class WsSettingsCheck
     static void Rows(List<object> defs, string source)
     {
         // Which page a place in the menu's text belongs to: the page function it is in.
-        string[,] pages = { { "PlayerPage", "Player" }, { "SurfacePage", "Surface" }, { "WeatherPage", "Global" }, { "CloudsPage", "Clouds" }, { "AtmospherePage", "Atmosphere" }, { "LightingPage", "Lighting" }, { "SettingsPage", "Settings" }, { "PrecipPage", "Precipitation" }, { "SnowPage", "Precipitation" } };
+        string[,] pages = { { "PlayerPage", "Player" }, { "SurfacePage", "Surface" }, { "WeatherPage", "Global" }, { "CloudsPage", "Clouds" }, { "AtmospherePage", "Atmosphere" }, { "LightingPage", "Lighting" }, { "SettingsPage", "Settings" }, { "PerformancePage", "Performance" }, { "PrecipPage", "Precipitation" }, { "SnowPage", "Precipitation" } };
         var starts = new List<KeyValuePair<int, string>>();
         for (int i = 0; i < pages.GetLength(0); i++)
         {
@@ -1058,7 +1058,7 @@ public static class WsSettingsCheck
         }
 
         // Drop-down lists are written in more than one way in the menu, so only the label and the page are looked for.
-        int shared = 0;
+        int shared = 0, steps = 0;
         foreach (object def in defs)
         {
             string row = Convert.ToString(Get(def, "Row"));
@@ -1066,13 +1066,15 @@ public static class WsSettingsCheck
             // (The sliders of the cloud's looks: the menu makes them from the same lists as the table, CloudLooks, so there is no second text to compare. tools\menu-check.ps1 sees that they are on the page.)
             if (Get(def, "Field") == null && ((string)Get(def, "Key")).StartsWith("wxEdge", StringComparison.Ordinal)) { shared++; continue; }
             string label = (string)Get(def, "Label"), key = (string)Get(def, "Key");
+            // (The rows with steps: the menu makes them from the same list as the table, PerfPage. Steps and labels are looked at on the page by tools\menu-check.ps1.)
+            if (row == "Steps" && Convert.ToString(Get(def, "Page")) == "Performance" && key.StartsWith("perf", StringComparison.Ordinal)) { steps++; continue; }
             int at = row == "Choice" ? source.IndexOf("AddDropdown(ref y, \"" + label + "\"", StringComparison.Ordinal) : -1;
             if (at < 0) { Fault("table: " + key + " has a row '" + label + "' that the menu does not"); continue; }
             rows++;
             if (pageAt(at) != Convert.ToString(Get(def, "Page"))) Fault("menu row '" + label + "' (" + key + "): the menu has it on " + pageAt(at) + ", the table on " + Get(def, "Page"));
         }
 
-        Say("menu rows: " + rows + " of the table's rows checked against WsMenu.cs; " + (_faults == before ? "no faults" : (_faults - before) + " faults") + (shared > 0 ? "; " + shared + " more are made from the same lists as the table (CloudLooks)" : "") + (fromMaterials > 0 ? "; " + fromMaterials + " laid out from the material table (MaterialRows.cs), checked against it" : ""));
+        Say("menu rows: " + rows + " of the table's rows checked against WsMenu.cs; " + (_faults == before ? "no faults" : (_faults - before) + " faults") + (shared > 0 ? "; " + shared + " more are made from the same lists as the table (CloudLooks)" : "") + (steps > 0 ? "; " + steps + " with steps made from the same list as the table (PerfPage)" : "") + (fromMaterials > 0 ? "; " + fromMaterials + " laid out from the material table (MaterialRows.cs), checked against it" : ""));
         if (unsaved.Count > 0) Say("menu rows for values that are not saved (not in the table): " + string.Join(", ", unsaved.ToArray()));
     }
 }

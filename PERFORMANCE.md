@@ -115,7 +115,8 @@ cloud maps, the shadow mask and every lighting part would mostly read
 "no clear difference". Expect a +/- near 0.1 ms for lighting and sky
 parts and a wider one for surface effects, bounce light refresh and
 glass drops. Those figures are from recordings of the materials test,
-15 null sums each. The frame test has not yet been run in the game.
+15 null sums each. The frame test's own first runs in the game (21 and 22 December) gave 0.24
+to 0.30 ms for most parts.
 
 The "from:" line under a row names the parts of the frame that moved
 most, wherever they are. If a part of ours shows there outside the
@@ -158,6 +159,31 @@ Read it with these limits in mind.
 - A running weather clock moves the clouds during the test. The chat
   says so. Use speed 0.
 
+### A frame cap
+
+A frame cap holds the frame to an even pace, whatever is left out. The
+owner's graphics driver holds every game to 117 FPS, and the game does
+not know of it: the drawing thread then stands in Present as if it
+waited for the card, and the card stands idle at the end of the frame.
+With everything of ours off, the frame at the base came down to 8.5 ms
+and stood there.
+
+- **Only "everything of ours" comes up against the cap.** The time the
+  card stood idle is counted as saved (By: uncap). It is what the first
+  and the last part of the frame grew by, since nothing we leave out can
+  make them longer. The chat and the table name the cap, give the idle
+  time and say what the card could draw without it. Flight 052911: the
+  frame fell by 7.97 ms, the card stood idle for 1.6, so 9.60 saved.
+- **The cap holds the full picture up too.** What the parts save on the
+  card then turns up as idle time and the frame does not get shorter.
+  Where over half of it does, the verdict is "a frame cap outside the
+  game" and not the card. A plain recording has no trials to tell this
+  by and still says the card.
+
+An update of the game that takes a quarter of a second, or comes that
+long after the one before it, is a pause or a stall. It is left out of
+"the game thread takes X ms of each Y", and the line says how many were.
+
 ### The ledger
 
 Eleven parts cover the frame on the card from its first command to the
@@ -189,8 +215,9 @@ up when the wait for it (Present and stall) is at least 5% of the frame
 and half a millisecond, and no smaller than the other waits. Otherwise a
 wait between frames of that size is the frame cap if the frame time is
 at the cap, or the game thread if frames wait for its updates and come
-at its pace. Otherwise it is the drawing thread. This is a rule of
-thumb. A driver can also make the drawing thread wait inside an
+at its pace. Otherwise it is the drawing thread. (In a frame test the trials
+can tell a cap outside the game from the card: see "A frame cap".) This is a
+rule of thumb. A driver can also make the drawing thread wait inside an
 ordinary call, and that time counts as drawing here. Check it against
 the ledger: a card busy for the whole frame is the limit.
 
@@ -198,8 +225,7 @@ The limits row of a frame carries the Present of the frame before it,
 while the frame's own interval covers its own Present. Over a hold the
 means agree. One frame's row does not add up to that frame's interval.
 
-**These rows have not yet been produced in the game.** The frame test's
-table prints a check under the verdict: drawing plus waiting for the
+The frame test's table prints a check under the verdict: drawing plus waiting for the
 card plus other waits, against the time the frames took. They should
 agree within 0.3 ms. If they do not, the table says so in capitals and
 the verdict is not to be trusted. The same line gives the wait for the
@@ -209,6 +235,27 @@ drawing thread" is the verdict while the ledger shows the card busy for
 the whole frame, the driver is making the thread wait somewhere other
 than Present, and the "FPS with a card that took no time" figure is
 too low.
+
+## What each row of the PERFORMANCE page saves
+
+`/ws perf levels` is the frame test for the rows of the PERFORMANCE
+page. Stand still with the weather at 0x and hold the view for about a
+minute. Each row in turn goes to its lowest step for a second, against
+the settings as they are, twice over, and last all rows together. No
+setting is written. `/ws perf stop`, a hot reload, leaving the world, a
+shader reload, a part stopping on an error and moving a row of the page
+all end it, and the rows work as they are set from the next frame on.
+
+The sums, the +/- and the limits of them are those of the frame test.
+A row that is at its lowest already is left out. With under four trials
+the noise cannot be told, so holds in which nothing changes are added.
+The chat gives every row, the table is saved beside the recording, and
+what each row last saved stands at its right end in the menu. That is
+kept in `perf\levels-last.txt`. A row that could not be counted keeps the
+figure it had.
+
+`tools/perf-report.js` takes such a recording as an ordinary one. Its
+table is worked out in the game only.
 
 ## Watching for a slow state
 
