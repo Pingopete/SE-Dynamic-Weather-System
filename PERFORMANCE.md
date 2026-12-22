@@ -382,7 +382,27 @@ same compiled shader, so the delta estimates marginal runtime cost. It
 cannot measure all plugin overhead or reproduce an unmodified game. The
 ordinary breakdown below the comparison mixes both kinds of frames.
 
+## Wetness on blocks, step by step
+
+`tools/wet-check.ps1` draws a made-up base and five ships as the game
+draws blocks, with the real overlay and the real maps of the fall. Without
+`-Time` it holds every step of "Wetness and rain shelter" against full
+quality, standing still and on the move. With `-Time -Hardware` it gives
+the card's time for each step and for each part left out, and with
+`-Only light` the bounce light read by the number of grids with light of
+their own. It costs 1.22 ms at full quality and 0.82 at the lowest step,
+of which 0.24 is the drawing itself (22 December 2026, 3840 x 2160).
+
+Everything a shader could ever need at once decides how many pixels the
+card works on together, whether that part is ever run or not. The old rain
+lines were passed by and still made the overlay a third dearer. Look at the
+registers `wet-check` prints when the overlay grows.
+
 ## Checking cached rain paths
+
+The game's shaders have no fine trace any more (`FALL_BY_MAPS` in
+`Shaders/FallLeft.hlsl`), and the four `/ws perf` tests that compared it
+with the maps are gone. What follows is about the checks, which still have it.
 
 Each nearby grid builds six directional bounds from its local block mask
 and shut doors. The two-byte entry per cell covers every starting point

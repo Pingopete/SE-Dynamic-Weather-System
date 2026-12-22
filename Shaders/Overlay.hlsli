@@ -69,8 +69,8 @@ cbuffer WS_Extra : register(b12)
     float4 ws_tune;         // x = scatter, y = probe distance in cells, z = number of entries, w = 1 when this buffer is fed
     float4 ws_misc;         // x = debug view, y = sealed-room test on, z = terrain on, w = deepest build-up anywhere
     float4 ws_groundRow0;   // world direction -> ground frame (east, up, north); w of this first row = which ground fault view is asked for (0 = none: see WS_GroundShow)
-    float4 ws_groundRow1;
-    float4 ws_groundRow2;
+    float4 ws_groundRow1;   // w of this one = every how many frames a pixel of a block works out anew where the rain lands on it (0 or 1 = every frame: PerfPage.WetPixels, WetKept.cs)
+    float4 ws_groundRow2;   // w of this one = 1 when there is a last frame to take the rest from
     float4 ws_groundPos;    // ground build-up of the material in use, + sides (not read here either)
     float4 ws_groundNeg;    // and - sides
     WS_Entry ws_entries[8];
@@ -95,7 +95,7 @@ cbuffer WS_Extra : register(b12)
     float4 ws_landAt;           // x is reserved for /ws perf materials. Remaining fields preserve the old ground layout.
     float4 ws_landEast;
     float4 ws_landNorth;
-    float4 ws_land[256];
+    float4 ws_land[256];        // (the first 27: where a place was in the last frame's picture, three rows for each thing it can be on (WS_HadWet). The rest is not used.)
     float4 ws_wet;              // x = how far off wet ground still shines (metres; 0 = any distance), y = how much of flat wet ground stands in puddles (0 = none), z = how much of the light from all round is left to what is indoors, w = 1 when the sky's light is in use
     float4 ws_wet2;             // x = how big puddles are (1 = hollows of some three metres), y = how much of flat ground they can come to cover (0 to 1), z = how glossy wet ground and wet surfaces get short of a puddle (0 to 1), w = over a half when set, and then how bright snow on the ground is (1 = as it is)
     float4 ws_landAt2;          // (And the same for a second, wider square.)
@@ -285,6 +285,9 @@ bool WS_OnlyCovered(float raw)
 
 // (Whether that is all that keeps it out where WS_Lookup was last asked, 0 or 1.)
 static float WS_onlyCovered = 0.0;
+
+// (And whose surface that was: 0 = of nothing that is tracked, or else an entry's number and one.)
+static int WS_whose = 0;
 
 // A character's entry is only for the character's own (skinned) mesh. Its box also takes in
 // the floor it stands on and the walls beside it, and those belong to the grid.
@@ -612,6 +615,7 @@ float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrai
         }
     }
 
+    WS_whose = whose;
     return WS_BuiltUp(whose, facing, most);
 }
 
@@ -778,6 +782,73 @@ float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
     return open;
 }
 
+#endif
+
+// ---- what a pixel worked out a frame or a few ago (PerfPage.WetPixels, WetKept.cs) -----------------------------------------------------------
+//
+// Where the rain lands on a block, and where its puddles are, hardly changes from one frame to the next: the place in the picture does. So it can be worked out anew for a half
+// or a quarter of the pixels in each frame, and taken for the others from where the same place was in the last picture. Each carries how many frames ago it was worked out, and is
+// worked out again when that is up. They begin in squares of 16 by 16 at different counts, so as many come up in each frame. (Whole squares, since the card works on many pixels
+// at once and all of them wait for the slowest: every second pixel for itself would save nothing. And not squares fixed to the screen that take their turn: a place that went
+// across them as the view turned could miss its turn for ever, and was off by some pixels in the end.) A place is found in the last picture by how the
+// camera went and how the thing it is on went, and what is there is only taken if it is of the same distance and faces the same way. Where it is not, behind something that
+// has moved off, at the picture's edge, on a ship that goes by, the pixel works it out for itself at once. How wet a thing is, and that it is indoors, is never taken over.
+//
+// Each pixel hands what it has on in a fourth colour target, red: how open it is to the rain (8 bits), how much of a puddle (5), which way it faces (3: 1 to 6; 0 = there is nothing
+// here); green: how far off it is, so many parts to each doubling (14), and how many frames ago that was (2). The plugin binds it (WetKept.Attach), or else what is written there goes nowhere.
+#if !defined(USE_SKINNING) && !defined(USE_VOXEL_DATA)
+#define WS_KEEPS_WET
+static float2 wsWetKept = float2(0.0, 0.0);
+static uint wsWetAge = 0u;      // what goes with it: how many frames ago it was worked out
+Texture2D<float2> WS_KeptWet : register(t83);
+
+float WS_KeptFar(float far)
+{
+    return saturate((log2(max(far, 0.0625)) + 4.0) / 20.0);
+}
+
+uint WS_KeptFace(float3 n)
+{
+    float3 a = abs(n);
+    return a.x > a.y ? (a.x > a.z ? (n.x > 0.0 ? 1u : 2u) : (n.z > 0.0 ? 5u : 6u)) : (a.y > a.z ? (n.y > 0.0 ? 3u : 4u) : (n.z > 0.0 ? 5u : 6u));
+}
+
+void WS_KeepWet(float3 camRel, float3 geomN, float open, float puddle)
+{
+    uint held = (uint)(saturate(open) * 255.0 + 0.5) + 256u * (uint)(saturate(puddle) * 31.0 + 0.5) + 8192u * WS_KeptFace(geomN);
+    float far = dot(float4(camRel, 1.0), float4(frame_.Environment.view_projection_matrix._m03_m13_m23_m33));
+    wsWetKept = float2(held, (uint)(WS_KeptFar(far) * 16383.0 + 0.5) * 4u + wsWetAge) / 65535.0;
+}
+
+// What there is to go by from the last frame: 0 = nothing, it is to be worked out here; 1 = `open` and `puddle` are what this place had; 2 = something nearer stood here. Then this is as good
+// as always a surface that something will be drawn over (of all that the card works out for blocks a third to a half is), and it is left at what the maps of the rooms say.
+// Where that something has just gone the place looks so for this one frame, and nothing is handed on from it.
+uint WS_HadWet(float2 at, float3 camRel, float3 geomN, out float open, out float puddle)
+{
+    open = 0.0;
+    puddle = 0.0;
+    float4 place = float4(camRel, 1.0);
+    float3 was = float3(dot(ws_land[WS_whose * 3], place), dot(ws_land[WS_whose * 3 + 1], place), dot(ws_land[WS_whose * 3 + 2], place));
+    float2 uv = was.xy / max(was.z, 1e-3) * float2(0.5, -0.5) + 0.5;
+    uint2 square = ((uint2)at >> 4) & 1u;
+    uint found = 0u, every = (uint)(ws_groundRow1.w + 0.5);
+    wsWetAge = every > 2u ? square.x * 2u + (square.x ^ square.y) : square.x ^ square.y;
+    [branch]
+    if (ws_groundRow2.w > 0.5 && was.z > 0.0625 && all(uv >= 0.0) && all(uv < 1.0))
+    {
+        float2 had = WS_KeptWet.Load(int3((int2)(uv * frame_.Screen.resolution), 0));
+        uint held = (uint)(had.x * 65535.0 + 0.5), far = (uint)(had.y * 65535.0 + 0.5), age = far & 3u;
+        open = (held & 255u) / 255.0;
+        puddle = ((held >> 8) & 31u) / 31.0;
+        // (How far apart the two may be: a pixel's width along the surface, which is a long way on one seen at a slant, and a little.)
+        float slant = abs(dot(geomN, camRel)) / max(length(camRel), 1e-3);
+        float apart = (0.004 + 2.5 / (frame_.Screen.resolution.y * max(slant, 0.01))) * 0.0721, nearer = WS_KeptFar(was.z) - (far >> 2) / 16383.0;
+        bool same = (held >> 13) == WS_KeptFace(geomN) && abs(nearer) < apart;
+        found = held < 8192u ? 0u : nearer > 4.0 * apart ? 2u : same && age + 1u < every ? 1u : 0u;
+        wsWetAge = !same ? wsWetAge : found == 1u ? age + 1u : 0u;
+    }
+    return found;
+}
 #endif
 
 // How much of a mixture of snow (x) and dust (y) is dust, 0 to 1.
@@ -1692,6 +1763,11 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
 
         // (What rain does goes by where the rain lands, which the maps of the grids know only coarsely. Asked only while there is any.)
         float openToRain = 1.0 - shelter.x;
+        bool had = false;       // whether that and the puddle here have been taken from the last frame's picture, and the puddle
+        float hadPuddle = 0.0;
+#ifdef WS_KEEPS_WET
+        bool keeps = false;     // whether the next frame is to have them from here
+#endif
         [branch]
         if ((terrain || !WS_TEST_RAIN_PATHS) && WS_Watered(WS_wetWhole.y))
         {
@@ -1700,7 +1776,24 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             // dry ground in the rain and the ground of other bodies, nothing is asked, and all that follows comes out as it did.)
             [branch]
             if (max(WS_wetWhole.x, WS_wetWhole.y) > 0.0 || (!terrain && ws_rain.w < 1.5))
-                openToRain = WS_OpenToRain(camRel, geomN, terrain, shelter);
+            {
+#ifdef WS_KEEPS_WET
+                keeps = !terrain && ws_groundRow1.w > 1.5;
+                [branch]
+                if (keeps)
+                {
+                    float hadOpen;
+                    uint found = WS_HadWet(pixel.screen_position.xy, camRel, geomN, hadOpen, hadPuddle);
+                    had = found != 0u;
+                    keeps = found != 2u;
+                    openToRain = found == 1u ? hadOpen : openToRain;
+                    hadPuddle = found == 1u ? hadPuddle : 0.0;
+                }
+#endif
+                [branch]
+                if (!had)
+                    openToRain = WS_OpenToRain(camRel, geomN, terrain, shelter);
+            }
             laid.x = WS_wetWhole.x * openToRain;
             most.x = WS_wetWhole.y * openToRain;
         }
@@ -1780,27 +1873,33 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                 // past eight. Water does not stand on the side of a hill. It used to be allowed out to some twenty degrees,
                 // and whole slopes were dotted with pools.)
                 float level = terrain ? saturate((flat - 0.9903) / 0.0073) : saturate((flat - 0.9945) / 0.004);
-                if (level > 0.0)
+                if (had ? hadPuddle > 0.0 : level > 0.0)
                 {
-                    float3 ground = camRel + WS_CAM_MOD;
-                    if (!terrain)
+                    float puddle = hadPuddle;
+                    [branch]
+                    if (!had)
                     {
-                        float3 gx, gy, gz;
-                        int which;
-                        WS_RainFrame(camRel, false, ground, gx, gy, gz, which);
-                    }
+                        float3 ground = camRel + WS_CAM_MOD;
+                        if (!terrain)
+                        {
+                            float3 gx, gy, gz;
+                            int which;
+                            WS_RainFrame(camRel, false, ground, gx, gy, gz, which);
+                        }
 
-                    // (How big: ws_wet2.x. The pattern has to come round again in the 256 m the place is counted in, so its
-                    // lumps are a whole number to that length: the nearest such size to the one asked for.)
-                    float lumps = ws_wet2.w > 0.5 ? clamp(round(80.0 / max(ws_wet2.x, 0.05)), 4.0, 640.0) : 80.0;
-                    float hollows = 0.65 * WS_Noise(ground * (lumps / 256.0), lumps) + 0.35 * WS_Noise(ground * (lumps / 64.0), lumps * 4.0);
-                    // (How much of the flat they come to cover at the wettest: ws_wet2.y. How soon, as the ground wets: ws_wet.y.)
-                    float most = ws_wet2.w > 0.5 ? lerp(0.86, 0.2, saturate(ws_wet2.y)) : 0.38;
-                    float fills = lerp(0.86, most, saturate(wet * ws_wet.y));
-                    // (Not faded with the shine of wet ground: a puddle is flat, so it mirrors the sky
-                    // from any distance, which a rough wet hillside does not. It is only left out
-                    // where a puddle has become too small on the screen to draw, a kilometre or so off.)
-                    float puddle = smoothstep(fills, fills + 0.05, hollows) * level * saturate((1200.0 - length(camRel)) / 600.0);
+                        // (How big: ws_wet2.x. The pattern has to come round again in the 256 m the place is counted in, so its
+                        // lumps are a whole number to that length: the nearest such size to the one asked for.)
+                        float lumps = ws_wet2.w > 0.5 ? clamp(round(80.0 / max(ws_wet2.x, 0.05)), 4.0, 640.0) : 80.0;
+                        float hollows = 0.65 * WS_Noise(ground * (lumps / 256.0), lumps) + 0.35 * WS_Noise(ground * (lumps / 64.0), lumps * 4.0);
+                        // (How much of the flat they come to cover at the wettest: ws_wet2.y. How soon, as the ground wets: ws_wet.y.)
+                        float most = ws_wet2.w > 0.5 ? lerp(0.86, 0.2, saturate(ws_wet2.y)) : 0.38;
+                        float fills = lerp(0.86, most, saturate(wet * ws_wet.y));
+                        // (Not faded with the shine of wet ground: a puddle is flat, so it mirrors the sky
+                        // from any distance, which a rough wet hillside does not. It is only left out
+                        // where a puddle has become too small on the screen to draw, a kilometre or so off.)
+                        puddle = smoothstep(fills, fills + 0.05, hollows) * level * saturate((1200.0 - length(camRel)) / 600.0);
+                        hadPuddle = puddle;
+                    }
                     output.base_color *= lerp(1.0, terrain ? 0.55 : 0.85, puddle);      // (earth darkens as it soaks; paint and steel under water hardly do)
                     // (No glossier than the drops are, 0.96. At 0.985 the game's own lamps made a highlight in a puddle too bright
                     // for its picture to hold, and its bloom spread the broken pixel into black boxes that flashed on the screen.)
@@ -1810,6 +1909,12 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                 }
             }
         }
+
+#ifdef WS_KEEPS_WET
+        [branch]
+        if (keeps)
+            WS_KeepWet(camRel, geomN, openToRain, hadPuddle);
+#endif
 
         // The second part: the snow and dust lying over that, hiding it. On the ground they lie where they have fallen, where
         // it is not too steep for them. (The specks there go by how much lies, being the ragged edge of a cover and not flakes

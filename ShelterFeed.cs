@@ -399,6 +399,7 @@ namespace WeatherSurfaces
                 if (PerfTrace.TestingFaces || RainFaces.Allocated)
                     trial = RainFaces.Frame(device, trial);
                 data.Data[LandIndex] = RainDirections.Frame(device, trial);
+                WetKept.Frame(device, data.Data, Frame, camera);
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
             catch (Exception ex)
@@ -1312,6 +1313,7 @@ namespace WeatherSurfaces
             try { constants?.Dispose(); } catch { }
             GroundRecord.Release();
             FallShadow.Release();
+            WetKept.Release();
             LightLattice.Release();
             Visor.Reset();
             PaneShadow.Drop();

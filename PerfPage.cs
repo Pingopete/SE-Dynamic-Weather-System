@@ -120,20 +120,20 @@ namespace WeatherSurfaces
 
         // ======== WET ======== (Overlay.hlsli, FallLeft, RainDirections, ShelterFeed.cs, Scene.cs)
 
-        // ---- wetness and rain shelter on blocks. Value: worked out for one pixel in so many.
+        // ---- wetness and rain shelter on blocks (WetKept.cs). Value: worked out anew every so many frames, square by square in turn; in between taken over from where the same place was in the last picture.
         internal static readonly Control WetPixels = new Control("perfWetPixels", nameof(WeatherState.PerfWetPixels), () => WeatherState.PerfWetPixels, v => WeatherState.PerfWetPixels = v)
         {
-            On = false,
-            Section = Fewer,
+            On = true,
+            Section = Often,
             Label = "Wetness and rain shelter",
-            Names = new[] { "all pixels", "half", "a quarter" },
+            Names = new[] { "every frame", "every 2nd", "every 4th" },
             Values = new[] { 1f, 2f, 4f },
-            Hint = "How many pixels of blocks work out for themselves how wet they are and what keeps the rain off. Lost at the left: the edge of a dry patch blurs a little. A doubtful pixel stays dry.",
-            Quality = new[] { 0, 0, 0, 1, 1, 2 },
+            Hint = "How often it is worked out where rain lands on blocks and where their puddles are. In between, each spot keeps what it had. Lost at the left: where something has just moved away, the shelter behind it is rough for one frame, and a roof that comes or goes shows a moment later.",
+            Quality = new[] { 0, 1, 1, 2, 2, 2 },
             Card = FrameTest.Older | FrameTest.Newer,
         };
 
-        // ---- detailed wetness distance. Value: how far from the camera, metres (0: no limit).
+        // ---- detailed wetness distance. Value: how far from the camera, metres (0: no limit). Left out: tried on 22 December 2026, 50 m saved 0.04 ms of 1.25 (tools\wet-check.ps1), as nearly all that is wet in view is nearer.
         internal static readonly Control WetFar = new Control("perfWetFar", nameof(WeatherState.PerfWetFar), () => WeatherState.PerfWetFar, v => WeatherState.PerfWetFar = v)
         {
             On = false,
@@ -161,6 +161,6 @@ namespace WeatherSurfaces
         };
 
         // ======== the list ======== (in the order the page has them, each section's rows together)
-        internal static readonly Control[] All = { Rain, Air, CloudShadow, Bounce, CloudRefresh, LightPixels, WetPixels, CloudCoarse, WetFar, Grids };
+        internal static readonly Control[] All = { Rain, Air, CloudShadow, Bounce, WetPixels, CloudRefresh, LightPixels, CloudCoarse, WetFar, Grids };
     }
 }
