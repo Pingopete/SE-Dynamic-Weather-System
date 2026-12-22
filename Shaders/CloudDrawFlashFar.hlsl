@@ -136,8 +136,9 @@ float4 PSFarBolt(FarFlashOut i) : SV_Target
     uint n = i.n;
     float stretch, boltFar;
     float3 dir = Line(i.uv, stretch), light = 0.0;
-    float bolt = Bolt(dir, AsDrawn(farAt[n].xyz), AsDrawn(farTo[n].xyz), farTo[n].w, farHue[n].w, boltFar);
-    [branch] if (bolt > 0.002)
+    // (Its glow goes on for ever, fainter and fainter, and showed the edge of the part of the picture it is drawn in: a fiftieth of it is taken off, and it ends eight pixels from the channel.)
+    float bolt = saturate((Bolt(dir, AsDrawn(farAt[n].xyz), AsDrawn(farTo[n].xyz), farTo[n].w, farHue[n].w, boltFar) - 0.02) / 0.98);
+    [branch] if (bolt > 0.0)
     {
         float solid = Solid(dir, i.uv, stretch);
         [branch] if (boltFar < solid)
