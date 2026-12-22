@@ -133,11 +133,22 @@ namespace WeatherSurfaces
             double lowCount = 0;
             // (day by day, how much of the sky low cloud, high cloud and grey sheet hide at each place of the coarse map: place.py asks how much of that the place alone tells)
             var dayMean = new float[3 * Globe.CN]; int dayLooks = 0, dayAt = 0; var dayFile = File.Create(Path.Combine(into, "days.f32"));
+            var means = new double[13]; double lowsSeen = 0, lowsFull = 0; var course = new StringBuilder("day damp warm soil highdamp highwarm cover highcover lows breaks>1.35 rises>2.9 damp0-15 damp15-35 damp35-90\n");
             for (int n = 1; n <= steps; n++)
             {
                 air.Tally = n % 2 == 0 ? tally : null;
                 map.Followed(1, 1);
                 air.Tally = null;
+                {
+                    double a0 = 0, q0 = 0, w0 = 0, s0 = 0, b0 = 0, r0 = 0, c0 = 0, hq = 0, hw = 0, ha = 0, hc = 0; var bq = new double[3]; var ba = new double[3];
+                    for (int i = 0; i < Globe.N; i++) { double a = Globe.Cos[i / Globe.W]; a0 += a; q0 += a * air.Damp[i]; w0 += a * air.Warm[i]; s0 += a * air.Soil[i]; b0 += air.Breaks[i] > 1.35f ? a : 0; r0 += air.Rises[i] > 2.9f ? a : 0; c0 += a * air.Cover[i]; hc += a * air.HighCover[i]; double la = Math.Abs(Globe.Lat[i / Globe.W]) * 57.3; int z = la < 15 ? 0 : la < 35 ? 1 : 2; ba[z] += a; bq[z] += a * air.Damp[i]; }
+                    for (int i = 0; i < Globe.CN; i++) { double a = Globe.CCos[i / Globe.CW]; ha += a; hq += a * air.HighDamp[i]; hw += a * air.HighWarm[i]; }
+                    var v = new[] { q0 / a0, w0 / a0, s0 / a0, hq / ha, hw / ha, c0 / a0, hc / a0, air.LowCount, b0 / a0, r0 / a0, bq[0] / ba[0], bq[1] / ba[1], bq[2] / ba[2] };
+                    for (int k = 0; k < v.Length; k++) means[k] += v[k];
+                    for (int l = 0; l < air.LowCount; l++) { lowsSeen++; if (air.Lows[l].Size >= 0.1599f * AirRules.TryRoom) lowsFull++; }
+                    int perDay = Math.Max((int)Math.Round(day / air.Dt), 1);
+                    if (n % perDay == 0) { course.Append(n / perDay); for (int k = 0; k < means.Length; k++) { course.Append(' ').Append((means[k] / perDay).ToString(k == 2 || k == 8 || k == 9 ? "0.0000" : "0.000", c)); means[k] = 0; } course.Append('\n'); File.WriteAllText(Path.Combine(into, "course.txt"), course.ToString()); }
+                }
                 if (n % every != 0) continue;
                 looks++;
                 lowCount += air.LowCount;
@@ -192,6 +203,7 @@ namespace WeatherSurfaces
             }
 
             dayFile.Dispose();
+            string challenge = "\nchallenge: lows at the cap of size % " + (100 * lowsFull / Math.Max(lowsSeen, 1)).ToString("0.0", c) + "; water-taking at its cap % " + (100.0 * air.WetCapped / Math.Max(air.WetAsked, 1)).ToString("0.00", c) + "; storms warm the air above K for each K that their rain gives " + (air.ShownAll * AirRules.HighWarms / Math.Max(air.FellAll * 2.5 / 3.0, 1e-9)).ToString("0.00", c) + "\n";
             var csv = new StringBuilder("run,place,what,value\n");
             var text = new StringBuilder();
             string F(double v) => double.IsNaN(v) ? "-" : Math.Abs(v) >= 100 ? v.ToString("0", c) : Math.Abs(v) >= 10 ? v.ToString("0.0", c) : v.ToString("0.00", c);
@@ -257,6 +269,7 @@ namespace WeatherSurfaces
                 text.Append('\n');
             }
             text.Append("\ntime ").Append(F(watch.Elapsed.TotalSeconds)).Append(" s; ms a step by part: ").Append(string.Join(" ", air.Ms.Select(v => F(v / Math.Max(air.Steps, 1))))).Append("; storms' own work ms ").Append(F(air.Took / Math.Max(air.Taken, 1))).Append('\n');
+            text.Append(challenge);
             File.WriteAllText(Path.Combine(into, "budget.txt"), text.ToString());
             File.WriteAllText(Path.Combine(into, "numbers.csv"), csv.ToString());
             Conditions.Clear();

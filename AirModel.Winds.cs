@@ -343,7 +343,7 @@ namespace WeatherSurfaces
                     float all = _kindA[i] + _kindB[i] + _kindC[i] + 1e-6f, a = _kindA[i] / all, b = _kindB[i] / all, c = _kindC[i] / all;
                     float f = Vector3.Dot(at, _spin);
                     var low = new Low { At = at, Born = at, Contrast = a, Moist = b, Heat = c, Grown = 0.2f };
-                    low.Size = MathHelper.Clamp(AirRules.LowSize * (float)Math.Exp(AirRules.LowSpread * Bell()) * (a + AirRules.TryMoistSize * b + 0.8f * c), 0.02f, 0.16f);
+                    low.Size = MathHelper.Clamp(AirRules.LowSize * (float)Math.Exp(AirRules.LowSpread * Bell()) * (a + AirRules.TryMoistSize * b + 0.8f * c), 0.02f * AirRules.TryRoom, 0.16f * AirRules.TryRoom);
                     low.Want = MathHelper.Clamp(AirRules.LowWind * (float)Math.Exp(AirRules.LowWindSpread * Bell()) * (a + AirRules.TryMoistWind * b + 0.5f * c), 4f, 34f);
                     low.Way = Math.Abs(f) > 1e-7f ? Math.Sign(f) : Draw() < 0.5 ? -1f : 1f;
                     Lows[LowCount++] = low; BornSoFar++;

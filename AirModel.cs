@@ -121,6 +121,11 @@ namespace WeatherSurfaces
         public static float TryRise = 0f;                           // s, as TryClimb: the same for how strongly the air rises that the cells are told of
         public static float TryLobes = 0f;                          // 1: the cold air under a storm runs out in lobes and farther down the wind, and thins toward its edge, in place of an even round
         public static float TryCarried = 0f;                        // 1: what TryClimb and TryRise remember goes along with the wind that carries the clouds (a front's storms go with the front)
+        // ---- TRIALS (the challenge of the joint design)
+        public static float TryGustEdge = 0f;                       // over 0: the rising air at the rim of a storm's cold air goes by how steeply that cold air ends (K a km for all of it), and lasts as long as that lies there; no memory of its own
+        public static float TryBooks = 0f;                          // 1: a storm warms the air above by the warmth of the water that its rain takes, and by nothing else (HighWarms out of use for it)
+        public static float TryRoom = 1f;                           // the bounds of a low's size times so much (they were set for LowSize 0.055)
+        public static float TrySinks = 0f;                          // how much more the low air dries where air sinks (times 0.8)
         // ---- TRIALS (the joint design)
         public static float TryUpWind = 0f, TryUpSlope = 1.6f;      // how far the wind higher up goes by the warmth of the air up there itself, and not by the low air's; and how much more each K of it counts (its slope is so much less)
         public static float TryMoistBy = 0f;                        // 1: lows that live on rain are born and fed where low air is worth more than the air above it and that is moist, whatever the degrees and g/kg; 0: by fixed degrees and g/kg

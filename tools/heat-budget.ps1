@@ -68,6 +68,7 @@ public static class WsTestResolver {
     $script:sky = $plugin.GetType("WeatherSurfaces.Sky")
     $script:map = $plugin.GetType("WeatherSurfaces.WeatherMap")
     $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path)
+    if ($env:WS_SKY) { foreach ($pair in ($env:WS_SKY -split ",")) { $n, $v = $pair.Split("="); $g = if ($n -match "^Test(Day|Air)$") { $script:map } else { $sky }; $g = @($sky, $script:map) | Where-Object { $_.GetField($n, $all) } | Select-Object -First 1; $g.GetField($n, $all).SetValue($null, [single]::Parse($v, $inv)) } }
     if ($env:WS_RADIUS) { $sky.GetField("TestRadius", $all).SetValue($null, [single]$env:WS_RADIUS) }      # (another size of planet, metres)
     # (Shaders are read from this copy's own store, and what has to be built is put there and nowhere else.)
     $plugin.GetType("WeatherSurfaces.ShaderBin").GetField("_folder", $all).SetValue($null, [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot "..\obj\test-shaders")).FullName)
@@ -86,7 +87,7 @@ if ($One) {
     (Get-Process -Id $PID).PriorityClass = "Idle"
     Open-Plugin
     Use-Settings (Join-Path $One "settings.txt")
-    $asked = "into=$One;name=$(Split-Path $One -Leaf);days=$($Days.ToString($inv));hours=$($Hours.ToString($inv));every=$Every;threads=$Threads;seed=$Seed;lon=$($Lon.ToString($inv));frames=$Frames;gap=$($Gap.ToString($inv));side=$Side"
+    $asked = "into=$One;name=$(Split-Path $One -Leaf);days=$($Days.ToString($inv));hours=$($Hours.ToString($inv));every=$Every;threads=$Threads;seed=$Seed;lon=$($Lon.ToString($inv));frames=$Frames;gap=$($Gap.ToString($inv));side=$Side$(if ($env:WS_RUNIN) { ";runin=$($env:WS_RUNIN)" })"
     Write-Output ([string]$map.GetMethod("HeatBudget", $all).Invoke($null, @([string]$asked)))
     Write-Output "RUN DONE"
     exit 0
