@@ -63,7 +63,7 @@ namespace WeatherSurfaces
             public int AtX = -1;                        // where it starts in the picture of all of them, -1: not in it
             public ulong[] Light;                       // the same as light sees them (panes let most of it through), and the colour of each cell; null: nobody goes by it
             public uint[] Bright;
-            public RainPaths Paths;
+            public RainPaths Paths, PathsThen;
             public long Made;
             public volatile bool Changed = true;
             public bool Hooked, Incomplete;
@@ -76,6 +76,16 @@ namespace WeatherSurfaces
                 OnBlock = block => Mark(block, false);
                 OnAdded = block => Mark(block, true);
                 OnGrids = (one, other) => Edits.Topology(Stopwatch.GetTimestamp());
+            }
+
+            // (What was last known of a ship's cells is gone by until the new is ready, some tenths of a second after a door has gone: without any, its decks would go dry in a gale
+            // for so long, every time (FallNothingOver, RainDirections.hlsl). A building's floors do not go by it, and have none.)
+            public uint[] PathsNow => Paths?.Ready ?? (Grid.IsStatic ? null : PathsThen?.Ready);
+
+            public void DoorsWent()
+            {
+                PathsThen = Paths?.Ready != null ? Paths : PathsThen;
+                Paths = null;
             }
 
             private void Mark(MySlimBlock block, bool added)
@@ -509,7 +519,7 @@ namespace WeatherSurfaces
                 Same(done.Cells, _cells) && Same(done.Doors, Doors) && SameFootprint(done.Footprint, _footprint);
             done.Surveying = false;
             if (!sameCover)
-                done.Paths = null;
+                done.Paths = done.PathsThen = null;
             bool same = sameCover && (done.Light == null) == (_light == null) && (_light == null || Same(done.Light, _light) && Same(done.Bright, _bright));
             _spare = same ? _cells : done.Cells;
             if (!same)
@@ -758,7 +768,7 @@ namespace WeatherSurfaces
                     door.Shut = shut;
                     one.Doors[n] = door;
                     one.Occupied = null;
-                    one.Paths = null;
+                    one.DoorsWent();
                     _repack = true;
                 }
             }
@@ -853,7 +863,7 @@ namespace WeatherSurfaces
                     Grid = one.Grid,
                     Is = new FallShadow.Grid
                     {
-                        Paths = one.Paths?.Ready,
+                        Paths = one.PathsNow,
                         Id = one.Grid.EntityId, WorldInv = one.Grid.PositionComp.WorldMatrixNormalizedInv, Size = one.Grid.GridSize,
                         Min = one.Min, Dims = one.Dims, AtX = one.AtX, Velocity = one.Grid.Physics?.LinearVelocity ?? Vector3.Zero,
                     },
@@ -875,6 +885,7 @@ namespace WeatherSurfaces
                 if (!one.Paths.Step(_packed, one.AtX, until))
                     break;
 
+                one.PathsThen = null;
                 // Find can reorder Grids without changing the packed layout.
                 lock (Gate)
                 {

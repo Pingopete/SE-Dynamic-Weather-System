@@ -9,6 +9,7 @@ namespace WeatherSurfaces
     /// Each cell has two bits per signed axis and two per octant. 1 means clear
     /// all the way out, 2 means blocked, 0 means trace. Bits 12-13 record whether
     /// the whole cell is empty or solid. A partial block alone proves neither.
+    /// Bits 14 and 15: this cell and every one straight up (down) from it in the grid are empty.
     /// Built in slices on the game thread. Only the completed array goes to the renderer.
     /// </summary>
     internal sealed class RainPaths
@@ -119,6 +120,8 @@ namespace WeatherSurfaces
                 int at = (positive ? layers - 1 - depth : depth) * step + x * dx + y * dy;
                 if ((_cells[at] & Empty) == 0)
                     continue;
+                if (_pass / 2 == 1 && (depth == 0 || (_cells[at + next] & 1u << 12 + _pass) != 0))
+                    _cells[at] |= 1u << 12 + _pass;
 
                 bool edge = x == 0 || x == width - 1 || y == 0 || y == height - 1;
                 uint here = Empty, ahead = depth == 0 || edge ? 1u << shift : 0xffffu;

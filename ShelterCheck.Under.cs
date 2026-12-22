@@ -39,6 +39,8 @@ namespace WeatherSurfaces
                             if (f == 3 || f == 4)
                                 g.Fill(new Vector3I(1, 1, 8), new Vector3I(14, 5, 8));
                             var blocks = new FallShadow.Blocks { Cells = g.Cells, X = dims.X, Y = dims.Y, Z = dims.Z };
+                            var paths = new RainPaths(dims);
+                            while (!paths.Step(blocks, 0, long.MaxValue)) { }
                             Vector3D normal = f == 0 ? Vector3D.Up : f == 1 ? Vector3D.Left : f == 2 ? Vector3D.Right : f == 3 ? Vector3D.Forward : f == 4 ? Vector3D.Backward : Vector3D.Normalize(new Vector3D(-1, 1, 0));
                             Vector3 face = Vector3.Normalize((Vector3)Vector3D.TransformNormal(normal, g.World));
                             var ask = new Vector4[wide * wide * 2];
@@ -60,6 +62,7 @@ namespace WeatherSurfaces
                                     state.Goes[FallShadow.Straight] = Vector3.Down * 8f;
                                     state.Grids[0].Mobile = ship;
                                     state.Grids[0].Occupied = OccupiedOf(g);
+                                    state.Grids[0].Paths = paths.Ready;
                                     Vector4[] now = Put(device, state, ask, 1, out _, shader, project: true), was = Put(device, state, ask, 1, out _, bare, project: true);
                                     long here = 0, bad = 0;
                                     for (int n = 0; n < now.Length; n++)

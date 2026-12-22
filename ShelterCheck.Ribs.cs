@@ -52,6 +52,8 @@ namespace WeatherSurfaces
                     if (eaves)
                         g.Fill(new Vector3I(6, 6, 0), new Vector3I(8, 6, 15));
                     var blocks = new FallShadow.Blocks { Cells = g.Cells, X = dims.X, Y = dims.Y, Z = dims.Z };
+                    var paths = new RainPaths(dims);
+                    while (!paths.Step(blocks, 0, long.MaxValue)) { }
 
                     // (In the deck's own metres: a cell's middle is at its number, and its top half a cell over that. The ground lies a hand's breadth over the blocks.)
                     var ask = new Vector4[wide * wide * 2];
@@ -78,6 +80,7 @@ namespace WeatherSurfaces
                         state.Goes[FallShadow.Straight] = Vector3.Down * 8f;
                         state.Grids[0].Mobile = ship;
                         state.Grids[0].Occupied = OccupiedOf(g);
+                        state.Grids[0].Paths = paths.Ready;
                         Vector4[] now = Put(device, state, ask, 1, out _, shader, project: true), was = Put(device, state, ask, 1, out _, bare, project: true);
                         double opens = 0.0, driesNow = 0.0, driesWas = 0.0;
                         for (int n = 0; n < now.Length; n++)
@@ -117,9 +120,10 @@ namespace WeatherSurfaces
                         dryOpen[k] *= 100.0 / Math.Max(dry, 1.0);
                     }
 
-                    // (What is left is at the edges of the true shade, a part of a block wide on a building. A ship's map has a whole block to a texel: it errs dry round a roof, and loses the shade
+                    // (What is left is at the edges of the true shade, a part of a block wide on a building. A ship's map has a whole block to a texel: it errs dry round a roof and under the whole of it
+                    // (FallNothingOver), and loses the shade
                     // close behind a wall one block high. Its walls are as they were.)
-                    bool good = furnished || wall ? eaves && ship ? openDry[0] == openDry[1] && dryOpen[0] == dryOpen[1] : openDry[0] < (ship ? 20.0 : 4.0) && dryOpen[0] < (ship ? 20.0 : 6.0) : worst[0] == 0.0 && worst[1] > 50.0;
+                    bool good = furnished || wall ? eaves && ship ? openDry[0] == openDry[1] && dryOpen[0] == dryOpen[1] : openDry[0] < (ship ? 27.0 : 4.0) && dryOpen[0] < (ship ? 20.0 : 6.0) : worst[0] == 0.0 && worst[1] > 50.0;
                     if (!wall)
                         good &= calm == 0;
                     Judge(good, "a " + kind + " in eleven winds: of what is open " + N(openDry[0]) + "% said to be dry, in the worst wind " + N(worst[0]) + "% (without: " + N(openDry[1]) + ", " + N(worst[1]) + ")"

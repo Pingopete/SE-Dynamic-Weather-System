@@ -50,6 +50,7 @@ namespace WeatherSurfaces
                     Ribs(hardware);
                     Under(hardware);
                     Drops(hardware);
+                    Rooms(hardware);
                     Drips();
                 }
                 catch (Exception ex)
