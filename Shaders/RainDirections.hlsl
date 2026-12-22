@@ -102,6 +102,21 @@ float FallProjectedExposure(float3 place, float3 normal, int own, int count)
         [branch] if (weight > 0.01 && at.z < map.z && all(at.xy >= 0.0) && all(at.xy < map.xy))
         {
             uint2 roof = FallHeights[(uint)map.w + (uint)at.x + (uint)at.y * (uint)map.x];
+            // The map has one depth to a texel, and a face it looks along (a floor, once the rain leans more than it falls) changes in depth by whole blocks from one
+            // side of a texel to the other. Asked as it lay, the floor stood in its own way: dry bars across it, which went along it with the wind and cut the puddles
+            // into ridges. So a place said to be covered is asked again, gone along its own face to where the texel was taken (its middle; on a ship, whose map has all
+            // that touches a texel, the corner furthest up the rain's way) and up by the one depth that a block is long. To a face square to the map's way that is
+            // nothing. A ship's walls are left as they were: so rough a map would let the rain in under an overhang there.
+            [branch] if (at.z < (float)max(roof.x, roof.y >> 2))
+            {
+                float3 n = FallTurned(e, normal) / fallSpeed[e].w, a = fallSeen[s + 3].xyz, b = fallSeen[s + 4].xyz, c = fallSeen[s + 5].xyz;
+                float parts = dot(c, c), leaves = dot(n, c);
+                float2 leans = float2(dot(a, c), dot(b, c)) / -parts, along = float2(dot(n, a), dot(n, b)) + leans * leaves;
+                float rises = leaves + dot(leans, along);       // (how far off the face it leads: a texel along and across, and a depth up the rain's way)
+                bool fine = parts > 4.0;
+                if (rises > 1e-4 && (fine || dot(normal, fallGoes[FALL_STRAIGHT].xyz) < -0.97 * length(fallGoes[FALL_STRAIGHT].xyz)))
+                    at.z += dot(along / rises, frac(at.xy) - (fine ? 0.5 : along > 0.0 ? 0.0 : 1.0)) + 1.0 - min(abs(leaves) / sqrt(parts), 1.0);
+            }
             // Zero denotes open sky even for receivers below the grid.
             float open = 1.0;
             if (roof.x != 0u && at.z < (float)roof.x)

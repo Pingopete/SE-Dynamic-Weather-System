@@ -370,7 +370,8 @@ int TrimOwner(float3 place, float3 normal, bool lands)
             state.Grids[Ship].Mobile = true;
             state.Grids[Bridge].Stands = 0.4f;
 
-            string both = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + ExposureByTable;
+            // (Both without what keeps a face from standing in its own way, which came after: ShelterCheck.Ribs.cs has that.)
+            string both = WithBars(ShaderText.Get("RainDirections.hlsl")) + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + ExposureByTable;
             string text = Sky.NewText + both + TrimAsks + @"
 [numthreads(64, 1, 1)]
 void CSTrimCheck(uint3 id : SV_DispatchThreadID)
@@ -491,7 +492,7 @@ void CSWas(uint3 id : SV_DispatchThreadID)
                 Judge(same && sameLight && coverWet + coverWetLight + coverWetMoved == 0 && open > under / 2 && first >= state.Count && again == 0,
                     "six grids by the surface's own rows, one under way and one with new blocks outside its old box: " + stood + "; rain gets past the new blocks at " + coverWet
                     + " of " + under + " places under them (" + open + " of which were in the rain before there were any), and at " + coverWetLight + " while their grid counts for nothing yet (" + first + " maps drawn, then " + again
-                    + "); on this device " + N(msNow * 1e6 / count, "0.0") + " ms a million places where it was " + N(msWas * 1e6 / count, "0.0"));
+                    + "); on this device " + N(msNow * 1e6 / count, "0.000") + " ms a million places where it was " + N(msWas * 1e6 / count, "0.000"));
                 Judge(sameMoved && moved == 0 && lighter == 0, "the camera and the ship move on: " + went + "; maps drawn again for that " + moved + ", and for a grid's standing " + lighter);
             }
             finally

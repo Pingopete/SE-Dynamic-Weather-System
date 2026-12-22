@@ -80,6 +80,8 @@ namespace WeatherSurfaces
             // With the rain shadow on windows (PaneShadow.cs) worked out for the base's panes: for everything that is solid on it, and for a row of blocks that goes out
             // two blocks over half of the room's window if `Roof` is set (those are not drawn, nor in the map of the rooms). `Still`: without wind.
             public bool Net, Roof, Still;
+
+            public float Leans;         // over nought: what keeps the rain off is asked of the map of its fall, as in play, and the rain has gone so far along for each metre down (OverlayCheck.Left.cs)
         }
 
         private static readonly Case[] Cases =
@@ -97,6 +99,10 @@ namespace WeatherSurfaces
             // (Rain on ground that holds no wet yet, with the shadow of what stands over it handed over: there the ground asks nothing about where the rain lands, and
             // must come out as it did when it asked.)
             new Case { Name = "rain-on-dry-ground", Falls = 1f, Wet = 1f, Canopy = true },
+
+            // A gale that lays the rain over: open floors are wet all over, and the puddles whole, however far (RainDirections.hlsl).
+            new Case { Name = "rain-laid-over", Falls = 1f, Wet = 1f, LandWet = 0.9f, Leans = 2.6f, Must = Must.BeLookedAt },
+            new Case { Name = "rain-laid-over-more", Falls = 1f, Wet = 1f, LandWet = 0.9f, Leans = 2.9f, Must = Must.BeLookedAt },
 
             // The same rain with something standing over a part of the deck and of the ground, and an hour's wet with nothing falling any more (OverlayCheck.Left.cs).
             new Case { Name = "rain-under-a-canopy", Falls = 1f, Wet = 1f, LandWet = 0.9f, Canopy = true, Must = Must.BeLookedAt },
@@ -499,6 +505,8 @@ namespace WeatherSurfaces
                 l[0] = lamp.X; l[1] = lamp.Y; l[2] = lamp.Z; l[3] = 14f;
                 l[4] = 2.2f; l[5] = 1.9f; l[6] = 1.4f; l[7] = -1f;
                 f[ShelterFeed.MoreIndex + 1] = 1f;
+                if (test.Leans > 0f)
+                    f[ShelterFeed.LandIndex] = RainDirections.Selector;
             }
 
             return made;
@@ -848,8 +856,14 @@ namespace WeatherSurfaces
                 return;
             _context.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, _extraBuffer);
             _context.PixelShader.SetShaderResource(ShelterFeed.TextureSlot, test.Canopy ? _mapUnder : _map);
-            if (test.Canopy)
+            if (test.Canopy || test.Leans > 0f)
                 FallShadow.Bind(_context.PixelShader);
+            if (test.Leans > 0f)
+            {
+                RainDirections.BindMaps(_context.PixelShader);
+                RainDirections.BindSeen(_context.PixelShader);
+            }
+
             _context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, overlay.NoHeights ? _recordWas : _record);
             ShaderResourceView water = DropSim.View;
             if (water != null)
