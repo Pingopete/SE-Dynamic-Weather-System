@@ -141,7 +141,8 @@ namespace WeatherSurfaces
             // At low settings require stronger gusts as well as less dust.
             // Bound the cubic before scaling so a very fast wind cannot
             // silently turn a 0.07 storm setting into a full-strength wall.
-            ratio *= (0.45f + 0.55f * Sat(amount)) * (1f - 0.45f * shelter);
+            // (Only well below a half: taken all the way up to 1 there was no dust left anywhere under a half.)
+            ratio *= (0.45f + 0.55f * Ease(0.05f, 0.5f, amount)) * (1f - 0.45f * shelter);
             if (ratio <= 1f) return 0f;
             float dry = 1f - Ease(0.60f, 0.95f, rh);
             float lifted = Sat(loose * (ratio * ratio * ratio - ratio) / 12f);
