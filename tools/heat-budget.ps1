@@ -68,6 +68,7 @@ public static class WsTestResolver {
     $script:sky = $plugin.GetType("WeatherSurfaces.Sky")
     $script:map = $plugin.GetType("WeatherSurfaces.WeatherMap")
     $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path)
+    if ($env:WS_RADIUS) { $sky.GetField("TestRadius", $all).SetValue($null, [single]$env:WS_RADIUS) }      # (another size of planet, metres)
     # (Shaders are read from this copy's own store, and what has to be built is put there and nowhere else.)
     $plugin.GetType("WeatherSurfaces.ShaderBin").GetField("_folder", $all).SetValue($null, [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot "..\obj\test-shaders")).FullName)
 }

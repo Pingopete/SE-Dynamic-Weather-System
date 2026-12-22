@@ -116,6 +116,8 @@ namespace WeatherSurfaces
         public static float TryEven = 0f, TryEvenBy = 0.35f, TryWave = 40f;     // times a crossing that the warmth of the air above is evened out by waves, over how many radians, and how fast those go (m/s): where the planet turns the air little, far
         public static float TryCools = 0f, TryHolds = 0.15f;        // K a crossing that the sky takes from the air above, everywhere the same, in place of following the ground under it; and what is left of that following where the air is not turned
         public static float TryGust = 0f, TryGustLasts = 900f;      // rising air where the cold air of a storm pushes out under the warm, all round it; and s that it goes on after the storm
+        public static float TryChokes = 0f;                         // times in 900 s that the cold air under a storm takes the place of the warm air that was on its way up there
+        public static float TryGustTurn = 0f;                       // how much less of that rising air there is where the wind hardly changes with height
         public static float TryRise = 0f;                           // s, as TryClimb: the same for how strongly the air rises that the cells are told of
         public static float TryLobes = 0f;                          // 1: the cold air under a storm runs out in lobes and farther down the wind, and thins toward its edge, in place of an even round
         public static float TryCarried = 0f;                        // 1: what TryClimb and TryRise remember goes along with the wind that carries the clouds (a front's storms go with the front)

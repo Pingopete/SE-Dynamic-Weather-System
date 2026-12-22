@@ -109,6 +109,13 @@ namespace WeatherSurfaces
                 float turn1 = (cell.Draw & 1023u) * 0.0061359f, turn2 = ((cell.Draw >> 10) & 1023u) * 0.0061359f; int here = SatHere(px, py);
                 float bE = GroundE[here], bN = GroundN[here], blow = (float)Math.Sqrt(bE * bE + bN * bN) + 0.1f, long1 = 0.3f * blow / (blow + 5f); bE /= blow; bN /= blow;
                 if (AirRules.TryLobes > 0f) reach *= 1.35f;
+                float throws = 1f;
+                if (AirRules.TryGustTurn > 0f)
+                {
+                    // (Where the wind is much the same all the way up, the cold air runs away under what it throws up, and few new towers come of it; where it changes much with height the two keep together, and storms stand in lines.)
+                    Place(cell.Way, CW, CH, out float qx, out float qy); int at = ((int)Math.Round(qx) & (CW - 1)) + MathHelper.Clamp((int)Math.Round(qy), 0, CH - 1) * CW;
+                    float sE = CAlongE[at] - bE * blow, sN = CAlongN[at] - bN * blow; throws = 1f - AirRules.TryGustTurn * (1f - Ease(4f, 16f, (float)Math.Sqrt(sE * sE + sN * sN)));
+                }
                 int far = (int)(reach / Step) + 1, wide = Math.Min((int)(reach / (Step * Math.Max((float)Math.Cos(lat), 0.05f))) + 1, W / 2 - 1), mx = (int)Math.Round(px), my = (int)Math.Round(py);
                 for (int y = Math.Max(my - far, 0); y <= Math.Min(my + far, H - 1); y++)
                     for (int dx = -wide; dx <= wide; dx++)
@@ -122,10 +129,11 @@ namespace WeatherSurfaces
                             along /= Math.Max(1f + long1 * (e * bE + nn * bN) + 0.16f * (float)Math.Sin(2f * a + turn1) + 0.12f * (float)Math.Sin(3f * a + turn2) + 0.07f * (float)Math.Sin(5f * a + turn1 + turn2), 0.4f);
                         }
                         float pool = cell.Pool * (1f - Ease(AirRules.TryLobes > 0f ? 0.15f : 0.6f, 1f, along)), core = cell.Rain * (1f - Ease(0.6f, 1.1f, off / Math.Max(cell.Radius, 1f)));
-                        if (AirRules.TryGust > 0f) { float o = along, g = cell.Pool * Ease(0.8f, 1f, o) * (1f - Ease(1.1f, 1.4f, o)); if (g > Gust[i]) Gust[i] = g; }
+                        if (AirRules.TryGust > 0f) { float o = along, g = throws * cell.Pool * Ease(0.8f, 1f, o) * (1f - Ease(1.1f, 1.4f, o)); if (g > Gust[i]) Gust[i] = g; }
                         if (pool <= 0f && core <= 0f) continue;
                         float q = Damp[i], ch = Chill[i], rs = Math.Min(q / Full(Ts[i]), 1f);
                         float dch = Math.Max(AirRules.TryPool * (0.35f + 0.65f * (1f - rs)) * 1.6f * pool - ch, 0f) * near, dq = -q * Math.Min(3.2f * core * per + AirRules.TryDries * pool * dries, 0.5f);
+                        if (AirRules.TryChokes > 0f) { float gone = Math.Min(AirRules.TryChokes * dries * pool, 1f); Loaded[i] -= Loaded[i] * gone; LoadedRise[i] -= LoadedRise[i] * gone; }      // (the cold air under it cuts off what was on its way up)
                         Damp[i] = q + dq; DampSince[i] += dq; Chill[i] = ch + dch; ChillSince[i] += dch;
                         Soil[i] = Math.Min(Soil[i] + 3f * Sat(3.2f * core) * per, 1f);
                     }
