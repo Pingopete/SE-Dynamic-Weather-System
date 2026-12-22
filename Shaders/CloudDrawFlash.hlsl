@@ -196,11 +196,13 @@ float3 Struck(float2 pos, float2 uv, float cloudAt, float hidden, float3 own, fl
     [branch] if (hidden <= 0.0005)
         return lit;
     float at = cloudAt * 0.001;
-    float4 a = FlashNear.SampleLevel(Smooth, uv, 0), m = FlashMid.SampleLevel(Smooth, uv, 0), b = FlashFar.SampleLevel(Smooth, uv, 0), glows = FlashGlow.SampleLevel(Smooth, uv, 0);
+    float4 m = FlashMid.SampleLevel(Smooth, uv, 0), glows = FlashGlow.SampleLevel(Smooth, uv, 0), other;
+    [branch] if (at < m.w)
+        other = FlashNear.SampleLevel(Smooth, uv, 0);
+    else
+        other = FlashFar.SampleLevel(Smooth, uv, 0);
     // (What is nearly as far off as one of them is that one: or the dark cloud round a bright one had a little of its light, as far as the places of the three pictures reach.)
-    float4 one = at < m.w ? float4(a.rgb, glows.x) : float4(m.rgb, glows.y), two = at < m.w ? float4(m.rgb, glows.y) : float4(b.rgb, glows.z);
-    float2 ends = at < m.w ? float2(a.w, m.w) : float2(m.w, b.w);
-    float4 on = lerp(one, two, saturate((at - ends.x) / max(ends.y - ends.x, 1e-3) * 1.3 - 0.15));
+    float4 on = lerp(float4(m.rgb, glows.y), float4(other.rgb, at < m.w ? glows.x : glows.z), saturate((at - m.w) / (at < m.w ? min(other.w - m.w, -1e-3) : max(other.w - m.w, 1e-3)) * 1.3 - 0.15));
     [branch] if (dot(on.rgb, 1.0) > 0.0)
         on.rgb *= StruckShape(uv, own, hidden, cloudAt);
     // (The last breath of a cloud, too thin to be found for the pictures, has no light in them: it goes out softly, or it ended in steps as wide as their places.)

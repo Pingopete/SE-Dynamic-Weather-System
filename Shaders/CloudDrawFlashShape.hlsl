@@ -20,10 +20,10 @@ void CSFlashShape(uint3 id : SV_DispatchThreadID)
 {
     float2 deep[18];
     [unroll] for (int z = 0; z < 18; z++) deep[z] = 0.0;
-    // (Each place asks 12 x 12 pixels as far as the middles of the places beside it, the near ones for more: what a pixel then reads between eight places goes evenly over the picture.)
-    [loop] for (int n = 0; n < 144; n++)
+    // (Each place asks 8 x 8 pixels as far as the middles of the places beside it, the near ones for more: what a pixel then reads between eight places goes evenly over the picture.)
+    [loop] for (int n = 0; n < 64; n++)
     {
-        float2 off = (float2(n % 12, n / 12) + 0.5) / 6.0 - 1.0, pos = (float2(id.xy) + 0.5 + off) / FlashMeanMany.xy * oneSize.xy;
+        float2 off = (float2(n % 8, n / 8) + 0.5) / 4.0 - 1.0, pos = (float2(id.xy) + 0.5 + off) / FlashMeanMany.xy * oneSize.xy;
         float share = (1.0 - abs(off.x)) * (1.0 - abs(off.y));
         [branch] if (all(pos >= 0.0) && all(pos < oneSize.xy))
         {
@@ -55,5 +55,5 @@ void CSFlashShape(uint3 id : SV_DispatchThreadID)
     }
 
     [unroll] for (int d = 0; d < 16; d++)
-        FlashMeanTo[uint3(id.xy, d)] = deep[d] / 36.0;
+        FlashMeanTo[uint3(id.xy, d)] = deep[d] / 16.0;
 }
