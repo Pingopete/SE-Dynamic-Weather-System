@@ -47,6 +47,8 @@ namespace WeatherSurfaces
                     Left(hardware);
                     Paths(hardware, previousPaths);
                     Trim(hardware);
+                    Ribs(hardware);
+                    Under(hardware);
                     Drips();
                 }
                 catch (Exception ex)

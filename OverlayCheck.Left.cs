@@ -38,7 +38,7 @@ namespace WeatherSurfaces
         // Hands the shadow of a scene over, or nothing at all. `canopy` says how long the canopy has been there: all of it, or the base under way.
         private static void Over(Case test, View view)
         {
-            if (!test.Canopy)
+            if (!test.Canopy && test.Leans <= 0f)
             {
                 FallShadow.Release();
                 return;
@@ -49,7 +49,7 @@ namespace WeatherSurfaces
             for (int n = 0; n < map.Length; n++)
             {
                 int x = n % MapSize.X + MapLow.X, y = n / MapSize.X % MapSize.Y + MapLow.Y, z = n / (MapSize.X * MapSize.Y) + MapLow.Z;
-                if (map[n] == 255 || x >= CanopyLow.X && x <= CanopyHigh.X && y == CanopyLow.Y && z >= CanopyLow.Z && z <= CanopyHigh.Z)
+                if (map[n] == 255 || test.Canopy && x >= CanopyLow.X && x <= CanopyHigh.X && y == CanopyLow.Y && z >= CanopyLow.Z && z <= CanopyHigh.Z)
                     cells[2 * n] = cells[2 * n + 1] = ulong.MaxValue;
             }
 
@@ -58,6 +58,19 @@ namespace WeatherSurfaces
             var paths = new RainPaths(MapSize);
             paths.Step(state.Blocks, 0, long.MaxValue);
             state.Grids[0].Paths = paths.Ready;
+            if (test.Leans > 0f)
+            {
+                var filled = new System.Collections.Generic.List<int>();
+                for (int n = 0; n < map.Length; n++)
+                    if (cells[2 * n] != 0) filled.Add(n);
+                state.Grids[0].Occupied = filled.ToArray();
+                for (int way = 0; way < FallShadow.Ways; way++)
+                    state.Goes[way] = Up * -5f + (way == FallShadow.Straight ? Vector3.Zero : WindWay * (5f * test.Leans));
+                FallShadow.Send(_device, _context, state);
+                RainDirections.Bake(_device, state, 1);
+                return;
+            }
+
             Vector3D rock = Vector3D.Transform((Vector3D)RockOver, _base);
             for (int way = 0; way < FallShadow.Ways; way++)
             {
