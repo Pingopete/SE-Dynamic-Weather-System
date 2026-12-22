@@ -107,6 +107,7 @@ float FallProjectedExposure(float3 place, float3 normal, int own, int count)
             // into ridges. So a place said to be covered is asked again, gone along its own face to where the texel was taken (its middle; on a ship, whose map has all
             // that touches a texel, the corner furthest up the rain's way) and up by the one depth that a block is long. To a face square to the map's way that is
             // nothing. A ship's walls are left as they were: so rough a map would let the rain in under an overhang there.
+            // So is any wall that the rain all but runs along: half a texel across is a long way up it, and out over a roof (ShelterCheck.Under.cs).
             [branch] if (at.z < (float)max(roof.x, roof.y >> 2))
             {
                 float3 n = FallTurned(e, normal) / fallSpeed[e].w, a = fallSeen[s + 3].xyz, b = fallSeen[s + 4].xyz, c = fallSeen[s + 5].xyz;
@@ -114,7 +115,7 @@ float FallProjectedExposure(float3 place, float3 normal, int own, int count)
                 float2 leans = float2(dot(a, c), dot(b, c)) / -parts, along = float2(dot(n, a), dot(n, b)) + leans * leaves;
                 float rises = leaves + dot(leans, along);       // (how far off the face it leads: a texel along and across, and a depth up the rain's way)
                 bool fine = parts > 4.0;
-                if (rises > 1e-4 && (fine || dot(normal, fallGoes[FALL_STRAIGHT].xyz) < -0.97 * length(fallGoes[FALL_STRAIGHT].xyz)))
+                if (rises > 1e-4 && (fine && rises > 0.15 * sqrt(parts) || dot(normal, fallGoes[FALL_STRAIGHT].xyz) < -0.97 * length(fallGoes[FALL_STRAIGHT].xyz)))
                     at.z += dot(along / rises, frac(at.xy) - (fine ? 0.5 : along > 0.0 ? 0.0 : 1.0)) + 1.0 - min(abs(leaves) / sqrt(parts), 1.0);
             }
             // Zero denotes open sky even for receivers below the grid.
