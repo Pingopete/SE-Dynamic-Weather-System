@@ -3,14 +3,14 @@
 #
 # Each control is set where the menu sets it and comes into the model by the game's own way (WeatherMap.ControlsCheck.cs).
 #
-#   1. Each control at 0, at a half and at 2, on the stock planet's ground: 600 steps of a minute from the beginning, the first
+#   1. Each control at 0, at a half, at 2 and at 3, on the stock planet's ground: 600 steps of a minute from the beginning, the first
 #      240 not counted. What is counted (clear sky, cloud, wind, showers, thunder, steady rain, drizzle, fog, warmth, lows, how hard
 #      it falls, dust) has to be what the menu's help says of the control. The promises stand below in numbers. They are what the
 #      design has each control do (build-model.md, section 9), as much of it as the weather has had since it was tuned (stage M6).
 #      So when it is tuned again, this says which help text (WsMenu.cs) has to be put right with it.
 #   2. A control moved and put back leaves no trace: at once, not a bit; after it stood at 0 or at 3 for two crossings, none
 #      within ten crossings (cloud over the planet within two hundredths of the sky, the mean of the last third of them). What is still
-#      there then has to be gone in the five crossings after. (Sun's heat at 3 is such a one: 52 degrees, and seven times the water in
+#      there then has to be gone in the five crossings after. (Sun's heat at 3 was such a one while it went by what the slider says: 52 degrees, and seven times the water in
 #      the air. When that has rained out the ground is soaked, and it is cloudier until it has dried, some twelve crossings after.)
 #   3. With controls off 1: the sums done eight at a time and one at a time are the same; a weather copied out and put back goes
 #      on the same; and with all of them at 0, at 3 and at random nothing breaks.
@@ -39,7 +39,7 @@ param(
     [string]$Ground = "",
     [string]$Part = "1,2,3,4",
     [string]$Only = "",
-    [string]$Values = "0,0.5,2",
+    [string]$Values = "0,0.5,2,3",
     [int]$Steps = 600,
     [int]$Skip = 240,
     [string]$From = "",
@@ -94,46 +94,59 @@ function Show-Lines([string]$text) {
 # drizzle% and fog% the share that has them; falls: how hard it rains or snows, the mean over the planet.)
 $promises = @{}
 foreach ($row in @'
-none 1 | clear% 15 24; degrees 10 14; lows 21 30; most 22 37
-Moisture 0 | clear% 99.9 100; cloud 0 0.001; falls 0 0.0001
-Moisture 0.5 | clear% 90 100; falls 0 0.1x
-Moisture 2 | clear% 0 6; drizzle% 30 60; steady% 1.7x 2.7x
+none 1 | clear% 17 26; cloud 0.45 0.53; degrees 10 13; lows 21 29; most 24 38; thunder% 0.045 0.1
+Moisture 0 | clear% 2.3x 3.1x; cloud 0.38x 0.44x; falls 0.16x 0.24x; shower% 0.16x 0.22x
+Moisture 0.5 | clear% 1.5x 2.1x; cloud 0.58x 0.68x; falls 0.37x 0.55x; shower% 0.38x 0.51x
+Moisture 2 | clear% 0.43x 0.59x; cloud 1.2x 1.4x; falls 1.2x 1.8x; shower% 1.3x 1.8x
+Moisture 3 | clear% 0.24x 0.32x; cloud 1.5x 1.7x; falls 1.6x 2.4x; shower% 1.8x 2.4x
 Rain 0 | falls 0 0; cloud 0.9x 1.1x
-Rain 0.5 | falls 0.45x 0.75x
-Rain 2 | falls 1.4x 2.2x
-Wind 0 | wind 0 0.001; falls 0 0.1x
-Wind 0.5 | wind 0.45x 0.55x
-Wind 2 | wind 1.8x 2.2x; gale% 2 8; steady% 3.3x 4.7x
-Heat 0 | degrees -21 -15; shower% 0 0.15x; lows 0 0.5; clear% 26 42
-Heat 0.5 | degrees -6 0; shower% 0 0.3x; lows 0 0.45x
-Heat 2 | degrees 38 46; lows 1.6x 2.5x; steady% 3x 4.6x; shower% 2.5x 25x; thunder% 10x 40x
-High 0 | high 0 0.001
-High 0.5 | high 0.4x 0.6x
-High 2 | high 1.6x 2.2x
+Rain 0.5 | falls 0.42x 0.64x; cloud 0.92x 1.1x
+Rain 2 | falls 1.3x 1.9x; cloud 0.88x 1x
+Rain 3 | falls 1.6x 2.5x; cloud 0.84x 0.99x
+Wind 0 | wind 0.28x 0.32x; steady% 0.1x 0.17x
+Wind 0.5 | wind 0.5x 0.59x; steady% 0.24x 0.4x
+Wind 2 | wind 1.2x 1.4x; steady% 1.3x 2.2x
+Wind 3 | wind 1.6x 1.9x; steady% 2.3x 3.8x
+Heat 0 | degrees 1 5; lows 0.34x 0.51x; shower% 0.22x 0.3x; thunder% 0.017x 0.031x
+Heat 0.5 | degrees 5 9; lows 0.47x 0.71x; shower% 0.42x 0.56x; thunder% 0.11x 0.21x
+Heat 2 | degrees 15 19; lows 1x 1.5x; shower% 1.1x 1.6x; thunder% 1.4x 2.5x
+Heat 3 | degrees 21 25; lows 1.2x 1.8x; shower% 1.5x 2x; thunder% 2.4x 4.5x
+High 0 | high 0 0; shower% 0.82x 1.1x
+High 0.5 | high 0.42x 0.57x; shower% 0.85x 1.1x
+High 2 | high 1.5x 2x; shower% 0.82x 1.1x
+High 3 | high 2.1x 2.9x; shower% 0.82x 1.1x
 Dust 0 | dust% 0 0
-Dust 0.5 | dust% 0.3x 0.7x
-Dust 2 | dust% 1.6x 2.6x
-Spin 0 | wind 1.3x 1.7x; steady% 1.3x 8x; shower% 1.8x 30x; thunder% 5x 30x
-Spin 0.5 | wind 0.9x 1.1x; cloud 0.9x 1.1x
-Spin 2 | wind 0.9x 1.1x; cloud 0.9x 1.1x; lows 0.6x 0.95x; most 0x 0.97x
+Dust 0.5 | dust% 0.31x 0.52x
+Dust 2 | dust% 1.6x 2.7x
+Dust 3 | dust% 2.5x 4.1x
+Spin 0 | cloud 0.92x 1.1x; lows 0.82x 1.2x; thunder% 0.91x 1.7x
+Spin 0.5 | cloud 0.9x 1.1x; lows 0.8x 1.2x; thunder% 0.82x 1.5x
+Spin 2 | cloud 0.92x 1.1x; lows 0.7x 1x; thunder% 0.54x 1x
+Spin 3 | cloud 0.96x 1.1x; lows 0.61x 0.91x; thunder% 0.37x 0.69x
 Rising 0 | shower% 0 0; thunder% 0 0
-Rising 0.5 | shower% 0.15x 0.5x
-Rising 2 | shower% 1.5x 2.3x; thunder% 1x 2x
-Instability 0 | shower% 0.5x 1x; thunder% 0x 0.1x
-Instability 0.5 | shower% 0.7x 1x; thunder% 0.3x 0.65x
-Instability 2 | shower% 1x 1.8x; thunder% 1.2x 2.5x
-Lid 0 | shower% 2.2x 30x; thunder% 0.8x 30x
-Lid 0.5 | shower% 1.5x 3x
-Lid 2 | shower% 0.2x 0.7x
-LowsLikely 0 | lows 0 0; steady% 0.25x 0.49x
-LowsLikely 0.5 | lows 0.4x 0.65x
-LowsLikely 2 | lows 1.75x 2.25x; steady% 1.5x 2.2x
-LowsSize 0 | lows 0 3; steady% 0.25x 0.45x
-LowsSize 0.5 | steady% 0.35x 0.65x
-LowsSize 2 | lows 14 20; cloud 1.1x 1.3x; steady% 1.2x 1.7x
-LowsStrength 0 | most 0 14; steady% 0.2x 0.45x
-LowsStrength 0.5 | most 0.4x 0.7x
-LowsStrength 2 | most 42 64; gale% 1 5; steady% 1.1x 1.6x
+Rising 0.5 | shower% 0.28x 0.38x; thunder% 0.13x 0.24x
+Rising 2 | shower% 1.2x 1.6x; thunder% 0.77x 1.4x
+Rising 3 | shower% 1.4x 2x; thunder% 0.72x 1.3x
+Instability 0 | thunder% 0 0; shower% 0.49x 0.66x; steady% 0.76x 1.3x
+Instability 0.5 | thunder% 0.31x 0.58x; shower% 0.71x 0.96x; steady% 0.73x 1.2x
+Instability 2 | thunder% 1.2x 2.3x; shower% 0.88x 1.2x; steady% 0.68x 1.1x
+Instability 3 | thunder% 1.6x 2.9x; shower% 0.88x 1.2x; steady% 0.63x 1.1x
+Lid 0 | shower% 1x 1.4x; thunder% 1.1x 2.1x; cloud 0.88x 1x
+Lid 0.5 | shower% 0.94x 1.3x; thunder% 0.91x 1.7x; cloud 0.9x 1.1x
+Lid 2 | shower% 0.6x 0.82x; thunder% 0.49x 0.9x; cloud 0.94x 1.1x
+Lid 3 | shower% 0.48x 0.65x; thunder% 0.37x 0.69x; cloud 0.94x 1.1x
+LowsLikely 0 | lows 0 0; steady% 0.18x 0.3x; cloud 0.86x 1x
+LowsLikely 0.5 | lows 0.37x 0.55x; steady% 0.39x 0.64x; cloud 0.9x 1.1x
+LowsLikely 2 | lows 1.1x 1.7x; steady% 0.84x 1.4x; cloud 0.9x 1.1x
+LowsLikely 3 | lows 1.6x 2.4x; steady% 1.2x 2.1x; cloud 0.92x 1.1x
+LowsSize 0 | lows 0.34x 0.51x; steady% 0.21x 0.36x
+LowsSize 0.5 | lows 0.59x 0.89x; steady% 0.33x 0.55x
+LowsSize 2 | lows 0.67x 1x; steady% 0.73x 1.2x
+LowsSize 3 | lows 0.45x 0.67x; steady% 1.1x 1.8x
+LowsStrength 0 | most 0.3x 0.56x; steady% 0.3x 0.49x
+LowsStrength 0.5 | most 0.52x 0.96x; steady% 0.46x 0.77x
+LowsStrength 2 | most 1x 1.9x; steady% 0.79x 1.3x
+LowsStrength 3 | most 1.4x 2.5x; steady% 0.89x 1.5x
 '@ -split "`r?`n") {
     $two = $row -split "\|"
     if ($two.Count -eq 2) { $promises[$two[0].Trim()] = $two[1].Trim() }

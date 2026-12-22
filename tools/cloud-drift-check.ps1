@@ -55,6 +55,9 @@ try {
     $anchor = $ruleType.GetMethod('Lattice', $static).Invoke($null, @(31, $rule.Patches(2)))
     $peak = $visible = $both = 0.0
     $worst = $incomingAlong = $bothAlong = [double]::PositiveInfinity
+    # Since 22 December 2026 the storm beside it stands elsewhere and this cell stays a small dry heap,
+    # 40 m where it was over 200: so what counts as large enough to be seen is less.
+    $seen = 20
     $pairs = 0
     $fastUpwind = 0
     $previous = $null
@@ -104,11 +107,11 @@ try {
                 $pairs++
                 $peak = [Math]::Max($peak, $speed)
                 $worst = [Math]::Min($worst, $along)
-                if ($cell.Radius -ge 200) {
+                if ($cell.Radius -ge $seen) {
                     if ($along -lt -2 * $wind.Length()) { $fastUpwind++ }
                     $visible = [Math]::Max($visible, $speed)
                     $incomingAlong = [Math]::Min($incomingAlong, $along)
-                    if ($previous.Radius -ge 200) {
+                    if ($previous.Radius -ge $seen) {
                         $both = [Math]::Max($both, $speed)
                         $bothAlong = [Math]::Min($bothAlong, $along)
                     }
@@ -121,13 +124,13 @@ try {
         $previous = $cell
         $clock = $field.Clock
     }
-    Write-Output ('Round 6 peaks in m/s, all {0:F3}, incoming >=200 m {1:F3}, both >=200 m {2:F3}, minimum along {3:F3}' -f $peak, $visible, $both, $worst)
-    Write-Output ('Minimum component along point wind in m/s, incoming >=200 m {0:F3}, both >=200 m {1:F3}' -f $incomingAlong, $bothAlong)
+    Write-Output ('Round 6 peaks in m/s, all {0:F3}, incoming large enough {1:F3}, both large enough {2:F3}, minimum along {3:F3}' -f $peak, $visible, $both, $worst)
+    Write-Output ('Minimum component along point wind in m/s, incoming large enough {0:F3}, both large enough {1:F3}' -f $incomingAlong, $bothAlong)
     if ($pairs -ne 29) { throw "Missing same-lifetime intervals" }
-    if ($both -le 0) { throw 'No moving pair with both radii at least 200 m' }
-    Write-Output "Incoming radius >=200 m with upwind component over twice point wind, $fastUpwind of $pairs unfiltered intervals"
+    if ($both -le 0) { throw 'No moving pair with both radii large enough' }
+    Write-Output "Incoming radius large enough with upwind component over twice point wind, $fastUpwind of $pairs unfiltered intervals"
     # Former peaks 172.6 / 135.1 / 119.8 m/s. The wider storm footprint
-    # gives 40.4 / 38.9 / 37.3 here. These bounds apply only to this seed.
+    # gave 40.4 / 38.9 / 37.3 here, the climate of 22 December 7.9 for all. These bounds apply only to this seed.
     if ($fastUpwind -or $peak -gt 45 -or $visible -gt 42 -or $both -gt 41 -or
         $worst -lt -42 -or $incomingAlong -lt -16 -or $bothAlong -lt -16) {
         throw 'Dry motion regressed'
