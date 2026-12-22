@@ -41,6 +41,7 @@ param(
     [switch]$Again,
     [string]$Set = "",              # (with -Real: name=value pairs of test fields, as Sky.TestBig=2)
     [double]$Radii = 6.61,          # (with -Real: how far from the planet's middle the disc is seen from. From 6.61 the real drawing lays all but the widest cloud out evenly; from about 2.2 it draws the storms one by one.)
+    [switch]$BuiltLook,             # (with -Real: drawn by the built-in settings, the old drawing, and not as the owner has it)
     [double]$Off = 0,               # (with -Real: how far from a place it is seen from, metres; 0: by its size, 5 to 16 km)
     [string]$OwnerFile = "",
     [string]$Yardstick = "",
@@ -113,11 +114,19 @@ if ($Real) {
     $card = $env:WS_CARD -eq "held"         # (card.ps1 holds the card's turn, and is the one place that knows whether the card may be used at all)
     (Get-Process -Id $PID).PriorityClass = "BelowNormal"
     Open-Plugin
+    # (As the owner has it on the screen: their near and far drawing, air, light and edges, with the run's own weather. By the built-in settings alone it was the old drawing in its small blocks, with every
+    # small cloud laid out as an even grey sheet ("Flat far cloud from" at 1), which the owner never sees. -BuiltLook gives that.)
+    if (-not $BuiltLook) {
+        $look = Join-Path $Real "look.tmp"
+        Get-Content $OwnerFile | Where-Object { $_ -notmatch "^(model|wxCellLife|wxCellSize|weatherDepth)" } | Set-Content -Encoding ascii $look
+        Use-Settings $look
+        Remove-Item $look
+    }
     Use-Settings (Join-Path $Real "settings.txt")
     $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
-    $apply.Invoke($null, @("cloudScale", "2")) | Out-Null       # (from far it is the fine detail that counts)
+    if ($BuiltLook) { $apply.Invoke($null, @("cloudScale", "2")) | Out-Null }       # (the old drawing: from far it is the fine detail that counts)
     $apply.Invoke($null, @("cloudFrames", "1")) | Out-Null
-    foreach ($pair in @("TestTrue=1", "TestScreen=1", "TestBig=$(if ($card) { 3 } else { 1 })", "TestHardware=$(if ($card) { 1 } else { 0 })") + @($Set -split "," | Where-Object { $_ } | ForEach-Object { $_ -replace "^Sky\.", "" })) {
+    foreach ($pair in @("TestTrue=1", "TestScreen=1", "TestBig=$(if ($card) { 3 } else { 1 })", "TestHardware=$(if ($card) { 1 } else { 0 })", "TestDrawWarm=$(if ($card) { 200 } else { 60 })") + @($Set -split "," | Where-Object { $_ } | ForEach-Object { $_ -replace "^Sky\.", "" })) {
         $n, $v = $pair.Trim().Split("="); $f = $sky.GetField($n, $all)
         if (-not $f) { throw "there is nothing called Sky.$n" }
         $f.SetValue($null, [Convert]::ChangeType($v, $f.FieldType, $inv))
