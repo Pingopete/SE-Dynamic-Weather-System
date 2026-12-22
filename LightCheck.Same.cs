@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     // What is asked: surfaces of the made-up place as a camera there sees them (found by following lines on the processor), with the way they mirror and with ways of
     // their own; places anywhere in the air; places on and beside the borders of every lattice, on its points and where it fades; places beyond all lattices. And when:
     // while the lattices are first asked (not ready, fading in), worked out, after a block has come and gone, a pane, a ship gone from the list, back, driving, come to
-    // rest, creeping where it rests, the camera going along with the land's lattices, in a room, high up, and under a black sky.
+    // rest, creeping where it rests, the camera going along with the land's lattices, in a room, high up, gone on since the grids were placed, and under a black sky.
     internal static partial class LightCheck
     {
         private sealed class SameSum
@@ -28,11 +28,13 @@ namespace WeatherSurfaces
             public readonly long[] Kinds = new long[5], KindDiffer = new long[5];
             public readonly double[,] Reads = new double[5, 12];        // of surfaces seen only: by how many lattices they lie in; then and now, six kinds of reading each
             public readonly long[] Seen = new long[5];
+            public readonly long[] Why = new long[6];
             public readonly List<string> Shown = new List<string>();
         }
 
         private static readonly string[] SameKinds = { "in no lattice", "in one lattice", "in two", "in three or more", "beyond them all" };
         private static ComputeShader _sameShader;
+        private static Vector3D? SameTo;
 
         private static string SameText()
         {
@@ -47,20 +49,26 @@ namespace WeatherSurfaces
             }
 
             string now = ShaderText.Whole("SamplerState LinearSampler : register(s2);\n#include \"LightRead.hlsli\"\n");
+            // (And why the lines to the points are or are not spared, for each lattice read the long way: counted beside the reading, which is left as it is.)
+            const string spared = "    bool plain = (flag & 12) == 12 && level == 0;";
+            if (!now.Contains(spared))
+                throw new InvalidOperationException("the reading no longer has the line the check counts at");
+            now = now.Replace("    if (any(where != u) ||", "    uint said = flag;\n    if (any(where != u) ||").Replace(spared, spared
+                + "\n    tWhy += 1u << (any(where != u) ? 0 : flag != said ? 4 : (said & 4) == 0 ? 8 : (said & 8) == 0 ? 12 : level != 0 ? 16 : 20);");
             // (The pictures are declared in the text itself: the counted readings are promised before it and written out after it.)
-            return "static uint tN[16];\nfloat3 TLit(int who, int4 c);\nfloat3 TLitS(int who, float3 at, int lod);\nuint TClear(int who, int4 c);\nuint4 TBlocks(int who, int4 c);\nuint4 TLand(int who, int4 c);\nfloat4 TSky(int who, uint k);\n"
+            return "static uint tN[16];\nstatic uint tWhy;\nfloat3 TLit(int who, int4 c);\nfloat3 TLitS(int who, float3 at, int lod);\nuint TClear(int who, int4 c);\nuint4 TBlocks(int who, int4 c);\nuint4 TLand(int who, int4 c);\nfloat4 TSky(int who, uint k);\n"
                 + Counted(now, 0) + "\n" + Counted(File.ReadAllText(was), 8) + "\n"
                 + "float3 TLit(int who, int4 c) { tN[who]++; return LLLit.Load(c); }\nfloat3 TLitS(int who, float3 at, int lod) { tN[who + 1]++; return LLLit.SampleLevel(LinearSampler, at, lod); }\n"
                 + "uint TClear(int who, int4 c) { tN[who + 2]++; return LLClear.Load(c); }\nuint4 TBlocks(int who, int4 c) { tN[who + 3]++; return LLBlocks.Load(c); }\n"
                 + "uint4 TLand(int who, int4 c) { tN[who + 4]++; return LLLand.Load(c); }\nfloat4 TSky(int who, uint k) { tN[who + 5]++; return LLSky[k]; }\n"
                 + "StructuredBuffer<float4> Places : register(t0);\nRWStructuredBuffer<float4> Says : register(u0);\nRWStructuredBuffer<uint4> Tally : register(u1);\n"
                 + "[numthreads(64, 1, 1)] void main(uint3 i : SV_DispatchThreadID)\n{\n    uint n, w; Places.GetDimensions(n, w); if (i.x * 3 >= n) return;\n"
-                + "    for (uint k = 0; k < 16; k++) tN[k] = 0;\n"
+                + "    for (uint k = 0; k < 16; k++) tN[k] = 0;\n    tWhy = 0;\n"
                 + "    float3 p = Places[i.x * 3].xyz, f = Places[i.x * 3 + 1].xyz, r = Places[i.x * 3 + 2].xyz;\n"
                 + "    LLLight a = LLAsk(p, f, r);\n    LWLight b = LWAsk(p, f, r);\n"
                 + "    Says[i.x * 6] = float4(a.falls, a.room); Says[i.x * 6 + 1] = float4(a.mirrored, a.open); Says[i.x * 6 + 2] = float4(a.unobstructed, 0.0);\n"
                 + "    Says[i.x * 6 + 3] = float4(b.falls, b.room); Says[i.x * 6 + 4] = float4(b.mirrored, b.open); Says[i.x * 6 + 5] = float4(b.unobstructed, 0.0);\n"
-                + "    Tally[i.x * 4] = uint4(tN[0], tN[1], tN[2], tN[3]); Tally[i.x * 4 + 1] = uint4(tN[4], tN[5], 0, 0);\n"
+                + "    Tally[i.x * 4] = uint4(tN[0], tN[1], tN[2], tN[3]); Tally[i.x * 4 + 1] = uint4(tN[4], tN[5], tWhy, 0);\n"
                 + "    Tally[i.x * 4 + 2] = uint4(tN[8], tN[9], tN[10], tN[11]); Tally[i.x * 4 + 3] = uint4(tN[12], tN[13], 0, 0);\n}\n";
         }
 
@@ -121,6 +129,9 @@ namespace WeatherSurfaces
             for (int n = 0; n < seen; n++)
             {
                 Vector3D way = (Vector3D)Any();
+                // (WS_LIGHT_SAME_TO: only what a camera looking that way has in view, some forty degrees to each side.)
+                if (SameTo.HasValue && Vector3D.Dot(way, SameTo.Value) < 0.76)
+                    continue;
                 double by = 1.0;
                 if (!Nearest(camera, way, 2000.0, out double far, out Vector3D wall, out _, ref by))
                     continue;
@@ -200,9 +211,18 @@ namespace WeatherSurfaces
                 tally = Back<uint>(device, counted, count * 16, 4, 16);
             }
 
+            // (Every reading of a picture the reading as it was makes, summed kind by kind over all that is asked: two builds that leave the same lattices behind in a
+            // state show the same sums there, whatever each makes of them. So a build that changes how the lattices are kept can be held against one that does not,
+            // state by state. The light itself is left out of it: it is asked along lines drawn afresh in each run.)
+            var kept = new long[6];
+            for (int n = 0; n < count; n++)
+                for (int k = 0; k < 6; k++)
+                    kept[k] += tally[n * 16 + 8 + k];
+            string hash = string.Join(".", kept);
             long differ = 0;
             double most = 0.0;
             var kinds = new long[5];
+            var why = new long[6];
             for (int n = 0; n < count; n++)
             {
                 int kind = LatticesAt(new Vector3(places[n * 3].X, places[n * 3].Y, places[n * 3].Z));
@@ -235,6 +255,12 @@ namespace WeatherSurfaces
                     sum.Seen[kind]++;
                     for (int k = 0; k < 6; k++)
                     {
+                        why[k] += tally[n * 16 + 6] >> 4 * k & 15;
+                        sum.Why[k] += tally[n * 16 + 6] >> 4 * k & 15;
+                    }
+
+                    for (int k = 0; k < 6; k++)
+                    {
                         sum.Reads[kind, k] += tally[n * 16 + 8 + k];
                         sum.Reads[kind, 6 + k] += tally[n * 16 + k];
                     }
@@ -245,7 +271,17 @@ namespace WeatherSurfaces
             sum.Differ += differ;
             sum.Most = Math.Max(sum.Most, most);
             _say("   " + when.PadRight(58) + count.ToString().PadLeft(7) + " asked (" + surfaces + " surfaces seen; in no lattice " + kinds[0] + ", one " + kinds[1] + ", two " + kinds[2] + ", more " + kinds[3] + ", beyond " + kinds[4] + "): "
-                + (differ == 0 ? "every answer the same bit for bit" : differ + " ANSWERS DIFFER, by up to " + F(most, "0.0e+0") + " of the value") + "; " + LightLattice.Status2);
+                + (differ == 0 ? "every answer the same bit for bit" : differ + " ANSWERS DIFFER, by up to " + F(most, "0.0e+0") + " of the value") + "; lattices " + hash + "; " + LightLattice.Status2);
+            if (Environment.GetEnvironmentVariable("WS_LIGHT_SAME_WHY") != null)
+                _say("      " + Whys(why));
+        }
+
+        private static readonly string[] WhyNames = { "the place is beyond the lattice's last points", "blocks may have changed there", "another thing is in the cube", "the open parts are no box", "the place is not in an open part", "spared" };
+
+        private static string Whys(long[] why)
+        {
+            long all = Math.Max(why.Sum(), 1);
+            return "of " + all + " lattices read the long way for surfaces seen: " + string.Join("; ", Enumerable.Range(0, 6).Select(k => WhyNames[k] + " " + F(100.0 * why[k] / all, "0.0") + "%"));
         }
 
         private static void Frames(Device device, Vector3D camera, int frames)
@@ -272,6 +308,28 @@ namespace WeatherSurfaces
             SameAt(device, camera, what + ", worked out (" + (at + frames) + " frames)", sum, dice);
         }
 
+        private static void Reads(SameSum sum)
+        {
+            _say("   readings of pictures for one surface the camera sees, on average (the lit sides one by one, the lit sides blended, what lies between, blocks, land, the sky's numbers):");
+            for (int k = 0; k < 5; k++)
+            {
+                if (sum.Seen[k] == 0)
+                    continue;
+                double was = 0.0, now = 0.0;
+                string a = "", b = "";
+                for (int j = 0; j < 6; j++)
+                {
+                    was += sum.Reads[k, j] / sum.Seen[k];
+                    now += sum.Reads[k, 6 + j] / sum.Seen[k];
+                    a += " " + F(sum.Reads[k, j] / sum.Seen[k], "0.0").PadLeft(5);
+                    b += " " + F(sum.Reads[k, 6 + j] / sum.Seen[k], "0.0").PadLeft(5);
+                }
+
+                _say("      " + SameKinds[k].PadRight(18) + sum.Seen[k].ToString().PadLeft(8) + " surfaces: was " + F(was, "0.0").PadLeft(6) + " (" + a.Trim() + "), now " + F(now, "0.0").PadLeft(6) + " (" + b.Trim() + ")");
+            }
+
+        }
+
         private static void Same(Device device)
         {
             var sum = new SameSum();
@@ -283,9 +341,29 @@ namespace WeatherSurfaces
             LightLattice.Release();
             _ground = null;
             Vector3D camera = Base.At(48, 10, 90);
+            // (WS_LIGHT_SAME_WHY=stop with WS_LIGHT_SAME_CAMERA=x,y,z in the base's parts: only the first state, seen from there, and why lines are or are not spared.)
+            string from = Environment.GetEnvironmentVariable("WS_LIGHT_SAME_CAMERA");
+            if (from != null)
+            {
+                double[] at = from.Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                camera = Base.At(at[0], at[1], at[2]) + new Vector3D(0.0, 1.75, 0.0);
+                string to = Environment.GetEnvironmentVariable("WS_LIGHT_SAME_TO");
+                if (to != null)
+                {
+                    at = to.Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                    SameTo = Vector3D.Normalize(Base.At(at[0], at[1], at[2]) - camera);
+                }
+            }
 
             // From nothing: not ready, fading in, worked out.
             SameAfter(device, camera, "first asked", sum, dice, 256);
+
+            if (Environment.GetEnvironmentVariable("WS_LIGHT_SAME_WHY") == "stop")
+            {
+                Reads(sum);
+                SameTo = null;
+                return;
+            }
 
             // A pillar is built in the hangar, a pane beside it, a half open thing; and all are taken away again.
             Base.Fill(24, 4, 30, 28, 20, 34, 3, Colour(0.5, 0.5, 0.5));
@@ -356,34 +434,33 @@ namespace WeatherSurfaces
             SameAfter(device, camera, "the camera 55 m up", sum, dice, 8);
             camera = Base.At(48, 10, 90);
             SameAfter(device, camera, "the camera down again", sum, dice, 8);
+            // The camera has gone on since the grids were placed, as it has in the game while it moves: within what LLClear's say of the blocks allows for, and beyond it.
+            Lags = new Vector3D(0.13, 0.02, 0.09);
+            SameAfter(device, camera, "the camera 0.16 m on from where the grids were placed", sum, dice, 2);
+            Lags = new Vector3D(-0.2, 0.0, 0.13);
+            SameAfter(device, camera, "0.24 m on", sum, dice, 2);
+            Lags = new Vector3D(0.9, -0.1, 0.5);
+            SameAfter(device, camera, "1.03 m on", sum, dice, 2);
+            Lags = Vector3D.Zero;
+            SameAfter(device, camera, "and none again", sum, dice, 2);
+            // The land is laid in other axes, as it is after a kilometre and a half: what its parts are is new to every grid beside it.
+            GroundTurn = 0.95;
+            GroundFrame = 2;
+            SameAfter(device, camera, "the land laid in other axes", sum, dice, 32);
             Light(3);
             SendSky(device);
             SameAfter(device, camera, "a moon without air", sum, dice, 4);
             Ship.Place(home);
+            GroundTurn = 0.6;
+            GroundFrame = 1;
 
             _say("   ALL: " + sum.Cases + " things asked, " + (sum.Differ == 0 ? "every answer the same bit for bit" : sum.Differ + " ANSWERS DIFFER, by up to " + F(sum.Most, "0.0e+0") + " of the value"));
             for (int k = 0; k < 5; k++)
                 _say("      " + SameKinds[k].PadRight(18) + sum.Kinds[k].ToString().PadLeft(8) + " asked, " + sum.KindDiffer[k] + " differ");
             foreach (string one in sum.Shown)
                 _say(one);
-            _say("   readings of pictures for one surface the camera sees, on average (the lit sides one by one, the lit sides blended, what lies between, blocks, land, the sky's numbers):");
-            for (int k = 0; k < 5; k++)
-            {
-                if (sum.Seen[k] == 0)
-                    continue;
-                double was = 0.0, now = 0.0;
-                string a = "", b = "";
-                for (int j = 0; j < 6; j++)
-                {
-                    was += sum.Reads[k, j] / sum.Seen[k];
-                    now += sum.Reads[k, 6 + j] / sum.Seen[k];
-                    a += " " + F(sum.Reads[k, j] / sum.Seen[k], "0.0").PadLeft(5);
-                    b += " " + F(sum.Reads[k, 6 + j] / sum.Seen[k], "0.0").PadLeft(5);
-                }
-
-                _say("      " + SameKinds[k].PadRight(18) + sum.Seen[k].ToString().PadLeft(8) + " surfaces: was " + F(was, "0.0").PadLeft(6) + " (" + a.Trim() + "), now " + F(now, "0.0").PadLeft(6) + " (" + b.Trim() + ")");
-            }
-
+            Reads(sum);
+            _say("   " + Whys(sum.Why));
             if (sum.Differ != 0 || sum.Cases < 100000)
                 _failed = true;
             _sameShader?.Dispose();

@@ -131,6 +131,12 @@ namespace WeatherSurfaces
                 owned.Add(whole);
                 var pixel = new PixelShader(device, code);
                 owned.Add(pixel);
+                // (WS_LIGHT_WAS_CODE: the same shader as an earlier build had it compiled. It draws the same picture of the same lattices, and the two are held against each other pixel by pixel.)
+                string wasCode = Environment.GetEnvironmentVariable("WS_LIGHT_WAS_CODE");
+                PixelShader was = string.IsNullOrEmpty(wasCode) ? null : new PixelShader(device, File.ReadAllBytes(wasCode)), draws = pixel;
+                if (was != null)
+                    owned.Add(was);
+                int times = int.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_TIMES") ?? "30");
                 var smooth = new SamplerState(device, new SamplerStateDescription { Filter = Filter.MinMagMipLinear, AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp, MaximumLod = float.MaxValue });
                 owned.Add(smooth);
                 var target = new Texture2D(device, new Texture2DDescription { Width = wide, Height = high, ArraySize = 1, MipLevels = 1, Format = Format.R11G11B10_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource });
@@ -152,7 +158,7 @@ namespace WeatherSurfaces
                         c.Rasterizer.SetViewport(0, 0, wide, high);
                         c.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                         c.VertexShader.Set(whole);
-                        c.PixelShader.Set(pixel);
+                        c.PixelShader.Set(draws);
                         c.PixelShader.SetConstantBuffer(0, frame);
                         for (int s = 0; s < 4; s++)
                             c.PixelShader.SetSampler(s, smooth);
@@ -165,9 +171,33 @@ namespace WeatherSurfaces
                 }
 
                 Shade(true, 3);
-                double with = Shade(true, 30);
+                double with = Shade(true, times);
                 Vector3[] ours = Read(device, target, wide, high);
-                double without = Shade(false, 30);
+                if (was != null)
+                {
+                    draws = was;
+                    Shade(true, 3);
+                    double then = Shade(true, times);
+                    Vector3[] theirs = Read(device, target, wide, high);
+                    draws = pixel;
+                    int differ = 0, lit = 0;
+                    double most = 0.0;
+                    for (int k = 0; k < ours.Length; k++)
+                    {
+                        lit += depth[k] > 0f ? 1 : 0;
+                        if (ours[k] == theirs[k])
+                            continue;
+                        differ++;
+                        most = Math.Max(most, (ours[k] - theirs[k]).AbsMax() / Math.Max(theirs[k].AbsMax(), 1e-9f));
+                    }
+
+                    _say("   " + SkyNames[view.Weather] + ", " + view.Name + ": against the shader as it was, " + (differ == 0 ? "every one of the " + ours.Length + " pixels the same to the last bit of the lit picture (" + lit + " of them lit)" : differ + " PIXELS DIFFER of " + ours.Length + ", by up to " + F(most, "0.0e+0") + " of the value")
+                        + "; the lighting step on the processor " + F(then, "0.000") + " ms as it was, " + F(with, "0.000") + " ms now (" + F(100.0 * (1.0 - with / then), "0.0") + "% less)");
+                    if (differ != 0)
+                        _failed = true;
+                }
+
+                double without = Shade(false, times);
                 Vector3[] today = Read(device, target, wide, high);
                 LightLattice.Told all = Tell(view.At);
                 double still = Timed(device, 20, () => LightLattice.Run(device, all), null);

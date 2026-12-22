@@ -409,7 +409,7 @@ namespace WeatherSurfaces
 
         internal static LightLattice.Told Tell(Vector3D camera, LightLattice.Told had = null)
         {
-            var told = new LightLattice.Told { Camera = camera, CameraThen = camera, Sky = _skyView, Sun = Sun, Up = new Vector3(0f, 1f, 0f), Beam = Beam, Ground = GroundGives };
+            var told = new LightLattice.Told { Camera = camera, CameraThen = camera - Lags, Sky = _skyView, Sun = Sun, Up = new Vector3(0f, 1f, 0f), Beam = Beam, Ground = GroundGives };
             int wide = Things.Sum(t => t.Dims.X), high = Things.Max(t => t.Dims.Y), deep = Things.Max(t => t.Dims.Z), x0 = 0;
             var blocks = new FallShadow.Blocks { X = wide, Y = high, Z = deep, Light = new ulong[2 * wide * high * deep], Bright = new uint[wide * high * deep] };
             foreach (Thing thing in Things)
@@ -444,18 +444,21 @@ namespace WeatherSurfaces
         }
 
         internal static bool WithLand = true;
+        internal static double GroundTurn = 0.6;        // how the land's axes lie, and which set of axes it is (another number: all of the land is begun anew)
+        internal static long GroundFrame = 1;
+        internal static Vector3D Lags;                  // how far the camera has gone since the grids were placed (the same check)
         private static LightLattice.LandBox _ground;
 
         // The level ground as the plugin reads rock: parts that are solid where their middle lies under it, in axes of its own turned against everything else.
         private static LightLattice.LandBox Ground(Vector3D camera)
         {
             const double size = 2.5;
-            MatrixD world = MatrixD.CreateRotationY(0.6);
+            MatrixD world = MatrixD.CreateRotationY(GroundTurn);
             world.Translation = new Vector3D(900.0, 0.37, -200.0);
             MatrixD inv = MatrixD.Invert(world);
             Vector3D at = Vector3D.Transform(camera, inv) / size;
             var min = new Vector3I((int)Math.Floor(at.X / 4.0) * 4 - 32, (int)Math.Floor(at.Y / 4.0) * 4 - 14, (int)Math.Floor(at.Z / 4.0) * 4 - 32);
-            if (_ground != null && _ground.Min == min)
+            if (_ground != null && _ground.Min == min && _ground.Frame == GroundFrame)
             {
                 _ground.Focus = camera;
                 return _ground;
@@ -479,7 +482,7 @@ namespace WeatherSurfaces
                     }
             }
 
-            return _ground = new LightLattice.LandBox { Parts = parts, Frame = 1, WorldInv = inv, Size = size, Min = min, Focus = camera };
+            return _ground = new LightLattice.LandBox { Parts = parts, Frame = GroundFrame, WorldInv = inv, Size = size, Min = min, Focus = camera };
         }
 
         // ---- asking the plugin's own shader at the places ---------------------------------------------------------------

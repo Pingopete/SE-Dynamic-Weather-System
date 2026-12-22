@@ -18,16 +18,16 @@ namespace WeatherSurfaces
         private static Device _device;
         private static DeviceContext _context;
         private static Buffer _numbers, _run, _discs, _sky;
-        private static ShaderResourceView _skyView, _litView, _clearView, _blocksView, _brightView, _landNow, _landBrightView;
+        private static ShaderResourceView _skyView, _litView, _clearView, _clearHadView, _blocksView, _brightView, _landNow, _landBrightView;
         private static UnorderedAccessView _skyTo, _litTo, _clearTo;
-        private static Texture3D _lit, _clear, _blocks, _bright, _land3, _landBright;
+        private static Texture3D _lit, _clear, _clearHad, _blocks, _bright, _land3, _landBright;
         private static Vector3I _room;                  // points the pictures have room for: the widest, the highest, and all depths together
         private static FallShadow.Blocks _sent, _sentLand;
         private static readonly ComputeShader[] Parts = new ComputeShader[7];
         private static volatile bool _handed;           // this frame's light is made and may be bound
 
         private const int HeadAt = 0, RowsAt = 6, LowAt = RowsAt + Grids * 3, CellsAt = LowAt + Grids, SizeAt = CellsAt + Grids, TurnAt = SizeAt + Grids, FromAt = TurnAt + 1,
-            ManyAt = FromAt + Fields, PlaceAt = ManyAt + Fields, WrapAt = PlaceAt + Fields, OrderAt = WrapAt + Fields, MoreAt = OrderAt + 4, Vectors = MoreAt + 1;
+            ManyAt = FromAt + Fields, PlaceAt = ManyAt + Fields, WrapAt = PlaceAt + Fields, OrderAt = WrapAt + Fields, MoreAt = OrderAt + 4, DoubtAt = MoreAt + 1, Vectors = DoubtAt + Fields * 2;
         private static readonly Vector4[] Numbers = new Vector4[Vectors];
         private static readonly Vector4[] Discs = new Vector4[1 + LightDiscs.Most * 2];
 
@@ -53,6 +53,7 @@ namespace WeatherSurfaces
             CommonShaderStage stage = _context.ComputeShader;
             Meet(told);
             Rest(told);
+            Resettle(told);
             SendBlocks(told);
             Changes(told);
             Sunward(told);
@@ -307,6 +308,7 @@ namespace WeatherSurfaces
             for (int k = 0; k < 4; k++)
                 Numbers[OrderAt + k] = new Vector4(Bits(order[k * 4]), Bits(order[k * 4 + 1]), Bits(order[k * 4 + 2]), Bits(order[k * 4 + 3]));
             Numbers[HeadAt] = new Vector4(1f, told.Amount, told.Floor, count);
+            Doubts(told, Numbers, DoubtAt);
         }
 
         /// <summary>For the check: one lattice as the shaders are told of it now (false: not in use), and how far the list reaches.</summary>
@@ -393,6 +395,8 @@ namespace WeatherSurfaces
             // wait has a share of the card's time of its own, by what a point of each lattice is found to cost (LightLattice.Pace.cs), and less of it in a frame the
             // cloud maps have announced as heavy. Nothing is owed to a later frame.
             int left = told.Budget, spent = 0, waited = 0;
+            // (A look at what is said of the blocks alone, Relink, has a count of its own: it takes nothing from the points, which ask as they would without it.)
+            int keepLeft = told.Budget;
             bool limited = told.WaitMs > 0f;
             float waitMs = told.WaitMs * (1f - Reserve(1024, 0, told.CloudWork) / 1024f), allowed = waitMs, costly = 0f;
             // (So many points of it whatever they cost: it must come to an end, and the card must go on being asked what it costs.)
@@ -409,6 +413,8 @@ namespace WeatherSurfaces
                     {
                         // (The wide lattice of a grid a little before its fine one: it has few points and stands in for it. The nearest grid before the others, but not by more than two goes.)
                         Asked one = field.Asks[n];
+                        if (one.Keeps && keepLeft <= 0)
+                            continue;
                         bool wait = MayWait(one.Settled, one.Linking, one.Anew ? one.Sweep - 1 : one.Sweep, field.Begun);
                         if (wait && limited && waitMs <= 0f && waitLeast <= 0)
                             continue;
@@ -438,12 +444,15 @@ namespace WeatherSurfaces
                 if (ask.Linking)
                 {
                     // (Looking at what lies between the points costs about an eighth of asking them.)
-                    int slice = ask.Size.X * ask.Size.Y, slices = Math.Min(Math.Max(left * 8 / slice, 1), ask.Size.Z + 1 - ask.At);
+                    int slice = ask.Size.X * ask.Size.Y, slices = Math.Min(Math.Max((ask.Keeps ? keepLeft : left) * 8 / slice, 1), ask.Size.Z + 1 - ask.At);
                     if (slices > 0)
                     {
                         Link(bestF, best, ask, ask.At, slices);
                         int took = slices * slice / 8 + 64;
-                        left -= took;
+                        if (ask.Keeps)
+                            keepLeft -= took;
+                        else
+                            left -= took;
                         spent += took;
                         Spent[bestF] += took;
                     }
@@ -597,13 +606,27 @@ namespace WeatherSurfaces
             Asked box = ask;
             box.Low = ask.Low - 1 + new Vector3I(0, 0, fromZ);
             box.Size = new Vector3I(ask.Size.X + 1, ask.Size.Y + 1, slices);
-            Tell(f, box, field, 0, 0, 0);
+            Tell(f, box, field, 0, 0, ask.Keeps ? 1 : 0);
+            if (ask.Keeps)
+            {
+                // (Only what is said of the blocks is written anew. The rest is kept as it stands: read from a copy, since a picture of bytes cannot be read where it is written.)
+                if (_clearHad == null)
+                {
+                    _clearHad = Picture(_room.X, _room.Y, _room.Z, Format.R8_UInt, false);
+                    _clearHadView = new ShaderResourceView(_device, _clearHad);
+                }
+
+                _context.CopyResource(_clear, _clearHad);
+                _context.ComputeShader.SetShaderResource(3, _clearHadView);
+            }
+
             _context.ComputeShader.SetShaderResource(0, field.PointsView);
             _context.ComputeShader.SetUnorderedAccessView(0, _clearTo);
             _context.ComputeShader.Set(Parts[4]);
             _context.Dispatch((box.Size.X + 3) / 4, (box.Size.Y + 3) / 4, (box.Size.Z + 3) / 4);
             _context.ComputeShader.SetUnorderedAccessView(0, null);
             _context.ComputeShader.SetShaderResource(0, null);
+            _context.ComputeShader.SetShaderResource(3, null);
         }
 
         // Every lattice that is in use, lit by the sky and the sun of this frame.
@@ -671,8 +694,10 @@ namespace WeatherSurfaces
 
         private static void LetPictures()
         {
-            foreach (IDisposable one in new IDisposable[] { _litView, _litTo, _clearView, _clearTo, _lit, _clear })
+            foreach (IDisposable one in new IDisposable[] { _litView, _litTo, _clearView, _clearTo, _lit, _clear, _clearHadView, _clearHad })
                 try { one?.Dispose(); } catch { }
+            _clearHadView = null;
+            _clearHad = null;
             _litView = _clearView = null;
             _litTo = _clearTo = null;
             _lit = _clear = null;

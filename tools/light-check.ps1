@@ -2,6 +2,7 @@
 # "points": a made-up place, a base with a hangar, a room with a window and a closed one, and a ship, is given to the lattices as the game gives them its own. What the game's
 # lighting would get from them at some two hundred places is held against the truth, light followed path by path on the processor by a tracer that shares nothing with the shaders.
 # "draw": the game's own lighting shader, patched as the plugin patches it, draws that place: how it looks and what it costs.
+#          With $env:WS_LIGHT_WAS_CODE = the same shader as an earlier build compiled it (a .bin file), both draw each picture of the same lattices and every pixel is held against the other; $env:WS_LIGHT_SKY, WS_LIGHT_VIEW, WS_LIGHT_TRUTH and WS_LIGHT_TIMES narrow what is drawn.
 # "moves": a camera that goes along while the lattices are first asked: every lattice must still come to be used.
 # "swap": a ship goes from among the nearest grids, comes back, drives and comes to rest: only the points near it may ask again, and the light must be as right as asked from nothing.
 # "pace": work that can wait keeps to its share of the card's time, by made-up answers of the card and on the lattices themselves; with no clock it is one count of points; new work has the whole count.

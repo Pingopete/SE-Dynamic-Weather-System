@@ -37,12 +37,16 @@ float3 LLOpenAt(uint g, float3 n)
 }
 
 // The light of one lattice at p (its grid's axes) on a surface facing n, and on one facing r, out of the eight points round it that can be reached from there
-// through the open. False: no point is known here.
-bool LLField(uint f, float3 p, float3 n, float3 r, out float3 l, out float3 lr)
+// through the open. False: no point is known here. `level`: how solid the part is that p lies in (LLStepOut).
+//
+// What LLClear says of the blocks in the cube p lies in (4, 8, 16: Shaders\LightLattice.hlsl, LL_PART 4) spares the lines to the points, where the lines could
+// only find the same: with 4, nothing of another thing is in the cube, and they need not be asked; with 8 as well, and p in an open part, a point in an open part (16)
+// is seen through open parts alone, and the line to it need not be gone along at all. Only where p is in the cube itself, and nothing has changed there since.
+bool LLField(uint f, float3 p, float3 n, float3 r, uint level, out float3 l, out float3 lr)
 {
     l = lr = 0.0;
     uint g = f / 2;
-    float3 u = clamp((p - llFrom[f].xyz) / llFrom[f].w, 0.0, llMany[f].xyz - 1.001);
+    float3 where = (p - llFrom[f].xyz) / llFrom[f].w, u = clamp(where, 0.0, llMany[f].xyz - 1.001);
     int3 c0 = (int3)floor(u), slab = int3(0, 0, (int)(llPlace[f].z + 0.5)), side = int3((int)(llPicture.w + 0.5), 0, 0);
     float3 q = u - c0, an, bn, ar, br;
     LLGive(n, an, bn);
@@ -61,17 +65,27 @@ bool LLField(uint f, float3 p, float3 n, float3 r, out float3 l, out float3 lr)
 
     float3 blind = 0.0, blindR = 0.0, sum = 0.0, sumR = 0.0;
     float all = 0.0, allBlind = 0.0;
-    uint near = LLAbout(g, p, llFrom[f].w * 1.8);
+    if (any(where != u) || !(any(c0 < llDoubt[f * 2].xyz) || any(c0 >= llDoubt[f * 2 + 1].xyz)))
+        flag = 0;
+    bool plain = (flag & 12) == 12 && level == 0;
+    uint near = 0;
+    [branch] if ((flag & 4) == 0)
+        near = LLAbout(g, p, llFrom[f].w * 1.8);
     [loop] for (k = 0; k < 8; k++)
     {
         int3 o = int3(k & 1, (k >> 1) & 1, k >> 2), c = c0 + o;
-        if ((LLClear.Load(int4(LLRing(f, c) + slab, 0)) & 2) == 0)
+        uint says = LLClear.Load(int4(LLRing(f, c) + slab, 0));
+        if ((says & 2) == 0)
             continue;
         float3 tri = o ? q : 1.0 - q, to = llFrom[f].xyz + c * llFrom[f].w;
         float w = tri.x * tri.y * tri.z + 1e-4, open = 1.0;
-        int steps = (int)(length(to - p) / llSize[g].x * 1.1 + 1.5);
-        [loop] for (int h = 1; h < steps && open > 0.0; h++)
-            open *= LLLets[LLLevelOf(g, lerp(p, to, h / (float)steps), near)];
+        [branch] if (!plain || (says & 16) == 0)
+        {
+            int steps = (int)(length(to - p) / llSize[g].x * 1.1 + 1.5);
+            [loop] for (int h = 1; h < steps && open > 0.0; h++)
+                open *= LLLets[LLLevelOf(g, lerp(p, to, h / (float)steps), near)];
+        }
+
         int4 tc = int4(c + slab, 0);
         float3 s0 = LLLit.Load(tc), s1 = LLLit.Load(tc + int4(side, 0)), s2 = LLLit.Load(tc + int4(side * 2, 0)), s3 = LLLit.Load(tc + int4(side * 3, 0)), s4 = LLLit.Load(tc + int4(side * 4, 0)), s5 = LLLit.Load(tc + int4(side * 5, 0));
         float3 v = max(s0 * an.x + s1 * bn.x + s2 * an.y + s3 * bn.y + s4 * an.z + s5 * bn.z, 0.0), vr = max(s0 * ar.x + s1 * br.x + s2 * ar.y + s3 * br.y + s4 * ar.z + s5 * br.z, 0.0);
@@ -92,16 +106,20 @@ bool LLField(uint f, float3 p, float3 n, float3 r, out float3 l, out float3 lr)
     return true;
 }
 
-// Out of the part a surface lies in: along its normal and towards the eye (what the eye sees has open air that way).
-float3 LLStepOut(uint g, float3 p, float3 n, float3 v)
+// Out of the part a surface lies in: along its normal and towards the eye (what the eye sees has open air that way). `level`: how solid the part is that it
+// comes out in, with the others that rest near; 3 where that was not looked at.
+float3 LLStepOut(uint g, float3 p, float3 n, float3 v, out uint level)
 {
     float part = llSize[g].x;
     uint near = LLAbout(g, p, 3.0 * part);
     float3 q = p + n * (0.32 * part);
+    level = 3;
     [loop] for (int k = 0; k < 6; k++)
     {
-        if (LLLevelOf(g, q, near) < 2)
+        level = LLLevelOf(g, q, near);
+        if (level < 2)
             break;
+        level = 3;
         q += (n + v) * (0.256 * part);
     }
 
@@ -119,6 +137,7 @@ LLLight LLAsk(float3 p, float3 n, float3 r)
     uint count = dot(p, p) < llTurn.w * llTurn.w ? min((uint)(llHead.w + 0.5), LL_FIELDS) : 0, rests = llOrder[3].z, was = 99;
     float3 q = 0.0, gn = 0.0, gr = 0.0;
     float flying = 0.0;
+    uint level = 3;
     [loop] for (uint k = 0; k < count; k++)
     {
         if (left < 0.004 && k < rests)
@@ -143,13 +162,13 @@ LLLight LLAsk(float3 p, float3 n, float3 r)
             {
                 gn = LLTurnInto(g, n);
                 gr = LLTurnInto(g, r);
-                q = LLStepOut(g, l, gn, LLTurnInto(g, eye));
+                q = LLStepOut(g, l, gn, LLTurnInto(g, eye), level);
                 was = g;
                 flying = 0.0;
             }
 
             float3 v, vr;
-            if (LLField(f, q, gn, gr, v, vr))
+            if (LLField(f, q, gn, gr, level, v, vr))
             {
                 float3 open = LLOpenAt(g, gn), openR = LLOpenAt(g, gr);
                 if (away)
