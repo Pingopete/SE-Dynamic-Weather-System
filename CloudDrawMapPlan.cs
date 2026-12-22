@@ -122,6 +122,7 @@ namespace WeatherSurfaces
             public double Angle, CosAngle, SinAngle;    // the angle from its middle to its furthest corner
             public double RipeFrom = double.NaN;        // since when the map has had something ripe to draw this leaf with (the drawing's clock; NaN: it has not)
             public long RipeSeen;                       // the last frame it was in view
+            public long Wanted;                         // the last frame it was put in the list
         }
 
         // A photograph kept in the store.
@@ -155,6 +156,7 @@ namespace WeatherSurfaces
         private readonly List<Cand> _cands = new List<Cand>();
         private long[] _sortKeys = new long[4096];
         private long _frame;
+        private bool _again;                            // the window is walked a second time, wider: what is in the list already is passed over
         private Vector3D _lastAhead;
         private double _lastTime = double.NaN;
         private double _weather, _sunTime = double.NaN, _liveUntil = double.NegativeInfinity;
@@ -415,8 +417,6 @@ namespace WeatherSurfaces
             double dt = double.IsNaN(_lastTime) ? 0 : Math.Max(1e-3, v.Time - _lastTime), turn = 0;
             if (!double.IsNaN(_lastTime) && _lastAhead.LengthSquared() > 0.5) turn = Math.Acos(Math.Max(-1, Math.Min(1, Vector3D.Dot(_lastAhead, v.Ahead)))) / dt;
             double widen = Math.Max(2 * Math.PI / 180, Math.Min(0.5, turn * 0.2));
-            _wtx = Math.Tan(Math.Min(1.5, Math.Atan(_tx) + widen));
-            _wty = Math.Tan(Math.Min(1.5, Math.Atan(_ty) + widen));
             _lastAhead = v.Ahead;
             _lastTime = v.Time;
             // Beyond this angle from the point under the camera no cloud can be seen over the rim.
@@ -425,14 +425,9 @@ namespace WeatherSurfaces
             _sinHorizon = Math.Sin(_horizonAngle);
             _up = _v.Camera / _r;
 
-            var swap = _splitWas; _splitWas = _split; _split = swap; _split.Clear();
-            _want.Clear();
+            var swap = _splitWas; _splitWas = _split; _split = swap;
             Walked = 0;
-            int lowest = 99;
-            if (_over > 0)
-                for (int f = 0; f < 6 && CanVisit(); f++) Ball(NodeOf(KeyOf(false, f, 0, 0, 0)), ref lowest);
-            int ballVisits = Walked;
-            BallLeaves = _want.Count;
+            int lowest = 99, ballVisits = 0, directionEnd = 0;
             // The directions: one level, the coarsest whose places are no wider than 0.8 of `fine`, so a pixel while there is time for it, and two where the camera flies faster than
             // the photographs can follow. (It was always the one for a pixel: looking along a deck or up from under one nearly all of the map is directions, a thousand leaves of them at
             // six a frame, and `fine` did nothing for them. The map never caught up, loose ends 105.) A tenth to and fro, so that it does not flip.
@@ -441,9 +436,30 @@ namespace WeatherSurfaces
             if (_dirLevel < 0 || Math.Abs(level - _dirLevel) > 1 || Math.Ceiling(asked - 0.14) > _dirLevel || Math.Ceiling(asked + 0.14) < _dirLevel) _dirLevel = level;
             DirectionLevel = _dirLevel;
             _nearOnlyUp = NearOnlyUp();
-            for (int f = 0; f < 6 && CanVisit(); f++) Directions(NodeOf(KeyOf(true, f, 0, 0, 0)));
-            int directionEnd = Walked;
-            DirectionLeaves = _want.Count - BallLeaves;
+            // The list holds MostLeaves. A window widened for a quick turn can ask for more, and what was walked last was then left out, whether it stood in view or beside it: at 118 pictures
+            // a second and sixty steps of the camera, half of what is in view was missing in every second picture of a turn. So the window with its two degrees is walked first, and what the turn
+            // adds round it only then, as far as there is room.
+            _split.Clear();
+            _want.Clear();
+            BallLeaves = DirectionLeaves = 0;
+            const double Rim = 2 * Math.PI / 180;
+            for (int go = 0; go < (widen > Rim ? 2 : 1); go++)
+            {
+                _again = go > 0;
+                double by = go == 0 ? Rim : widen;
+                _wtx = Math.Tan(Math.Min(1.5, Math.Atan(_tx) + by));
+                _wty = Math.Tan(Math.Min(1.5, Math.Atan(_ty) + by));
+                int walked = Walked, wanted = _want.Count;
+                if (_over > 0)
+                    for (int f = 0; f < 6 && CanVisit(); f++) Ball(NodeOf(KeyOf(false, f, 0, 0, 0)), ref lowest);
+                ballVisits += Walked - walked;
+                BallLeaves += _want.Count - wanted;
+                wanted = _want.Count;
+                for (int f = 0; f < 6 && CanVisit(); f++) Directions(NodeOf(KeyOf(true, f, 0, 0, 0)));
+                DirectionLeaves += _want.Count - wanted;
+            }
+
+            directionEnd = Walked;
             // The net: three levels coarser than the coarsest wanted, over the whole visible side, also behind the camera.
             int before = _want.Count;
             // Without visible leaves the renderer skips the entire map pass.
@@ -608,6 +624,8 @@ namespace WeatherSurfaces
             }
             if (_want.Count >= MostLeaves || Cut()) return;
             lowest = Math.Min(lowest, level);
+            if (_again && n.Wanted == _frame) return;
+            n.Wanted = _frame;
             _want.Add(new Want { Key = key, Node = n, Share = ShareIn(n, _rp), Dist = dist, C = c });
         }
 
@@ -694,6 +712,8 @@ namespace WeatherSurfaces
                 EndsAt(n.N, out s3, out s1);
                 if (1.15 * Math.Max(Math.Max(WayOut(n.N), Math.Max(WayOut(n.C0), WayOut(n.C1))), Math.Max(WayOut(n.C2), WayOut(n.C3))) < s3) return;
             }
+            if (_again && n.Wanted == _frame) return;
+            n.Wanted = _frame;
             _want.Add(new Want { Key = key, Node = n, Dirs = true, Share = ShareDirs(n), Dist = Math.Max(5000, enter + 0.5 * (_top - _rp) + DirsReach()), C = 0 });
         }
 
@@ -1350,6 +1370,40 @@ namespace WeatherSurfaces
                         sample[0], visited, made, wanted, plan.Walked, plan._madeNow));
             }
             Must(full && usedNet, "crossings filled the list both before and during the net");
+            // The owner's window, 3840 x 2160 at 70 degrees, the camera on the ground: the head turned by a degree and a half between two pictures of a hundred and eighteen a second. Every leaf in view that the
+            // same view has when it stands must be there in the frame of the turn as well (the window is widened for a turn, and the list is no longer than MostLeaves).
+            foreach (double pitch in new[] { 0.0, 20.0, 35.0, 50.0, 70.0 })
+            {
+                int standing = 0, lost = 0;
+                double turning = 0, resting = 0;
+                foreach (double heading in new[] { 0.0, 47.0, 111.0, 200.0 })
+                {
+                    View At(double turned, double time)
+                    {
+                        View w = StockView(5000, pitch, 0, true);
+                        w.Camera = Vector3D.Normalize(w.Camera) * (w.Low + 200);
+                        w.Width = 3840; w.Height = 2160; w.TanY = Math.Tan(35 * Math.PI / 180); w.TanX = w.TanY * 16 / 9;
+                        w.Moving = Vector3D.Zero; w.Fine = 1.4; w.Time = time;
+                        MatrixD about = MatrixD.CreateFromAxisAngle(Vector3D.Normalize(w.Camera), (heading + turned) * Math.PI / 180);
+                        w.Ahead = Vector3D.TransformNormal(w.Ahead, about); w.Right = Vector3D.TransformNormal(w.Right, about); w.Upward = Vector3D.TransformNormal(w.Upward, about);
+                        return w;
+                    }
+
+                    var plan = new MapPlan();
+                    for (int n = 0; n < 30; n++) plan.Plan(At(0, n / 118.0), 93000);
+                    plan.Plan(At(1.5, 30 / 118.0), 93000);
+                    turning += plan._walkTicks * 1000.0 / Stopwatch.Frequency / 4;
+                    var there = new HashSet<long>();
+                    foreach (Want w in plan._want) if (!w.Net) there.Add(w.Key);
+                    plan.Plan(At(1.5, 31 / 118.0), 93000);
+                    resting += plan._walkTicks * 1000.0 / Stopwatch.Frequency / 4;
+                    foreach (Want w in plan._want)
+                        if (!w.Net && w.Share > 0) { standing++; if (!there.Contains(w.Key)) lost++; }
+                }
+
+                Must(lost == 0, string.Format(ci, "a quick turn of the head, looking {0:0} degrees up: {1} of {2} leaves in view are missing in the frame of the turn (the walk takes {3:0.00} ms there, {4:0.00} standing)", pitch, lost, standing, turning, resting));
+            }
+
             // A narrow downward view used to select level 13 even for the unseen horizon.
             var nadir = new MapPlan();
             var nv = StockView(7, -90, 0, true);
