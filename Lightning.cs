@@ -53,6 +53,8 @@ namespace WeatherSurfaces
             public long Seen;
             public float Wide, Tall;            // a storm of the new weather: how wide its tower is from its middle, and how high it stands over the base, metres; 0: of the old
             public Vector3 Lean, Up;            // how far it leans, metres sideways for each metre up; and which way is up there
+            public Vector3 Moves;               // which way it goes, m/s of the weather's time; and what time that was when it was found
+            public double Clock;
         }
 
         private static readonly object Sync = new object();
@@ -106,14 +108,30 @@ namespace WeatherSurfaces
             Spots.Clear();
             int found = Sky.StormsNear(camera, within, Storms, StormBases, out _clockRate);
             float reach = Resolved.Now.LightningReach;
+            double clock = 0.0, away = 0.0;
+            float low = 0f;
+            if (found > 0)
+            {
+                using (ConditionsView view = Conditions.Take())
+                    clock = view.Clock;
+                if (Sky.StormPlanet(out Vector3D centre, out low))
+                    away = (camera - centre).Length();
+            }
+
             for (int n = 0; n < found; n++)
             {
                 float strength = MathHelper.Clamp(Storms[n].Charge * reach, 0f, 1f);
-                if (strength >= 0.02f)
+                double far = Math.Max(Vector3D.Distance(StormBases[n], camera) - Storms[n].Radius, 0.0);
+                // (What the planet hides whole makes none: its light came up through the ground. And from high up the storms below are those of Lightning.Far.cs alone: they were made in both, and those under the
+                // camera flashed two to ten times as often as all others.)
+                double share = FarDrawn && Resolved.Now.LightningFar > 0.001f ? 1.0 - Eased(0.8 * within, within, far) : 1.0;
+                if (away > 0.0 && !OverTheEdge(Vector3D.Dot((Vector3D)Storms[n].Way, camera - Sky.StormCentre) / away, away, low, Storms[n].Base + Storms[n].Height))
+                    share = 0.0;
+                if (strength >= 0.02f && share > 0.0)
                     Spots.Add(new Spot
                     {
                         Ground = StormBases[n], Cloud = StormBases[n], Strength = strength, Seen = now, Wide = Storms[n].Radius, Tall = Storms[n].Height, Lean = Storms[n].Lean, Up = Storms[n].Way,
-                        Often = strength * (float)Seen(Math.Max(Vector3D.Distance(StormBases[n], camera) - Storms[n].Radius, 0.0)),
+                        Moves = Storms[n].Moves, Clock = clock, Often = (float)(strength * Seen(far) * share),
                     });
             }
         }
@@ -243,6 +261,8 @@ namespace WeatherSurfaces
                                 break;
                         }
                     }
+
+                    chosen = WhereNow(chosen);
 
                     // (Close to the middle of its tower: within a hundred and fifty metres of where the tower was found, and
                     // its bolt comes down nearly under that. It was put anywhere within seven hundred metres, and its bolt
@@ -689,6 +709,7 @@ namespace WeatherSurfaces
             lock (Sync)
                 Flashes.Clear();
             Spots.Clear();
+            _asked = 0;
             FarStop();
             Active = Near = false;
         }

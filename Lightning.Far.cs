@@ -65,6 +65,24 @@ namespace WeatherSurfaces
             return (float)(1.0 - Eased(0.6 * reach, reach, far));
         }
 
+        // Where a storm that was found up to a second ago is by now. (At a hundred times the usual pace of time it goes some kilometres in that: its flash was in the clear air behind it.)
+        private static Spot WhereNow(Spot spot)
+        {
+            if (spot.Wide <= 0f || spot.Moves == Vector3.Zero || !Sky.StormPlanet(out Vector3D centre, out _))
+                return spot;
+            double clock;
+            using (ConditionsView view = Conditions.Take())
+                clock = view.Clock;
+            Vector3D from = spot.Ground - centre;
+            double off = from.Length(), gone = Math.Min(Math.Max(clock - spot.Clock, 0.0), 600.0);
+            if (gone <= 0.0 || off < 1.0)
+                return spot;
+            Vector3D way = Vector3D.Normalize(from + (Vector3D)spot.Moves * gone);
+            spot.Up = (Vector3)way;
+            spot.Ground = spot.Cloud = centre + way * off;
+            return spot;
+        }
+
         private static double Eased(double from, double to, double v)
         {
             double t = Math.Min(Math.Max((v - from) / (to - from), 0.0), 1.0);
@@ -146,7 +164,7 @@ namespace WeatherSurfaces
                     Vector3D foot = centre + (Vector3D)one.Way * (low + one.Base);
                     double often = FarShare(Math.Max(Vector3D.Distance(foot, camera) - one.Radius, 0.0)) * FarRate(setting, strength, _farClock);
                     if (often > 0.0)
-                        FarFinding.Add(new Spot { Ground = foot, Cloud = foot, Strength = strength, Often = (float)often, Seen = now, Wide = one.Radius, Tall = one.Height, Lean = one.Lean, Up = one.Way });
+                        FarFinding.Add(new Spot { Ground = foot, Cloud = foot, Strength = strength, Often = (float)often, Seen = now, Wide = one.Radius, Tall = one.Height, Lean = one.Lean, Up = one.Way, Moves = cells.Moves(kind, n, one), Clock = clock });
                     FarLooked++;
                 }
 

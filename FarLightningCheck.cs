@@ -47,6 +47,96 @@ namespace WeatherSurfaces
             return new Vector2I(far, near);
         }
 
+        /// <summary>For the checks: one update of a flight, a sixtieth of a second on, and what is lit then. Every flash is held to three things: what the two drawings have of its light together is what it gives
+        /// itself, without a jump; it is not hidden whole by the planet; and it is over when it says it is.</summary>
+        internal sealed class Flight
+        {
+            public int Made, Near, Under, MostLit, MostFull, Hidden, NotFound, Late;
+            public double Jump, Off, MostMs;
+            private readonly Dictionary<long, double> _was = new Dictionary<long, double>();
+            private readonly FarLight[] _lit = new FarLight[FarMost];
+            public readonly List<double> Asides = new List<double>();
+
+            public void Step(Vector3D camera, Vector3D centre, float low, double under)
+            {
+                TestNow += System.Diagnostics.Stopwatch.Frequency / 60;
+                int was = _made;
+                long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                Update(camera);
+                MostMs = Math.Max(MostMs, (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                double away = (camera - centre).Length();
+                var now = new Dictionary<long, double>();
+                int cheap = FarFill(camera, _lit), full = 0;
+                Fill(camera, out Vector4 at0, out _, out _, out Vector4 at1, out _, out _);
+                lock (Sync)
+                {
+                    foreach (Flash flash in Flashes)
+                    {
+                        double aged = Seconds(flash.Start, TestNow);
+                        bool fresh = flash.Start == TestNow;
+                        if (fresh && _made != was)
+                        {
+                            Made++;
+                            Near += flash.Far ? 0 : 1;
+                            Vector3D way = Vector3D.Normalize(flash.At - centre);
+                            Under += Math.Acos(Math.Min(Vector3D.Dot(way, (camera - centre) / away), 1.0)) * low < under ? 1 : 0;
+                            double high = (flash.At - centre).Length() - low;
+                            if (!OverTheEdge(Vector3D.Dot(way, (camera - centre) / away), away, low, high + flash.Over + 1000.0))
+                                Hidden++;
+                            // (In the cloud that it is of, as that stands now.)
+                            using (ConditionsView view = Conditions.Take())
+                            using (CloudCells.ReadCurrent(out CloudInterval cells))
+                            {
+                                double least = double.MaxValue;
+                                for (int kind = 1; kind < 3; kind++)
+                                    foreach (int n in cells.Charged[kind])
+                                    {
+                                        Cell one = cells.At(kind, n, view.Clock);
+                                        if (one.Radius > 1f)
+                                            least = Math.Min(least, Math.Max(Vector3D.Distance(flash.At, centre + (Vector3D)one.Way * (low + one.Base + 0.45f * one.Height)) / Math.Max(one.Radius, one.Height), 0.0));
+                                    }
+                                Off = Math.Max(Off, least);
+                                NotFound += least > 1.3 ? 1 : 0;
+                            }
+                        }
+
+                        if (aged > flash.Lasts && Bright(flash, aged) > 0f)
+                            Late++;
+                        double bright = Bright(flash, aged) * Resolved.Now.LightningLight, has = 0.0;
+                        Vector3 at = (Vector3)(flash.At - camera);
+                        for (int n = 0; n < cheap; n++)
+                            has += ((Vector3)(new Vector3(_lit[n].At.X, _lit[n].At.Y, _lit[n].At.Z) - at)).LengthSquared() < 1f ? _lit[n].At.W : 0.0;
+                        foreach (Vector4 one in new[] { at0, at1 })
+                            if (one.W > 0f && (new Vector3(one.X, one.Y, one.Z) - at).LengthSquared() < 1f)
+                            {
+                                has += one.W;
+                                full++;
+                            }
+                        if (bright > 0.02)
+                        {
+                            now[flash.Start * 7 + (long)(flash.Seed * 1000f)] = has / bright;
+                            if (_was.TryGetValue(flash.Start * 7 + (long)(flash.Seed * 1000f), out double before))
+                                Jump = Math.Max(Jump, Math.Abs(has / bright - before));
+                        }
+                    }
+                }
+
+                MostLit = Math.Max(MostLit, cheap);
+                MostFull = Math.Max(MostFull, full);
+                _was.Clear();
+                foreach (KeyValuePair<long, double> one in now)
+                    _was[one.Key] = one.Value;
+            }
+
+            /// <summary>Whether anything is still lit after so many seconds in which no more are made.</summary>
+            public int After(Vector3D camera, double seconds)
+            {
+                TestNow += (long)(seconds * System.Diagnostics.Stopwatch.Frequency);
+                Fill(camera, out Vector4 at0, out _, out _, out _, out _, out _);
+                return FarFill(camera, _lit) + (at0.W > 0f ? 1 : 0);
+            }
+        }
+
         internal static List<double[]> TestSpots(Vector3D camera) =>
             FarSpots.Select(one => new[] { Vector3D.Distance(one.Ground, camera), one.Strength, one.Often / Math.Max(FarRate(Resolved.Now.Lightning, one.Strength, _farClock), 1e-9), one.Tall, one.Wide, one.Often }).ToList();
 
@@ -358,6 +448,9 @@ namespace WeatherSurfaces
                 ? Vector3.Normalize(foot * (float)Math.Sin(MathHelper.ToRadians(plan.Number("sun", -50f))) + Conditions.East(foot) * (float)Math.Cos(MathHelper.ToRadians(plan.Number("sun", -50f)))) : sun;
             Vector3D camera = centre + (Vector3D)foot * (low + high);
 
+            if (plan.Number("fly", 0f) > 0f)
+                return "ok" + said + Fly(plan, centre, foot, low);
+
             // The storms as they are found, and what looking for them costs.
             Lightning.Stop();
             Lightning.TestNow = 0;
@@ -405,15 +498,18 @@ namespace WeatherSurfaces
                 Sky.TestFarLights = into.ToArray();
             }
 
-            // (One flash in the storm the camera stands by, by the cheap light or, with full=1, by the full one: they should look alike.)
+            // (One flash in the storm the camera stands by, by the cheap light or, with full=1, by the full one: they should look alike; with full=2 by both, each as much as it has so far off.)
             Sky.TestFlash = 0f;
             if (plan.Number("one", 0f) > 0f)
             {
                 bool full = plan.Number("full", 0f) > 0f;
                 Lightning.FarLight put = Lightning.TestLight(centre + (Vector3D)beside.Way * (low + beside.Base), camera, beside.Way, beside.Radius, beside.Height, plan.Number("one", 1f), false);
                 put.Hue = new Vector4(0.9f, 0.95f, 1.3f, 1f);
-                Sky.TestFarLights = full ? new Lightning.FarLight[0] : new[] { put };
-                Sky.TestFlash = full ? plan.Number("one", 1f) : 0f;
+                float share = plan.Number("full", 0f) > 1f ? Lightning.FullShare(new Vector3(put.At.X, put.At.Y, put.At.Z).Length()) : full ? 1f : 0f;
+                put.At.W *= 1f - share;
+                Sky.TestFarLights = share > 0.998f ? new Lightning.FarLight[0] : new[] { put };
+                Sky.TestFlash = share > 0.002f ? plan.Number("one", 1f) * share : 0f;
+                said.AppendFormat(c, "\n  the full light has {0:0.000} of it", share);
                 Sky.TestFlashAt = Sky.TestFlashAside = Sky.TestFlashBolt = Sky.TestFlashTwo = 0f;
                 Sky.TestFlashFor = 1000f;
                 Sky.TestFlashFar = plan.Number("storm", 0f);
@@ -446,6 +542,127 @@ namespace WeatherSurfaces
             }
 
             return (drawn.StartsWith("ok") ? "ok" : drawn) + said + Sky.TestFarSaid + string.Join("", drawn.Split('\n').Where(l => l.Contains("as the game shows it") || l.Contains("light ") && Sky.TestHash > 0.5f).Select(l => "\n" + l));
+        }
+
+        // fly=1: from the ground to four radii at the place asked for, held there a while at each height, then flown up, and once round the planet; with time as it is (rate). No picture, no card.
+        private static string Fly(Planned plan, Vector3D centre, Vector3 foot, float low)
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            var said = new StringBuilder();
+            float rate = plan.Number("rate", 1f);
+            double under = Resolved.Now.Planet.LightningReach, clock0;
+            using (ConditionsView view = Conditions.Take())
+                clock0 = view.Clock;
+            double clock = clock0;
+            Action<Vector3, double, bool> cellsAt = (way, high, wait) =>
+            {
+                Conditions.HoldClock(clock, rate);
+                using (ConditionsView view = Conditions.Take())
+                    CloudCells.Step(view, way, (float)Math.Max(high, 500.0), 3200f, 5, wait);
+            };
+            Lightning.Stop();
+            Lightning.FarDrawn = true;
+            Lightning.TestNow = 4000000000L;
+            Action<string, Lightning.Flight, double, Vector3D> tell = (what, f, seconds, camera) => said.AppendFormat(c, "\n  {0}: {1:0.00} flashes a second ({2:0.00} with thunder, {3:0.00} within {4:0} km of the point below), at most {5} cheap and {6} full at once; the greatest jump of one's light {7:0.000}, hidden by the planet {8}, out of their cloud {9} (furthest {10:0.00} of its size), lit too long {11}, still lit a second and a half after {12}, the longest update {13:0.00} ms",
+                what, f.Made / seconds, f.Near / seconds, f.Under / seconds, under / 1000.0, f.MostLit, f.MostFull, f.Jump, f.Hidden, f.NotFound, f.Off, f.Late, f.After(camera, 3.0), f.MostMs);
+            foreach (double high in new[] { 2.0, 3000.0, 10000.0, 0.35 * low, 0.5 * low, 1.2 * low, 3.0 * low })
+            {
+                Vector3D camera = centre + (Vector3D)foot * (low + high);
+                cellsAt(foot, high, true);
+                // (No storm that shows may be missing at the edge: what is known from here against what is known from places round about.)
+                int here = 0, missed = 0;
+                double[] reach = new double[3], from = { 1e9, 1e9, 1e9 }, to = new double[3], many = new double[3];
+                var known = new List<Vector3>();
+                double strong = 0.0;
+                Action<bool> count = first =>
+                {
+                    using (ConditionsView view = Conditions.Take())
+                    using (CloudCells.ReadCurrent(out CloudInterval cells))
+                        for (int kind = 1; kind < 3; kind++)
+                            foreach (int n in cells.Charged[kind])
+                            {
+                                Cell s = cells.At(kind, n, view.Clock);
+                                if (s.Charge < (first ? 0.03f : 0.06f) || !Lightning.OverTheEdge(Vector3.Dot(s.Way, foot), low + high, low, s.Base + s.Height - 1500f) || known.Exists(k => (k - s.Way).Length() * low < 100f))
+                                    continue;
+                                known.Add(s.Way);
+                                if (!first) strong = Math.Max(strong, s.Charge);
+                                if (first) { here++; reach[kind] = cells.A.Reach[kind]; }
+                                else
+                                {
+                                    missed++;
+                                    double off = Math.Acos(Math.Min(Vector3.Dot(s.Way, foot), 1f)) * low;
+                                    from[kind] = Math.Min(from[kind], off);
+                                    to[kind] = Math.Max(to[kind], off);
+                                    many[kind]++;
+                                }
+                            }
+                };
+                count(true);
+                Vector3 east = Conditions.East(foot), north = Conditions.North(foot);
+                for (int k = 0; k < 8; k++)
+                    for (int ring = 1; ring < 3; ring++)
+                    {
+                        float off = ring * 0.5f * (float)Math.Acos(low / (low + high + 3000.0));
+                        cellsAt(Vector3.Normalize(foot * (float)Math.Cos(off) + (east * (float)Math.Cos(k * Math.PI / 4) + north * (float)Math.Sin(k * Math.PI / 4)) * (float)Math.Sin(off)), high, true);
+                        count(false);
+                    }
+
+                for (int kind = 1; kind < 3 && missed > 0; kind++)
+                    said.AppendFormat(c, "\n    kind {0}: {1} not known here (the strongest {6:0.00}), {2:0.0} to {3:0.0} km off along the ground; cells are known to {4:0.0} km, the edge of the world is {5:0.0} km off", kind, many[kind], from[kind] / 1000.0, to[kind] / 1000.0, reach[kind] / 1000.0, Math.Acos(low / (low + high)) * low / 1000.0, strong);
+                cellsAt(foot, high, true);
+                Lightning.Stop();
+                var flight = new Lightning.Flight();
+                for (int n = 0; n < 60 * 60; n++)
+                {
+                    clock += rate / 60.0;
+                    cellsAt(foot, high, false);
+                    flight.Step(camera, centre, low, under);
+                }
+
+                tell(string.Format(c, "{0:0.0} km up ({1} storms show, {2} more known elsewhere)", high / 1000.0, here, missed), flight, 60.0, camera);
+            }
+
+            // Up from the ground in a minute and a half; round the planet in two.
+            Lightning.Stop();
+            var up = new Lightning.Flight();
+            Vector3D at = Vector3D.Zero;
+            for (int n = 0; n < 90 * 60; n++)
+            {
+                double high = 2.0 + 2.0 * low * Math.Pow(n / 5400.0, 3.0);
+                clock += rate / 60.0;
+                cellsAt(foot, high, n == 0);
+                up.Step(at = centre + (Vector3D)foot * (low + high), centre, low, under);
+            }
+
+            tell("from the ground to three radii in 90 s", up, 90.0, at);
+            Lightning.Stop();
+            var round = new Lightning.Flight();
+            Vector3 along = Conditions.East(foot);
+            for (int n = 0; n < 120 * 60; n++)
+            {
+                double turn = n / 7200.0 * 2.0 * Math.PI;
+                Vector3 way = Vector3.Normalize(foot * (float)Math.Cos(turn) + along * (float)Math.Sin(turn));
+                clock += rate / 60.0;
+                cellsAt(way, 0.6 * low, n == 0);
+                round.Step(at = centre + (Vector3D)way * (1.6 * low), centre, low, under);
+            }
+
+            tell("round the planet at 1.6 radii in 120 s", round, 120.0, at);
+            // Time stopped: nothing new may flash.
+            rate = 0f;
+            Lightning.Stop();
+            var still = new Lightning.Flight();
+            for (int n = 0; n < 20 * 60; n++)
+            {
+                cellsAt(foot, 0.6 * low, n == 0);
+                still.Step(at = centre + (Vector3D)foot * (1.6 * low), centre, low, under);
+            }
+
+            tell("time standing still", still, 20.0, at);
+            Conditions.HoldClock(clock0, 1.0);
+            Lightning.Stop();
+            Lightning.TestNow = 0;
+            return said.ToString();
         }
 
         private static float GroundAt(WeatherMap map, Vector3 way) => Globe.At(map._land.Height, Globe.W, Globe.H, way);

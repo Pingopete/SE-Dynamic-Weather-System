@@ -24,6 +24,7 @@ namespace WeatherSurfaces
 
         /// <summary>The planet whose storms there are: its middle, and how far its low ground is from that. False: none, or not known yet.</summary>
         internal static bool StormPlanet(out Vector3D centre, out float low) => RainPlanet(out centre, out low) && low > 1f;
+        internal static Vector3D StormCentre => Planets.Now.Sky != null ? Planets.Now.Sky.Centre : Vector3D.Zero;
 
         // Why it stopped, if it did.
         private static string _farFlashFault = "";
@@ -77,8 +78,9 @@ namespace WeatherSurfaces
         {
             private const int Slot = 9;                                     // (b9: the borders' numbers take it up after this, their own way)
             private const double Reach = 6500.0;                            // FarFlashReach
-            // No more of them at once than are over half the picture together (one alone may be over all of it): that is some thirty from two radii, sixteen from one and a half, and a few in a ship among the
-            // storms, where the two full lights are too. The rest wait until one is over: each lasts a few tenths of a second.
+            // No more of them at once than are over half the picture together: that is some thirty from two radii, sixteen from one and a half, and a few in a ship among the storms, where the two full lights
+            // are too. The rest wait until one is over: each lasts a few tenths of a second. One so near that it alone is over more than that is drawn only while neither of the full lights is lit, and besides
+            // the others. (It took all there was, and in a storm the lightning along the horizon went out each time.)
             private const double PicturesMost = 0.5;
             private const int BoltsMost = 4;
 
@@ -167,7 +169,7 @@ namespace WeatherSurfaces
                     return false;
                 Lightning.FarLight[] from = TestFarLights ?? _lit;
                 int count = 0, bolts = 0;
-                double pictures = 0.0;
+                double pictures = 0.0, near = data.FlashAt0.W + data.FlashAt1.W;
                 fixed (float* of = _n.Of)
                 {
                     Vector4* to = (Vector4*)of;
@@ -179,9 +181,12 @@ namespace WeatherSurfaces
                         if (!Rect(channel ? (at + end) * 0.5f : at, Reach + 0.5 * along, ref data, width, height, out Vector4 rect))
                             continue;
                         double part = (rect.Z - rect.X) * (double)(rect.W - rect.Y);
-                        if (count > 0 && pictures + part > PicturesMost)
+                        if (part > PicturesMost ? near > 0.0 : pictures + part > PicturesMost)
                             continue;
-                        pictures += part;
+                        if (part > PicturesMost)
+                            near = part;
+                        else
+                            pictures += part;
                         // Its channel, if that is long enough on the picture: from thirty pixels, whole from eighty, and no more than a few at once: each costs as much as five flashes' light. (It is drawn a pixel wide however far off it is, and further off it is the fainter for that.)
                         double off = Math.Max(at.Length(), 1.0), pixels = along / off * height / (2.0 * data.Lens.Y), shown = Math.Min(Math.Max((pixels - 30.0) / 50.0, 0.0), 1.0) * Math.Min(1.0, 30000.0 / off);
                         if (bolts == BoltsMost)
@@ -244,7 +249,7 @@ namespace WeatherSurfaces
                 c.VertexShader.Set(_vs);
                 c.OutputMerger.SetBlendState(_blend);
                 FarFlashesDrawn = count;
-                FarFlashPixels = pictures * width * height;
+                FarFlashPixels = (pictures + (data.FlashAt0.W + data.FlashAt1.W > 0f ? 0.0 : near)) * width * height;
                 return true;
             }
 
