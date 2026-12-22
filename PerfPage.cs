@@ -17,9 +17,9 @@ namespace WeatherSurfaces
         // The lines as they stand, 22 December 2026, by what was measured outside the game (3840 x 2160; what each row saves there is in PERFORMANCE.md): the least visible first.
         //   high     what could not be told from full quality side by side: bounce and sky light for half the pixels, its updates and the rain in the air every 2nd frame.
         //   good     what is only seen on the move, if at all: the first step of wetness, air, sky light and far cloud, and soft light for a quarter of the pixels.
-        //   medium   the same further down, and the first grids without light of their own.
-        //   low      every row whose loss is one of time at its last step, and one more grid.
-        //   fastest  the two losses that show in a still picture as well: only two grids with light of their own, and the steps at the rims of cloud.
+        //   medium   the same further down.
+        //   low      every row at its last step but the two whose loss shows in a still picture as well.
+        //   fastest  those two: only two grids with light of their own, and the small steps at the rims of cloud.
         private static readonly string[] LevelNames = { "full", "high", "good", "medium", "low", "fastest" };
 
         private const string Often = "Refreshed less often", Fewer = "Worked out for fewer pixels", Reach = "Reach and detail";
@@ -166,7 +166,7 @@ namespace WeatherSurfaces
             Names = new[] { "6 grids", "4 grids", "3 grids", "2 grids" },       // (5 saved 0.10 ms: no step worth having)
             Values = new[] { 6f, 4f, 3f, 2f },
             Hint = "How many ships and bases have soft light of their own: the one you are in first, then the nearest and largest. Lost at the left: the others are lit as if they stood in the open, so their rooms and undersides are too bright. Rain shelter stays with all of them.",
-            Quality = new[] { 0, 0, 0, 1, 2, 3 },
+            Quality = new[] { 0, 0, 0, 0, 0, 3 },      // (with soft light worked out for a quarter of the pixels it saves about a third of what it does alone, and it shows: so it comes last)
             Card = FrameTest.Setup | FrameTest.Lighting,
             CatchUpMs = FrameTest.CatchUp,
         };

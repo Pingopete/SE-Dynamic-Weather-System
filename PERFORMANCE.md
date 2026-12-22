@@ -257,6 +257,30 @@ figure it had.
 `tools/perf-report.js` takes such a recording as an ordinary one. Its
 table is worked out in the game only.
 
+What the rows save by measurements outside the game, on an RTX 5080 at
+3840 x 2160, 22 December 2026. Those marked (e) are estimates, from what
+the part takes in the owner's own frame test of that night (15.8 ms).
+
+| Row | Steps | ms saved at each step | What is lost |
+| --- | --- | --- | --- |
+| Bounce and sky light | half, a quarter | 0.4 to 1.0, 0.5 to 1.25 | a trace of grain on fine bumps, seen only enlarged |
+| Bounce light updates | every 2nd, 4th, 8th | 0.20, 0.30, 0.35; in the game 0.28, 0.41, 0.48 (e) | the light follows a changing sky up to 8 frames late |
+| Rain in the air | every 2nd, 3rd, 4th | 0.4, 0.5, 0.6 in heavy rain or snow; nothing without | a little grain, and rain just uncovered is coarser for a moment |
+| Air and haze | every 2nd, 3rd, 4th | 0.6, 0.8, 0.95 (e) | shafts beside moving ships come up to 0.1 s late |
+| Wetness and rain shelter | every 2nd, 4th | 0.22, 0.34 (0.28 on the move) | thin lines along wet edges while moving |
+| Sky light updates | half rate, a quarter, an eighth | 0.14, 0.21, 0.25 (e) | the light follows drifting cloud in small steps |
+| Far cloud refresh | half rate, a quarter | 0.35, 0.5 in flight (e); nothing standing still | far cloud changes in slightly larger steps |
+| Grids with own light | 4, 3, 2 grids | 0.17, 0.30, 0.42; a third of that with bounce and sky light at a quarter | ships left out are lit as if in the open: rooms too bright |
+| Cloud coarseness | coarse | 0.2 to 0.4 | small steps at the rims of cloud, most against a bright sky |
+
+"Quality against speed" goes by the last column, the least visible first:
+the first three rows' first steps at "high", all but the last two rows at
+their lowest at "low", and those two only at "fastest". The savings do not
+quite add up: where fewer pixels read the light, fewer grids in it save less.
+
+The frame test says at the head of its table, and in the chat when it is
+not full quality, how the page stood. Compare only tests with the same.
+
 ## Watching for a slow state
 
 Some slow states come and go: a part of the frame takes several times
