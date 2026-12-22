@@ -4101,7 +4101,7 @@ Drawn PSDraw(VOut i)
 
 #ifdef NEAR_STRUCK
     // (Only in the shader that draws frames with a flash in them: CloudDrawFlash.hlsl.)
-    flash = Struck(i.pos.xy, i.uv, dir, solid, cloudAt, cloudOnly, cloudLight, showCloud, flash);
+    flash = Struck(i.pos.xy, i.uv, cloudAt, cloudOnly, cloudLight, showCloud, flash);
 #endif
     // Cloud shadow laid over the picture: only if the game's own sunlight could not be given it.
     float shaded = 1.0 - shadow * tuneE.x * (1.0 - tuneF.w);

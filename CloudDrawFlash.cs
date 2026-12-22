@@ -25,11 +25,15 @@ namespace WeatherSurfaces
 
         // How much cloud lies between a flash and the places round it: 48 x 48 x 32 places for each of the two flashes (FlashBoxMany, CloudDrawFlashBox.hlsl), 0.3 MB, filled anew in each frame with a flash.
         // And the cloud's own light, evenly over a part of the picture: 32 x 18 x 16 places (FlashMeanMany, CloudDrawFlashMean.hlsl), 0.04 MB.
+        // And the light of the flash on the cloud: 480 x 270 places of the picture (FlashLitMany, CloudDrawFlash.hlsl) at three distances, 3.1 MB.
         private sealed class FlashBox : IDisposable
         {
             public const int Slot = 106;
-            private const int Wide = 48, Tall = 32, Across = 32, Down = 18, Deep = 16;
-            private readonly ComputeShader _fill, _shape;
+            private const int Wide = 48, Tall = 32, Across = 32, Down = 18, Deep = 16, LitWide = 480, LitTall = 270;
+            private readonly ComputeShader _fill, _shape, _light;
+            private readonly Texture2D[] _lit = new Texture2D[3];
+            private readonly UnorderedAccessView[] _litTo = new UnorderedAccessView[3];
+            private readonly ShaderResourceView[] _litSee = new ShaderResourceView[3];
             private readonly Texture3D _places, _mean;
             private readonly UnorderedAccessView _to, _meanTo;
             private readonly ShaderResourceView _see, _meanSee;
@@ -46,6 +50,14 @@ namespace WeatherSurfaces
                 _mean = GpuMemory.Made(new Texture3D(device, new Texture3DDescription { Width = Across, Height = Down, Depth = Deep, MipLevels = 1, Format = Format.R16G16_Float, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess }), "CloudDrawFlash.mean");
                 _meanTo = new UnorderedAccessView(device, _mean);
                 _meanSee = new ShaderResourceView(device, _mean);
+                using (ShaderBin.Built built = ShaderBin.Compile(StruckText, "CSStruck", "cs_5_0"))
+                    _light = new ComputeShader(device, built.Bytecode);
+                for (int n = 0; n < 3; n++)
+                {
+                    _lit[n] = GpuMemory.Made(new Texture2D(device, new Texture2DDescription { Width = LitWide, Height = LitTall, MipLevels = 1, ArraySize = 1, Format = Format.R16G16B16A16_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess }), "CloudDrawFlash.lit");
+                    _litTo[n] = new UnorderedAccessView(device, _lit[n]);
+                    _litSee[n] = new ShaderResourceView(device, _lit[n]);
+                }
             }
 
             /// <summary>Worked out for the flashes in the sky's constants. What the walk of the cloud reads must be lent to the compute stage already.</summary>
@@ -57,30 +69,47 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetUnorderedAccessView(0, null);
             }
 
-            /// <summary>The cloud's own light round about, from the finished pictures: the near rays' two, and the map's two (null: there is no map).</summary>
-            public void Shape(DeviceContext c, Buffer near, Buffer draw, ShaderResourceView a, ShaderResourceView b, ShaderResourceView farLight, ShaderResourceView farDistance)
+            /// <summary>
+            /// From the finished pictures, the near rays' three and the map's two (null: there is no map): the cloud's own light round about, and the light of the flash on the cloud. What the sky's drawing
+            /// always reads must be lent to the compute stage already.
+            /// </summary>
+            public void Light(DeviceContext c, Buffer near, Buffer draw, ShaderResourceView a, ShaderResourceView b, ShaderResourceView first, ShaderResourceView farLight, ShaderResourceView farDistance)
             {
                 c.ComputeShader.SetConstantBuffer(7, near);
                 c.ComputeShader.SetConstantBuffer(DrawContract.ConstantsSlot, draw);
-                c.ComputeShader.SetShaderResources(DrawContract.SlotFarLight, farLight, farDistance, a, b);
+                c.ComputeShader.SetShaderResources(DrawContract.SlotFarLight, farLight, farDistance, a, b, first);
+                c.ComputeShader.SetShaderResource(Slot, _see);
                 c.ComputeShader.SetUnorderedAccessView(0, _meanTo);
                 c.ComputeShader.Set(_shape);
                 c.Dispatch(Across / 8, Down / 6, 1);
+                c.ComputeShader.SetUnorderedAccessViews(0, _litTo);
+                c.ComputeShader.Set(_light);
+                c.Dispatch((LitWide + 7) / 8, (LitTall + 7) / 8, 1);
                 c.ComputeShader.Set(null);
-                c.ComputeShader.SetUnorderedAccessView(0, null);
-                c.ComputeShader.SetShaderResources(DrawContract.SlotFarLight, null, null, null, null);
+                c.ComputeShader.SetUnorderedAccessViews(0, null, null, null);
+                c.ComputeShader.SetShaderResource(Slot, null);
+                c.ComputeShader.SetShaderResources(DrawContract.SlotFarLight, null, null, null, null, null);
                 c.ComputeShader.SetConstantBuffer(DrawContract.ConstantsSlot, null);
                 c.ComputeShader.SetConstantBuffer(7, null);
             }
 
             public void Show(DeviceContext c, bool on)
             {
-                c.PixelShader.SetShaderResource(Slot, on ? _see : null);
                 c.PixelShader.SetShaderResource(Slot + 1, on ? _meanSee : null);
+                for (int n = 0; n < 3; n++)
+                    c.PixelShader.SetShaderResource(Slot + 2 + n, on ? _litSee[n] : null);
             }
 
             public void Dispose()
             {
+                for (int n = 0; n < 3; n++)
+                {
+                    _litSee[n]?.Dispose();
+                    _litTo[n]?.Dispose();
+                    _lit[n]?.Dispose();
+                }
+
+                _light?.Dispose();
                 _meanSee?.Dispose();
                 _meanTo?.Dispose();
                 _mean?.Dispose();

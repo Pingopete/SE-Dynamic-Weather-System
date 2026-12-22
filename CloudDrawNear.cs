@@ -73,6 +73,7 @@ namespace WeatherSurfaces
             into.Add(new[] { RainPartText, "PSOneRainPart", "ps_5_0" });
             into.Add(new[] { RainPartText, "PSOneRainCarry", "ps_5_0" });
             into.Add(new[] { StruckText, "PSDraw", "ps_5_0" });
+            into.Add(new[] { StruckText, "CSStruck", "cs_5_0" });
             into.Add(new[] { FlashText, "CSFlash", "cs_5_0" });
             into.Add(new[] { FlashShapeText, "CSFlashShape", "cs_5_0" });
         }
@@ -1130,12 +1131,19 @@ namespace WeatherSurfaces
                 _y = (float)(y - Math.Floor(y / Widest) * Widest);
             }
 
-            /// <summary>In a frame with a flash, before the lay: the shape of the cloud under it (CloudDrawFlashShape.hlsl), from the rays' own pictures and the map's (null: there is none).</summary>
+            /// <summary>
+            /// In a frame with a flash, before the lay: its light on the cloud (CSStruck, CloudDrawFlash.hlsl), and the shape of the cloud under it, from the rays' own pictures and the map's (null: there is none).
+            /// The sky's constants must be the lay's.
+            /// </summary>
             public void Struck(DeviceContext c, Buffer draw, ShaderResourceView farLight, ShaderResourceView farDistance)
             {
                 if (!_struck) return;
                 Level last = _levels[_use - 1];
-                _flash.Shape(c, _numbers, draw, last.See[0], last.See[1], farLight, farDistance);
+                Lend(c);
+                _flash.Light(c, _numbers, draw, last.See[0], last.See[1], last.See[2], farLight, farDistance);
+                c.ComputeShader.SetShaderResources(0, NoInputs);
+                GpuTime.Detail(c, "flash on the cloud");
+                Mark?.Invoke("the flash on the cloud");
             }
 
             /// <summary>What Draw reads besides what the sky's drawing always reads; and lets go of it again.</summary>
