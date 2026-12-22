@@ -457,14 +457,18 @@ void main(uint3 i : SV_DispatchThreadID)
 ByteAddressBuffer Points : register(t0);
 Texture3D<uint> Had : register(t3);     // (job.w = 1: a copy of Clear as it stands, whose 1 and 2 are kept)
 RWTexture3D<uint> Clear : register(u0);
+// And for our own reading (LightLean.hlsli), of the 27 parts a cube is made of, three each way (the parts by its near points, those between, those by its far points: LLThird
+// there), a bit for each that is wholly open: of this grid's own blocks, and of every other thing at rest beside it, as 4 has it. So where a wall or the ground is in a cube,
+// the lines that run clear of it are spared too. Written with 4 and 8 and gone by under the same doubts.
+RWTexture3D<uint> OpenParts : register(u1);
 
-// Whether anything of another thing h lies in a cube of g (its middle and half its side, in g's metres). True also where that cannot be said.
+// Whether anything of another thing h lies in a box of g (its middle and half its sides, in g's metres). True also where that cannot be said.
 //
 // Between a grid and the land it is asked where the two truly lie to each other, not where this frame's rows put them: those are out by as far as the camera has gone
 // since the grids were placed (lagOn), in this frame by one length and in the frame that reads by another. What is written here is read in frames to come, so it must
 // not keep this frame's slip: the reading's own, which LL_LAG allows for, is then all there is. (Without this, lattices first asked or looked at again while the camera
 // was going fast said "nothing of the land here" of cubes the ground lay in, and went on saying so once it stood still.)
-bool LLOtherIn(uint g, uint h, float3 mid, float half)
+bool LLOtherIn(uint g, uint h, float3 mid, float3 half)
 {
     float3 seen = LLOut(g, mid);
     if (h == LL_LAND)
@@ -472,7 +476,7 @@ bool LLOtherIn(uint g, uint h, float3 mid, float half)
     else if (g == LL_LAND)
         seen += lagOn.xyz;
     float3 c = LLInto(h, seen) - llLow[h].xyz;
-    float3 r = (abs(LLTurnInto(h, LLTurnOut(g, float3(1, 0, 0)))) + abs(LLTurnInto(h, LLTurnOut(g, float3(0, 1, 0)))) + abs(LLTurnInto(h, LLTurnOut(g, float3(0, 0, 1))))) * half;
+    float3 r = abs(LLTurnInto(h, LLTurnOut(g, float3(1, 0, 0)))) * half.x + abs(LLTurnInto(h, LLTurnOut(g, float3(0, 1, 0)))) * half.y + abs(LLTurnInto(h, LLTurnOut(g, float3(0, 0, 1)))) * half.z;
     float part = llSize[h].x;
     int3 many = (int3)(llCells[h].xyz * 4.0 + 0.5), lo = (int3)floor((c - r) / part), hi = (int3)floor((c + r) / part);
     // (The land beyond its box is not known: it goes along with the camera, and what is there is found when the box comes to it.)
@@ -547,6 +551,7 @@ void main(uint3 i : SV_DispatchThreadID)
     if ((v & 2) != 0 && LLLevelAt(g, (point0 - llLow[g].xyz) / part) == 0)
         v |= 16;
     int across = (int)(llFrom[f].w / part + 0.5);
+    uint openParts = 0;
     // (And 4 and 8 only of a cube with a point in the open: from no other does the reading take anything. Left unset they only say "go along the lines".)
     if (cube && across <= 8 && known > 0)
     {
@@ -569,21 +574,44 @@ void main(uint3 i : SV_DispatchThreadID)
             v |= 8;
 
         // 4: every other thing at rest beside it. (One that is under way has none: llSize.w is nought for it.)
-        uint near = (uint)(llSize[g].w + 0.5);
-        bool alone = true;
-        [loop] while (near != 0 && alone)
+        uint near = (uint)(llSize[g].w + 0.5), others = 0;
+        [loop] while (near != 0)
         {
             uint h = firstbitlow(near);
             near &= near - 1;
             // (Between a grid and the land the reading is out by as far as the camera has gone since the grids were placed, up to LL_LAG: LightLattice.cs, Doubts.)
-            alone = !LLOtherIn(g, h, point0 + 0.5 * llFrom[f].w, 0.5 * llFrom[f].w + LL_SPARE * part + 0.005 + (g == LL_LAND || h == LL_LAND ? LL_LAG : 0.0));
+            if (LLOtherIn(g, h, point0 + 0.5 * llFrom[f].w, 0.5 * llFrom[f].w + LL_SPARE * part + 0.005 + (g == LL_LAND || h == LL_LAND ? LL_LAG : 0.0)))
+                others |= 1u << h;
         }
 
-        if (alone)
+        if (others == 0)
             v |= 4;
+
+        // The parts, three each way. (The points lie in the middle of parts, so that no rounding can take one for the next. Were it ever otherwise nothing would be said.)
+        float3 mid = frac(a);
+        int e = (across + 2) / 3;
+        [branch] if (all(mid > 0.1) && all(mid < 0.9))
+            [loop] for (int p = 0; p < 27; p++)
+            {
+                int3 b = int3(p % 3, p / 3 % 3, p / 9), first = b == 0 ? 0 : b == 1 ? e : across - e + 1, last = b == 0 ? e - 1 : b == 1 ? across - e : across, base = (int3)floor(a);
+                bool clear = true;
+                [loop] for (int z1 = first.z; z1 <= last.z && clear; z1++)
+                    [loop] for (int y1 = first.y; y1 <= last.y && clear; y1++)
+                        [loop] for (int x1 = first.x; x1 <= last.x && clear; x1++)
+                            clear = LLLevelAt(g, base + float3(x1, y1, z1) + 0.5) == 0;
+                [loop] for (uint rest = others; rest != 0 && clear; rest &= rest - 1)
+                {
+                    uint h = firstbitlow(rest);
+                    // (`others` was asked of the cube alone, and the outer parts reach half their width beyond it: no line goes there, and no surface that asks this cube lies there.)
+                    clear = !LLOtherIn(g, h, (base + 0.5 * (first + last + 1)) * part + llLow[g].xyz, 0.5 * (last - first + 1) * part + LL_SPARE * part + 0.005 + (g == LL_LAND || h == LL_LAND ? LL_LAG : 0.0));
+                }
+
+                openParts |= clear ? 1u << p : 0;
+            }
     }
 
     Clear[at] = v;
+    OpenParts[at] = openParts;
 }
 #endif
 

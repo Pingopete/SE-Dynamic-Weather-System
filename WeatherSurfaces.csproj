@@ -66,6 +66,8 @@
     <EmbeddedResource Include="Shaders\LightFew.hlsli" LogicalName="LightFew.hlsli" />
     <EmbeddedResource Include="Shaders\LightFew.hlsl" LogicalName="LightFew.hlsl" />
     <EmbeddedResource Include="Shaders\SurfaceFew.hlsli" LogicalName="SurfaceFew.hlsli" />
+    <EmbeddedResource Include="Shaders\LightLean.hlsli" LogicalName="LightLean.hlsli" />
+    <EmbeddedResource Include="Shaders\SurfaceLean.hlsli" LogicalName="SurfaceLean.hlsli" />
     <EmbeddedResource Include="Shaders\LightLattice.hlsl" LogicalName="LightLattice.hlsl" />
   </ItemGroup>
   <ItemGroup>

@@ -1,10 +1,11 @@
-// The light from all round for one pixel in two, or one in four: the same question the game's lighting would ask of the lattices for that pixel (LightRead.hlsli, LLAsk), asked
+// The light from all round for one pixel in two, or one in four: the same question the game's lighting would ask of the lattices for that pixel (LightRead.hlsli, LLAsk; here by the quicker LightLean.hlsli), asked
 // before it, by itself. What is kept is not the light but what share of the open sky's light it comes to, so that a pixel that takes it from its neighbours still turns
 // its own face to the sky. (LightFew.cs)
 // LL_FEW_PART 1: the pixels that ask in any case. 2: which of the others cannot go by the two beside them. 3: those ask as well, one after another out of a list, with no gaps between
 // them: asked by the lighting itself, scattered as they are, one in a hundred cost it as much as a quarter of the picture.
 SamplerState LinearSampler : register(s2);
 #include "LightRead.hlsli"
+#include "LightLean.hlsli"
 #include "LightFew.hlsli"
 
 // The game's numbers for a frame, those of them that say where a pixel lies (Frame.hlsli).
@@ -27,7 +28,7 @@ uint2 FewAsk(int2 at, float depth)
     float2 f = FewNormal.Load(int3(at, 0)).xy * 4.0 - 2.0;
     float ff = dot(f, f);
     float3 n = mul(float3(f * sqrt(max(1.0 - ff * 0.25, 0.0)), 1.0 - ff * 0.5), (float3x3)fewTurn);
-    LLLight l = LLAsk(p, n, reflect(normalize(way), n));
+    LLLight l = LLAskLean(p, n, reflect(normalize(way), n));
     return LLFewPack(l.falls / l.unobstructed, l.mirrored, l.room);
 }
 

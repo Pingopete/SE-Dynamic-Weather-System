@@ -13,14 +13,16 @@ namespace WeatherSurfaces
     {
         /// <summary>Where it sits in the game's lighting step. Must match LightLattice.hlsli and LightRead.hlsli.</summary>
         public const int NumbersSlot = 10, LitSlot = 114, ClearSlot = 115, BlocksSlot = 116, LandSlot = 117, SkySlot = 118;
+        /// <summary>What only this plugin's own reading asks besides (Shaders\LightLean.hlsli): the open parts of each cube, and the sky's numbers as constants.</summary>
+        private const int OpenSlot = 124, SkyNumbersSlot = 11;
         private const int RunSlot = 13, DiscsSlot = 11;
 
         private static Device _device;
         private static DeviceContext _context;
-        private static Buffer _numbers, _run, _discs, _sky;
-        private static ShaderResourceView _skyView, _litView, _clearView, _clearHadView, _blocksView, _brightView, _landNow, _landBrightView;
-        private static UnorderedAccessView _skyTo, _litTo, _clearTo;
-        private static Texture3D _lit, _clear, _clearHad, _blocks, _bright, _land3, _landBright;
+        private static Buffer _numbers, _run, _discs, _sky, _skyNumbers;
+        private static ShaderResourceView _skyView, _litView, _clearView, _openView, _clearHadView, _blocksView, _brightView, _landNow, _landBrightView;
+        private static UnorderedAccessView _skyTo, _litTo, _clearTo, _openTo;
+        private static Texture3D _lit, _clear, _open, _clearHad, _blocks, _bright, _land3, _landBright;
         private static Vector3I _room;                  // points the pictures have room for: the widest, the highest, and all depths together
         private static FallShadow.Blocks _sent, _sentLand;
         private static readonly ComputeShader[] Parts = new ComputeShader[7];
@@ -92,6 +94,8 @@ namespace WeatherSurfaces
                 _context.ComputeShader.SetUnorderedAccessView(0, null);
                 stage.SetShaderResource(0, null);
                 stage.SetShaderResource(1, null);
+                // (Once more as constants, which a shader has at hand where it would have to fetch each of thirty.)
+                _context.CopyResource(_sky, _skyNumbers);
                 NoteSky(told);
             }
 
@@ -130,6 +134,7 @@ namespace WeatherSurfaces
             Array.Clear(Discs, 0, Discs.Length);
             _context.UpdateSubresource(Discs, _discs);
             _sky = new Buffer(device, new BufferDescription(SkyList * 16, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16));
+            _skyNumbers = new Buffer(device, new BufferDescription(SkyList * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
             _skyView = new ShaderResourceView(device, _sky);
             _skyTo = new UnorderedAccessView(device, _sky);
         }
@@ -198,9 +203,13 @@ namespace WeatherSurfaces
             if (deep > 2048 || wide * 6 > 2048 || high > 2048)
                 throw new InvalidOperationException("the lattices do not fit in one picture: " + wide + " x " + high + " x " + deep);
             var room = new Vector3I(wide, high, Math.Min(Math.Max(deep, _room.Z) + 31 & ~31, 2048));
-            Texture3D lit = Picture(room.X * 6, room.Y, room.Z, Format.R11G11B10_Float), clear = Picture(room.X, room.Y, room.Z, Format.R8_UInt);
+            Texture3D lit = Picture(room.X * 6, room.Y, room.Z, Format.R11G11B10_Float), clear = Picture(room.X, room.Y, room.Z, Format.R8_UInt), open = Picture(room.X, room.Y, room.Z, Format.R32_UInt);
             if (_clear != null)
+            {
                 _context.CopySubresourceRegion(_clear, 0, null, clear, 0, 0, 0, 0);
+                _context.CopySubresourceRegion(_open, 0, null, open, 0, 0, 0, 0);
+            }
+
             LetPictures();
             foreach (Field field in all)
                 field.Unlit = true;
@@ -210,6 +219,9 @@ namespace WeatherSurfaces
             _litTo = new UnorderedAccessView(_device, lit);
             _clearView = new ShaderResourceView(_device, clear);
             _clearTo = new UnorderedAccessView(_device, clear);
+            _open = open;
+            _openView = new ShaderResourceView(_device, open);
+            _openTo = new UnorderedAccessView(_device, open);
             _room = room;
         }
 
@@ -655,9 +667,11 @@ namespace WeatherSurfaces
 
             _context.ComputeShader.SetShaderResource(0, field.PointsView);
             _context.ComputeShader.SetUnorderedAccessView(0, _clearTo);
+            _context.ComputeShader.SetUnorderedAccessView(1, _openTo);
             _context.ComputeShader.Set(Parts[4]);
             _context.Dispatch((box.Size.X + 3) / 4, (box.Size.Y + 3) / 4, (box.Size.Z + 3) / 4);
             _context.ComputeShader.SetUnorderedAccessView(0, null);
+            _context.ComputeShader.SetUnorderedAccessView(1, null);
             _context.ComputeShader.SetShaderResource(0, null);
             _context.ComputeShader.SetShaderResource(3, null);
         }
@@ -725,6 +739,17 @@ namespace WeatherSurfaces
             stage.SetShaderResource(SkySlot, on ? _skyView : null);
         }
 
+        /// <summary>What this plugin's own reading asks besides, or empties those slots. After Bind.</summary>
+        internal static void BindLean(CommonShaderStage stage, bool empty = false)
+        {
+            bool on = _handed && _litView != null && !empty;
+            stage.SetConstantBuffer(SkyNumbersSlot, on ? _skyNumbers : null);
+            stage.SetShaderResource(OpenSlot, on ? _openView : null);
+        }
+
+        /// <summary>For the report: how many bytes on the card are there for the open parts of the cubes alone.</summary>
+        internal static long OpenBytes => (long)_room.X * _room.Y * _room.Z * 4;
+
         /// <summary>For one pixel in how many the shaders have been told that the lattices are asked (LightFew.Few, as the frame began).</summary>
         internal static uint FewTold;
 
@@ -739,13 +764,13 @@ namespace WeatherSurfaces
 
         private static void LetPictures()
         {
-            foreach (IDisposable one in new IDisposable[] { _litView, _litTo, _clearView, _clearTo, _lit, _clear, _clearHadView, _clearHad })
+            foreach (IDisposable one in new IDisposable[] { _litView, _litTo, _clearView, _clearTo, _openView, _openTo, _lit, _clear, _open, _clearHadView, _clearHad })
                 try { one?.Dispose(); } catch { }
             _clearHadView = null;
             _clearHad = null;
-            _litView = _clearView = null;
-            _litTo = _clearTo = null;
-            _lit = _clear = null;
+            _litView = _clearView = _openView = null;
+            _litTo = _clearTo = _openTo = null;
+            _lit = _clear = _open = null;
         }
 
         private static void LetBlocks()
@@ -778,11 +803,11 @@ namespace WeatherSurfaces
             LetPictures();
             LetBlocks();
             _room = Vector3I.Zero;
-            foreach (IDisposable one in new IDisposable[] { _skyView, _skyTo, _sky, _numbers, _run, _discs, _context })
+            foreach (IDisposable one in new IDisposable[] { _skyView, _skyTo, _sky, _skyNumbers, _numbers, _run, _discs, _context })
                 try { one?.Dispose(); } catch { }
             _skyView = null;
             _skyTo = null;
-            _sky = _numbers = _run = _discs = null;
+            _sky = _skyNumbers = _numbers = _run = _discs = null;
             _context = null;
             for (int n = 0; n < Parts.Length; n++)
             {
