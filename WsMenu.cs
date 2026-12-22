@@ -696,7 +696,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Moisture", 0f, 3f, 2, () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, null,
                 "How much water the air holds.\n0: dry, half the sky clear and little rain. 3: grey and wet nearly everywhere.");
             AddSlider(ref y, "Rain and snow (x)", 0f, 3f, 2, () => WeatherState.ModelRain, v => WeatherState.ModelRain = v, 1f, null,
-                "How hard it falls from the same clouds.\n0: nothing falls. 3: hardest. The clouds stay as they are.");
+                "How hard it falls from the same clouds.\n0: nothing falls. 3: twice as hard, and as that dries the air, fewer thunderstorms.");
             AddSlider(ref y, "Wind", 0f, 3f, 2, () => WeatherState.ModelWind, v => WeatherState.ModelWind = v, 1f, null,
                 "How hard it blows, low and high.\n0: a third of the planet's own wind, and hardly any long rain. 3: nearly twice its own, and more rain in the lows.");
             Marked(SliderMarks.Wind, nameof(WeatherState.ModelWind));
