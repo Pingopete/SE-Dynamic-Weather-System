@@ -106,13 +106,18 @@ namespace WeatherSurfaces
 
                     DropSim.TestPlain = false;
                     if (folder != null)
-                        Sheets(shown, labels, Path.Combine(folder, shot.Name));
+                        Sheets(shown, labels, Path.Combine(folder, shot.Name), shot.Eye.X < 8f ? 0.78f : 0.5f, shot.Eye.X < 8f ? 0.36f : 0.5f);     // (close by: where trails run before the sky and the bright wall, not before the dark one)
                 }
 
                 VisorSizes(said, overlay, view, folder);
                 if (!ok) said.AppendLine("NOT THE SAME DROPS AT EVERY SIZE");
                 ok &= Changes(said);
-                if (hardware) Times(said);
+                if (hardware)
+                {
+                    Times(said);
+                    ok &= Held(said);
+                }
+
                 said.AppendLine(ok ? "DROP SIZES PASSED" : "DROP SIZES FAILED");
                 return said.ToString();
             }
@@ -270,7 +275,7 @@ namespace WeatherSurfaces
             }
 
             if (folder != null)
-                Sheets(shown, labels, Path.Combine(folder, "visor"));
+                Sheets(shown, labels, Path.Combine(folder, "visor"), 0.5f, 0.5f);
         }
 
         // ---- going over from one size to another --------------------------------------------------------------------------------------
@@ -302,12 +307,18 @@ namespace WeatherSurfaces
                         DropSim.FitNow(DropSim.Main);
                         double took = watch.Elapsed.TotalMilliseconds;
                         double[] after = Water(0);
-                        bool right = old.IsDisposed && DropSim.DropCount == drops && DropSim.Main.Resolution == DropSim.SizeAt(DropSim.Resolution, to) && after[0] > before[0] * 0.7 && after[0] < before[0] * 1.4;
+                        Rain(1f, 12.01f / 60f);
+                        double[] soon = Water(0);
+                        bool right = old.IsDisposed && DropSim.DropCount == drops && DropSim.Main.Resolution == DropSim.SizeAt(DropSim.Resolution, to) && after[0] > before[0] * 0.7 && after[0] < before[0] * 1.4
+                            && soon[2] > before[2] * 0.8 && soon[2] < before[2] * 1.25 && soon[3] > before[3] * 0.65 && soon[3] < before[3] * 1.5;
                         ok &= right;
-                        said.AppendLine("  to " + PerfPage.DropMaps.Names[to].PadRight(12) + N(after[0] / before[0] * 100, "0") + "% " + N(after[1] / before[1] * 100, "0") + "% in the same frame; " + N(took, "0.0") + " ms of the drawing thread; ours on the card "
+                        said.AppendLine("  to " + PerfPage.DropMaps.Names[to].PadRight(12) + N(after[0] / before[0] * 100, "0") + "% " + N(after[1] / before[1] * 100, "0") + "% in the same frame; the sitting drops twelve steps later " + N(soon[2] / before[2] * 100, "0") + "% " + N(soon[3] / before[3] * 100, "0") + "%; " + N(took, "0.0") + " ms of the drawing thread; ours on the card "
                             + N(bytes / 1048576.0, "0") + " MB before, " + N(GpuMemory.CountOwn(out _) / 1048576.0, "0") + " after" + (right ? "" : "  FAILED"));
                     }
                 }
+
+                else
+                    for (int n = 0; n < 4; n++) Rain(1f, 12.01f / 60f);
 
                 // (All that was in a map is gone in twelve seconds, the longest that anything takes to fade.)
                 Rain(1f, 14f);
@@ -394,10 +405,51 @@ namespace WeatherSurfaces
                 said.AppendLine("  " + PerfPage.DropMaps.Names[step].PadRight(12) + "the drops' step a frame " + N(taken[step, 0], "0.000") + "; going over to it, once " + N(taken[step, 1], "0.00") + (step == 0 ? " (from five sixths)" : " (from full)"));
         }
 
+        // ---- the card's memory, as Windows counts it for this process ----------------------------------------------------------------
+
+        private static long OnTheCard()
+        {
+            Clock(1, () => { });        // (the card is done with all it was given)
+            Thread.Sleep(700);
+            using (var device = _device.QueryInterface<SharpDX.DXGI.Device>())
+            using (Adapter adapter = device.Adapter)
+            using (var card = adapter.QueryInterface<Adapter3>())
+                return card.QueryVideoMemoryInfo(0, MemorySegmentGroup.Local).CurrentUsage;
+        }
+
+        // The row moved a step at a time, down and up. What is counted as saved has to be what the card really has back: the driver keeps what is let go of until it is told (DropSim.GiveBack).
+        private static bool Held(StringBuilder said)
+        {
+            DropSim.Reset();
+            WeatherState.PerfDropMaps = 0;
+            Rain(1f, 1f);
+            for (int n = 0; n < 60; n++) DropSim.Fit(_device);
+            using (var device = _device.QueryInterface<SharpDX.DXGI.Device3>()) device.Trim();
+            long full = OnTheCard(), one = 4L * DropSim.Resolution * DropSim.Resolution * 9;
+            bool ok = true;
+            said.AppendLine().AppendLine("the card's memory by Windows' own count for this process, the windows' maps alone, MB less than at full (as counted from their sizes):");
+            foreach (int to in new[] { 1, 2, 3, 2, 0, 3, 0 })
+            {
+                WeatherState.PerfDropMaps = to;
+                for (int n = 0; n < 60; n++)
+                {
+                    Rain(1f, 1.01f / 60f);
+                    DropSim.Fit(_device);
+                }
+
+                long side = DropSim.SizeAt(DropSim.Resolution, to), meant = one - 4 * side * side * 9, real = full - OnTheCard();
+                bool right = Math.Abs(real - meant) < 24L << 20;
+                ok &= right;
+                said.AppendLine("  " + PerfPage.DropMaps.Names[to].PadRight(12) + N(real / 1048576.0, "0") + " (" + N(meant / 1048576.0, "0") + ")" + (right ? "" : "  FAILED"));
+            }
+
+            return ok;
+        }
+
         // ---- the sheets ---------------------------------------------------------------------------------------------------------
 
-        // Two sheets, the steps two by two on each: the middle of the picture, a pixel for a pixel, and the whole of it at half its size.
-        private static void Sheets(List<byte[]> shown, List<string> labels, string path)
+        // Two sheets, the steps two by two on each: a part of the picture about this middle, a pixel for a pixel, and the whole of it at half its size.
+        private static void Sheets(List<byte[]> shown, List<string> labels, string path, float middleX, float middleY)
         {
             var pictures = new List<Bitmap>();
             foreach (byte[] one in shown)
@@ -424,7 +476,7 @@ namespace WeatherSurfaces
                         int x = n % 2 * (wide + 6), y = n / 2 * (tall + 44);
                         graphics.DrawString(labels[n], font, Brushes.White, x + 8, y + 2);
                         var to = new System.Drawing.Rectangle(x, y + 44, wide, tall);
-                        graphics.DrawImage(pictures[n], to, cut ? new System.Drawing.Rectangle((Wide - wide) / 2, (Tall - tall) / 2, wide, tall) : new System.Drawing.Rectangle(0, 0, Wide, Tall), GraphicsUnit.Pixel);
+                        graphics.DrawImage(pictures[n], to, cut ? new System.Drawing.Rectangle(Math.Min((int)(Wide * middleX) - wide / 2, Wide - wide), Math.Max((int)(Tall * middleY) - tall / 2, 0), wide, tall) : new System.Drawing.Rectangle(0, 0, Wide, Tall), GraphicsUnit.Pixel);
                     }
 
                     sheet.Save(path + (cut ? "-1to1.png" : "-whole.png"), System.Drawing.Imaging.ImageFormat.Png);

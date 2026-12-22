@@ -183,7 +183,7 @@ namespace WeatherSurfaces
             Values = new[] { 3072f, 2560f, 2048f, 1536f },
             Says = step => step == 0 ? "uses " + Megabytes(DropSim.BytesAt(0)) : "saves " + Megabytes(DropSim.BytesAt(0) - DropSim.BytesAt(step)),
             Hint = "How finely the drops on windows and visor are kept. Smaller saves the card's memory: "
-                + "104 MB at five sixths, 189 MB at two thirds, 255 MB at half; time hardly at all (0.1 to 0.2 ms). The drops stay as many and as large. Lost at the left: close to a window drops are softer and trails break into beads.",
+                + "104 MB at five sixths, 189 MB at two thirds, 255 MB at half; time hardly at all (0.1 to 0.2 ms). The drops stay as many and as large. A move shows at once, trails in four seconds. Lost at the left: close to a window drops are softer and trails break into beads.",
         };
 
         // ======== the list ======== (in the order the page has them, each section's rows together)

@@ -284,8 +284,14 @@ quality slider leaves it alone and `/ws perf levels` does not hold it.
 The maps of windows and visor take 340 MB at full, 236 at five sixths,
 151 at two thirds and 85 at half. The drops' step takes the card 0.40,
 0.29, 0.21 and 0.15 ms. Going over costs about a millisecond once on the
-drawing thread (4 the first time) and 0.3 to 1.5 on the card. The card
-holds both sizes until it has finished that frame. Five sixths can hardly
+drawing thread (4 the first time) and 0.3 to 1.5 on the card. The sitting
+drops are then drawn afresh, a map a step, so that what is seen after a
+quarter of a second is the new size and no leftovers of the old; trails
+take four seconds. The driver keeps the old maps for itself until it is
+told to give them back, which is done once, half a second after a move:
+one frame may be held up by it. Until then the card holds both sizes.
+Measured by Windows' own count, what is said to be saved is saved.
+Five sixths can hardly
 be told from full; at two thirds trails break into beads within a metre
 or two of a window; at half drops are plainly coarser there. On the visor
 no step shows much. (`tools/overlay-check.ps1 -Only drop-sizes`)

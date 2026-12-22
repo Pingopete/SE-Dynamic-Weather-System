@@ -752,7 +752,7 @@ namespace WeatherSurfaces
                 // the square that holds drops goes with it, also while the game is paused and no time passes.)
                 _simWait += seconds;
                 bool same = entry.Id == _simStepped;
-                if (same && _simWait < 0.0133f && DropSim.View != null && Vector3.DistanceSquared((Vector3)local, _simAt) < 0.01f)
+                if (same && _simWait < 0.0133f && DropSim.View != null && !DropSim.Sharpening && Vector3.DistanceSquared((Vector3)local, _simAt) < 0.01f)
                 {
                     _simEntry = i;
                     _simCentre = (Vector3)local;
