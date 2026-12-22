@@ -56,7 +56,7 @@ namespace WeatherSurfaces
             }
             Spread(HighDamp, HighDampF); Spread(HighWarm, HighWarmF); Spread(SunLag, SunLagF); Mark(7);
 
-            if (AirRules.TryCarried > 0f) { Along(Loaded); Along(LoadedRise); }
+            if (AirRules.TryCarried > 0f && Steps % 5 == 0) { Along(Loaded); Along(LoadedRise); }
             bool keep = SinceKept >= Hold;
             Array.Clear(CShow, 0, CN); Array.Clear(CLift, 0, CN); Array.Clear(CRain, 0, CN); Array.Clear(CHeat, 0, CN);
             Bands(cy => GroundBand(cy, sun, keep, Dt)); Mark(8);
@@ -70,7 +70,7 @@ namespace WeatherSurfaces
         public readonly float[] LoadedRise = new float[N], Gust = new float[N];      // (trials TryRise, TryGust)
         private void Along(float[] field)
         {
-            float per = Dt / R / Step;
+            float per = 5f * Dt / R / Step;      // (every fifth step, five steps' way: each reading between cells evens it out a little)
             Bands(cy =>
             {
                 for (int y = cy * 4; y < cy * 4 + 4; y++)
@@ -79,7 +79,7 @@ namespace WeatherSurfaces
                     for (int x = 0; x < W; x++)
                     {
                         int i = x + y * W;
-                        _alongs[i] = At(field, W, H, x - MathHelper.Clamp(CloudE[i] * per * wide, -8f, 8f), y + CloudN[i] * per);
+                        _alongs[i] = At(field, W, H, x - MathHelper.Clamp(CloudE[i] * per * wide, -40f, 40f), y + CloudN[i] * per);
                     }
                 }
             });

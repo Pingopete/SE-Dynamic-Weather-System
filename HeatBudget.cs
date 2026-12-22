@@ -105,6 +105,7 @@ namespace WeatherSurfaces
             AirModel air = map._air;
             air.Threads = 1;
             air.Begin((ulong)plan.Number("seed", 5f), 0.0);
+            if (plan.Number("seed", 5f) != 5f) map._seed ^= (ulong)plan.Number("seed", 5f) * 0x9E3779B97F4A7C15UL;      // (as in Satellite: each weather its own cells)
             air.Pace(true, 0f);
             for (int n = (int)Math.Ceiling(runIn * air.Crossing / air.Dt); n > 0; n--) map.Followed(1, 1);
             air.Pace(false, 0f);
