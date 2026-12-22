@@ -53,10 +53,12 @@ namespace WeatherSurfaces
         /// How much of "Sky light on cloud" the sky's light takes where no sunlight gets to the cloud, after sunset and at night (CloudSkyStrength,
         /// LightRecord.hlsl). The sky's light on cloud in shade is raised some four times for the daylight the sun's own sum leaves out there
         /// (CloudSkyFill.hlsl), and the cloud's brightness raises it again: at night, where all of the cloud is in shade, that made it many times
-        /// brighter than the ground under the same stars. A twelfth is what the owner found by eye (21 December 2026: 0.0667 of the slider's 0.8),
-        /// and it leaves a cloud top about three quarters as bright as a white sheet under the same sky.
+        /// brighter than the ground under the same stars. The owner found the night's level by eye (21 December 2026: 0.0667 with the old one strength).
+        /// The built-in day level, 0.36, is the one at which the sky's light and the sun's on cloud stand to each other as they do on white snow under
+        /// the same sky (at 0.8 the sky's was twice too strong against the sun's and washed the colour out of the sunset; measured 21 December 2026).
+        /// So the night's share of it is 0.0667 / 0.36.
         /// </summary>
-        internal const float NightOnCloud = 1f / 12f;
+        internal const float NightOnCloud = 5f / 27f;
         /// <summary>For the pictures: that share, if 0 or more (1: the night takes all of the slider, as it did before 21 December).</summary>
         public static float TestNightOnCloud = -1f;
         /// <summary>

@@ -560,9 +560,9 @@ public static class WsSettingsCheck
             string key = (string)Get(def, "Key"), was = (string)Get(def, "WasKey");
             var then = (Func<float, float>)Get(def, "WasThen");
             float min = (float)Get(def, "Min"), max = (float)Get(def, "Max");
-            // (What must come of it, said here and not asked of the build: "Sky light on cloud", the night a twelfth of the day.)
+            // (What must come of it, said here and not asked of the build: "Sky light on cloud": the night kept, the day at most the built-in 0.36; 0.8 and over by its share of the old built-in 0.8.)
             var must = new Dictionary<string, float[]>(StringComparer.Ordinal);
-            must["cloudSkyLight"] = new[] { 0f, 0f, 0.01f, 0.12f, 0.05f, 0.6f, 0.0667f, 0.8f, 0.07f, 0.8f, 0.3f, 0.8f, 0.8f, 0.8f, 0.81f, 0.81f, 2.0152f, 2.0152f, 8f, 8f, 99f, 8f, -3f, 0f };
+            must["cloudSkyLight"] = new[] { 0f, 0f, 0.01f, 0.054f, 0.05f, 0.27f, 0.0667f, 0.36f, 0.07f, 0.36f, 0.1953f, 0.36f, 0.3f, 0.36f, 0.8f, 0.36f, 0.81f, 0.3645f, 2f, 0.9f, 8f, 3.6f, 99f, 8f, -3f, 0f };
             float[] pairs;
             if (!must.TryGetValue(was, out pairs)) { Fault(was + ": its meaning has changed, and this check does not know what its values must come to"); continue; }
             for (int n = 0; n < pairs.Length; n += 2)
@@ -603,7 +603,7 @@ public static class WsSettingsCheck
             now.Apply.Invoke(null, new object[] { was, "rubbish" });
             if (LineOf(now.Text(), key) != builtIn) Fault(was + "=rubbish changed " + key);
             now.Apply.Invoke(null, new object[] { was, "0.0667" });
-            if (LineOf(now.Text(), key) != key + "=0.8") Fault(was + "=0.0667 given as one line is written as " + LineOf(now.Text(), key));
+            if (LineOf(now.Text(), key) != key + "=0.36") Fault(was + "=0.0667 given as one line is written as " + LineOf(now.Text(), key));
             // (The reference with the old name, and this build with what it makes of it: said, for the eye.)
             old.Put(freshOld); now.Put(fresh);
             Say("changed meaning, by itself: " + was + " (" + min + " to " + max + ") is read as " + key + ": " + pairs.Length / 2 + " values, as a file and as a preset, each worked over once and read back the same; both names in one file: the new one stands");

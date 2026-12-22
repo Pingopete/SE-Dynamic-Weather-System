@@ -163,11 +163,11 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// "Sky light on cloud" as files of before 21 December 2026 have it (cloudSkyLight), as it is meant now (cloudSkyLevel). It was one
-        /// strength for the sky's light by day and the stars' by night; now the night takes a twelfth of it (Sky.NightOnCloud). A value under
-        /// the built-in 0.8 was a cloud dimmed for the night's sake: it keeps that night, twelve times the value, and by day goes no higher
-        /// than the built-in look. 0.8 and over stays: the day stays as it was set, and the night is a twelfth of what it was.
+        /// strength for the sky's light by day and the stars' by night; now the night takes a share of it (Sky.NightOnCloud), and the built-in day level is 0.36 (was 0.8). A value under
+        /// the built-in 0.8 was a cloud dimmed for the night's sake: it keeps that night, and by day goes no higher
+        /// than the built-in look. 0.8 and over keeps its share of the built-in level: 0.8 becomes 0.36.
         /// </summary>
-        internal static float SkyLightWas(float old) => old >= 0.8f ? old : Math.Min(old / Sky.NightOnCloud, 0.8f);
+        internal static float SkyLightWas(float old) => old >= 0.8f ? old * 0.45f : Math.Min(old / Sky.NightOnCloud, 0.36f);
 
         // Names given twice while the table was built. (Looked at by TableFaults: the table is built as the plugin starts,
         // where nothing may throw.)
@@ -538,7 +538,7 @@ namespace WeatherSurfaces
             Number("duskBright", nameof(WeatherState.DuskBright), () => WeatherState.DuskBright, v => WeatherState.DuskBright = v, 1f, 0f, 3f).Slider(MenuPage.Atmosphere, "Dusk brightness", 0f, 2f, 2);
             Number("duskColour", nameof(WeatherState.DuskColour), () => WeatherState.DuskColour, v => WeatherState.DuskColour = v, 1.25f, 0f, 4f).Slider(MenuPage.Atmosphere, "Dusk colour", 0f, 2.5f, 2);
             Number("duskPurple", nameof(WeatherState.DuskPurple), () => WeatherState.DuskPurple, v => WeatherState.DuskPurple = v, 1f, 0f, 8f).Slider(MenuPage.Atmosphere, "Dusk purple", 0f, 4f, 2);
-            Number("cloudSkyLevel", nameof(WeatherState.CloudSkyLight), () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.8f, 0f, 8f).Was("cloudSkyLight", SkyLightWas).Slider(MenuPage.Lighting, "Sky light on cloud", 0f, 3f, 2);
+            Number("cloudSkyLevel", nameof(WeatherState.CloudSkyLight), () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.36f, 0f, 8f).Was("cloudSkyLight", SkyLightWas).Slider(MenuPage.Lighting, "Sky light on cloud", 0f, 3f, 2);
             Number("cloudSkyColour", nameof(WeatherState.CloudSkyColour), () => WeatherState.CloudSkyColour, v => WeatherState.CloudSkyColour = v, 0.8f, 0f, 4f).Slider(MenuPage.Lighting, "Sky light colour on cloud", 0f, 2.5f, 2);
             Number("skyFillCloud", nameof(WeatherState.SkyFillCloud), () => WeatherState.SkyFillCloud, v => WeatherState.SkyFillCloud = v, 1f, 0f, 8f).Slider(MenuPage.Lighting, "Sky fill in cloud shade", 0f, 3f, 2);
             Switch("skyFillLooks", nameof(WeatherState.SkyFillLooks), () => WeatherState.SkyFillLooks, v => WeatherState.SkyFillLooks = v, true).Toggle(MenuPage.Lighting, "Sky fill: look around");
