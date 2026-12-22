@@ -65,6 +65,19 @@ namespace WeatherSurfaces
             Row(1f, 0.7625f, 0.875f, 1.125f, 1.2375f),
             Row(4f, 3.05f, 3.5f, 4.5f, 4.95f));
 
+        /// <summary>The same for a slider that works by a curve (SettingCurve): the tables are of what the model is given, and the marks stand where the slider would have to stand for each outcome.</summary>
+        public bool OnSlider(float value, SettingCurve curve, out float outerLow, out float innerLow, out float innerHigh, out float outerHigh)
+        {
+            bool any = At(curve == null ? value : curve.Used(value), out outerLow, out innerLow, out innerHigh, out outerHigh);
+            if (curve == null)
+                return any;
+            outerLow = curve.Back(outerLow);
+            innerLow = curve.Back(innerLow);
+            innerHigh = curve.Back(innerHigh);
+            outerHigh = curve.Back(outerHigh);
+            return any;
+        }
+
         /// <summary>
         /// Where the four marks stand with the slider at <paramref name="value"/>, on its own scale: the outer and the inner one under the middle, then
         /// the inner and the outer one over it. They are straight between two rows of the table, and may lie past an end of the scale: whoever draws

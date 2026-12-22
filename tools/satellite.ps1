@@ -8,6 +8,7 @@
 #   satellite.ps1 -Out <folder> -Runs "ones; windy: wind=2; owner: owner; owner-calm: owner, wind=1, lid=1"
 #       Runs with ; between: a name, and after a colon its settings. The word owner begins from the owner's settings (-OwnerFile), otherwise it begins from the built-in ones. Names of settings: as in settings.txt (modelWind), or short:
 #       moisture rain wind heat high dust spin rising instability lid lows lowsize lowstrength size life depth   (rising: Heaps and showers; instability: Thunderstorms; size, life: Cloud size, Cloud life)
+#       and AirRules.NightKept and the like: a number of the model itself, for trying another (AirModel.cs)
 #   satellite.ps1 -Out <folder> -File runs.txt      the same from a file, a run to a line (# begins a remark)
 #   satellite.ps1 -Out <folder> -Sweep "wind=0,0.5,1.5,2,3; lid=0,3" [-From owner]     a run for each value by itself, beside the run it begins from
 #   ... -Seeds "5,6,7"                              each run with each of these weathers (name, name.s6, name.s7), and in the tables their mean beside them
@@ -92,6 +93,7 @@ function Use-Settings([string]$file) {
     $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
     foreach ($line in Get-Content $file) {
         $at = $line.IndexOf("=")
+        if ($at -gt 0 -and $line -cmatch "^AirRules\.(\w+)=(.*)$") { $f = $plugin.GetType("WeatherSurfaces.AirRules").GetField($Matches[1], $all); if (-not $f) { throw "there is nothing called $line" }; $f.SetValue($null, [single]::Parse($Matches[2], $inv)); continue }
         if ($at -gt 0 -and -not $line.StartsWith("#")) { $apply.Invoke($null, @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())) | Out-Null }
     }
 }
@@ -152,8 +154,8 @@ if ($Real) {
 if (-not $Out) { throw "Give -Out, the folder for the runs." }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
-$short = @{ moisture = "modelMoisture"; rain = "modelRain"; wind = "modelWind"; heat = "modelHeat"; high = "modelHigh"; dust = "modelDust"; spin = "modelSpin"; rising = "modelRising"; instability = "modelInstability"; lid = "modelLid"
-    lows = "modelLowsLikely"; lowsize = "modelLowsSize"; lowstrength = "modelLowsStrength"; size = "wxCellSize"; life = "wxCellLife"; depth = "weatherDepth" }
+$short = @{ moisture = "globalMoisture"; rain = "modelRain"; wind = "globalWind"; heat = "globalWarmth"; high = "modelHigh"; dust = "modelDust"; spin = "globalSpin"; rising = "modelRising"; instability = "modelInstability"; lid = "modelLid"
+    lows = "globalLows"; lowsize = "globalLowSize"; lowstrength = "globalLowStrength"; size = "globalCloudSize"; life = "globalCloudLife"; depth = "globalWeatherDepth" }
 $lines = @()
 if ($File) { $lines += Get-Content $File }
 if ($Runs) { $lines += $Runs -split ";" }
@@ -177,7 +179,7 @@ foreach ($line in $lines) {
     foreach ($pair in ("$what" -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
         if ($pair -eq "owner") { $text += Get-Content $OwnerFile; continue }
         $k, $v = $pair -split "\s*=\s*"
-        $key = if ($short.ContainsKey($k)) { $short[$k] } elseif ($k -cmatch "^(model[A-Z]|wx[A-Z]|weatherDepth)") { $k } else { throw "there is no setting called '$k' (in '$line')" }
+        $key = if ($short.ContainsKey($k)) { $short[$k] } elseif ($k -cmatch "^(model[A-Z]|wx[A-Z]|weather[A-Z]|global[A-Z]|AirRules\.)") { $k } else { throw "there is no setting called '$k' (in '$line')" }
         [void][double]::Parse($v, $inv)
         $text += "$key=$v"
     }

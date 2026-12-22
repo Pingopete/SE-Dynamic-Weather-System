@@ -563,6 +563,17 @@ public static class WsSettingsCheck
             // (What must come of it, said here and not asked of the build: "Sky light on cloud": the night kept, the day at most the built-in 0.36; 0.8 and over by its share of the old built-in 0.8.)
             var must = new Dictionary<string, float[]>(StringComparer.Ordinal);
             must["cloudSkyLight"] = new[] { 0f, 0f, 0.01f, 0.054f, 0.05f, 0.27f, 0.0667f, 0.36f, 0.07f, 0.36f, 0.1953f, 0.36f, 0.3f, 0.36f, 0.8f, 0.36f, 0.81f, 0.3645f, 2f, 0.9f, 8f, 3.6f, 99f, 8f, -3f, 0f };
+            // (The ten sliders of the weather as a whole that have worked by a curve since 22 December 2026: old value, and where the slider must stand for the model to be given the same, or as near to it as it goes.)
+            must["weatherDepth"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.7937f, 1.1f, 1.2833f, 0.5f, 0f, 1.5f, 2f, 0.6f, 0f, 2f, 2f, 3f, 2f, 99f, 2f, -3f, 0f };
+            must["modelMoisture"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.5278f, 1.1f, 2.0455f, 0.5f, 0f, 1.5f, 3f, 0.6f, 0f, 2f, 3f, 3f, 3f, 99f, 3f, -3f, 0f };
+            must["modelWind"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.9125f, 1.1f, 1.3243f, 0.5f, 0.4243f, 1.5f, 2.3796f, 0.6f, 0.5757f, 2f, 3f, 3f, 3f, 99f, 3f, -3f, 0f };
+            must["modelHeat"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.7046f, 1.1f, 1.5665f, 0.5f, 0f, 1.5f, 3f, 0.6f, 0f, 2f, 3f, 3f, 3f, 99f, 3f, -3f, 0f };
+            must["modelSpin"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.848f, 1.1f, 1.208f, 0.5f, 0f, 1.5f, 1.885f, 0.6f, 0.263f, 2f, 2.5129f, 3f, 3f, 99f, 3f, -3f, 0f };
+            must["modelLowsLikely"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.9f, 1.1f, 1.275f, 0.5f, 0.5f, 1.5f, 2.1699f, 0.6f, 0.6f, 2f, 3f, 3f, 3f, 99f, 3f, -3f, 0f };
+            must["modelLowsSize"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.885f, 1.1f, 1.2418f, 0.5f, 0.2435f, 1.5f, 2.0285f, 0.6f, 0.4425f, 2f, 2.7582f, 3f, 3f, 99f, 3f, -3f, 0f };
+            must["modelLowsStrength"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.8996f, 1.1f, 1.2418f, 0.5f, 0.3397f, 1.5f, 2.0285f, 0.6f, 0.5134f, 2f, 2.7582f, 3f, 3f, 99f, 3f, -3f, 0f };
+            must["wxCellSize"] = new[] { 1f, 1f, 0f, 0.25f, 0.9f, 0.8678f, 1.1f, 1.4056f, 0.5f, 0.25f, 1.5f, 2.7254f, 0.6f, 0.3592f, 2f, 3f, 3f, 3f, 99f, 3f, -3f, 0.25f };
+            must["wxCellLife"] = new[] { 1f, 1f, 0f, 0.1f, 0.9f, 0.9097f, 1.1f, 1.3121f, 0.5f, 0.4058f, 1.5f, 2.3275f, 0.6f, 0.5621f, 2f, 3.2694f, 3f, 4f, 99f, 4f, -3f, 0.1f };
             float[] pairs;
             if (!must.TryGetValue(was, out pairs)) { Fault(was + ": its meaning has changed, and this check does not know what its values must come to"); continue; }
             for (int n = 0; n < pairs.Length; n += 2)
@@ -602,8 +613,8 @@ public static class WsSettingsCheck
             string builtIn = LineOf(now.Text(), key);
             now.Apply.Invoke(null, new object[] { was, "rubbish" });
             if (LineOf(now.Text(), key) != builtIn) Fault(was + "=rubbish changed " + key);
-            now.Apply.Invoke(null, new object[] { was, "0.0667" });
-            if (LineOf(now.Text(), key) != key + "=0.36") Fault(was + "=0.0667 given as one line is written as " + LineOf(now.Text(), key));
+            now.Apply.Invoke(null, new object[] { was, pairs[6].ToString("R", CultureInfo.InvariantCulture) });
+            if (LineOf(now.Text(), key) != key + "=" + pairs[7].ToString("0.####", CultureInfo.InvariantCulture)) Fault(was + "=" + pairs[6] + " given as one line is written as " + LineOf(now.Text(), key));
             // (The reference with the old name, and this build with what it makes of it: said, for the eye.)
             old.Put(freshOld); now.Put(fresh);
             Say("changed meaning, by itself: " + was + " (" + min + " to " + max + ") is read as " + key + ": " + pairs.Length / 2 + " values, as a file and as a preset, each worked over once and read back the same; both names in one file: the new one stands");
