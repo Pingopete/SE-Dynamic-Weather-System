@@ -2073,6 +2073,7 @@ float4 PSBake(VOut i) : SV_Target
         // visor share the view into the game's picture (Adopt), and for that they used to be made with it, visor
         // or no visor. Now they are made in the frame that first draws a visor, all at once, so that it is whole
         // from that frame on, and are let go of when none has been drawn for a while (RestPictures).
+        // (The card itself gains little: what is never drawn into takes nothing there, and what is let go of stays with the driver. GpuMemory.)
         // Nothing in them is older than the frame but the wear, and that is drawn anew.
         // A card that has no room for them costs the visor alone, and it is tried again (Faults): made in play as they are now, an
         // error in the making would otherwise put out the sky, which is drawn from the same place (WorldFinished).
