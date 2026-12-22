@@ -25,7 +25,7 @@ try {
     # Follow WeatherMap.PaceCheck's made-up clock and planet. Select the
     # fourth seed directly so no earlier region or local settings are needed.
     $plugin.GetType('WeatherSurfaces.Sky').GetField('TestRadius').SetValue($null, [float]60000)
-    $allMoves = $allUpwind = 0; $twentieth = 0.0; $worst = 0.0
+    $allMoves = $allUpwind = 0; $twentieth = $hundredth = 0.0; $worst = 0.0
     foreach ($one in $Seeds) {
     $null = $map.GetMethod('TurnBack', $static).Invoke($null, @())
     $plugin.GetType('WeatherSurfaces.WeatherState').GetField('SkySpeed').SetValue($null, [float]1)
@@ -93,11 +93,12 @@ try {
     $text = 'Large cells followed: {0} moves of 10 s. Off the wind in m/s: the middling one {1:F1}, 1 in 20 over {2:F1}, 1 in 100 over {3:F1}, the most {4:F1}. Fastest {5:F1}; more than twice the wind against the wind: {6}'
     if ($pairs -lt 500) { throw "Only $pairs moves seen" }
     Write-Output ($text -f $pairs, (& $at 0.5), (& $at 0.95), (& $at 0.99), (& $at 1), $peak, $upwind)
-    $allMoves += $pairs; $allUpwind += $upwind; $twentieth += (& $at 0.95) / $Seeds.Count; $worst = [Math]::Max($worst, (& $at 1))
+    $allMoves += $pairs; $allUpwind += $upwind; $twentieth += (& $at 0.95) / $Seeds.Count; $hundredth += (& $at 0.99) / $Seeds.Count; $worst = [Math]::Max($worst, (& $at 1))
     }
-    Write-Output ('All {0} weathers: 1 in 20 over {1:F1} on the mean, the most {2:F1}, against the wind {3} of {4} moves' -f $Seeds.Count, $twentieth, $worst, $allUpwind, $allMoves)
-    # Measured over the six on 22 December: 10.2, 42.8, 30 of 11,968 before the sky between heaps opened; 8.2, 23.8, 11 of 13,877 since.
-    if ($twentieth -gt 11 -or $worst -gt 45 -or $allUpwind -gt 0.004 * $allMoves) { throw 'Clouds leave the wind that carries them' }
+    Write-Output ('All {0} weathers: 1 in 20 over {1:F1} and 1 in 100 over {2:F1} on the mean, the most {3:F1}, against the wind {4} of {5} moves' -f $Seeds.Count, $twentieth, $hundredth, $worst, $allUpwind, $allMoves)
+    # Measured over the six on 22 December: 10.2, 16.7, 42.8 and 30 of 11,968 before the sky between heaps opened. The most of all is one move of one cloud and says little: two builds alike but for two numbers gave 23.8 and 46.7. So the
+    # 1 in 100 is what counts, and the most only stops what is absurd (a trial with patches of air drawn by lot had 117.5).
+    if ($twentieth -gt 11 -or $hundredth -gt 19 -or $worst -gt 60 -or $allUpwind -gt 0.004 * $allMoves) { throw 'Clouds leave the wind that carries them' }
     Write-Output 'CLOUD DRIFT CHECK PASSED'
 } finally {
     $env:APPDATA = $original
