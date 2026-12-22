@@ -105,6 +105,9 @@ namespace WeatherSurfaces
             public readonly List<Asked> Asks = new List<Asked>();
             public bool Begun;                          // it has been asked all over at least twice
             public float Ready;
+            public bool Unlit = true;                   // it has no light yet, or some of its points are newly known; and where it lay when it was last lit (LightLattice.Often.cs)
+            public Vector3I LitFirst;
+            public int LitZ = -1;
             public int Turns;                           // how often its points have asked again: each time their lines go other ways
             public Vector3 SunThen;                     // where the sun was, in the grid's own axes, as they last did
             public float Cost;                          // what asking a point of it is found to cost the card, ms; nought: not known yet (LightLattice.Pace.cs)

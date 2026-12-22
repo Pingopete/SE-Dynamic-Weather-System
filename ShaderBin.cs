@@ -140,8 +140,18 @@ namespace WeatherSurfaces
             string projection = ShaderText.Get("RainProject.hlsl");
             wanted.Add(new[] { projection, "CSClearProjection", "cs_5_0" });
             wanted.Add(new[] { projection, "CSProjectRain", "cs_5_0" });
+            string lighting = null;
+            try
+            {
+                LightFew.LightingShaders(wanted);
+            }
+            catch (Exception ex)
+            {
+                lighting = "the lighting of the game: " + ex.Message;       // (its own text is not as expected: the others are built all the same)
+            }
+
             Folder();       // (found here, on this thread, before the others start: finding it can ask for one of the game's assemblies)
-            string failed = CompileEach(wanted);
+            string failed = CompileEach(wanted) ?? lighting;
 
             return (failed != null ? "FAILED " + failed + "\n" : "") + "shaders: " + _built + " built, " + _read + " already kept, in "
                 + (watch.ElapsedMilliseconds / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s (" + Folder() + ")";

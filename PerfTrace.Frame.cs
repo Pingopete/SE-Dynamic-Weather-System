@@ -21,13 +21,21 @@ namespace WeatherSurfaces
         private static void Restore(Session s)
         {
             FrameTest.Clear();
+            PerfPage.LetGo();
             Perf.Quiet = false;
             Perf.Enabled = s.WasEnabled;
         }
 
         // ---- the frame test -----------------------------------------------------------------------------------------------
 
-        private static string BeginFrameTest(string directory) => Open(directory, new Session { Frames = true, Stopped = StoppedParts() });
+        private static string BeginFrameTest(string directory) => Open(directory, new Session { Frames = true, Course = FrameTest.Frame, Stopped = StoppedParts() });
+
+        // `/ws perf levels`: the same test, with the rows of the PERFORMANCE page held at their lowest in turn in place of parts left out (PerfPage.cs).
+        private static string BeginLevelsTest(string directory)
+        {
+            FrameTest.Course course = PerfPage.Course(out string why);
+            return course == null ? why : Open(directory, new Session { Frames = true, Course = course, Stamp = PerfPage.Stamp(), Stopped = StoppedParts() });
+        }
 
         private static int StoppedParts()
         {
@@ -41,30 +49,43 @@ namespace WeatherSurfaces
         internal static void BeginFrame()
         {
             Session s = Volatile.Read(ref _active);
-            if (s == null || !s.Frames) return;     // (whoever ended the test cleared it)
-            int skip = 0;
+            if (s != null && s.Frames) Leave(s);     // (else whoever ended the test cleared it)
+            // (The PERFORMANCE page's steps for this frame, as set or as held just now.)
+            PerfPage.NextFrame();
+        }
+
+        private static void Leave(Session s)
+        {
+            int skip = 0, held = 0;
             if (Frame >= s.FirstFrame)
             {
                 double elapsed = Ms(Stopwatch.GetTimestamp() - s.Started);
-                int at = FrameTest.At(elapsed);
+                int at = s.Course.At(elapsed);
                 if (at >= 0)
                 {
-                    FrameTest.Hold hold = FrameTest.Holds[at];
-                    skip = FrameTest.Trials[hold.Mode].Skip;
-                    s.Add(new Entry { Frame = Frame, Kind = "frame_test", Name = FrameTest.Trials[hold.Mode].Name, A = at, B = hold.Mode,
-                        C = elapsed - hold.Start, D = hold.First, E = hold.Length, F = FrameTest.Holds.Length });
+                    FrameTest.Hold hold = s.Course.Holds[at];
+                    FrameTest.Trial trial = s.Course.Trials[hold.Mode];
+                    skip = trial.Skip;
+                    held = trial.Held;
+                    s.Add(new Entry { Frame = Frame, Kind = s.Course.Levels ? "levels_test" : "frame_test", Name = trial.Name, A = at, B = hold.Mode,
+                        C = elapsed - hold.Start, D = hold.First, E = hold.Length, F = s.Course.Holds.Length });
                 }
             }
             FrameTest.Set(skip);
+            PerfPage.Hold(held);
             // Ended by another thread since it was read above: nothing may stay off.
-            if (!ReferenceEquals(Volatile.Read(ref _active), s)) FrameTest.Clear();
+            if (ReferenceEquals(Volatile.Read(ref _active), s)) return;
+            FrameTest.Clear();
+            PerfPage.LetGo();
         }
 
         private static string CheckFrameTest(Session s)
         {
-            if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready) return Finish(s, "frame interrupted: the shaders are being reloaded");
-            if (StoppedParts() > s.Stopped) return Finish(s, "frame interrupted: a part of the plugin stopped on an error");
-            return Ms(Stopwatch.GetTimestamp() - s.Started) < FrameTest.DurationMs ? null : Finish(s, "frame complete");
+            string kind = s.Course.Levels ? "levels" : "frame";
+            if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready) return Finish(s, kind + " interrupted: the shaders are being reloaded");
+            if (StoppedParts() > s.Stopped) return Finish(s, kind + " interrupted: a part of the plugin stopped on an error");
+            if (s.Course.Levels && s.Stamp != PerfPage.Stamp()) return Finish(s, "levels interrupted: a row of the page was moved");
+            return Ms(Stopwatch.GetTimestamp() - s.Started) < s.Course.DurationMs ? null : Finish(s, kind + " complete");
         }
 
         /// <summary>Game thread, when no world is open: a test of the frame has nothing left to look at, and a watch is not to go on into the next world unasked.</summary>
@@ -77,6 +98,9 @@ namespace WeatherSurfaces
         private sealed partial class Session
         {
             internal int Stopped;
+            internal FrameTest.Course Course;
+            internal string Stamp;
+            internal readonly string Stands = PerfPage.Stands();
 
             private void Sum(FrameSums sums, int count)
             {
@@ -100,13 +124,15 @@ namespace WeatherSurfaces
                         saved = null;
                         trouble = "The table could not be saved: " + ex.Message;
                     }
+                    string figures = sums.Levels ? PerfPage.Keep(sums) : null;
                     foreach (string line in sums.Chat(saved, ended)) Say(line);
                     if (saved == null) Say(trouble);
+                    if (figures != null) Say(figures);
                     return saved != null ? "Table saved in " + file + "." : trouble;
                 }
                 catch (Exception ex)
                 {
-                    Say("The frame test could not be worked out: " + ex.Message);
+                    Say("The test could not be worked out: " + ex.Message);
                     return "Table failed: " + ex.Message;
                 }
             }

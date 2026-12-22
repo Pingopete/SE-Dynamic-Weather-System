@@ -51,6 +51,16 @@ namespace WeatherSurfaces
 
         private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "CSNearPattern:cs_5_0", "CSNearWish:cs_5_0", "CSNearEnough:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
 
+        // (The two passes of the rain for some of its cells a frame, RainShare: what only they read stands behind the text, or a word changed in it had the near rays' walk built again, a quarter of an hour's work.)
+        private static string _rainPartText;
+        private static string RainPartText => _rainPartText ?? (_rainPartText = NearText + "\n" + ShaderText.Get("CloudDrawRainPart.hlsl"));
+
+        // The most looks a near ray may have, and a place of the map's, at each step of "Cloud coarseness" (PerfPage.CloudCoarse). A lot of rays takes the card as long as its longest line, however many or
+        // few there are of the rest: letting four times as much pass before a square is cut left a third of the near rays out and saved nothing that could be measured, and "Cloud detail" hardly moves the
+        // cost for the same reason. From half of these looks on the line's steps grow (CloudWalk.hlsl), so it still comes to its end;
+        // but at 64 and fewer some rays far off ran out all the same, and left holes and dark dots at the rims of cloud.
+        private static readonly float[] LooksAt = { 160f, 120f };
+
         // For the list of those to be built ahead (Shaders).
         internal static void NearShaders(List<string[]> into)
         {
@@ -59,6 +69,9 @@ namespace WeatherSurfaces
                 string[] named = one.Split(':');
                 into.Add(new[] { NearText, named[0], named[1] });
             }
+
+            into.Add(new[] { RainPartText, "PSOneRainPart", "ps_5_0" });
+            into.Add(new[] { RainPartText, "PSOneRainCarry", "ps_5_0" });
         }
 
         // ---- in the game's frame, and in the offline pictures --------------------------------------------------------
@@ -110,7 +123,8 @@ namespace WeatherSurfaces
             }
 
             _nearRays.Mark = mark;
-            _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, NearTolerance * NearEase, NearTolerance * 0.5f * Math.Max(1f, NearEase * 0.5f), TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
+            float tolerance = NearTolerance * PerfPage.Value(PerfPage.CloudCoarse);
+            _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, tolerance * NearEase, tolerance * 0.5f * Math.Max(1f, NearEase * 0.5f), TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
             context.PixelShader.SetShaderResource(8, null);
             context.PixelShader.SetConstantBuffer(4, null);
         }
@@ -130,6 +144,12 @@ namespace WeatherSurfaces
             public long Frequency;
             public int Disjoint;
             public int Spare;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RainPartNumbers
+        {
+            public Vector4 Share, Blown;
         }
 
         private sealed class NearRays : IDisposable
@@ -176,6 +196,7 @@ namespace WeatherSurfaces
 
             public readonly int Wide, Tall, Finest;
             private readonly Level[] _levels;
+            private int _use;                                   // so many of them are in use, the widest first (Coarse)
             private readonly Tile[] _tiles = new Tile[4];       // 4, 8, 16 and 32 pixels wide
             private readonly PixelShader _tile, _nextTile, _rain, _rainSoft;
             public readonly PixelShader Draw;
@@ -186,6 +207,7 @@ namespace WeatherSurfaces
             private readonly UnorderedAccessView _sumsTo, _shotsTo;
             private readonly ComputeShader _dummy;
             private readonly List<double>[] _lotMs = { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
+            private readonly List<double> _rainMs = new List<double>();
             private readonly long[] _counted = new long[26];
             private int _countedRuns;
             private readonly ShaderResourceView _listSee, _argsSee;
@@ -195,6 +217,15 @@ namespace WeatherSurfaces
             private readonly RenderTargetView[] _rainTo = new RenderTargetView[6];
             private readonly ShaderResourceView[] _rainSee = new ShaderResourceView[6];
             private readonly int _rainWide, _rainTall, _rainCell;
+            // (The rain for some of its cells each frame, PerfPage.Rain: the cells just worked out, side by side, and the whole of a frame ago as walked. Made when first asked for, and kept.)
+            private readonly Texture2D[] _partTex = new Texture2D[3], _oldTex = new Texture2D[3];
+            private readonly RenderTargetView[] _partTo = new RenderTargetView[3], _oldTo = new RenderTargetView[3];
+            private readonly ShaderResourceView[] _partSee = new ShaderResourceView[3], _oldSee = new ShaderResourceView[3];
+            private readonly PixelShader _rainPart, _rainCarry;
+            private readonly Buffer _rainPartNumbers;
+            private int _rainTurn;
+            private bool _rainKept;                             // the rain's pictures are of the last frame
+            public Vector3 Blown;                               // how far the wind has carried what falls since the last frame, metres (set before Run)
             private readonly string _text;                      // what the shaders are built from
             private OneNumbers _n;
             private int _runs;
@@ -229,6 +260,7 @@ namespace WeatherSurfaces
                 // (One square more than the window holds each way: the squares are moved by up to a whole one. And the window need be no whole number of them.)
                 int squaresX = (wide + 2 * Widest - 1) / Widest, squaresY = (tall + 2 * Widest - 1) / Widest;
                 _levels = new Level[count];
+                _use = count;
                 for (int k = 0; k < count; k++)
                 {
                     Level l = Answers(device, steps[k], squaresX * (Widest / steps[k]) + 1, squaresY * (Widest / steps[k]) + 1);
@@ -294,6 +326,9 @@ namespace WeatherSurfaces
                 _tile = Pixel(device, "PSOneTile");
                 _nextTile = Pixel(device, "PSOneTiles");
                 _rain = Pixel(device, "PSOneRain");
+                _rainPart = Pixel(device, "PSOneRainPart", RainPartText);
+                _rainCarry = Pixel(device, "PSOneRainCarry", RainPartText);
+                _rainPartNumbers = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(RainPartNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudDrawNear.rainPartNumbers");
                 _rainSoft = Pixel(device, "PSOneRainSoft");
                 Draw = Pixel(device, "PSDraw");
                 _cut = Compute(device, "CSOneCut");
@@ -332,9 +367,9 @@ namespace WeatherSurfaces
                 Format = Format.R32_Typeless, Dimension = UnorderedAccessViewDimension.Buffer, Buffer = new UnorderedAccessViewDescription.BufferResource { FirstElement = 0, ElementCount = count, Flags = UnorderedAccessViewBufferFlags.Raw },
             });
 
-            private PixelShader Pixel(Device device, string entry)
+            private PixelShader Pixel(Device device, string entry, string text = null)
             {
-                using (ShaderBin.Built built = ShaderBin.Compile(_text, entry, "ps_5_0"))
+                using (ShaderBin.Built built = ShaderBin.Compile(text ?? _text, entry, "ps_5_0"))
                     return new PixelShader(device, built.Bytecode);
             }
 
@@ -349,12 +384,17 @@ namespace WeatherSurfaces
                 foreach (Level l in _levels) l.Dispose();
                 _told?.Dispose(); _wasFar?.Dispose(); _pattern?.Dispose(); _wish?.Dispose(); _enough?.Dispose();
                 foreach (Tile t in _tiles) t.Dispose();
-                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
+                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainPart, _rainCarry, _rainPartNumbers, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
                 foreach (Buffer b in _sumsLate) b.Dispose();
                 foreach (Query done in _copied) done?.Dispose();
                 _argsRead?.Dispose();
                 for (int n = 0; n < 6; n++) { _rainSee[n].Dispose(); _rainTo[n].Dispose(); _rainTex[n].Dispose(); }
+                for (int n = 0; n < 3; n++)
+                {
+                    _partSee[n]?.Dispose(); _partTo[n]?.Dispose(); _partTex[n]?.Dispose();
+                    _oldSee[n]?.Dispose(); _oldTo[n]?.Dispose(); _oldTex[n]?.Dispose();
+                }
             }
 
             // How many rays the last frame's passes walked, spacing by spacing (the checks: it waits for the card).
@@ -454,7 +494,7 @@ namespace WeatherSurfaces
                 if (PerfTrace.On)
                     PerfTrace.Put("near_grid", "ride_m,corner_x,corner_y,tolerance,ease,moved_m", Distance, _x, _y, tolerance, NearEase, moved.Length());
                 bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f || data.Drifty.X > 0.001f;      // (the rain's picture has the dust in the air in it too, DustAir.hlsl, and the snow blown over the ground, DriftOn)
-                Level last = _levels[_levels.Length - 1];
+                Level last = _levels[_use - 1];
                 bool lots = TestNearLots < 3.5f;
                 _n = new OneNumbers
                 {
@@ -463,7 +503,7 @@ namespace WeatherSurfaces
                     Light = new Vector4(0.8f / sunny, 0.5f, lightning ? 1f : 0f, solid != null ? 1f : 0f),
                     Last = new Vector4(last.Across, last.Down, last.Step, lots ? 1f : 0f),
                     Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, _rainCell, 0f),
-                    Look = new Vector4(Math.Max(TestNearLooks, 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
+                    Look = new Vector4(Math.Max(Math.Min(TestNearLooks, LooksAt[PerfPage.At(PerfPage.CloudCoarse)]), 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
                     WasRight = _wasRight,
                     WasUp = _wasUp,
                     WasBack = new Vector4(_wasBack.X, _wasBack.Y, _wasBack.Z, _was && moved.LengthSquared() < 4e6f ? 1f : 0f),
@@ -506,21 +546,21 @@ namespace WeatherSurfaces
                 c.PixelShader.SetShaderResource(1, solid);
                 if (rains && !FrameTest.Skips(FrameTest.VolumeRain))        // (left out, the picture of it as it was last drawn is read)
                 {
-                    Put(c);
-                    for (int go = 0; go < 2; go++)
-                    {
-                        c.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainTo[go * 3], _rainTo[go * 3 + 1], _rainTo[go * 3 + 2]);
-                        c.Rasterizer.SetViewport(0, 0, _rainWide, _rainTall);
-                        for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, go == 1 ? _rainSee[n] : null);
-                        c.PixelShader.Set(go == 0 ? _rain : _rainSoft);
-                        c.Draw(3, 0);
-                    }
+                    // (The PERFORMANCE page's "Rain in the air": at its top every cell is worked out, as always.)
+                    int every = _rainKept && _n.WasBack.W > 0.5f ? (int)PerfPage.Value(PerfPage.Rain) : 1;
+                    if (Waits && TestNearTimes > 0f)
+                        Timed(c, _rainMs, (int)TestNearTimes, () => Rain(c, every));
+                    else
+                        Rain(c, every);
 
                     c.OutputMerger.SetRenderTargets((RenderTargetView)null);
                     for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, null);
-                    Mark?.Invoke("the rain");
+                    Mark?.Invoke("the rain in the air");
                     GpuTime.Detail(c, "volume rain");
+                    _rainKept = true;
                 }
+                else
+                    _rainKept = false;
 
                 c.PixelShader.SetShaderResource(1, null);
 
@@ -528,7 +568,7 @@ namespace WeatherSurfaces
                 Lent?.Invoke(c, true);
                 if (lots)
                     Lots(c, dummies, ride);
-                for (int k = 0; k < _levels.Length && !lots; k++)
+                for (int k = 0; k < _use && !lots; k++)
                 {
                     Level l = _levels[k], before = k > 0 ? _levels[k - 1] : null;
                     if (before != null)
@@ -624,11 +664,77 @@ namespace WeatherSurfaces
                     Counted(c);
             }
 
+            /// <summary>
+            /// How many of the finest spacings are left out of this frame ("Cloud coarseness" of the PERFORMANCE page): the cloud's picture is then the one twice as coarse for each. Before Run.
+            /// </summary>
+            public void Coarse(DeviceContext c, int leave)
+            {
+                int use = Math.Max(_levels.Length - leave, Math.Min(_levels.Length, 2));
+                // (Back at the finest: which of the squares before them were cut was noted some time ago. None are taken to have been; those that want cutting are found in this frame and walked in the next, or at once if they are many.)
+                for (int k = _use - 1; k <= use - 2; k++)
+                    c.ClearUnorderedAccessView(_levels[k].CutTo, new SharpDX.Mathematics.Interop.RawInt4(0, 0, 0, 0));
+                _use = use;
+            }
+
+            /// <summary>A frame went by without a drawing: what is kept is not of the frame before the next one.</summary>
+            public void Rested() => _rainKept = false;
+
+            private void Rain(DeviceContext c, int every)
+            {
+                if (every > 1)
+                    RainShare(c, every);
+                else
+                    Put(c);
+                for (int go = every > 1 ? 1 : 0; go < 2; go++)
+                {
+                    c.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainTo[go * 3], _rainTo[go * 3 + 1], _rainTo[go * 3 + 2]);
+                    c.Rasterizer.SetViewport(0, 0, _rainWide, _rainTall);
+                    for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, go == 1 ? _rainSee[n] : null);
+                    c.PixelShader.Set(go == 0 ? _rain : _rainSoft);
+                    c.Draw(3, 0);
+                }
+            }
+
+            // The rain worked out for one cell in `every`, the next ones each frame, and the rest carried on from the last frame (CloudDrawRainPart.hlsl):
+            // afterwards the first three of the rain's pictures hold the whole of it, as PSOneRain leaves them.
+            private void RainShare(DeviceContext c, int every)
+            {
+                for (int n = 0; n < 3; n++)
+                {
+                    Format format = n == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float;
+                    if (_partTex[n] == null)
+                        Target(c.Device, (_rainWide + 1) / 2, _rainTall, format, out _partTex[n], out _partTo[n], out _partSee[n]);
+                    if (_oldTex[n] == null)
+                        Target(c.Device, _rainWide, _rainTall, format, out _oldTex[n], out _oldTo[n], out _oldSee[n]);
+                    Texture2D tex = _oldTex[n]; _oldTex[n] = _rainTex[n]; _rainTex[n] = tex;
+                    RenderTargetView to = _oldTo[n]; _oldTo[n] = _rainTo[n]; _rainTo[n] = to;
+                    ShaderResourceView see = _oldSee[n]; _oldSee[n] = _rainSee[n]; _rainSee[n] = see;
+                }
+
+                _rainTurn = (_rainTurn + 1) % 12;       // (12: a whole number of rounds of two, three and four)
+                var numbers = new RainPartNumbers { Share = new Vector4(every, _rainTurn % every, every == 4 ? 2f : every == 3 ? 1f : 0f, 0f), Blown = new Vector4(Blown, 0f) };
+                c.UpdateSubresource(ref numbers, _rainPartNumbers);
+                c.PixelShader.SetConstantBuffer(2, _rainPartNumbers);
+                Put(c);
+                c.OutputMerger.SetRenderTargets((DepthStencilView)null, _partTo[0], _partTo[1], _partTo[2]);
+                c.Rasterizer.SetViewport(0, 0, (_rainWide + every - 1) / every, _rainTall);
+                c.PixelShader.Set(_rainPart);
+                c.Draw(3, 0);
+                c.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainTo[0], _rainTo[1], _rainTo[2]);
+                c.Rasterizer.SetViewport(0, 0, _rainWide, _rainTall);
+                for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, _partSee[n]);
+                for (int n = 0; n < 2; n++) c.PixelShader.SetShaderResource(104 + n, _oldSee[n]);
+                c.PixelShader.Set(_rainCarry);
+                c.Draw(3, 0);
+                for (int n = 0; n < 2; n++) c.PixelShader.SetShaderResource(104 + n, null);
+                c.PixelShader.SetConstantBuffer(2, null);
+            }
+
             // The rays in two lots (CloudDrawNear.hlsl, the two lots): first every ray that was wanted a frame ago, of all spacings, with the map's places at their head; then, when the squares are
             // judged by what those found, the few that are wanted besides.
             private void Lots(DeviceContext c, int places, bool ride)
             {
-                Level first = _levels[0], last = _levels[_levels.Length - 1];
+                Level first = _levels[0], last = _levels[_use - 1];
                 // Last frame's squares and distances become the ones of a frame ago.
                 foreach (Level l in _levels)
                 {
@@ -645,7 +751,7 @@ namespace WeatherSurfaces
                 c.ClearUnorderedAccessView(_told.To[5], new SharpDX.Mathematics.Interop.RawVector4(0f, 0f, 0f, 0f));
                 c.ComputeShader.SetShaderResource(96, _wasFar.See[5]);
                 c.UpdateSubresource(new[] { (places + 63) / 64, 1, 1, places, 6, 0, 0, 0 }, _args);
-                for (int k = 0; k < _levels.Length; k++)
+                for (int k = 0; k < _use; k++)
                 {
                     Level l = _levels[k], before = k > 0 ? _levels[k - 1] : null;
                     Grids(l, before);
@@ -683,7 +789,7 @@ namespace WeatherSurfaces
 
                 // Judged by those, spacing by spacing; the pictures filled as far as they are known, and the rays that are wanted besides put in the list.
                 c.UpdateSubresource(EmptyArgs, _args);
-                for (int k = 0; k < _levels.Length; k++)
+                for (int k = 0; k < _use; k++)
                 {
                     Level l = _levels[k], before = k > 0 ? _levels[k - 1] : null;
                     if (before != null)
@@ -726,7 +832,7 @@ namespace WeatherSurfaces
                 Lot(c, 1);
                 Mark?.Invoke("the rays, the second lot");
                 GpuTime.Detail(c, "extra selection and rays");
-                for (int k = 1; k < _levels.Length; k++)
+                for (int k = 1; k < _use; k++)
                 {
                     c.ComputeShader.SetShaderResource(77, _levels[k - 1].CutSee);
                     Fill(c, _levels[k], _levels[k - 1], false);
@@ -813,6 +919,13 @@ namespace WeatherSurfaces
                     return;
                 }
 
+                // (Done more than once, the walk counts its lines that many times over: Counted divides by it.)
+                Timed(c, lot < _lotMs.Length ? _lotMs[lot] : null, times, () => c.DispatchIndirect(_args, 0));
+            }
+
+            // (The checks: some work done so many times over between two marks of the card's clock.)
+            private static void Timed(DeviceContext c, List<double> into, int times, Action work)
+            {
                 using (var whole = new Query(c.Device, new QueryDescription { Type = QueryType.TimestampDisjoint }))
                 using (var begin = new Query(c.Device, new QueryDescription { Type = QueryType.Timestamp }))
                 using (var end = new Query(c.Device, new QueryDescription { Type = QueryType.Timestamp }))
@@ -820,7 +933,7 @@ namespace WeatherSurfaces
                     c.Begin(whole);
                     c.End(begin);
                     for (int n = 0; n < times; n++)
-                        c.DispatchIndirect(_args, 0);
+                        work();
                     c.End(end);
                     c.End(whole);
                     NearSpan span;
@@ -828,11 +941,9 @@ namespace WeatherSurfaces
                     while (!c.GetData(whole, AsynchronousFlags.None, out span)) { }
                     while (!c.GetData(begin, AsynchronousFlags.None, out a)) { }
                     while (!c.GetData(end, AsynchronousFlags.None, out b)) { }
-                    if (span.Disjoint == 0 && span.Frequency > 0 && lot < _lotMs.Length)
-                        _lotMs[lot].Add((b - a) * 1000.0 / span.Frequency / times);
+                    if (span.Disjoint == 0 && span.Frequency > 0)
+                        into?.Add((b - a) * 1000.0 / span.Frequency / times);
                 }
-
-                // (Done more than once, the walk counts its lines that many times over: Counted divides by it.)
             }
 
             /// <summary>
@@ -933,6 +1044,13 @@ namespace WeatherSurfaces
                     said.AppendFormat(inv, "\n  near rays, lot {0} ({1} px): {2:0.000} ms on the card (mean of {3}), the quickest {4:0.000}", lot + 1, _levels[Math.Min(lot, _levels.Length - 1)].Step, sum / ms.Count, ms.Count, least);
                 }
 
+                if (_rainMs.Count > 0)
+                {
+                    _rainMs.Sort();
+                    said.AppendFormat(inv, "\n  the rain in the air: {0:0.000} ms on the card (the middle one of {1}), the quickest {2:0.000}", _rainMs[_rainMs.Count / 2], _rainMs.Count, _rainMs[0]);
+                    _rainMs.Clear();
+                }
+
                 // (Each picture says its own.)
                 foreach (List<double> ms in _lotMs) ms.Clear();
                 Array.Clear(_counted, 0, _counted.Length);
@@ -988,7 +1106,7 @@ namespace WeatherSurfaces
             /// <summary>What Draw reads besides what the sky's drawing always reads; and lets go of it again.</summary>
             public void Show(DeviceContext c, bool on)
             {
-                Level last = _levels[_levels.Length - 1];
+                Level last = _levels[_use - 1];
                 for (int n = 0; n < 5; n++) c.PixelShader.SetShaderResource(70 + n, on ? last.See[n] : null);
                 for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, on ? _rainSee[3 + n] : null);
                 c.PixelShader.SetConstantBuffer(7, on ? _numbers : null);

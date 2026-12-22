@@ -19,12 +19,14 @@ namespace WeatherSurfaces
 
         internal sealed class Trial
         {
-            internal readonly string Name, Says;
-            internal readonly int Skip, CatchUpMs, Card;
+            internal readonly string Name, Says, Key;       // (Key: the row of the PERFORMANCE page a trial of `/ws perf levels` is about; null in the frame test and for all rows together)
+            internal readonly int Skip, CatchUpMs, Card, Held;      // (Held: what PerfPage.Hold is told for as long as the trial lasts; 0: nothing)
             internal readonly bool Whole;
 
-            internal Trial(string name, int skip, int catchUpMs, int card, string says, bool whole = false)
+            internal Trial(string name, int skip, int catchUpMs, int card, string says, bool whole = false, int held = 0, string key = null)
             {
+                Held = held;
+                Key = key;
                 Name = name;
                 Skip = skip;
                 CatchUpMs = catchUpMs;
@@ -38,12 +40,12 @@ namespace WeatherSurfaces
         // hold differs from the next by a tenth of a millisecond and not by one, as the whole frame does. tools/perf-report.js has the same list.
         // (Whole: judged by the whole frame all the same; its parts are the cross-check. What is done once a frame before the world is drawn falls in the
         // first part or, begun before the frame is counted, in the last of the frame before: both are named for it.)
-        private const int Setup = 1 << 0, Older = 1 << 1, Newer = 1 << 2, Foliage = 1 << 4, Shadow = 1 << 6, Lighting = 1 << 7, OurSky = 1 << 9, End = 1 << 10;
+        internal const int Setup = 1 << 0, Older = 1 << 1, Newer = 1 << 2, Foliage = 1 << 4, Shadow = 1 << 6, Lighting = 1 << 7, OurSky = 1 << 9, End = 1 << 10;
         internal const int Worked = (1 << 10) - 2;      // all but the first and the last, where the card's idle time is
 
         // (CatchUpMs: how much longer the full hold after it lasts, and how much more of that hold's start is thrown away. For the parts that keep
         // something from frame to frame and may do more for a moment when they go on.)
-        private const int CatchUp = 500;
+        internal const int CatchUp = 500;
         internal static readonly Trial[] Trials =
         {
             new Trial("full", 0, 0, 0, "Everything drawn."),
@@ -75,20 +77,41 @@ namespace WeatherSurfaces
             public int Mode;
         }
 
-        internal static readonly Hold[] Holds = Plan();
-        internal static readonly double DurationMs = Holds[Holds.Length - 1].Start + Holds[Holds.Length - 1].Length + DrainMs;
+        /// <summary>A test from its first hold to its last: the frame test (`/ws perf frame`), or the rows of the PERFORMANCE page held at their lowest in turn (`/ws perf levels`, PerfPage.Course).</summary>
+        internal sealed class Course
+        {
+            internal readonly Trial[] Trials;
+            internal readonly Hold[] Holds;
+            internal readonly double DurationMs;
+            internal readonly bool Levels;
+
+            internal Course(Trial[] trials, bool levels)
+            {
+                Trials = trials;
+                Levels = levels;
+                Holds = Plan(trials);
+                DurationMs = Holds[Holds.Length - 1].Start + Holds[Holds.Length - 1].Length + DrainMs;
+            }
+
+            /// <summary>Which hold a moment lies in, or -1 past the last.</summary>
+            internal int At(double elapsedMs) => Find(Holds, elapsedMs);
+        }
+
+        internal static readonly Course Frame = new Course(Trials, false);
+        internal static readonly Hold[] Holds = Frame.Holds;
+        internal static readonly double DurationMs = Frame.DurationMs;
 
         // Full, then a trial, and so on to the last; then the same trials the other way round, each again with a full hold on either side.
-        private static Hold[] Plan()
+        private static Hold[] Plan(Trial[] list)
         {
-            int trials = Trials.Length - 1;
+            int trials = list.Length - 1;
             var holds = new List<Hold>();
             double at = 0.0;
             int before = 0;
             for (int n = 0; n <= 4 * trials; n++)
             {
                 int mode = (n & 1) == 0 ? 0 : n < 2 * trials ? n / 2 + 1 : 2 * trials - n / 2;
-                int more = Trials[before].CatchUpMs;
+                int more = list[before].CatchUpMs;
                 var hold = new Hold { Start = at, Length = HoldMs + more, First = FirstMs + more, Mode = mode };
                 holds.Add(hold);
                 at += hold.Length;
@@ -99,15 +122,17 @@ namespace WeatherSurfaces
         }
 
         /// <summary>Which hold a moment lies in, or -1 past the last.</summary>
-        internal static int At(double elapsedMs)
+        internal static int At(double elapsedMs) => Find(Holds, elapsedMs);
+
+        private static int Find(Hold[] holds, double elapsedMs)
         {
-            int low = 0, high = Holds.Length - 1;
-            if (!(elapsedMs >= 0.0) || elapsedMs >= Holds[high].Start + Holds[high].Length)
+            int low = 0, high = holds.Length - 1;
+            if (!(elapsedMs >= 0.0) || elapsedMs >= holds[high].Start + holds[high].Length)
                 return -1;
             while (low < high)
             {
                 int middle = (low + high + 1) / 2;
-                if (elapsedMs >= Holds[middle].Start)
+                if (elapsedMs >= holds[middle].Start)
                     low = middle;
                 else
                     high = middle - 1;

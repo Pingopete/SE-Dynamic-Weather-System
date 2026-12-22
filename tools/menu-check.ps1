@@ -133,6 +133,10 @@ public static class WsMenuCheck
             foreach (string list in new[] { "_sliders", "_toggles" })
                 foreach (object one in (IEnumerable)Menu.GetField(list, All).GetValue(menu))
                     try { one.GetType().GetMethod("Sync", All).Invoke(one, null); } catch (TargetInvocationException) { Blank++; }
+            // (And the figures beside the rows of the PERFORMANCE page, and its lines about the drawing.)
+            if (function == "PerformancePage")
+                foreach (object one in (IEnumerable)Menu.GetField("_readouts", All).GetValue(menu))
+                    try { one.GetType().GetMethod("Refresh", All).Invoke(one, null); } catch (TargetInvocationException) { Blank++; }
             var page = new Page { Name = name, Tall = (float)at[0] };
             foreach (object control in (IEnumerable)controls) page.Items.Add(Read(control));
             return page;
@@ -204,6 +208,7 @@ public static class WsMenuCheck
         { "PRECIPITATION rain", "PrecipPage", "4", "_kind", "0" }, { "PRECIPITATION snow", "PrecipPage", "4", "_kind", "1" }, { "PRECIPITATION dust", "PrecipPage", "4", "_kind", "2" },
         { "ATMOSPHERE", "AtmospherePage", "5", null, "0" }, { "LIGHTING", "LightingPage", "6", null, "0" },
         { "PLAYER rain", "PlayerPage", "7", "_playerKind", "0" }, { "PLAYER snow", "PlayerPage", "7", "_playerKind", "1" }, { "PLAYER dust", "PlayerPage", "7", "_playerKind", "2" },
+        { "PERFORMANCE", "PerformancePage", "8", null, "0" },
         { "TABS", "MainTabs", "-2", null, "0" },
     };
 
@@ -215,8 +220,8 @@ public static class WsMenuCheck
         var pages = new List<Page>();
         for (int n = 0; n < Pages.GetLength(0); n++)
         {
-            // Older reference DLLs predate Player and the separate tab layout.
-            if (build.T("WsMenu").GetMethod(Pages[n, 1], All) == null && (Pages[n, 2] == "7" || Pages[n, 2] == "-2"))
+            // Older reference DLLs predate Player, Performance and the separate tab layout.
+            if (build.T("WsMenu").GetMethod(Pages[n, 1], All) == null && (Pages[n, 2] == "7" || Pages[n, 2] == "8" || Pages[n, 2] == "-2"))
                 pages.Add(new Page { Name = Pages[n, 0] });
             else
                 pages.Add(build.Lay(Pages[n, 0], Pages[n, 1], int.Parse(Pages[n, 2]), Pages[n, 3], int.Parse(Pages[n, 4])));
@@ -366,6 +371,24 @@ public static class WsMenuCheck
     {
         Fonts();
         var now = new Build("this build", plugin);
+        // The PERFORMANCE page's own rows (PerfPage.cs): every one shown here, whether its control is there in this build or not, and with the longest figure there
+        // can be beside it. (As the build has them they are laid out by themselves further down.) The figures of the player's own last test are not read.
+        Type perf = now.T("PerfPage");
+        var perfRows = ((IEnumerable)perf.GetField("All", All).GetValue(null)).Cast<object>().ToList();
+        FieldInfo isOn = perfRows[0].GetType().GetField("On", All);
+        var built = perfRows.Select(c => (bool)isOn.GetValue(c)).ToList();
+        foreach (object c in perfRows) isOn.SetValue(c, true);
+        FieldInfo figures = perf.GetField("_figures", All);
+        object made = Activator.CreateInstance(figures.FieldType);
+        foreach (object c in perfRows)
+        {
+            object figure = Activator.CreateInstance(perf.GetNestedType("Figure", BindingFlags.NonPublic), true);
+            figure.GetType().GetField("Saved").SetValue(figure, 12.34);
+            figure.GetType().GetField("Says").SetValue(figure, made.GetType().GetProperty("Count").GetValue(made, null).Equals(0) ? "None" : "Saves");
+            figure.GetType().GetField("When").SetValue(figure, "22 Dec 2026, 01:30");
+            ((IDictionary)made).Add(c.GetType().GetField("Key", All).GetValue(c), figure);
+        }
+        figures.SetValue(null, made);
         var defs = ((IEnumerable)now.Settings.GetField("Table", All).GetValue(null)).Cast<object>().ToList();
         Func<object, string, object> get = (of, name) => of.GetType().GetField(name, All).GetValue(of);
 
@@ -416,6 +439,49 @@ public static class WsMenuCheck
                     Fault("Unexpected compact status for case " + mask + " " + shown);
             }
         }
+        // The PERFORMANCE page: each row at each of its steps has room for what it says; the slider over them all says where it stands; and in this build only
+        // the rows whose control is there are shown, with no heading over nothing (looked at in part 1).
+        var asBuilt = new List<Page>();
+        {
+            Func<string, int, Page> lay = (name, unused) => { now.Switch(true); return now.Lay(name, "PerformancePage", 8, null, 0); };
+            FieldInfo quality = now.T("WeatherState").GetField("PerfQuality", All);
+            Func<object, string, object> of = (c, name) => c.GetType().GetField(name, All).GetValue(c);
+            int most = perfRows.Max(c => ((string[])of(c, "Names")).Length);
+            for (int step = 1; step < most; step++)
+            {
+                foreach (object c in perfRows) ((Action<int>)of(c, "Set"))(Math.Min(step, ((string[])of(c, "Names")).Length - 1));
+                Page page = lay("PERFORMANCE at step " + step, 0);
+                foreach (object c in perfRows)
+                {
+                    int row = page.Items.FindIndex(i => i.Kind == "label" && i.Text == (string)of(c, "Label"));
+                    string says = ((string[])of(c, "Names"))[Math.Min(step, ((string[])of(c, "Names")).Length - 1)];
+                    if (row < 0 || page.Items[row + 1].Text != says) Fault("PERFORMANCE: the row '" + of(c, "Label") + "' says '" + (row < 0 ? "nothing" : page.Items[row + 1].Text) + "' at its step " + step + ", not '" + says + "'");
+                }
+                if (!page.Items.Any(i => i.Text == "own mix")) Fault("PERFORMANCE: rows set by hand do not show as an own mix");
+                if (page.Items.Count(i => i.Text == "saves 12.3 ms") != perfRows.Count - 1 || page.Items.Count(i => i.Text == "no clear gain") != 1) Fault("PERFORMANCE: the figures beside the rows are not there");
+                asBuilt.Add(page);
+            }
+            MethodInfo set = perf.GetMethod("SetLevel", All);
+            string[] names = (string[])perf.GetField("LevelNames", All).GetValue(null);
+            for (int level = names.Length - 1; level >= 0; level--)
+            {
+                if (level == 0) perf.GetMethod("AllFull", All).Invoke(null, null); else set.Invoke(null, new object[] { level });
+                Page page = lay("PERFORMANCE at " + names[level], 0);
+                int row = page.Items.FindIndex(i => i.Text == "Quality against speed");
+                if (page.Items.Skip(row).Take(3).All(i => i.Text != names[level])) Fault("PERFORMANCE: the slider over the rows does not say " + names[level]);
+                asBuilt.Add(page);
+            }
+            foreach (object c in perfRows) isOn.SetValue(c, false);
+            asBuilt.Add(lay("PERFORMANCE with none of its controls there", 0));
+            for (int n = 0; n < perfRows.Count; n++) isOn.SetValue(perfRows[n], built[n]);
+            Page shown = lay("PERFORMANCE as built", 0);
+            asBuilt.Add(shown);
+            for (int n = 0; n < perfRows.Count; n++)
+                if (shown.Items.Any(i => i.Text == (string)of(perfRows[n], "Label")) != built[n]) Fault("PERFORMANCE: the row '" + of(perfRows[n], "Label") + "' is " + (built[n] ? "not shown, and its control is there" : "shown, and its control is not there"));
+            if (shown.Items.Any(i => i.Text == "Quality against speed") != built.Contains(true)) Fault("PERFORMANCE: the slider over the rows is shown with no rows, or the other way round");
+            foreach (object c in perfRows) isOn.SetValue(c, true);
+            Say("the PERFORMANCE page's own rows: " + perfRows.Count + ", of which " + built.Count(b => b) + " have their control in this build; each looked at at every step");
+        }
         List<Page> wasOn = null;
         Build old = null;
         if (reference != null)
@@ -426,7 +492,7 @@ public static class WsMenuCheck
 
         // ---- 1. nothing lies over anything else, nothing runs out of the page
         {
-            List<Page> pages = on.Concat(classic.Where(p => p.Name == "SETTINGS" || p.Name == "PRECIPITATION rain")).ToList();
+            List<Page> pages = on.Concat(classic.Where(p => p.Name == "SETTINGS" || p.Name == "PERFORMANCE" || p.Name == "PRECIPITATION rain")).Concat(asBuilt).ToList();
             int controls = 0, over = 0, wide = 0, empty = 0, known = 0;
             for (int n = 0; n < pages.Count; n++)
             {
@@ -457,7 +523,7 @@ public static class WsMenuCheck
         var hidden = new List<string>();
         var classicOnly = new HashSet<string> { "cloudScale", "cloudFrames", "pixelShare", "steadyJoin", "trustKeptStill",
             "smoothOutlines", "smoothThinOutlines", "outlineSoftness", "outlineSharpness", "rainSoften" };
-        var splitOnly = new HashSet<string> { "drawDetail", "drawSlide", "drawShow" };
+        var splitOnly = new HashSet<string> { "drawDetail", "drawSlide", "drawShow", "perfRain", "perfCloudCoarse", "perfCloudRefresh" };
         foreach (object def in defs)
         {
             if (Convert.ToString(get(def, "Row")) == "None") continue;
@@ -481,7 +547,7 @@ public static class WsMenuCheck
         foreach (List<Page> mode in new[] { on, classic })
         {
             Page tabs = mode.First(p => p.Name == "TABS");
-            if (string.Join(",", tabs.Items.Select(i => i.Text).ToArray()) != "PLAYER,SURFACE,PRECIPITATION,CLOUDS,ATMOSPHERE,LIGHTING,GLOBAL,SETTINGS")
+            if (string.Join(",", tabs.Items.Select(i => i.Text).ToArray()) != "PLAYER,SURFACE,PRECIPITATION,CLOUDS,ATMOSPHERE,LIGHTING,GLOBAL,SETTINGS,PERFORMANCE")
                 Fault("Incorrect main tab order");
             foreach (Item tab in tabs.Items)
                 if (Measure(tab.Text, tab.Scale)[0] > tab.X1 - tab.X0 - 0.006f) Fault("Tab caption too wide: " + tab.Text);
@@ -673,7 +739,7 @@ public static class WsMenuCheck
             {
                 List<Page> alternate = AllOf(now, true, false);
                 List<Page> pages = AllOf(now, true);
-                pages.AddRange(alternate.Where(p => p.Name == "SETTINGS" || p.Name == "PRECIPITATION rain"));
+                pages.AddRange(alternate.Where(p => p.Name == "SETTINGS" || p.Name == "PERFORMANCE" || p.Name == "PRECIPITATION rain"));
                 List<Item> mine = pages.SelectMany(p => p.Items).Where(i => i.Help != null).ToList(), theirs = old == null ? null : AllOf(old, true).SelectMany(p => p.Items).Where(i => i.Help != null).ToList();
                 each.Add(sx + " x " + sy + (triple ? " (three)" : "") + (letters > 1f ? " larger letters" : "") + ": at the most " + mine.Max(i => i.Help.Split('\n').Length) + " lines, " + N(mine.Max(i => i.HelpW) + 0.01f) + " x " + N(mine.Max(i => i.HelpH) + 0.004f)
                     + " of " + N(room[0]) + " x " + N(room[1]) + (theirs == null ? "" : "; the reference: " + theirs.Count(i => i.HelpW + 0.01f > room[0] + 1e-4f || i.HelpH + 0.004f > room[1] + 1e-4f) + " of " + theirs.Count + " off the screen, the widest " + N(theirs.Max(i => i.HelpW) + 0.01f)));

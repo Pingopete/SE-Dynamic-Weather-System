@@ -42,7 +42,7 @@ namespace WeatherSurfaces
         // systems that will come to drive them. Kept while the game runs.
         // (The numbers are the settings table's list of pages, which is also what the settings file keeps the page by.)
         private const int GroupSurface = (int)MenuPage.Surface, GroupWeather = (int)MenuPage.Global, GroupStatus = (int)MenuPage.Settings, GroupClouds = (int)MenuPage.Clouds,
-            GroupPrecip = (int)MenuPage.Precipitation, GroupAtmosphere = (int)MenuPage.Atmosphere, GroupLighting = (int)MenuPage.Lighting, GroupPlayer = (int)MenuPage.Player;
+            GroupPrecip = (int)MenuPage.Precipitation, GroupAtmosphere = (int)MenuPage.Atmosphere, GroupLighting = (int)MenuPage.Lighting, GroupPlayer = (int)MenuPage.Player, GroupPerf = (int)MenuPage.Performance;
         private static int _group = GroupSurface;
 
         // PRECIPITATION has a page for each thing that falls.
@@ -82,14 +82,14 @@ namespace WeatherSurfaces
 
         // How far down each group's page is scrolled. Both are kept in the settings file, so the menu
         // opens where it was left, in the next game run too.
-        private static readonly float[] ScrollAt = new float[GroupPlayer + 1];
+        private static readonly float[] ScrollAt = new float[GroupPerf + 1];
         private MyGuiControlScrollablePanel _scroll;
         private MyGuiControls _target;      // where Add puts a control: the screen itself, or the scrolling page
 
         public static int SavedGroup
         {
             get { return _group; }
-            set { _group = value < 0 || value > GroupPlayer ? GroupSurface : value; }
+            set { _group = value < 0 || value > GroupPerf ? GroupSurface : value; }
         }
 
         public static float GetSavedScroll(int group)
@@ -379,6 +379,10 @@ namespace WeatherSurfaces
             {
                 LightingPage(ref y);
             }
+            else if (_group == GroupPerf)
+            {
+                PerformancePage(ref y);
+            }
             else
             {
                 SettingsPage(ref y);
@@ -422,15 +426,17 @@ namespace WeatherSurfaces
         private void MainTabs(ref float y)
         {
             const float tabWide4 = 0.1138f, tabStep4 = 0.1198f, tabFirst4 = -0.18615f;
+            const float tabWide5 = 0.0898f, tabStep5 = 0.0958f, tabFirst5 = -0.19815f;      // (the second row has five, over the same width)
             AddTab(new Vector2(tabFirst4, y), tabWide4, "PLAYER", GroupPlayer, "Helmet, breathing, head movement and weather sounds. Select a material for its visor settings.");
             AddTab(new Vector2(tabFirst4 + tabStep4, y), tabWide4, "SURFACE", GroupSurface, "Rain, snow and dust on terrain, blocks, glass and characters.");
             AddTab(new Vector2(tabFirst4 + 2f * tabStep4, y), tabWide4, "PRECIPITATION", GroupPrecip, "Local wind, lightning, showers, flakes and airborne dust.");
             AddTab(new Vector2(tabFirst4 + 3f * tabStep4, y), tabWide4, "CLOUDS", GroupClouds, "Cloud edges and lighting. Global controls where clouds form and how tall they grow.");
             y += 0.032f;
-            AddTab(new Vector2(tabFirst4, y), tabWide4, "ATMOSPHERE", GroupAtmosphere, "The air: the blue of the sky, the haze over far things and near the ground, and the colours of sunset. (Shafts of light in it are under LIGHTING.)");
-            AddTab(new Vector2(tabFirst4 + tabStep4, y), tabWide4, "LIGHTING", GroupLighting, "Light and shadow, for everything at once: the one record of where cloud shadow falls that the cloud, the air, the rain and the snow all read, the shadow on the ground, the shafts in the air, and the light of the sky on the world.");
-            AddTab(new Vector2(tabFirst4 + 2f * tabStep4, y), tabWide4, "GLOBAL", GroupWeather, "The planet as a whole. The model of the planet's weather that the clouds, the precipitation and the surface effects are driven by.");
-            AddTab(new Vector2(tabFirst4 + 3f * tabStep4, y), tabWide4, "SETTINGS", GroupStatus, "How the plugin runs: whether the weather goes on while the game is paused, what the sky costs to draw, the switches for finding faults, and what the plugin is doing right now.");
+            AddTab(new Vector2(tabFirst5, y), tabWide5, "ATMOSPHERE", GroupAtmosphere, "The air: the blue of the sky, the haze over far things and near the ground, and the colours of sunset. (Shafts of light in it are under LIGHTING.)");
+            AddTab(new Vector2(tabFirst5 + tabStep5, y), tabWide5, "LIGHTING", GroupLighting, "Light and shadow, for everything at once: the one record of where cloud shadow falls that the cloud, the air, the rain and the snow all read, the shadow on the ground, the shafts in the air, and the light of the sky on the world.");
+            AddTab(new Vector2(tabFirst5 + 2f * tabStep5, y), tabWide5, "GLOBAL", GroupWeather, "The planet as a whole. The model of the planet's weather that the clouds, the precipitation and the surface effects are driven by.");
+            AddTab(new Vector2(tabFirst5 + 3f * tabStep5, y), tabWide5, "SETTINGS", GroupStatus, "How the plugin runs: whether the weather goes on while the game is paused, which way the cloud is drawn, the switches for finding faults, and what the plugin is doing right now.");
+            AddTab(new Vector2(tabFirst5 + 4f * tabStep5, y), tabWide5, "PERFORMANCE", GroupPerf, "What the picture costs: one slider for quality against speed, a row for each thing that can give up a little for it, and how fast the game is drawing.");
             y += 0.030f;
         }
 
@@ -827,8 +833,6 @@ namespace WeatherSurfaces
                 "0: white. 1: the sky's own colour.");
             AddSlider(ref y, "Sky fill in cloud shade", 0f, 3f, 2, () => WeatherState.SkyFillCloud, v => WeatherState.SkyFillCloud = v, 1f, null,
                 "Sky light where the sun is kept off cloud: shaded sides, hollows, creases. Over 1 fills hollows and creases in. Sunlit tops stay.");
-            AddToggle(ref y, "Sky fill: look around", () => WeatherState.SkyFillLooks, v => WeatherState.SkyFillLooks = v,
-                "On: looks toward the sky for the fill (more shape, 2-4 ms at 4K in shade). Off: cheaper, flatter.");
             AddSlider(ref y, "Ground light on cloud", 0f, 2f, 2, () => WeatherState.CloudGroundLight, v => WeatherState.CloudGroundLight = v, 0.2f, null,
                 "Light from sunlit ground on cloud's underside.");
             AddSlider(ref y, "Grey under cloud", 0f, 1f, 2, () => WeatherState.GreyUnderCloud, v => WeatherState.GreyUnderCloud = v, 0.85f, null,
@@ -842,24 +846,9 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Cloud interior depth (x)", 0f, 2f, 2, () => WeatherState.CloudInterior, v => WeatherState.CloudInterior = v, 1f, null,
                 "Dims the soft light in dense cloud pockets over the near shadow range. Zero keeps the original fill light.");
 
-            AddSection(ref y, "Light volume");
-            AddSlider(ref y, "Shadow grid size", 64f, 384f, 0, () => WeatherState.LightVolSide, v => WeatherState.LightVolSide = v, 384f, null,
-                "Cells across the shadow grid. More: sharper, costs more.");
-            AddSlider(ref y, "Shadow grid levels", 8f, 64f, 0, () => WeatherState.LightVolLevels, v => WeatherState.LightVolLevels = v, 64f, null,
-                "Levels in the shadow grid.");
-            AddSlider(ref y, "Shadow grid frames", 1f, 64f, 0, () => WeatherState.LightVolFrames, v => WeatherState.LightVolFrames = v, 54.3852f, null,
-                "Frames to renew the whole grid. Higher: cheaper, slower to follow.");
-            MyGuiControlLabel volume = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
-            volume.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
-            Add(volume);
-            _readouts.Add(new ReadoutBinding(volume, () => "Light volume: " + (Faults.LightVolume.Stopped ? Faults.Brief(Faults.LightVolume) : Sky.VolumeStatus)));
-            y += 0.03f;
-
             AddSection(ref y, "Cloud shadow on the world");
             AddSlider(ref y, "Cloud shadow", 0f, 1f, 2, () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 1f, null,
                 "How dark cloud shadows are.");
-            AddToggle(ref y, "Sharp cloud shadows", () => !WeatherState.GroundShadowFromVolume, v => WeatherState.GroundShadowFromVolume = !v,
-                "On: worked out per pixel, sharper, dearer. (the switch turned round)");
             AddSlider(ref y, "Overcast dims fill light", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 1f, null,
                 "How much thick cloud overhead dims the game's soft fill light near you. 0: not at all.");
 
@@ -875,15 +864,6 @@ namespace WeatherSurfaces
             y += 0.03f;
 
             AddSection(ref y, "Light and shadow in the air");
-            AddSlider(ref y, "Air grid size", 64f, 320f, 0, () => WeatherState.AirGridWide, v => WeatherState.AirGridWide = v, 320f, null,
-                "Places across the air grid. More: finer shafts, costs more.");
-            AddSlider(ref y, "Air grid depth", 16f, 128f, 0, () => WeatherState.AirGridSheets, v => WeatherState.AirGridSheets = v, 128f, null,
-                "Sheets of the air grid in depth.");
-            MyGuiControlLabel airLine = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
-            airLine.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
-            Add(airLine);
-            _readouts.Add(new ReadoutBinding(airLine, () => "Air grid: " + (Faults.AirGrid.Stopped ? Faults.Brief(Faults.AirGrid) : Sky.AirStatus)));
-            y += 0.03f;
             AddSlider(ref y, "Light shafts", 0f, 10f, 1, () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1.4681f, null,
                 "Beams of sunlight in mist and dust.");
 
@@ -924,8 +904,6 @@ namespace WeatherSurfaces
                 "How soft and shadowless light under cloud is.");
             AddSlider(ref y, "Shade", 0f, 1f, 2, () => WeatherState.SkyShade, v => WeatherState.SkyShade = v, 1f, null,
                 "How much walls and roofs keep the sky's light off.");
-            AddSlider(ref y, "Light update speed (x)", 0.1f, 4f, 2, () => WeatherState.LatticeWork, v => WeatherState.LatticeWork = v, 1f, null,
-                "How fast new places are lit. Lower: cheaper.");
             MyGuiControlLabel lattices = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             lattices.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(lattices);
@@ -937,7 +915,7 @@ namespace WeatherSurfaces
                 "How much of the game's flat light is kept.");
         }
 
-        // Everything under SETTINGS: how the plugin runs and what it costs, the switches for finding faults, and what it is doing now.
+        // Everything under SETTINGS: how the plugin runs, the switches for finding faults, and what it is doing now.
         private void SettingsPage(ref float y)
         {
             AddSection(ref y, "Simulation");
@@ -954,31 +932,13 @@ namespace WeatherSurfaces
             AddSection(ref y, "Cloud drawing");
             AddToggle(ref y, "Near and far clouds", () => WeatherState.CloudDrawNew, v => WeatherState.CloudDrawNew = v,
                 "Draws nearby clouds each frame and updates a map for distant clouds. Turn off to use the older drawing controls.", Faults.NearRays);
-            if (WeatherState.CloudDrawNew)
-            {
-                AddSlider(ref y, "Cloud detail", 0.25f, 4f, 2, () => WeatherState.DrawDetail, v => WeatherState.DrawDetail = v, 1f, null,
-                    "Gives nearby clouds more rays as you increase detail. Higher values cost more.");
-                AddSlider(ref y, "Far map reach", 0.25f, 4f, 2, () => WeatherState.DrawSlide, v => { WeatherState.DrawSlide = v; WeatherState.DrawFixed = 0f; }, 1f, null,
-                    "Higher values bring the cached cloud map closer. Moving or resetting this slider clears any fixed test distance from an older settings file.");
-            }
+            MyGuiControlLabel clouds = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            clouds.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(clouds);
+            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status + (WeatherState.CloudDrawNew ? string.Empty : "\nReal pixels: " + Sky.PixelStatus) + "\n" + WeatherState.OvercastStatus, wide: WideSmall));
+            y += 0.13f;
 
-            AddSlider(ref y, "Near step (m)", 20f, 300f, 0, () => WeatherState.StepNear, v => WeatherState.StepNear = v, 20f, null,
-                "Shorter steps reveal more nearby detail and cost more.");
-            AddSlider(ref y, "Far step (m)", 50f, 3000f, 0, () => WeatherState.StepFar, v => WeatherState.StepFar = v, 3000f, null,
-                "Length of each step at the far distance below.");
-            AddSlider(ref y, "Far step distance (km)", 2f, 150f, 0, () => WeatherState.StepFarAt * 0.001f, v => WeatherState.StepFarAt = v * 1000f, 150f, null,
-                "Distance at which the steps reach their far length.");
-            AddSlider(ref y, "Max cloud steps", 16f, 128f, 0, () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 64f, null,
-                "Limits the steps along each line of sight. Lower values save work and reduce distant detail.");
-            if (WeatherState.CloudDrawNew)
-            {
-                MyGuiControlLabel drawn = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
-                drawn.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
-                Add(drawn);
-                _readouts.Add(new ReadoutBinding(drawn, () => Sky.DrawSaid));
-                y += 0.022f;
-            }
-            else
+            if (!WeatherState.CloudDrawNew)
             {
                 AddSection(ref y, "Classic clouds");
                 AddSlider(ref y, "Draw scale (1/x)", 1f, 8f, 0, () => WeatherState.CloudScale, v => WeatherState.CloudScale = v, 5.7879f, null,
@@ -1000,24 +960,6 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Outline sharpness", 0f, 4f, 1, () => WeatherState.OutlineSharpness, v => WeatherState.OutlineSharpness = v, 0.4565f, null,
                     "How much edge detail to restore after smoothing.");
             }
-
-            AddSection(ref y, "Air and performance");
-            AddSlider(ref y, "Far air steps", 8f, 64f, 0, () => WeatherState.AirStepsFar, v => WeatherState.AirStepsFar = (float)Math.Round(v), 64f, null,
-                "More steps keep distant shafts of light sharper when calculating light from the sky.");
-
-            y += 0.006f;
-            MyGuiControlLabel frames = Label(string.Empty, new Vector2(Left, y), 0.56f, "White");
-            frames.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
-            SetHint(frames, "How fast the game is drawing, to judge the settings above by. FPS and frame: now, smoothed over about a third of a second. Average: over about the last ten seconds. Slowest: the longest single frame of the last few seconds, which is what a stutter shows up as.");
-            Add(frames);
-            _readouts.Add(new ReadoutBinding(frames, () => Sky.FrameStatus));
-            y += 0.03f;
-
-            MyGuiControlLabel clouds = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
-            clouds.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
-            Add(clouds);
-            _readouts.Add(new ReadoutBinding(clouds, () => Sky.Status + (WeatherState.CloudDrawNew ? string.Empty : "\nReal pixels: " + Sky.PixelStatus) + "\n" + WeatherState.OvercastStatus, wide: WideSmall));
-            y += 0.13f;
 
             AddSection(ref y, "Drawing order");
             AddToggle(ref y, "Sky before glass", () => WeatherState.SkyBeforeGlass, v => WeatherState.SkyBeforeGlass = v,
@@ -1107,6 +1049,101 @@ namespace WeatherSurfaces
             // Warnings can wrap over several lines. Leave room when a system is stopped.
             _faultAtLayout = Faults.Any;
             y += _statusDetails || _faultAtLayout ? 0.80f : 0.25f;
+        }
+
+        // Everything under PERFORMANCE: what the picture may cost. First the rows that give up something for speed, each with its full quality fully right
+        // (PerfPage.cs has the list), then the older settings that cost time.
+        private void PerformancePage(ref float y)
+        {
+            AddSection(ref y, "Speed now");
+            MyGuiControlLabel frames = Label(string.Empty, new Vector2(Left, y), 0.56f, "White");
+            frames.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            SetHint(frames, "How fast the game is drawing, to judge the settings below by. FPS and frame: now, smoothed over about a third of a second. Average: over about the last ten seconds. Slowest: the longest single frame of the last few seconds, which is what a stutter shows up as.");
+            Add(frames);
+            _readouts.Add(new ReadoutBinding(frames, () => Sky.FrameStatus));
+            y += 0.03f;
+
+            if (PerfPage.Any)
+            {
+                AddSection(ref y, "Quality against speed");
+                AddSteps(ref y, PerfPage.QualityLabel, PerfPage.Levels, () => WeatherState.PerfQuality, PerfPage.SetLevel, PerfPage.QualityHint);
+                SliderBinding quality = _sliders[_sliders.Count - 1];
+                quality.Show = () => PerfPage.LevelSaid;
+                quality.Reset = PerfPage.AllFull;
+                quality.Live = true;
+                Add(Label("At the right of each row: what fully left saved, by the last /ws perf levels.", new Vector2(Left, y - 0.003f), 0.48f, "White"));
+                y += 0.016f;
+
+                string section = null;
+                foreach (PerfPage.Control one in PerfPage.All)
+                {
+                    PerfPage.Control row = one;
+                    if (!row.Shown)
+                        continue;
+                    if (row.Section != section)
+                        AddSection(ref y, section = row.Section);
+                    AddUsed(y, () => PerfPage.Beside(row));
+                    AddSteps(ref y, row.Label, row.Names, row.Get, row.Set, row.Hint + "\n\n" + PerfPage.Measured(row));
+                }
+            }
+
+            AddSection(ref y, "Cloud detail");
+            if (WeatherState.CloudDrawNew)
+            {
+                AddSlider(ref y, "Cloud detail", 0.25f, 4f, 2, () => WeatherState.DrawDetail, v => WeatherState.DrawDetail = v, 1f, null,
+                    "Gives nearby clouds more rays as you increase detail. Higher values cost more.");
+                AddSlider(ref y, "Far map reach", 0.25f, 4f, 2, () => WeatherState.DrawSlide, v => { WeatherState.DrawSlide = v; WeatherState.DrawFixed = 0f; }, 1f, null,
+                    "Higher values bring the cached cloud map closer. Moving or resetting this slider clears any fixed test distance from an older settings file.");
+            }
+
+            AddSlider(ref y, "Near step (m)", 20f, 300f, 0, () => WeatherState.StepNear, v => WeatherState.StepNear = v, 20f, null,
+                "Shorter steps reveal more nearby detail and cost more.");
+            AddSlider(ref y, "Far step (m)", 50f, 3000f, 0, () => WeatherState.StepFar, v => WeatherState.StepFar = v, 3000f, null,
+                "Length of each step at the far distance below.");
+            AddSlider(ref y, "Far step distance (km)", 2f, 150f, 0, () => WeatherState.StepFarAt * 0.001f, v => WeatherState.StepFarAt = v * 1000f, 150f, null,
+                "Distance at which the steps reach their far length.");
+            AddSlider(ref y, "Max cloud steps", 16f, 128f, 0, () => WeatherState.SkySteps, v => WeatherState.SkySteps = v, 64f, null,
+                "Limits the steps along each line of sight. Lower values save work and reduce distant detail.");
+            if (WeatherState.CloudDrawNew)
+            {
+                MyGuiControlLabel drawn = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+                drawn.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+                Add(drawn);
+                _readouts.Add(new ReadoutBinding(drawn, () => Sky.DrawSaid));
+                y += 0.022f;
+            }
+
+            AddSection(ref y, "Cloud light and bounce light");
+            AddToggle(ref y, "Sky fill: look around", () => WeatherState.SkyFillLooks, v => WeatherState.SkyFillLooks = v,
+                "On: looks toward the sky for the fill (more shape, 2-4 ms at 4K in shade). Off: cheaper, flatter.");
+            AddToggle(ref y, "Sharp cloud shadows", () => !WeatherState.GroundShadowFromVolume, v => WeatherState.GroundShadowFromVolume = !v,
+                "On: cloud shadow on the ground is worked out for each pixel. Off: read from the shadow grid below, softer and cheaper.");
+            AddSlider(ref y, "Light update speed (x)", 0.1f, 4f, 2, () => WeatherState.LatticeWork, v => WeatherState.LatticeWork = v, 1f, null,
+                "How much bounce light is worked out each frame. Lower: cheaper while you move about, and new places light up later.");
+
+            AddSection(ref y, "Grids of cloud shadow and haze");
+            AddSlider(ref y, "Shadow grid size", 64f, 384f, 0, () => WeatherState.LightVolSide, v => WeatherState.LightVolSide = v, 384f, null,
+                "Cells across the grid of cloud shadow that haze and shafts read. Lower: softer shafts and less of the card's memory (150 MB at 384 by 64). It saves next to no time.");
+            AddSlider(ref y, "Shadow grid levels", 8f, 64f, 0, () => WeatherState.LightVolLevels, v => WeatherState.LightVolLevels = v, 64f, null,
+                "Levels in the shadow grid, one over the other. Lower: less of the card's memory. It saves next to no time.");
+            AddSlider(ref y, "Shadow grid frames", 1f, 64f, 0, () => WeatherState.LightVolFrames, v => WeatherState.LightVolFrames = v, 54.3852f, null,
+                "Frames to renew the whole shadow grid. Higher: cheaper, slower to follow. At 64 it costs next to nothing.");
+            MyGuiControlLabel volume = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            volume.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(volume);
+            _readouts.Add(new ReadoutBinding(volume, () => "Light volume: " + (Faults.LightVolume.Stopped ? Faults.Brief(Faults.LightVolume) : Sky.VolumeStatus)));
+            y += 0.03f;
+            AddSlider(ref y, "Air grid size", 64f, 320f, 0, () => WeatherState.AirGridWide, v => WeatherState.AirGridWide = v, 320f, null,
+                "Places across the grid of haze and light shafts. Lower: softer shafts, cheaper.");
+            AddSlider(ref y, "Air grid depth", 16f, 128f, 0, () => WeatherState.AirGridSheets, v => WeatherState.AirGridSheets = v, 128f, null,
+                "Sheets of that grid in depth. Lower: cheaper, and shafts blur along the view.");
+            MyGuiControlLabel airLine = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            airLine.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(airLine);
+            _readouts.Add(new ReadoutBinding(airLine, () => "Air grid: " + (Faults.AirGrid.Stopped ? Faults.Brief(Faults.AirGrid) : Sky.AirStatus)));
+            y += 0.03f;
+            AddSlider(ref y, "Far air steps", 8f, 64f, 0, () => WeatherState.AirStepsFar, v => WeatherState.AirStepsFar = (float)Math.Round(v), 64f, null,
+                "Steps through far air when the sky's light for the world is worked out. Lower: a little cheaper, and that light is less exact.");
         }
 
         // Everything under PRECIPITATION: the rain seen falling from the cloud at a distance, and the wind near the camera.
@@ -1694,6 +1731,20 @@ namespace WeatherSurfaces
             y += SliderRow;
         }
 
+        // A slider with a stop for each name, the first name (today's picture) fully right. `get` and `set` go by the name's number.
+        private void AddSteps(ref float y, string label, string[] names, Func<int> get, Action<int> set, string tooltip)
+        {
+            int last = names.Length - 1;
+            Func<int> at = () => Math.Min(Math.Max(get(), 0), last);
+            AddSlider(ref y, label, 0f, last, 0, () => last - at(), v =>
+            {
+                int to = last - (int)Math.Round(v);
+                if (to != at())
+                    set(to);
+            }, last, null, tooltip);
+            _sliders[_sliders.Count - 1].Show = () => names[at()];
+        }
+
         // Puts the marks of where its outcomes land on the slider that was added last.
         private void Marked(SliderMarks marks) => _sliders[_sliders.Count - 1].Marks = marks;
 
@@ -1929,6 +1980,12 @@ namespace WeatherSurfaces
             /// <summary>What to write beside the slider, where that is not simply the slider's own number.</summary>
             public Func<string> Show;
 
+            /// <summary>What a right-click does, where that is more than putting the default back.</summary>
+            public Action Reset;
+
+            /// <summary>What Show says can change with the slider where it is (the rows below "Quality against speed" are moved).</summary>
+            public bool Live;
+
             /// <summary>The thin marks beside the slider's handle (see SliderMarks).</summary>
             public SliderMarks Marks { set => _slider.Marks = value; }
 
@@ -1957,7 +2014,8 @@ namespace WeatherSurfaces
                 {
                     if (_slider.PointerOver() && MyInput.Static != null && MyInput.Static.IsNewRightMousePressed())
                     {
-                        _set(_defaultValue);
+                        if (Reset != null) Reset();
+                        else _set(_defaultValue);
                         Sync();
                         return;
                     }
@@ -1972,7 +2030,7 @@ namespace WeatherSurfaces
                 }
 
                 // Changed from outside (a chat command, or the automatic value moving)?
-                if (Math.Abs(_get() - _lastValue) > 0.0005f)
+                if (Math.Abs(_get() - _lastValue) > 0.0005f || Live && Show() != _valueLabel.Text)
                     Sync();
             }
 

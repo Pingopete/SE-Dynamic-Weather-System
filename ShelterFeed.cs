@@ -260,6 +260,7 @@ namespace WeatherSurfaces
             Perf.FrameMark();
             PerfTrace.BeginFrame();
             CameraNow = camera;
+            WetKept.Rest();     // (nothing is handed on in a frame that does not get so far as to say so below)
             if (Ready)
             {
                 // Start the disjoint query before the first GPU work, including light and shadow.
@@ -399,6 +400,7 @@ namespace WeatherSurfaces
                 if (PerfTrace.TestingFaces || RainFaces.Allocated)
                     trial = RainFaces.Frame(device, trial);
                 data.Data[LandIndex] = RainDirections.Frame(device, trial);
+                WetKept.Frame(device, data.Data, Frame, camera);
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
             catch (Exception ex)
@@ -1312,6 +1314,7 @@ namespace WeatherSurfaces
             try { constants?.Dispose(); } catch { }
             GroundRecord.Release();
             FallShadow.Release();
+            WetKept.Release();
             LightLattice.Release();
             Visor.Reset();
             PaneShadow.Drop();

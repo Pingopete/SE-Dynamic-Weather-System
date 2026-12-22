@@ -70,6 +70,11 @@ namespace WeatherSurfaces
                     if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
                         return "Wait for the built-in overlay and shader reload to finish before testing the frame.";
                     return BeginFrameTest(Path.Combine(DataFolder.Weather, "perf"));
+                case "levels":
+                    if (s != null) return "Already recording. Use /ws perf stop first.";
+                    if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
+                        return "Wait for the built-in overlay and shader reload to finish before testing the PERFORMANCE page.";
+                    return BeginLevelsTest(Path.Combine(DataFolder.Weather, "perf"));
                 case "mark":
                     if (s == null) return "Start with /ws perf start.";
                     string label = args.Length > 2 ? string.Join(" ", args, 2, args.Length - 2) : "mark";
@@ -81,7 +86,7 @@ namespace WeatherSurfaces
                 case "stop":
                     return Stop("stop");
                 default:
-                    return "Use /ws perf frame, watch, start, flash, materials, shelter, faces, pixels, directions, mark <text>, status, stop, on or off.";
+                    return "Use /ws perf frame, levels, watch, start, flash, materials, mark <text>, status, stop, on or off.";
             }
         }
 
@@ -109,8 +114,9 @@ namespace WeatherSurfaces
                 if (s.Watching)
                     return "Watching. When a part of the frame gets slower and stays so, it is said here and saved with the 20 seconds before it. It times every frame as a recording does, so end it when done: /ws perf watch off. Leaving the world ends it too.";
                 if (s.Frames)
-                    return "Frame test started. Hold this view for " + Math.Ceiling(FrameTest.DurationMs / 1000.0).ToString("0", CultureInfo.InvariantCulture)
-                        + " seconds. Parts of the picture switch off for a second each and come back by themselves. Cancel with /ws perf stop.";
+                    return (s.Course.Levels ? "Performance levels started. Hold this view for " : "Frame test started. Hold this view for ") + Math.Ceiling(s.Course.DurationMs / 1000.0).ToString("0", CultureInfo.InvariantCulture)
+                        + (s.Course.Levels ? " seconds. Each row of the PERFORMANCE page goes to its lowest for a second and comes back by itself. Your settings are not touched. Cancel with /ws perf stop."
+                            : " seconds. Parts of the picture switch off for a second each and come back by themselves. Cancel with /ws perf stop.");
                 if (s.Directions)
                     return "Comparing rain shadows with normal rendering for 59 seconds. Keep this view still. Cancel with /ws perf stop.";
                 if (s.Pixels)
@@ -299,7 +305,7 @@ namespace WeatherSurfaces
             private void Write(FileStream output)
             {
                 string result, end = null;
-                FrameSums sums = Frames ? new FrameSums() : null;
+                FrameSums sums = Frames ? new FrameSums(Course) { Stands = Stands } : null;
                 try
                 {
                     using (output)
@@ -343,7 +349,7 @@ namespace WeatherSurfaces
                 catch (Exception ex)
                 {
                     result = "Recording failed: " + ex.Message;
-                    if (sums != null) Say("The frame test ended. " + result);
+                    if (sums != null) Say("The test ended. " + result);
                     sums = null;
                 }
                 if (ReferenceEquals(Interlocked.CompareExchange(ref _active, null, this), this)) Restore(this);

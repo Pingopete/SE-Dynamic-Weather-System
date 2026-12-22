@@ -113,6 +113,7 @@ namespace WeatherSurfaces
             public One Source;
             public MyCubeGrid Grid;
             public FallShadow.Grid Is;
+            public double Rank;
         }
 
         private static readonly object Gate = new object();
@@ -917,7 +918,40 @@ namespace WeatherSurfaces
                     g.Surveying = one.Surveying;
                     one.Edits.Cover(one.Applying, one.Min, out g.Guard, out g.CoverMin, out g.CoverMax);
                 }
+
+                Rank(camera);
             }
+        }
+
+        // Which of them have light of their own, when that is to be fewer than there are (PerfPage.Grids): the one the player is seated in, then those the camera is in, the largest first
+        // (so the base that he stands in), then by how large each is for how far off, as Find picks them. One that has it is kept to while it is nearly as good as another.
+        // What keeps the rain off stays with all of them, on their surfaces and in the air: it costs next to nothing there, and no rain is to come through a roof.
+        private static void Rank(Vector3D camera)
+        {
+            int most = (int)(PerfPage.Value(PerfPage.Grids) + 0.5f);
+            for (int n = 0; n < _out && most < _out; n++)
+            {
+                MyCubeGrid grid = Out[n].Grid;
+                Out[n].Rank = double.MaxValue;
+                if (grid == null || grid.Closed || grid.PositionComp == null)
+                    continue;
+                BoundingBox box = grid.PositionComp.LocalAABB;
+                Out[n].Rank = Ranked(ReferenceEquals(grid, Scene.Own), box.Distance((Vector3)Vector3D.Transform(camera, grid.PositionComp.WorldMatrixNormalizedInv)), box.Size.Length(), !Out[n].Is.Beyond);
+            }
+
+            for (int n = 0; n < _out; n++)
+            {
+                int before = 0;
+                for (int k = 0; k < _out && most < _out; k++)
+                    before += Out[k].Rank < Out[n].Rank || Out[k].Rank == Out[n].Rank && k < n ? 1 : 0;
+                Out[n].Is.Beyond = before >= most;
+            }
+        }
+
+        /// <summary>The less, the sooner a grid has light of its own. `off`: how far the camera is from its box, `size`: how large that is, metres; `had`: it has it already.</summary>
+        internal static double Ranked(bool own, double off, double size, bool had)
+        {
+            return own ? double.MinValue : off <= 0.0 ? -size * (had ? 1.3 : 1.0) : off / Math.Max(size, 1.0) * (had ? 0.7 : 1.0);
         }
 
         private static void Place(Vector3D camera)

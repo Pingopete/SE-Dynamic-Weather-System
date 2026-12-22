@@ -187,6 +187,92 @@ float FallTrace(int e, float3 cell, float3 way, bool cached)
 }
 
 // The share past the blocks. `lands`: the ground, which is no grid's. `knows`: false for a block that is of no grid known here, and then nothing is said of it.
+// Whose surface a place is on (-1: of no grid known here): of the grids whose box it is in, the one that has something just behind it. It stands in its own way in full,
+// however fast it goes; another by how long the two have stood.
+int FallOwner(float3 place, float3 normal, int count)
+{
+    int own = -1;
+    bool held = false;
+    [loop] for (int g = 0; g < count && !held; g++)
+    {
+        float3 cell = FallInCells(g, place);
+        [branch] if (all(cell > -0.4) && all(cell < fallBox[g].xyz + 0.4))
+        {
+            held = FallLevelAt(g, cell - normalize(FallTurned(g, normal)) * 0.0625) > 0;
+            own = own < 0 || held ? g : own;
+        }
+    }
+    return own;
+}
+
+#ifdef FALL_BY_MAPS
+// For the game's own shaders (Overlay.hlsli): by the maps of the fall, or, in a frame that has none, only by what is kept of each grid. The lines through the blocks that
+// were gone along before there were maps are left out of the text itself, and not only passed by. They were never run, but a shader is given room for the most it could ever
+// need at once: with them it held 40 registers where it now holds 28, the card could keep so many fewer pixels at work, and all that is done to blocks took 1.27 ms where it
+// takes 0.90 (tools\wet-check.ps1, 22 Dec 2026). The checks still hold them against the maps, by the text below.
+//
+// With no maps (WS_SHELTER_TEST 32 and over, RainDirections.Safe) a place is in the rain only where what is kept of each grid proves the way to it clear; anywhere else something
+// may stand over it, and it is dry. And nothing is said to be known of the thing it is on, so that whatever the maps of the rooms have under a roof stays dry as they have it.
+float FallLeftProved(float3 place, float3 normal, bool lands, int own, int count)
+{
+    bool free = lands || own < 0;
+    float stands = free ? 1.0 : fallStands[max(own, 0)].w;
+    float3 up = (free ? float3(0.0, 0.0, 0.0) : fallStands[max(own, 0)].xyz) - fallGoes[FALL_LASTING].xyz;
+    up /= max(length(up), 1e-3);
+    float leans = dot(up, normal), through = 1.0;
+    float3 centreWay = up + normal * max(FALL_LEFT_ALONG - leans, 0.0);
+    [loop] for (int e = 0; e < count && through > 0.0; e++)
+    {
+        float counts = e == own ? 1.0 : min(stands, fallStands[e].w);
+        [branch] if (counts > 0.01)
+        {
+            float3 cell = FallInCells(e, place), centre = FallTurned(e, centreWay), box = fallBox[e].xyz;
+            float extent = fallSpeed[e].w * (FALL_LEFT_WAVERS + 0.01);
+            [branch] if (all(cell > -0.4) && all(cell < box + 0.4))
+            {
+                float3 leaves = normalize(FallTurned(e, normal));
+                cell += leaves * 0.03125;
+                [loop] for (int k = 0; k < 3 && FallLevelAt(e, cell) > 0; k++)
+                    cell += leaves * 0.125;
+                cell += leaves * (leans < 0.5 ? 0.125 : 0.0);
+            }
+            bool outside = any(cell < 0.0) || any(cell > box), misses = false;
+            if (outside)
+            {
+                float3 arrival = max(-cell, cell - box) / (abs(centre) + extent);
+                float first = max(arrival.x, max(arrival.y, arrival.z));
+                misses = any((cell < 0.0) && (centre < -extent)) || any((cell > box) && (centre > extent))
+                    || any(cell + (centre + extent) * first < -0.01 && centre < -extent) || any(cell + (centre - extent) * first > box + 0.01 && centre > extent);
+            }
+            [branch] if (!misses)
+            {
+                // From outside its box the fall comes in by the cell of its rim nearest the place: whether anything at all stands in the part of the box it comes through.
+                bool clear = false;
+                [branch] if ((((uint)fallGoes[FALL_LASTING].w >> e) & 1u) != 0)
+                {
+                    uint paths = FallPaths.Load(int4(clamp((int3)floor(cell), 0, (int3)(box + 0.5) - 1) + int3((int)(fallBox[e].w + 0.5), 0, 0), 0));
+                    clear = (any(cell < 0.0) || any(cell >= box) ? FallOctantAnswer(paths, centre, extent) : FallPathAnswer(paths, centre, extent)) == 1u;
+                }
+                through *= clear ? 1.0 : 1.0 - counts;
+            }
+        }
+    }
+
+    return through;
+}
+
+float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out bool knows)
+{
+    int count = (int)(fallHead.x + 0.5), own = -1;
+    [branch] if (!lands)
+        own = FallOwner(place, normal, count);
+    bool mapped = WS_SHELTER_TEST >= 16 && WS_SHELTER_TEST < 32;
+    knows = mapped && (lands || own >= 0);
+    [branch] if (mapped)
+        return FallProjectedExposure(place, normal, own, count);
+    return FallLeftProved(place, normal, lands, own, count);
+}
+#else
 float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out bool knows)
 {
     int count = (int)(fallHead.x + 0.5);
@@ -342,6 +428,7 @@ float FallLeftBlocks(float3 place, float3 normal, bool lands, bool near, out boo
     float first = dot(through, 1.0 / 3.0);
     return all(through > 0.98) || all(through < 0.02) ? first : dot(through + more + rest, 1.0 / 9.0);
 }
+#endif
 
 // The share past the ground alone, along one of the ways there are maps for, with no step anywhere: the fine map goes over into the coarse one, and
 // that into nothing known, over some way before each ends.

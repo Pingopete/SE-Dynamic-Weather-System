@@ -41,6 +41,7 @@ namespace WeatherSurfaces
             if (!test.Canopy && test.Leans <= 0f)
             {
                 FallShadow.Release();
+                RainDirections.Release();
                 return;
             }
 
@@ -58,12 +59,13 @@ namespace WeatherSurfaces
             var paths = new RainPaths(MapSize);
             paths.Step(state.Blocks, 0, long.MaxValue);
             state.Grids[0].Paths = paths.Ready;
+            var filled = new System.Collections.Generic.List<int>();
+            for (int n = 0; n < map.Length; n++)
+                if ((cells[2 * n] | cells[2 * n + 1]) != 0)
+                    filled.Add(n);
+            state.Grids[0].Occupied = filled.ToArray();
             if (test.Leans > 0f)
             {
-                var filled = new System.Collections.Generic.List<int>();
-                for (int n = 0; n < map.Length; n++)
-                    if (cells[2 * n] != 0) filled.Add(n);
-                state.Grids[0].Occupied = filled.ToArray();
                 for (int way = 0; way < FallShadow.Ways; way++)
                     state.Goes[way] = Up * -5f + (way == FallShadow.Straight ? Vector3.Zero : WindWay * (5f * test.Leans));
                 FallShadow.Send(_device, _context, state);
@@ -90,6 +92,7 @@ namespace WeatherSurfaces
             }
 
             FallShadow.Send(_device, _context, state);
+            RainDirections.Bake(_device, state, state.Count);
         }
     }
 }

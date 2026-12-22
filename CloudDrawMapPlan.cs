@@ -193,6 +193,9 @@ namespace WeatherSurfaces
         public double Empty;
         /// <summary>The work of the photographs asked for that are clearly wrong (over twice Wanted, or for a leaf with nothing): what must not be kept waiting (CloudDraw.Govern).</summary>
         public double Urgent;
+
+        /// <summary>How many times as long a photograph may stay before it is taken again ("Cloud refresh" of the PERFORMANCE page, PerfPage.CloudRefresh; 1: as ever). A leaf with no photograph of its own is asked for as ever.</summary>
+        public double Longer = 1;
         /// <summary>Nodes walked this frame, the level of the directions and of the net (for the menu line and the checks).</summary>
         public int Walked, DirectionLevel, NetLevel, BallLeaves, DirectionLeaves, NetLeaves;
         public double Rp => _rp;
@@ -1029,7 +1032,8 @@ namespace WeatherSurfaces
                 // (The net's places are eight times as wide as a leaf's, and it is never laid as it is (Record: an ancestor more than a level coarser is not ripe): it is asked
                 // for when it is as wrong by its own places as a leaf by its. It used to be asked for like a leaf and got only what the leaves left over, which was nothing
                 // while the camera moved; now that the leaves leave much over (Gone), it would have taken four photographs a frame that nobody sees.)
-                if (wrong <= (w.Net ? NetWanted : Wanted)) continue;
+                double wanted = good > 0 ? Wanted * Longer : Wanted;
+                if (wrong <= (w.Net ? wanted * NetWanted / Wanted : wanted)) continue;
                 // Replacing a tile again during the blend drops its older image
                 // immediately. Finish the current fade while the tile is usable.
                 if (good >= 1 && own.Was != null && _v.Time - own.Taken < ComeIn) continue;
@@ -1050,9 +1054,9 @@ namespace WeatherSurfaces
                     // (A photograph in view that is late, over one and a half times Wanted, does not wait behind those that are only just due for being less in view: by its
                     // wrongness alone up to three times Wanted. Where the work is short of what is asked for, as under the measured share (CloudDraw.Govern), all of them
                     // are then late alike, and none at the window's edge many times over: one stood 7.5 s there where the rest had 1.4.)
-                    if (!w.Net && w.Share > 0 && wrong > 1.5 * Wanted) order = Math.Max(order, Math.Min(wrong, 3 * Wanted));
+                    if (!w.Net && w.Share > 0 && wrong > 1.5 * wanted) order = Math.Max(order, Math.Min(wrong, 3 * wanted));
                     Add(w.Key, w.Node, w.Dirs, wrong, order, w.Dist, age);
-                    if (!w.Net) { _backlog += Cost(w.Dist); if (wrong > 2 * Wanted) Urgent += Cost(w.Dist); }
+                    if (!w.Net) { _backlog += Cost(w.Dist); if (wrong > 2 * wanted) Urgent += Cost(w.Dist); }
                 }
             }
             Empty = drawn > 0 ? empty / (double)drawn : 0;

@@ -371,7 +371,7 @@ int TrimOwner(float3 place, float3 normal, bool lands)
             state.Grids[Bridge].Stands = 0.4f;
 
             // (Both without what keeps a face from standing in its own way, which came after: ShelterCheck.Ribs.cs has that.)
-            string both = WithBars(ShaderText.Get("RainDirections.hlsl")) + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + ExposureByTable;
+            string both = WithBars(ShaderText.Get("RainDirections.hlsl")) + ShaderText.Get("FallLeft.hlsl", "#define FALL_BY_MAPS\n#define WS_SHELTER_TEST 16") + ExposureByTable;
             string text = Sky.NewText + both + TrimAsks + @"
 [numthreads(64, 1, 1)]
 void CSTrimCheck(uint3 id : SV_DispatchThreadID)
@@ -568,9 +568,10 @@ void CSWas(uint3 id : SV_DispatchThreadID)
             return places;
         }
 
-        private static string BlocksText(int mode)
+        // (`game`: the text the game's own shaders have, which has no lines in it at all: Overlay.hlsli, FALL_BY_MAPS.)
+        private static string BlocksText(int mode, bool game = false)
         {
-            return Sky.NewText + ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST " + mode) + TrimAsks + @"
+            return Sky.NewText + ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", (game ? "#define FALL_BY_MAPS" : "#define WS_FACE_TEST") + "\n#define WS_SHELTER_TEST " + mode) + TrimAsks + @"
 [numthreads(64, 1, 1)]
 void CSTrimCheck(uint3 id : SV_DispatchThreadID)
 {
@@ -593,7 +594,7 @@ float4 PSBlocks(float4 q : Q) : SV_Target { bool knows; return FallLeftBlocks(q.
             state.Grids[1].Stands = 0.4f;
             const int count = 1 << 16;
             Vector4[] places = SurfacePlaces(grids, 77003, count);
-            string lines = BlocksText(0), none = BlocksText(RainDirections.Safe);
+            string lines = BlocksText(0), none = BlocksText(RainDirections.Safe, true), noneThen = BlocksText(RainDirections.Safe);
             Action<DeviceContext> bind = c => FallShadow.Bind(c.ComputeShader);
             try
             {
@@ -615,6 +616,11 @@ float4 PSBlocks(float4 q : Q) : SV_Target { bool knows; return FallLeftBlocks(q.
                     double msLines = _trimMs;
                     Vector4[] safe = AskTrim(device, none, places, bind);
                     double msNone = _trimMs;
+                    // (The same out of the text that has the lines in it as well, of which the game's is a shorter telling: not one answer may be another.)
+                    Vector4[] then = AskTrim(device, noneThen, places, bind);
+                    int apart = 0;
+                    for (int n = 0; n < count; n++)
+                        apart += safe[2 * n] != then[2 * n] ? 1 : 0;
                     int wetter = 0, known = 0, open = 0, openTraced = 0, high = 0, highOpen = 0, drier = 0;
                     for (int n = 0; n < count; n++)
                     {
@@ -631,9 +637,9 @@ float4 PSBlocks(float4 q : Q) : SV_Target { bool knows; return FallLeftBlocks(q.
                         }
                     }
 
-                    good &= wetter == 0 && known == 0 && highOpen == high && high > 100 && (round == 1 || open > count / 8);
+                    good &= apart == 0 && wetter == 0 && known == 0 && highOpen == high && high > 100 && (round == 1 || open > count / 8);
                     told += (round == 0 ? "" : "; before any of that is ready ") + wetter + " of " + count + " places are wetter than the lines have them, " + open + " are in the rain (" + openTraced + " by the lines), "
-                        + drier + " dry that the lines have wet, " + highOpen + " of " + high + " high over everything are in the rain, " + known + " are said to be known; on this device "
+                        + drier + " dry that the lines have wet, " + highOpen + " of " + high + " high over everything are in the rain, " + known + " are said to be known, " + apart + " answers are not those of the text with the lines in it; on this device "
                         + N(msNone * 1e6 / count, "0.0") + " ms a million places (" + N(msLines * 1e6 / count, "0.0") + " by the lines)";
                 }
 
@@ -681,7 +687,7 @@ float4 PSBlocks(float4 q : Q) : SV_Target { bool knows; return FallLeftBlocks(q.
                 state.Grids[n].Occupied = OccupiedOf(grids[n]);
             const int count = 1 << 16;
             Vector4[] places = SurfacePlaces(grids, 60421, count);
-            string text = Sky.NewText + ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + TrimAsks + @"
+            string text = Sky.NewText + ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define FALL_BY_MAPS\n#define WS_SHELTER_TEST 16") + TrimAsks + @"
 [numthreads(64, 1, 1)]
 void CSTrimCheck(uint3 id : SV_DispatchThreadID)
 {

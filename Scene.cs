@@ -936,6 +936,7 @@ namespace WeatherSurfaces
         // The grids nearest the camera, the one it is inside first. Small boxes sort first so that a
         // ship parked inside a hangar is found before the hangar.
         private static MyCubeGrid _ownGrid;
+        internal static MyCubeGrid Own => _ownGrid;       // the grid the player is seated in or flies, or null
 
         private static MyCubeGrid OwnGrid()
         {

@@ -47,6 +47,7 @@ namespace WeatherSurfaces
 
                 _contextOf = rc => device.GetValue(rc, null) as DeviceContext;
                 harmony.Patch(render, prefix: new HarmonyMethod(typeof(SunShadow), nameof(BeforeLighting)));
+                LightFew.Apply(harmony, lights);
                 SceneTimings.Apply(harmony);
                 try { harmony.Patch(render, postfix: new HarmonyMethod(typeof(SunShadow), nameof(AfterLighting))); }
                 catch (Exception ex) { Plugin.Log("Skipping lighting end measurement: " + ex.Message); }
@@ -68,8 +69,11 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>The list a drawing step of the game writes into, as Direct3D has it.</summary>
+        internal static DeviceContext ContextOf(object list) => _contextOf(list);
+
         // A member of one of the game's own objects, by name, whatever its type is called.
-        private static object Read(object from, string name)
+        internal static object Read(object from, string name)
         {
             if (from == null)
                 return null;
@@ -138,6 +142,14 @@ namespace WeatherSurfaces
 
         // Whichever thread the game is setting its lighting down on. __0 is the list being written, __2 the picture of where the sun reaches.
         private static void BeforeLighting(object __0, object __2)
+        {
+            Prepare(__0, __2);
+            // (Last, when all that the lighting is to read is bound: its time counts as the lighting's own.)
+            if (__0 != null)
+                LightFew.BeforeLighting(__0);
+        }
+
+        private static void Prepare(object __0, object __2)
         {
             NoteShadowMaps();
             if (__0 == null)

@@ -260,14 +260,21 @@ namespace WeatherSurfaces
                     break;
 
                 case "perf":
-                    if (option == "stop" || option == "start" || option == "flash" || option == "materials" || option == "shelter" || option == "faces" || option == "pixels" || option == "directions" || option == "mark" || option == "status" || option == "frame" || option == "watch")
+                    // (These four held the maps of the fall against the lines gone along through the blocks before there were maps. The game's shaders have not got those
+                    // lines any more: only being there they took room that made all that is done to blocks a third dearer. Shaders\FallLeft.hlsl, FALL_BY_MAPS.)
+                    if (option == "shelter" || option == "faces" || option == "pixels" || option == "directions")
+                    {
+                        Say("There is nothing left to compare: the old way of finding rain shelter is gone from the game's shaders. Use /ws perf materials or frame.");
+                        break;
+                    }
+                    if (option == "stop" || option == "start" || option == "flash" || option == "materials" || option == "mark" || option == "status" || option == "frame" || option == "levels" || option == "watch")
                     {
                         Say(PerfTrace.Command(option, args));
                         break;
                     }
                     if (option != null && option != "on" && option != "off")
                     {
-                        Say("Use /ws perf frame, watch, on, off, start, flash, materials, shelter, faces, pixels, directions, mark <text>, status or stop.");
+                        Say("Use /ws perf frame, levels, watch, on, off, start, flash, materials, mark <text>, status or stop.");
                         break;
                     }
                     if (PerfTrace.On && option != "on")

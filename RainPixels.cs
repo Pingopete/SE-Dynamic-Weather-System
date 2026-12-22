@@ -10,7 +10,7 @@ using Device = SharpDX.Direct3D11.Device;
 
 namespace WeatherSurfaces
 {
-    // /ws perf pixels only. Attach a private fourth colour target after each
+    // For /ws perf pixels, which is gone (Shaders\FallLeft.hlsl, FALL_BY_MAPS), and still the place where a fourth target is put beside the game's three: WetKept.cs. Attach a private fourth colour target after each
     // geometry pass has bound the main G-buffer. Rasterisation, clipping and
     // depth testing decide which fragment is counted. No pixel shader UAV.
     internal static class RainPixels
@@ -57,6 +57,11 @@ namespace WeatherSurfaces
         private static void Bind(int pass, object owner, object buffer)
         {
             Capture c = _drawing;
+            if (c == null && WetKept.Wants)
+            {
+                WetKept.Attach(pass == 0 ? _legacy : _instance, owner, buffer);
+                return;
+            }
             if (c == null || !ReferenceEquals(buffer, c.Main) || PerfTrace.PixelSession != _session) return;
             try
             {
@@ -65,6 +70,20 @@ namespace WeatherSurfaces
                 Interlocked.Increment(ref c.Binds[pass]);
             }
             catch (Exception ex) { c.Error = ex.Message; }
+        }
+
+        // The game's own three colour targets for what is solid, and their depth, as they are now. (Also for WetKept.cs, which adds one of its own to them.)
+        internal static bool MainTargets(out object main, out RenderTargetView[] targets, out DepthStencilView depth)
+        {
+            main = null;
+            targets = null;
+            depth = null;
+            if (!Supported) return false;
+            main = _main.GetValue(null);
+            if (main == null) return false;
+            targets = (RenderTargetView[])_targets.GetValue(main);
+            depth = (DepthStencilView)_dsv.GetValue(_binding.GetValue(_depth.GetValue(main)));
+            return targets?.Length == 3 && depth != null && targets[0] != null && targets[1] != null && targets[2] != null;
         }
 
         // The previous frame has been submitted before the next frame's
