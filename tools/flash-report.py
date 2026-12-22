@@ -17,6 +17,11 @@ for line in open(sys.argv[1], encoding='utf-8', errors='replace').read().split('
     elif p[3] not in ('start', 'end', 'mark', 'memory', 'missing'):
         for name, x in zip(p[4].split(',') + ['b', 'c', 'd', 'e', 'f'], v):
             if x is not None:
+                # (The marks of the six shadow maps are one bit each: as one number, two maps that fall out on different frames hide each other.)
+                if p[3] == 'shadow_maps' and name in ('good_by_game', 'good'):
+                    for n in range(6):
+                        rows.setdefault('shadow_maps %s map %d' % (name, n), {})[f] = int(x) >> n & 1
+                    continue
                 key = p[3] + ' ' + name if len(p[4].split(',')) > 1 or v[1] is None else p[3] + ' ' + p[4] + ' ' + name
                 rows.setdefault(key, {})[f] = rows.setdefault(key, {}).get(f, 0) + x
 if not light:
@@ -55,6 +60,9 @@ for key, other in rows.items():
     if aa > 0 and bb > 0:
         found.append((abs(ab) / math.sqrt(aa * bb), ab > 0, key, len(pairs)))
 found.sort(reverse=True)
+for name, means in (('good_by_game', 'as the game marks them'), ('good', 'as they are handed on')):
+    fell = [(n, sum(1 for f in s if back(s, f))) for n, s in ((n, rows.get('shadow_maps %s map %d' % (name, n), {})) for n in range(6))]
+    print('sun shadow maps that go bad or good for one frame alone, %s: %s' % (means, ', '.join('map %d in %d frames' % x for x in fell if x[1]) or 'none'))
 print('recorded values that go back and forth in the same frames (1: always together)')
 for x in found[:15]:
     print('  %.2f %s %s' % (x[0], 'with   ' if x[1] else 'against', x[2]))
