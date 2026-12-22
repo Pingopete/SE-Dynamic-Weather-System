@@ -23,7 +23,7 @@ namespace WeatherSurfaces
                 many = 3;
             bool aloud = Environment.GetEnvironmentVariable("WS_FLEET_ALL") != null;
             string question = LeftQuestion.Replace("0.0, 0.0);", "FallProjectedDrops(place.xyz + ShadowAsk[id.x * 2 + 1].xyz * 0.08, ShadowAsk[id.x * 2 + 1].xyz), 0.0);");
-            string now = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + question;
+            string now = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define FALL_BY_MAPS\n#define WS_SHELTER_TEST 16") + question;
             string[] shaders = { now, StepAlone(now), WithBars(now) };
             using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
                 for (int kind = 0; kind < FleetWays.Length; kind++)
@@ -150,7 +150,7 @@ namespace WeatherSurfaces
         private static void FleetMoves(bool hardware)
         {
             Say("An open deck with rooms on it while the wind turns by half a degree a frame and gusts, 60 frames:");
-            string now = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + LeftQuestion;
+            string now = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define FALL_BY_MAPS\n#define WS_SHELTER_TEST 16") + LeftQuestion;
             string[] shaders = { now, StepAlone(now), WithBars(now) };
             using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             {

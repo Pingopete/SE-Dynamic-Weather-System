@@ -15,7 +15,7 @@ namespace WeatherSurfaces
         private static void Under(bool hardware)
         {
             Say("Under a wide roof, with those lines and without:");
-            string shader = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + LeftQuestion, bare = WithBars(shader);
+            string shader = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define FALL_BY_MAPS\n#define WS_SHELTER_TEST 16") + LeftQuestion, bare = WithBars(shader);
             const int wide = 128;
             var dims = new Vector3I(16, 8, 16);
             var faces = new[] { "floor", "west side of a wall", "east side of a wall", "north side of a wall", "south side of a wall", "a face leaning 45 degrees" };

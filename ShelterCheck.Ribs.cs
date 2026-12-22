@@ -23,6 +23,7 @@ namespace WeatherSurfaces
 
         // A flat top with nothing over it is in the rain from edge to edge, however far the wind lays the rain over. Where the rain leant more than it fell the floor stood in
         // its own way in the map of the fall: dry bars across it, a metre or two apart, that went along it as the wind changed and cut the puddles into ridges (22 December 2026).
+        // (By the text that the game's own shaders have, FALL_BY_MAPS: the lines through the blocks are not in it, so nothing here can lean on them. Under, Rooms and Fleet the same.)
         // Every scene is asked twice, with the lines that see to it and without. WS_RIBS: a folder for pictures of the shares, seen from over the deck.
         private static void Ribs(bool hardware)
         {
@@ -30,7 +31,7 @@ namespace WeatherSurfaces
             string folder = Environment.GetEnvironmentVariable("WS_RIBS");
             if (!string.IsNullOrEmpty(folder))
                 Directory.CreateDirectory(folder);
-            string shader = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + LeftQuestion, bare = WithBars(shader);
+            string shader = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define FALL_BY_MAPS\n#define WS_SHELTER_TEST 16") + LeftQuestion, bare = WithBars(shader);
             const int wide = 256;
             var dims = new Vector3I(16, 8, 16);
             using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))

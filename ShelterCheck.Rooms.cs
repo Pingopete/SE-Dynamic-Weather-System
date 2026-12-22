@@ -31,7 +31,7 @@ namespace WeatherSurfaces
             string folder = Environment.GetEnvironmentVariable("WS_ROOMS");
             if (!string.IsNullOrEmpty(folder))
                 Directory.CreateDirectory(folder);
-            string now = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define WS_FACE_TEST\n#define WS_SHELTER_TEST 16") + LeftQuestion;
+            string now = ShaderText.Get("RainDirections.hlsl") + ShaderText.Get("FallLeft.hlsl", "#define FALL_BY_MAPS\n#define WS_SHELTER_TEST 16") + LeftQuestion;
             string[] shaders = { now, StepAlone(now), WithBars(now) };
             const int cell = 16;
             var dims = new Vector3I(40, 9, 24);

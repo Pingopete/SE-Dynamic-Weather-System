@@ -15,9 +15,9 @@ namespace WeatherSurfaces
         // for each of them, the row's own step there: it begins with 0, never goes back, and ends with the row's last step.
         //
         // The lines as they stand, 22 December 2026, by what was measured outside the game (3840 x 2160; what each row saves there is in PERFORMANCE.md): the least visible first.
-        //   high     what could not be told from full quality side by side: bounce and sky light for half the pixels, its updates and the rain in the air every 2nd frame.
-        //   good     what is only seen on the move, if at all: the first step of wetness, air, sky light and far cloud, and soft light for a quarter of the pixels.
-        //   medium   the same further down.
+        //   high     what could not be told from full quality side by side: the updates of bounce light and the rain in the air every 2nd frame.
+        //   good     what is only seen on the move, if at all: the first step of wetness, air, sky light and far cloud.
+        //   medium   the same further down, and the first coarser picture: soft light for a quarter of the pixels.
         //   low      every row at its last step but the two whose loss shows in a still picture as well.
         //   fastest  those two: only two grids with light of their own, and the small steps at the rims of cloud.
         private static readonly string[] LevelNames = { "full", "high", "good", "medium", "low", "fastest" };
@@ -122,10 +122,10 @@ namespace WeatherSurfaces
             On = true,
             Section = Fewer,
             Label = "Bounce and sky light",
-            Names = new[] { "all pixels", "half", "a quarter" },
-            Values = new[] { 1f, 2f, 4f },
+            Names = new[] { "all pixels", "a quarter" },       // (half saved 0.01 to 0.3 ms since all pixels ask by the quicker way, LightLean.hlsli: no step worth having. LightFew.cs can still do it.)
+            Values = new[] { 1f, 4f },
             Hint = "How many pixels work out the soft light on surfaces for themselves. The others take it from the pixels beside them. Edges, railings and grooves always work it out. Lost at the left: soft light is a trace smoother on fine bumps.",
-            Quality = new[] { 0, 0, 0, 2, 2, 2 },     // (since all pixels ask by the quicker way, LightLean.hlsli, half of them asking saves a tenth of a millisecond: not worth a coarser picture early on)
+            Quality = new[] { 0, 0, 0, 1, 1, 1 },
             Card = FrameTest.Lighting,
         };
 

@@ -250,6 +250,9 @@ namespace WeatherSurfaces
                 try
                 {
                     Add(new Entry { Frame = Frame, Kind = "start", Name = Plugin.BuildStamp ?? "offline", A = Plugin.LoadGeneration });
+                    // (The air worked out over several frames and the rain carried on are the first to ask after when something flashes. The frame tests say it at the head of their table.)
+                    if (Flash)
+                        Add(new Entry { Frame = Frame, Kind = "mark", Name = "PERFORMANCE page: " + (Stands ?? "full quality") });
                     new Thread(() => Write(output)) { IsBackground = true, Name = "Weather Surfaces performance log",
                         Priority = ThreadPriority.BelowNormal }.Start();
                 }

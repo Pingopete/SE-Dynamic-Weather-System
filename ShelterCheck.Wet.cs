@@ -91,6 +91,19 @@ WetMade PSWet(WetSeen i)
         private const float WetDeck = 1.9f;     // how high the eye is over the deck
 
         // The base and the ships by it. `ships`: how many of the five.
+        // How the rain falls in the scene. WS_WET_GALE: so many times as far along as down (over 1 the ridge fix is at work: FallProjectedExposure takes its step along the floor).
+        private static Vector3 WetFalls
+        {
+            get
+            {
+                float.TryParse(Environment.GetEnvironmentVariable("WS_WET_GALE") ?? "", NumberStyles.Float, CultureInfo.InvariantCulture, out float gale);
+                return gale > 0f ? new Vector3(0.946f * 8f * gale, -8f, 0.324f * 8f * gale) : new Vector3(3.5f, -8f, 1.2f);
+            }
+        }
+
+        // What keeps the rain off changes between two frames, as when a roof goes or a door opens: the wind goes round, and the shade of every roof with it. Set by WetRun.
+        private static Action<bool> _wetChanges;
+
         private static WetScene MakeWetScene(int triangles, bool rails)
         {
             var scene = new WetScene();
@@ -153,7 +166,8 @@ WetMade PSWet(WetSeen i)
                         }
                     }
 
-            var state = scene.State = StateOf(scene.Grids, blocks, WetCamera, new Vector3(3.5f, -8f, 1.2f));
+            Vector3 falls = WetFalls;
+            var state = scene.State = StateOf(scene.Grids, blocks, WetCamera, falls);
             for (int n = 0; n < made.Count; n++)
             {
                 state.Grids[n].Occupied = OccupiedOf(made[n]);
@@ -162,7 +176,7 @@ WetMade PSWet(WetSeen i)
             Vector3 east = Vector3.Right, north = Vector3.Forward, up = Vector3.Up;
             for (int way = 0; way < FallShadow.Ways; way++)
             {
-                Vector2 lean = way == FallShadow.Straight ? Vector2.Zero : new Vector2(3.5f / 8f, -1.2f / 8f);
+                Vector2 lean = way == FallShadow.Straight ? Vector2.Zero : new Vector2(falls.X / 8f, -falls.Z / 8f);
                 if (way == FallShadow.Straight)
                     state.Goes[way] = new Vector3(0f, -8f, 0f);
                 for (int m = 0; m < 2 && way != FallShadow.Falling; m++)
@@ -545,6 +559,9 @@ WetMade PSWet(WetSeen i)
                     return read;
                 }
 
+                FallShadow.State asMade = scene.State;
+                Vector3 lasting = asMade.Goes[FallShadow.Lasting];
+                _wetChanges = other => asMade.Goes[FallShadow.Lasting] = other ? new Vector3(-lasting.X, lasting.Y, lasting.Z) : lasting;
                 if (time && only == "light")
                 {
                     Put(WetTimed[0]);
@@ -770,7 +787,7 @@ void PSWhere(WetSeen i, out float4 a : SV_Target0, out float4 b : SV_Target1)
     a = float4((stub_ahead.xyz + stub_right.xyz * ((uv.x * 2.0 - 1.0) * stub_eye.x) + stub_above.xyz * ((1.0 - uv.y * 2.0) * stub_eye.y)) * (0.1 / i.at.z), 1.0);
     b = float4(i.n, 1.0);
 }";
-            string ask = ShaderText.Whole("SamplerState LinearSampler : register(s2);\n#include \"LightRead.hlsli\"\n") + @"
+            string ask = ShaderText.Whole("SamplerState LinearSampler : register(s2);\n#include \"LightRead.hlsli\"\n#include \"LightLean.hlsli\"\n") + @"
 Texture2D<float4> Where : register(t0);
 Texture2D<float4> Which : register(t1);
 RWTexture2D<float4> Says : register(u0);
@@ -779,7 +796,7 @@ RWTexture2D<float4> Says : register(u0);
     float4 p = Where[i.xy];
     if (p.w < 0.5) return;
     float3 n = Which[i.xy].xyz;
-    LLLight l = LLAsk(p.xyz, n, reflect(normalize(p.xyz), n));
+    LLLight l = LLAskLean(p.xyz, n, reflect(normalize(p.xyz), n));
     Says[i.xy] = float4(dot(l.falls, 1.0 / 3.0), dot(l.mirrored, 1.0 / 3.0), 0.0, 1.0);
 }";
             var held = new List<IDisposable>();
@@ -869,6 +886,7 @@ RWTexture2D<float4> Says : register(u0);
                     double read = Least(() =>
                     {
                         LightLattice.Bind(context.ComputeShader);
+                        LightLattice.BindLean(context.ComputeShader);
                         context.ComputeShader.SetSampler(2, linear);
                         context.ComputeShader.SetShaderResource(0, seen[0]);
                         context.ComputeShader.SetShaderResource(1, seen[1]);
@@ -1031,6 +1049,28 @@ Three PSThree(float4 at : SV_Position) { Three o; o.a = at.x / 64.0; o.b = 0.6; 
                         }
                         byte[][] still = read();
                         Say("  " + name + " " + step.Name.PadRight(8) + "standing still: " + WetApart(full, still, wide, high));
+                        // What keeps the rain off is another from one frame to the next. Within the row's own count of frames nothing may be left of what was kept.
+                        {
+                            _wetChanges(true);
+                            for (int n = 0; n < step.Every; n++)
+                            {
+                                put(step);
+                                draw(now, nowLand);
+                            }
+                            byte[][] after = read();
+                            put(WetTimed[0]);
+                            draw(now, nowLand);
+                            byte[][] whole = read();
+                            double left = WetMuch(whole, after, wide, high), usual = WetMuch(full, still, wide, high), went = WetMuch(full, whole, wide, high);
+                            Judge(went > 0.2 && left <= usual + 0.1, name + " " + step.Name + ": the shelter changes (" + N(went, "0.00") + "% of the blocks by over a tenth); " + step.Every + " frames on " + N(left, "0.00") + "% are still off, and standing still "
+                                + N(usual, "0.00") + "%");
+                            _wetChanges(false);
+                            for (int n = 0; n < step.Every; n++)
+                            {
+                                put(step);
+                                draw(now, nowLand);
+                            }
+                        }
                         foreach (var way in WetWays)
                         {
                         // (Each begins from having stood still.)
