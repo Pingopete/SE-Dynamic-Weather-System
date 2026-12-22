@@ -5790,6 +5790,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
 
                 BordersOver(device, _context, target, depth, data.SunGives);
+                FlashGrid.Take(device, _context, target);
 
                 // Keep the last sample while the oldest copy is still in flight.
                 Diag.Draw.At("poll camera weather copy");
@@ -6087,6 +6088,28 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //                 whole TestTipEvery degrees (0: no stops).
         //   TestFlashGrid 1: the light in view, mean of each of 16 x 9 parts of the picture and frame by frame, goes to <name>.grid, with what the maps were.
         public static float TestGameMaps = 0f, TestGameMapsNear = 3f, TestGameMapsLate = 3f, TestTip = 1f, TestTipTo = -999f, TestTipFrom = 30f, TestTipHold = 0f, TestTipEvery = 0f, TestFlashGrid = 0f;
+        //   TestPanEvery  over 1: the camera turns by TestPan on every so many-th picture only, as a picture drawn faster than the game steps. Of each picture whose view is that of the one before it is told
+        //                 (TestFlickerSays) how much of it is another nevertheless.
+        public static float TestPanEvery = 1f;
+        //   TestGameMapsBeams  with TestGameMaps: a lattice of beams so many metres up the line to the sun, 40 m across, each half a metre wide and two metres from the next, is in the maps too (its shade
+        //                 alone: it is not in the picture).
+        public static float TestGameMapsBeams = 0f;
+
+        private static Vector3[] BeamsMake(Vector3 sun, Vector3 right)
+        {
+            if (TestGameMapsBeams <= 0f)
+                return null;
+            var all = new System.Collections.Generic.List<Vector3>();
+            Vector3 across = Vector3.Normalize(Vector3.Cross(sun, right)), along = Vector3.Cross(across, sun), mid = sun * TestGameMapsBeams;
+            for (int n = -10; n <= 10; n++)
+                for (int way = 0; way < 2; way++)
+                {
+                    Vector3 l = way == 0 ? across : along, w = way == 0 ? along : across;
+                    Vector3 a = mid + w * (n * 2f - 0.25f) - l * 20f, b = a + w * 0.5f, c = b + l * 40f, d = a + l * 40f;
+                    all.AddRange(new[] { a, b, c, a, c, d });
+                }
+            return all.ToArray();
+        }
         internal static DepthStencilState TestNoDepth => _noDepth;
 
         private static float[] TipMake(int shots)
@@ -6917,12 +6940,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         System.Text.StringBuilder grid = flicker && TestFlashGrid > 0.5f ? new System.Text.StringBuilder() : null;
                         Vector3 stoodAt = new Vector3(float.NaN), stoodTo = new Vector3(float.NaN);
                         using (MoonCheck.GameMaps gameMaps = TestGameMaps > 0.5f && flicker && terrainOn
-                            ? new MoonCheck.GameMaps(device, new Vector3D(out_.X, out_.Y, out_.Z) * ((double)low + height), low, hill, (int)TestGameMapsNear, (int)TestGameMapsLate) : null)
+                            ? new MoonCheck.GameMaps(device, new Vector3D(out_.X, out_.Y, out_.Z) * ((double)low + height), low, hill, (int)TestGameMapsNear, (int)TestGameMapsLate, BeamsMake(sun, right)) : null)
                         for (int shot = 0; shot < shots; shot++)
                         {
                         // Where the camera has got to by this measured frame, and which way it has turned (it stands still while the picture is first built up).
                         Vector3 gone = startForward * (TestMove * (shot + TestStart)) + startRight * (TestSide * (shot + TestStart));
-                        float turned = MathHelper.ToRadians(TestPan) * (shot + TestStart);
+                        float turned = MathHelper.ToRadians(TestPan) * (TestPanEvery > 1.5f ? (float)Math.Floor((shot + TestStart) / TestPanEvery) : shot + TestStart);
                         if (flight != null)
                         {
                             gone = startRight * (float)flight[shot].Right + out_ * (float)flight[shot].Up + flightAhead * (float)flight[shot].Ahead;
@@ -7594,6 +7617,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                         if (flicker)
                         {
+                            int by16 = 0, by48 = 0;
                             for (int y = 0; y < tall; y++)
                             {
                                 byte* from = floaty ? pixels + y * wide * 4 : (byte*)box.DataPointer + y * box.RowPitch;
@@ -7604,10 +7628,18 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                     lightSum[n] += light;
                                     lightSquares[n] += light * light;
                                     if (shot > 0)
-                                        lightMoved[n] += Math.Abs(light - lightLast[n]);
+                                    {
+                                        float by = Math.Abs(light - lightLast[n]);
+                                        lightMoved[n] += by;
+                                        by16 += by > 16f ? 1 : 0;
+                                        by48 += by > 48f ? 1 : 0;
+                                    }
                                     lightLast[n] = light;
                                 }
                             }
+
+                            if (TestFlickerSays > 0.5f && TestPanEvery > 1.5f && shot > 0)
+                                _flickerLines.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "\n  shot {0}: {1} the view of the last: {2:0.00} of a thousand pixels differ by more than 16, {3:0.000} by more than 48", shot, (int)((shot + TestStart) % TestPanEvery) != 0 ? "STILL" : "turned from", by16 * 1000.0 / (wide * tall), by48 * 1000.0 / (wide * tall));
                         }
 
                         if (_seenInto != null)
@@ -9227,6 +9259,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         {
             LightRelease();
             BodiesRelease();
+            FlashGrid.Release();
             CloudDraw.Release();
             ReleasePictures();
             CloudMaps.Release();

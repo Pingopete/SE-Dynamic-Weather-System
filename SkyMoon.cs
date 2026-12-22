@@ -25,6 +25,7 @@ namespace WeatherSurfaces
         {
             into.Add(new[] { MoonCloudText, "PSMoonCloud", "ps_5_0" });
             MoonShadow.Shaders(into);
+            FlashGrid.Shaders(into);
         }
 
         /// <summary>

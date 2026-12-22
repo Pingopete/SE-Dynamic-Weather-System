@@ -12,6 +12,12 @@ starts with recording off. The last row says why the recording ended and how
 many events were dropped. The writer flushes about five times per second and
 stops around 256 MiB. Treat an absent end row as an interrupted capture.
 
+If the sky flashes, hold the view at which it does and use `/ws perf flash`.
+It records everything a normal recording does, and the light of the picture
+by parts in every frame, for ten seconds, and stops by itself. The picture
+does not change. If the parts are steady while the screen flashes, the cause
+comes after the sky: the game's exposure, bloom or flare.
+
 ## Measuring material costs at a fixed view
 
 After the built-in overlay has finished loading, face the base and run

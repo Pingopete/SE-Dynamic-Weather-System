@@ -48,6 +48,9 @@ namespace WeatherSurfaces
                         return "Pixel capture unavailable. See the Weather Surfaces log for the missing render hooks.";
                     return Begin(Path.Combine(DataFolder.Weather, "perf"), true, option == "shelter",
                         option == "faces" || option == "pixels", option == "pixels", option == "directions");
+                case "flash":
+                    if (s != null) return "Already recording. Use /ws perf stop first.";
+                    return StartFlash(Path.Combine(DataFolder.Weather, "perf"));
                 case "mark":
                     if (s == null) return "Start with /ws perf start.";
                     string label = args.Length > 2 ? string.Join(" ", args, 2, args.Length - 2) : "mark";
@@ -59,28 +62,39 @@ namespace WeatherSurfaces
                 case "stop":
                     return Stop("stop");
                 default:
-                    return "Use /ws perf start, materials, shelter, faces, pixels, directions, mark <text>, status, stop, on or off.";
+                    return "Use /ws perf start, flash, materials, shelter, faces, pixels, directions, mark <text>, status, stop, on or off.";
             }
         }
 
         internal static string Start(string directory) => Begin(directory, false);
 
         private static string Begin(string directory, bool materials, bool shelter = false, bool faces = false, bool pixels = false, bool directions = false)
+            => Open(directory, new Session { Materials = materials, Shelter = shelter, Faces = faces, Pixels = pixels, Directions = directions });
+
+        /// <summary>Ten seconds, with the light of the finished sky picture by parts, frame by frame (FlashGrid.cs).</summary>
+        internal static string StartFlash(string directory)
         {
-            var s = new Session { Materials = materials, Shelter = shelter, Faces = faces, Pixels = pixels, Directions = directions };
+            FlashGrid.Again();
+            return Open(directory, new Session { Flash = true });
+        }
+
+        private static string Open(string directory, Session s)
+        {
             if (Interlocked.CompareExchange(ref _active, s, null) != null) return "Already recording.";
             try
             {
                 Perf.Enabled = true;
                 s.Begin(directory);
-                if (directions)
+                if (s.Flash)
+                    return "Recording the flash for ten seconds. Hold the view at which the sky flashes. Cancel with /ws perf stop.";
+                if (s.Directions)
                     return "Comparing rain shadows with normal rendering for 59 seconds. Keep this view still. Cancel with /ws perf stop.";
-                if (pixels)
+                if (s.Pixels)
                     return "Counting rain map hits and fallback reasons. Hold this view for 9 seconds. Cancel with /ws perf stop.";
-                if (faces)
+                if (s.Faces)
                     return "Block wetness test started. Hold this view for 59 seconds. Surface maps alternate with normal rendering. Cancel with /ws perf stop.";
-                if (materials)
-                    return (shelter ? "Shelter" : "Material") + " test started. Hold this view for 59 seconds. Effects switch off briefly and return automatically. Cancel with /ws perf stop.";
+                if (s.Materials)
+                    return (s.Shelter ? "Shelter" : "Material") + " test started. Hold this view for 59 seconds. Effects switch off briefly and return automatically. Cancel with /ws perf stop.";
                 return "Recording to WeatherSurfaces\\perf\\" + s.Name + ". Use /ws perf stop to finish.";
             }
             catch
@@ -92,6 +106,8 @@ namespace WeatherSurfaces
 
         // The test belongs to this recording alone. Nothing is written to
         // settings or carried across stop, writer failure or hot reload.
+        internal const double FlashMs = 10000;
+        internal static bool TakingFlash => Volatile.Read(ref _active)?.Flash == true;
         internal static bool TestingShelter => Volatile.Read(ref _active)?.Shelter == true;
         internal static bool TestingFaces => Volatile.Read(ref _active)?.Faces == true;
         internal static bool TestingDirections => Volatile.Read(ref _active)?.Directions == true;
@@ -124,6 +140,7 @@ namespace WeatherSurfaces
         internal static string CheckMaterialTest()
         {
             var s = Volatile.Read(ref _active);
+            if (s != null && s.Flash && Ms(Stopwatch.GetTimestamp() - s.Started) >= FlashMs) return Finish(s, "flash complete");
             if (s == null || !s.Materials) return null;
             if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
                 return Finish(s, "material test interrupted");
@@ -174,7 +191,7 @@ namespace WeatherSurfaces
 
         private sealed class Session
         {
-            internal bool Materials, Shelter, Faces, Pixels, Directions;
+            internal bool Flash, Materials, Shelter, Faces, Pixels, Directions;
             internal readonly long Started = Stopwatch.GetTimestamp(), FirstFrame = Frame + 1;
             internal readonly bool WasEnabled = Perf.Enabled;
             internal readonly string Name = "flight-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)
