@@ -785,6 +785,11 @@ static float4 OneBody = 0.0;                                    // the first bod
 static float OneMid = 0.0, OneRest = 0.0;                       // how far off the middle of what is seen of it is, and of the rest
 static float NearLooksMost = 1e9;                               // a line that has had so many looks gives what it has (the cap of near-far-plan.md, 160 for the list's lines)
 static float NearLooked = 0.0;
+// (For a recording, CSNear's counts.) A ray that was not walked from its beginning and was in cloud at its first look: how many metres in (less than nothing: it was not). It was to
+// begin in front of the cloud (CSNearWish), and from inside it brings back the dark of the cloud in place of its lit face.
+static float NearBeganIn = -1.0;
+// 1: the game's own shadow maps took the sun from cloud on this line. (Looking up from open ground, nothing solid stands between a cloud and the sun.)
+static float NearShaded = 0.0;
 static bool NearCapped = false;
 static bool NearOwnDir = false;                                 // the line goes this way, and not through the pixel its uv says (the map's lines, kind 1)
 static float3 NearDir = float3(0.0, 0.0, 1.0);
@@ -936,6 +941,8 @@ float NearLook(float3 p, bool wisps, float t, out float h, out float rainy, out 
             float at = max(t - max(deep, 0.0), 0.0);
             if (OneFaceAt < 0.0)
                 OneFaceAt = at;
+            if (OneFrom > 0.0 && t <= OneFrom + 1.0 && deep > 0.0)
+                NearBeganIn = deep;
             OneBegins(at, where4, through, reached, counted, sums, hazed, warm4);
         }
         else

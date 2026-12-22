@@ -28,6 +28,8 @@ namespace WeatherSurfaces
         /// <summary>For the checks (offline pictures): so many frames of the new drawing are drawn before the picture's own, the camera standing (the map's store fills
         /// in that time); and the work the map may spend a frame, in place of its share of the lid (0: its share). A small picture's lid buys less than one photograph.</summary>
         public static float TestDrawWarm = 0f, TestDrawWind = 0f, TestDrawWork = 0f, TestDrawWaits = 1f;
+        /// <summary>(Offline, Sky.TestFlickerSays: the near rays' and the map's work as the card last told it, not evened out.)</summary>
+        internal static double TestSawNear, TestSawMap;
 
         /// <summary>The map's places are walked so many times finer than the near rays (shorter steps, as many more of them allowed). A photograph is kept
         /// for many frames and each of its places is one line with nothing beside it to even it out: walked as coarsely as a near ray, far cloud came out
@@ -315,6 +317,7 @@ namespace WeatherSurfaces
                 double near, map;
                 if (_nearRays != null && _nearRays.Work(f.Device.ImmediateContext, out near, out map))
                 {
+                    TestSawNear = near; TestSawMap = map;      // (offline only: the raw counts of that frame, for the flicker runs' line a picture)
                     _nearWork = _nearWork <= 0.0 ? near : _nearWork + (near - _nearWork) * 0.25;
                     _mapWork = _mapWork <= 0.0 ? map : _mapWork + (map - _mapWork) * 0.25;
                     double took = MapTook[(int)((_frames + MapTook.Length - (_nearRays.Waits ? 1 : NearRays.Later)) % MapTook.Length)];
@@ -477,7 +480,8 @@ namespace WeatherSurfaces
                 Vector2D ends = DrawContract.Ends(f.Ahead, new Vector3D(_k.CutWent.X, _k.CutWent.Y, _k.CutWent.Z), _k.CutWent.W, -f.CameraFromMiddle, _k.CutBall.W, _k.CutMore.X,
                     _k.CutMore.Y, WeatherState.DrawSlide, WeatherState.DrawFixed * 1000.0, _mapOn);
                 string change = ends.X > 0 ? string.Format(inv, "change straight ahead at {0:0.0} to {1:0.0} km", 0.001 / ends.X, 0.001 / ends.Y) : "near rays draw all of it";
-                return string.Format(inv, "New drawing: near rays {4:0} work, squares cut at {5:0.0} steps; {0}; {1}; map {6:0} work of {3:0}; lid {2:0}", map, change, lid, mapWork, _nearWork, NearTolerance * NearEase, _mapWork);
+                return string.Format(inv, "New drawing: near rays {4:0} work, squares cut at {5:0.0} steps; {0}; {1}; map {6:0} work of {3:0}; lid {2:0}; squares ride at {7:0.0} m, corner at {8:0.00}, {9:0.00}", map, change, lid, mapWork, _nearWork, NearTolerance * NearEase, _mapWork,
+                    _nearRays?.Distance ?? 0f, _nearRays?.GridX ?? 0f, _nearRays?.GridY ?? 0f);
             }
 
             // What does not belong to either part: b8, the cut's lattice and its shader, at this window's size.

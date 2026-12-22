@@ -260,6 +260,10 @@
                 float gameShadow = 1.0;
                 [branch] if (tuneC.w > 0.5 && t < 4000.0)
                     gameShadow = lerp(1.0, WeatherSun(p, t, dir, icy ? 0.0 : min(stride, hides)), saturate(2.0 - t / 2000.0));
+#ifdef NEAR_RAYS
+                if (gameShadow < 0.5)
+                    NearShaded = 1.0;
+#endif
                 float3 stored = 0.0;
                 bool inVolume = false;
                 if (byVolume)

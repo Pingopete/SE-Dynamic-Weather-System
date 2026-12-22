@@ -218,6 +218,9 @@ void CSNear(uint3 id : SV_DispatchThreadID)
     {
         uint2 corner = uint2(ask.what & 4095, (ask.what >> 12) & 2047) - 16;
         OneAnswers r = OneAsked(ask, corner);
+        // (Word 25 of the counts: near rays with an answer that is not a number. The lay shows the game's own picture wherever one of them reaches: Lay, Sky.cs.)
+        if (!all(isfinite(r.a)) || !all(isfinite(r.b)) || !all(isfinite(r.c)) || !all(isfinite(r.d)))
+            NearCounts.InterlockedAdd(100, 1);
         // (Two lots: all answers stand at their places among the finest corners.)
         [flatten] if (oneLast.w > 0.5)
             corner *= (uint)(16.0 / (float)(1u << ((ask.what >> 23) & 7u)) / oneLast.z + 0.5);
@@ -233,4 +236,12 @@ void CSNear(uint3 id : SV_DispatchThreadID)
     NearCounts.InterlockedAdd(12 * kind + 4, (uint)NearLooked);
     if (NearCapped)
         NearCounts.InterlockedAdd(12 * kind + 8, 1);
+    // (For a recording. Words 21 and 22: near rays that began inside cloud, and how many metres in, added up. Word 24: near rays whose cloud the game's own shadows took the sun from.)
+    [branch] if (kind == 0 && NearBeganIn > 0.0)
+    {
+        NearCounts.InterlockedAdd(84, 1);
+        NearCounts.InterlockedAdd(88, (uint)min(NearBeganIn, 1e5));
+    }
+    if (kind == 0 && NearShaded > 0.5)
+        NearCounts.InterlockedAdd(96, 1);
 }
