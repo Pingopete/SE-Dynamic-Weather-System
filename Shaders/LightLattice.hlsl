@@ -17,6 +17,7 @@ cbuffer LLRun : register(b13)
     uint4 job;          // x: the lattice; y: points a side of 64 to go over in this go, the first; z: how many; w: which sweep
     int4 boxLow;        // the box of points asked, from the lattice's first point; w: per mille of the new answer to mix in, 0: the plain mean of all sweeps
     uint4 boxMany;      // w: rays to a point
+    float4 lagOn;       // xyz: how far the camera has gone since the grids were placed, in the world's axes (LightLattice.Card.cs, Lay: the land's rows are laid from the camera, the grids' from where it was then)
 };
 
 float3 LLAxis(uint k) { float s = (k & 1) ? -1.0 : 1.0; return k < 2 ? float3(s, 0, 0) : k < 4 ? float3(0, s, 0) : float3(0, 0, s); }
@@ -457,9 +458,19 @@ Texture3D<uint> Had : register(t3);     // (job.w = 1: a copy of Clear as it sta
 RWTexture3D<uint> Clear : register(u0);
 
 // Whether anything of another thing h lies in a cube of g (its middle and half its side, in g's metres). True also where that cannot be said.
+//
+// Between a grid and the land it is asked where the two truly lie to each other, not where this frame's rows put them: those are out by as far as the camera has gone
+// since the grids were placed (lagOn), in this frame by one length and in the frame that reads by another. What is written here is read in frames to come, so it must
+// not keep this frame's slip: the reading's own, which LL_LAG allows for, is then all there is. (Without this, lattices first asked or looked at again while the camera
+// was going fast said "nothing of the land here" of cubes the ground lay in, and went on saying so once it stood still.)
 bool LLOtherIn(uint g, uint h, float3 mid, float half)
 {
-    float3 c = LLInto(h, LLOut(g, mid)) - llLow[h].xyz;
+    float3 seen = LLOut(g, mid);
+    if (h == LL_LAND)
+        seen -= lagOn.xyz;
+    else if (g == LL_LAND)
+        seen += lagOn.xyz;
+    float3 c = LLInto(h, seen) - llLow[h].xyz;
     float3 r = (abs(LLTurnInto(h, LLTurnOut(g, float3(1, 0, 0)))) + abs(LLTurnInto(h, LLTurnOut(g, float3(0, 1, 0)))) + abs(LLTurnInto(h, LLTurnOut(g, float3(0, 0, 1))))) * half;
     float part = llSize[h].x;
     int3 many = (int3)(llCells[h].xyz * 4.0 + 0.5), lo = (int3)floor((c - r) / part), hi = (int3)floor((c + r) / part);

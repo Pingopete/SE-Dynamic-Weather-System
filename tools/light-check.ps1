@@ -7,8 +7,10 @@
 # "swap": a ship goes from among the nearest grids, comes back, drives and comes to rest: only the points near it may ask again, and the light must be as right as asked from nothing.
 # "pace": work that can wait keeps to its share of the card's time, by made-up answers of the card and on the lattices themselves; with no clock it is one count of points; new work has the whole count.
 # "same": the reading of the light gives, bit for bit, what the reading of the installed build c493ca6 gave (tools\light-read-was.hlsli), asked some hundreds of thousands of things in every state the lattices can be in; and how many readings of pictures a surface costs, then and now.
+# "cubes": the same question asked of everything, whoever sees it: every cube of every lattice and every face of every thing and of the land, old reading against new in one shader, in states "same" has not (hilly ground, thin walls, posts, a doorway, six things, a hall whose lattice goes along, the lattices asked while the camera has gone on since the grids were placed). With $env:WS_LIGHT_OLD = Shaders\LightRead.hlsli as git keeps it for c493ca6 the old reading is taken from that; without it from tools\light-read-was.hlsli.
+# "pictures": needs $env:WS_LIGHT_WAS_CODE (as "draw"). The hard place of "cubes" drawn by both shaders from the same lattices, inside, through a doorway and outside, in five states of the lattices; $env:WS_LIGHT_STATE (1 to 5) and WS_LIGHT_VIEW narrow it.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace,same] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace,same,cubes,pictures] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
 # -Hardware only through docs-research/tools/night/card.ps1. The last line is LIGHT CHECK PASSED or LIGHT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

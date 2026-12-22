@@ -51,6 +51,7 @@ namespace WeatherSurfaces
             TimeOpen(device);
             GpuTime.Open(_context);
             CommonShaderStage stage = _context.ComputeShader;
+            _lagOn = (Vector3)(told.Camera - told.CameraThen);
             Meet(told);
             Rest(told);
             Resettle(told);
@@ -115,7 +116,7 @@ namespace WeatherSurfaces
                 using (ShaderBin.Built built = ShaderBin.Compile(TextOf(part), "main", "cs_5_0"))
                     Parts[part] = new ComputeShader(device, built.Bytecode);
             _numbers = new Buffer(device, new BufferDescription(Vectors * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
-            _run = new Buffer(device, new BufferDescription(48, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _run = new Buffer(device, new BufferDescription(64, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
             _discs = new Buffer(device, new BufferDescription(Discs.Length * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
             Array.Clear(Discs, 0, Discs.Length);
             _context.UpdateSubresource(Discs, _discs);
@@ -323,6 +324,18 @@ namespace WeatherSurfaces
 
         internal static float ReachNow => Numbers[TurnAt].W;
 
+        /// <summary>For the check: in how many lattices what LLClear says of the blocks is not gone by somewhere this frame (Doubts).</summary>
+        internal static int DoubtedNow
+        {
+            get
+            {
+                int count = 0;
+                for (int f = 0; f < Fields; f++)
+                    count += Numbers[DoubtAt + f * 2 + 1].X > Numbers[DoubtAt + f * 2].X ? 1 : 0;
+                return count;
+            }
+        }
+
         private static int Wrapped(int at, int many) => (at % many + many) % many;
         private static unsafe float Bits(uint v) => *(float*)&v;
 
@@ -332,7 +345,11 @@ namespace WeatherSurfaces
         private struct Job
         {
             public int Field, First, Count, Sweep, LowX, LowY, LowZ, Mix, ManyX, ManyY, ManyZ, Rays;
+            public float LagX, LagY, LagZ, LagW;
         }
+
+        // How far the camera has gone since the grids were placed, this frame: what LLClear says of the land in a grid's cubes is worked out without it (LL_PART 4, LLOtherIn).
+        private static Vector3 _lagOn;
 
         private static void Tell(int f, in Asked ask, Field of, int first, int count, int sweep)
         {
@@ -340,7 +357,7 @@ namespace WeatherSurfaces
             var job = new Job
             {
                 Field = f, First = first, Count = count, Sweep = sweep, LowX = low.X, LowY = low.Y, LowZ = low.Z, Mix = !ask.Again ? 0 : ask.Mix > 0f ? (int)(1000f * ask.Mix) : ask.Anew ? 1000 / Math.Max(ask.Sweep, 1) : (int)(1000f / (2f + 0.6f * ask.Sweep)),
-                ManyX = ask.Size.X, ManyY = ask.Size.Y, ManyZ = ask.Size.Z, Rays = Rays,
+                ManyX = ask.Size.X, ManyY = ask.Size.Y, ManyZ = ask.Size.Z, Rays = Rays, LagX = _lagOn.X, LagY = _lagOn.Y, LagZ = _lagOn.Z,
             };
             _context.UpdateSubresource(ref job, _run);
         }

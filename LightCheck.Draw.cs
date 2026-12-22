@@ -27,6 +27,7 @@ namespace WeatherSurfaces
         }
 
         private static readonly string[] SkyNames = { "noon", "overcast", "lowsun", "moon" };
+        private static Func<Device, Vector3D, int> ViewReady;
 
         private static void Draw(Device device, bool hardware, string vanilla, string folder)
         {
@@ -144,13 +145,29 @@ namespace WeatherSurfaces
                 var into = new RenderTargetView(device, target);
                 owned.Add(into);
 
-                LightLattice.Release();
-                int frames = Settle(device, view.At);
+                // (ViewReady: the check of every cube, LightCheck.Cubes.cs, brings the lattices into a state of its own before the picture is drawn.)
+                int frames;
+                if (ViewReady != null)
+                    frames = ViewReady(device, view.At);
+                else
+                {
+                    LightLattice.Release();
+                    frames = Settle(device, view.At);
+                }
+
+                // (With a state of the check's own the lattices are run once more and then left as they stand: both shaders must draw from the very same lattices, and
+                // in such a state points may still be asking, so that a frame more is another light.)
+                bool ran = false;
                 double Shade(bool lattice, int times)
                 {
                     LightLattice.Told told = Tell(view.At);
-                    if (lattice)
+                    if (lattice && (ViewReady == null || !ran))
+                    {
                         LightLattice.Run(device, told);
+                        ran = true;
+                    }
+                    else if (lattice)
+                        device.ImmediateContext.Flush();
                     else
                         LightLattice.Hold();
                     return Timed(device, times, () =>
