@@ -15,6 +15,9 @@
 #   satellite.ps1 -Out <folder> -Table              runs nothing: writes the table and the sheets again from all the runs that are in the folder
 #   satellite.ps1 -Real <folder of a run> [-Views "a disc,a odd1,a anvil1,b tower2"]    the real cloud drawing of a run's kept weather: the disc (with the cheap view beside it, and in numbers how far they agree), or one of
 #       the places in its places.txt from near by. (-Radii: the disc from nearer.) On the graphics card when it is started through card.ps1 (one job at a time, never while the game runs), otherwise on the processor, which takes many minutes.
+#   satellite.ps1 -Spires <folder of a run>     counts, among the very columns that are drawn, the thin ones that stand by themselves at the run's two kept moments, and adds the worst to its places.txt as spire1 and on. (`spiky` and
+#       `tilted` in the tables go by the cell's own height, width and lean, which its rule holds under those marks: they can not find a thin column of a cell, or a thin lobe of a sheet. Satellite.Spires.cs.)
+#   satellite.ps1 -TakeUp <a run's a.weather> [-Hours 24]     takes a kept weather up, of this build or an older one, with its run's settings, goes on with it, and says by how much it moves at each step and how it comes round
 #
 # -Days 21: the planet's own days of two hours that are counted. -Hours 6: hours of the weather that are followed step by step after that. -Atonce 8: runs side by side. -Threads 1: for the model, in each run. -Seed 5.
 # -Lon 0: degrees, what the satellite hangs over. -Frames 12 -Gap 10: of hours.png, minutes between two. -Again: also runs that are there already (otherwise they are passed over).
@@ -27,6 +30,8 @@ param(
     [string]$From = "",
     [switch]$Table,
     [string]$Real = "",
+    [string]$Spires = "",
+    [string]$TakeUp = "",
     [string]$Views = "a disc",
     [double]$Days = 21,
     [double]$Hours = 6,
@@ -106,6 +111,26 @@ if ($One) {
     $asked = "into=$One;name=$(Split-Path $One -Leaf);days=$($Days.ToString($inv));hours=$($Hours.ToString($inv));every=$Every;threads=$Threads;seed=$Seed;lon=$($Lon.ToString($inv));frames=$Frames;gap=$($Gap.ToString($inv));side=$Side"
     Write-Output ([string]$map.GetMethod("Satellite", $all).Invoke($null, @([string]$asked)))
     Write-Output "RUN DONE"
+    exit 0
+}
+
+# ---- thin pillars that stand by themselves --------------------------------------------------------------------------------
+if ($Spires) {
+    $Spires = (Resolve-Path $Spires).Path
+    (Get-Process -Id $PID).PriorityClass = "BelowNormal"
+    Open-Plugin
+    Use-Settings (Join-Path $Spires "settings.txt")
+    Write-Output ([string]$map.GetMethod("SatelliteSpires", $all).Invoke($null, @([string]"folder=$Spires")))
+    exit 0
+}
+
+# ---- a kept weather gone on with -----------------------------------------------------------------------------------------
+if ($TakeUp) {
+    (Get-Process -Id $PID).PriorityClass = "BelowNormal"
+    $TakeUp = (Resolve-Path $TakeUp).Path
+    Open-Plugin
+    Use-Settings (Join-Path (Split-Path $TakeUp) "settings.txt")
+    Write-Output ([string]$map.GetMethod("SatelliteTakenUp", $all).Invoke($null, @([string]"state=$TakeUp;hours=$($Hours.ToString($inv))")))
     exit 0
 }
 
