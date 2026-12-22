@@ -12,9 +12,10 @@
 
 Texture3D<float> FlashBox : register(t106);
 Texture3D<float2> FlashMean : register(t107);
-Texture2D<float4> FlashNear : register(t108);       // the light of the flash on the nearest cloud round about, with the glow of the air before it; and how far off that is, km
+Texture2D<float4> FlashNear : register(t108);       // the light of the flash on the nearest cloud round about; and how far off that is, km
 Texture2D<float4> FlashMid : register(t109);        // the same for the cloud that is nearest to the flash
 Texture2D<float4> FlashFar : register(t110);        // and for the furthest
+Texture2D<float4> FlashGlow : register(t111);       // how bright the air before each of the three glows (all three colours added up)
 static const float2 FlashLitMany = float2(480.0, 270.0);
 
 // The light of the flashes on cloud at p (from the camera): FlashLit (Sky.cs) with the cloud in the way read from the box.
@@ -68,14 +69,15 @@ float StruckShape(float2 uv, float3 own, float hides, float t)
     return there > 0.0 && isfinite(here) ? clamp(here / there, 0.4, 1.5) : 1.0;
 }
 
-// The light that comes from cloud so far off along a line, if it hides all behind it: the flash's on the cloud, through the air before it, and that air's own glow.
-float3 StruckAt(float3 dir, float2 uv, float t)
+// The flash's light on cloud so far off along a line, through the air before it; and that air's own glow.
+float3 StruckAt(float3 dir, float2 uv, float t, out float glows)
 {
     float2 airs = Meets(dir, AirTop());
     float3 light, shows = 1.0, glow = 0.0;
     [branch] if (airs.y >= airs.x && airs.y > 0.0)
         AirTo(uv, max(airs.x, 0.0), airs.y - max(airs.x, 0.0), min(t, airs.y), light, shows, glow);
-    return StruckLit(Stood(dir, t) * t) * shows + glow;
+    glows = dot(glow, 1.0);
+    return StruckLit(Stood(dir, t) * t) * shows;
 }
 
 // How far off a line comes nearest to a flash (to the one it comes nearest to, if there are two).
@@ -103,6 +105,7 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
     float stretch;
     float3 dir = Line(uv, stretch);
     float4 a = 0.0, m = 0.0, b = 0.0;
+    float3 glows = 0.0;
     [branch] if (StruckComesBy(dir))
     {
         // Where there is cloud round about: each of the near rays' two bodies and the map's, as far as the middles of the places beside this one, so that what a pixel reads between four places has its own cloud in all
@@ -145,14 +148,16 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
 
         [branch] if (furthest > 0.0)
         {
-            b = float4(StruckAt(dir, uv, furthest), furthest * 0.001);
+            b = float4(StruckAt(dir, uv, furthest, glows.z), furthest * 0.001);
             a = m = b;
+            glows = glows.z;
             [branch] if (nearest < furthest * 0.99)
             {
-                a = float4(StruckAt(dir, uv, nearest), nearest * 0.001);
+                a = float4(StruckAt(dir, uv, nearest, glows.x), nearest * 0.001);
                 m = mid <= nearest ? a : b;
+                glows.y = mid <= nearest ? glows.x : glows.z;
                 [branch] if (mid > nearest && mid < furthest)
-                    m = float4(StruckAt(dir, uv, mid), mid * 0.001);
+                    m = float4(StruckAt(dir, uv, mid, glows.y), mid * 0.001);
             }
         }
     }
@@ -160,21 +165,24 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
     OneToA[id.xy] = a;
     OneToB[id.xy] = m;
     OneToC[id.xy] = b;
+    OneToD[id.xy] = float4(glows, 0.0);
 }
 
-// `own`: the cloud's own light here. `lit`: the flash's light in all the air of the line as far as what is solid. Handed back: that light as far as it is seen past the cloud, and the light on the cloud and before it.
-// `showCloud`: how much of the cloud is seen past the rain. (The air's glow counts as before the rain, all of it, as it does where there is no cloud: so there is no outline of cloud seen through the rain.)
+// `own`: the cloud's own light here. `lit`: the flash's light in all the air of the line as far as what is solid. Handed back: that light as far as it is seen past the cloud, and the light on the cloud, `showCloud` of which is seen past the rain.
 float3 Struck(float2 pos, float2 uv, float cloudAt, float hidden, float3 own, float showCloud, float3 lit)
 {
     [branch] if (hidden <= 0.0005)
         return lit;
     float at = cloudAt * 0.001;
-    float4 a = FlashNear.SampleLevel(Smooth, uv, 0), m = FlashMid.SampleLevel(Smooth, uv, 0), b = FlashFar.SampleLevel(Smooth, uv, 0);
+    float4 a = FlashNear.SampleLevel(Smooth, uv, 0), m = FlashMid.SampleLevel(Smooth, uv, 0), b = FlashFar.SampleLevel(Smooth, uv, 0), glows = FlashGlow.SampleLevel(Smooth, uv, 0);
     // (What is nearly as far off as one of them is that one: or the dark cloud round a bright one had a little of its light, as far as the places of the three pictures reach.)
-    float3 on = at < m.w ? lerp(a.rgb, m.rgb, saturate((at - a.w) / max(m.w - a.w, 1e-3) * 1.3 - 0.15)) : lerp(m.rgb, b.rgb, saturate((at - m.w) / max(b.w - m.w, 1e-3) * 1.3 - 0.15));
-    [branch] if (dot(on, 1.0) > 0.0)
-        on *= StruckShape(uv, own, hidden, cloudAt);
-    // (The last breath of a cloud, too thin to be found for the three pictures, has no light in them: it goes out softly, or it ended in steps as wide as their places.)
-    hidden *= showCloud * saturate(hidden * 40.0 - 0.2);
-    return lit * (1.0 - hidden) + on * hidden;
+    float4 one = at < m.w ? float4(a.rgb, glows.x) : float4(m.rgb, glows.y), two = at < m.w ? float4(m.rgb, glows.y) : float4(b.rgb, glows.z);
+    float2 ends = at < m.w ? float2(a.w, m.w) : float2(m.w, b.w);
+    float4 on = lerp(one, two, saturate((at - ends.x) / max(ends.y - ends.x, 1e-3) * 1.3 - 0.15));
+    [branch] if (dot(on.rgb, 1.0) > 0.0)
+        on.rgb *= StruckShape(uv, own, hidden, cloudAt);
+    // (The last breath of a cloud, too thin to be found for the pictures, has no light in them: it goes out softly, or it ended in steps as wide as their places.)
+    hidden *= saturate(hidden * 40.0 - 0.2);
+    // The air's own glow: what is in front of the cloud, and what is beyond it as far as it is seen past the cloud.
+    return lit * lerp(1.0, saturate(on.a / max(dot(lit, 1.0), 1e-9)), hidden) + on.rgb * (hidden * showCloud);
 }
