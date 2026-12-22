@@ -5547,6 +5547,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 bool drawnNew = false;
                 bool requested = CloudDraw.On;
                 CloudDraw.KeepWhileRequested(requested);
+                if (!cloud || !requested)
+                    CloudDraw.Skipped();
                 if (cloud && requested)
                 {
                     var drawing = new DrawFrame
@@ -6148,6 +6150,24 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestPerfFrom, TestPerfTo   the measured pictures they hold for; before and after, everything is at full quality. (A row changed in the middle of a moving picture.)
         //   TestPerfTurns (with TestTime) so many rounds, in each of which every step up to TestPerf's is timed in its turn, so that other work on the card falls on all of them alike; the quickest and the middle one of each are said.
         public static float TestPerf = -1f, TestPerfFrom = 0f, TestPerfTo = 1e6f, TestPerfTurns = 0f;
+        //   TestFlash     how bright a flash of lightning is, three kilometres ahead and to the right, in the measured pictures TestFlashAt and the one after, and again half as bright three pictures on (0: none).
+        //   TestWallBars  over 0: the wall (TestWall) is a railing of bars so many metres apart, each a tenth of that thick, and open between them.
+        public static float TestFlash = 0f, TestFlashAt = 8f, TestWallBars = 0f;
+
+        private static void TestFlashNow(int shot, ref Constants data)
+        {
+            if (TestFlash <= 0f) return;
+            int since = shot - (int)TestFlashAt;
+            float bright = since == 0 || since == 1 ? TestFlash : since == 3 ? TestFlash * 0.5f : 0f;
+            WeatherSurfaces.Lightning.Active = bright > 0f;
+            if (bright <= 0f) return;
+            var ahead = -new Vector3(data.Back.X, data.Back.Y, data.Back.Z);
+            var up = -Vector3.Normalize(new Vector3(data.Planet.X, data.Planet.Y, data.Planet.Z));
+            Vector3 at = ahead * 3000f + new Vector3(data.Right.X, data.Right.Y, data.Right.Z) * 1000f;
+            data.FlashAt0 = new Vector4(at + up * 1200f, bright);
+            data.FlashTo0 = new Vector4(at, 0.37f);
+            data.FlashHue0 = new Vector4(0.9f, 0.95f, 1.3f, 1f);
+        }
         private static string _turnsSaid = "";
 
         private static void TestPerfNow(int shot)
@@ -7032,6 +7052,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                     Vector3 line = right * (((x + 0.5f) / wide * 2f - 1f) * lensX) + up * ((1f - (y + 0.5f) / tall * 2f) * lensY) + forward;
                                     float along = Vector3.Dot(line, lean), ahead = Math.Abs(along) > 1e-6f ? Vector3.Dot(foot, lean) / along : -1f;
                                     bool there = ahead > 0.05f && (TestWallEdge == 0f || Vector3.Dot(line * ahead + gone, startRight) < TestWallEdge);
+                                    if (there && TestWallBars > 0f)
+                                    {
+                                        Vector3 on = line * ahead + gone;
+                                        float across = Vector3.Dot(on, startRight) / TestWallBars, high = Vector3.Dot(on, startUp) / TestWallBars;
+                                        there = across - (float)Math.Floor(across) < 0.1f || high - (float)Math.Floor(high) < 0.1f;
+                                    }
                                     wallDepths[x + y * wide] = there ? 1f / ahead : 0f;
                                 }
                             }
@@ -7137,6 +7163,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             Constants data = Pack(use, ref frame, instead);
                             data.SnowLook.Y = MathHelper.Clamp(TestSnowDiffuse, 0f, 1f);
                             TestLamps(ref data);
+                            TestFlashNow(shot, ref data);
                             // For trying the rain's shadow without the game: a made-up grid of 2.5 m cells round the camera with a roof over one half of it.
                             data.RoomA0 = new Vector4(east / 2.5f, 8f);
                             data.RoomA1 = new Vector4(out_ / 2.5f, 4f);
@@ -9152,6 +9179,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             if (!airWanted || Faults.Holds(Faults.AirGrid))
             {
                 AirStatus = !WeatherState.AirGrid ? "off" : airWanted ? "stopped" : "not in use (it needs the light volume and our own air)";
+                _airFilled = false;     // (what it holds is of some time ago when it is next wanted: worked out whole then, and not read meanwhile, whatever "Air and haze" stands at)
                 context.UpdateSubresource(ref data, _constants);
                 return;
             }
