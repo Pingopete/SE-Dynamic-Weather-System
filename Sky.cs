@@ -1107,7 +1107,12 @@ float VolumeSun(float3 p, bool filterEdges)
         if (all(place == saturate(place)))
         {
             float2 side = min(place.xy, 1.0 - place.xy);
-            float counts = saturate(min(side.x, side.y) * 8.0) * saturate(min(place.z, 1.0 - place.z) * 12.0);
+            // (The box is some forty kilometres deep, whatever its width: the game draws it so far towards the sun. The ends of
+            // its depth are faded over a twelfth of its WIDTH, therefore. Over a twelfth of the depth the maps close by counted for
+            // next to nothing with the view towards the sun, where the camera is at the box's far end: the shade of a roof
+            // came from the maps of far country, in squares of 7 and 38 metres, and light shone through the roof between them.)
+            float deep = length(CascadeMatrix[n]._11_21_31) / max(length(CascadeMatrix[n]._13_23_33), 1e-12);
+            float counts = saturate(min(side.x, side.y) * 8.0) * saturate(min(place.z, 1.0 - place.z) * deep * 12.0);
             // Compare depths before filtering visibility, so foreground rocks do not
             // interpolate their depth into unrelated terrain behind them.
             float here;

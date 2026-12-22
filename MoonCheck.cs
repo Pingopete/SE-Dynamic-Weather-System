@@ -43,6 +43,12 @@ namespace WeatherSurfaces
                         return;
                     }
 
+                    if (what == "near")
+                    {
+                        Near();
+                        return;
+                    }
+
                     Rule();
                     Nights();
                     Maps(what);
