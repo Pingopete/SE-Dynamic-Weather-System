@@ -83,7 +83,7 @@ namespace WeatherSurfaces
                             WeatherState.PerfDropMaps = step;
                             DropSim.TestPlain = plain;
                             if (!Rain(shot.Falls, 14f))
-                                return said.AppendLine("The drop simulation failed.").ToString();
+                                return said.AppendLine("The drop simulation failed: " + Faults.GlassDrops.Message).ToString();
                             if (drops < 0) drops = DropSim.DropCount;
                             ok &= drops == DropSim.DropCount;
                             byte[] picture = DrawOnly(overlay, test, view);
