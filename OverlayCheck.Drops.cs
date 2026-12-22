@@ -296,6 +296,7 @@ namespace WeatherSurfaces
                 Rain(1f, 10f);
                 if (run == 1)
                 {
+                    double[] start = Water(0);        // at full, before any change: what each size is judged against, not the size before it
                     foreach (int to in new[] { 1, 2, 3, 0 })
                     {
                         double[] before = Water(0);
@@ -307,12 +308,13 @@ namespace WeatherSurfaces
                         DropSim.FitNow(DropSim.Main);
                         double took = watch.Elapsed.TotalMilliseconds;
                         double[] after = Water(0);
+                        bool same = DropSim.DropCount == drops;        // (asked before it rains on: twelve steps bring new drops)
                         Rain(1f, 12.01f / 60f);
                         double[] soon = Water(0);
-                        bool right = old.IsDisposed && DropSim.DropCount == drops && DropSim.Main.Resolution == DropSim.SizeAt(DropSim.Resolution, to) && after[0] > before[0] * 0.7 && after[0] < before[0] * 1.4
-                            && soon[2] > before[2] * 0.8 && soon[2] < before[2] * 1.25 && soon[3] > before[3] * 0.65 && soon[3] < before[3] * 1.5;
+                        bool right = old.IsDisposed && same && DropSim.Main.Resolution == DropSim.SizeAt(DropSim.Resolution, to) && after[0] > before[0] * 0.7 && after[0] < before[0] * 1.4
+                            && soon[2] > start[2] * (to == 0 ? 0.88 : 0.85) && soon[2] < start[2] * (to == 0 ? 1.12 : 1.45) && soon[3] > start[3] * (to == 0 ? 0.88 : 0.65) && soon[3] < start[3] * (to == 0 ? 1.12 : 1.15);
                         ok &= right;
-                        said.AppendLine("  to " + PerfPage.DropMaps.Names[to].PadRight(12) + N(after[0] / before[0] * 100, "0") + "% " + N(after[1] / before[1] * 100, "0") + "% in the same frame; the sitting drops twelve steps later " + N(soon[2] / before[2] * 100, "0") + "% " + N(soon[3] / before[3] * 100, "0") + "%; " + N(took, "0.0") + " ms of the drawing thread; ours on the card "
+                        said.AppendLine("  to " + PerfPage.DropMaps.Names[to].PadRight(12) + N(after[0] / before[0] * 100, "0") + "% " + N(after[1] / before[1] * 100, "0") + "% in the same frame; the sitting drops twelve steps later, against full at the start, " + N(soon[2] / start[2] * 100, "0") + "% " + N(soon[3] / start[3] * 100, "0") + "%; " + N(took, "0.0") + " ms of the drawing thread; ours on the card "
                             + N(bytes / 1048576.0, "0") + " MB before, " + N(GpuMemory.CountOwn(out _) / 1048576.0, "0") + " after" + (right ? "" : "  FAILED"));
                     }
                 }
