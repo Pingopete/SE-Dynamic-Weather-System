@@ -59,6 +59,25 @@ namespace WeatherSurfaces
         private static readonly BoundingBox YardSlope = new BoundingBox(new Vector3(6.25f, 0f, 1.875f), new Vector3(11.25f, 2.5f, 6.875f));
         private static readonly Vector3 SlopeUp = Vector3.Normalize(new Vector3(-0.5f, 1f, 0f));
 
+        // The panes: two in the walls of the room, one in its roof, and one that stands under the roof on posts. Flat boxes of glass, a hand's breadth thick; not in the picture of how far off things are, as in the game.
+        private static readonly BoundingBox[] YardPanes =
+        {
+            new BoundingBox(new Vector3(3.78f, 0.625f, -6.25f), new Vector3(3.84f, 2.5f, -3.75f)),
+            new BoundingBox(new Vector3(8.66f, 0.625f, -6.25f), new Vector3(8.72f, 2.5f, -3.75f)),
+            new BoundingBox(new Vector3(5f, 3.66f, -6.25f), new Vector3(7.5f, 3.72f, -3.75f)),
+            new BoundingBox(new Vector3(-6.22f, 0.625f, 2.5f), new Vector3(-6.16f, 2.5f, 6.25f)),
+        };
+        private static readonly string[] PaneNames = { "the west window", "the east window", "the roof window", "the pane under the roof" };
+
+        // And what they take up of the parts of their cells.
+        private static readonly BoundingBox[] PaneParts =
+        {
+            new BoundingBox(new Vector3(3.75f, 0.625f, -6.25f), new Vector3(4.375f, 2.5f, -3.75f)),
+            new BoundingBox(new Vector3(8.125f, 0.625f, -6.25f), new Vector3(8.75f, 2.5f, -3.75f)),
+            new BoundingBox(new Vector3(5f, 3.125f, -6.25f), new Vector3(7.5f, 3.75f, -3.75f)),
+            new BoundingBox(new Vector3(-6.25f, 0.625f, 2.5f), new Vector3(-5.625f, 2.5f, 6.25f)),
+        };
+
         private struct YardHit
         {
             public float Far;           // along the line, in its own lengths; under 0: nothing
@@ -126,6 +145,8 @@ namespace WeatherSurfaces
                     var at = new Vector3((x + ((part & 3) + 0.5f) / 4f - dims.X / 2) * 2.5f, (y + ((part >> 2 & 3) + 0.5f) / 4f - 1f) * 2.5f, (z + ((part >> 4) + 0.5f) / 4f - dims.Z / 2) * 2.5f);
                     bool full = YardSlope.Contains(at) != ContainmentType.Disjoint && Vector3.Dot(at - new Vector3(6.25f, 0f, 0f), SlopeUp) <= 0.01f;
                     foreach (BoundingBox box in YardBlocks)
+                        full |= box.Contains(at) != ContainmentType.Disjoint;
+                    foreach (BoundingBox box in PaneParts)
                         full |= box.Contains(at) != ContainmentType.Disjoint;
                     if (full)
                         BlockCover.Put(cells, n, part, 3);
@@ -223,6 +244,7 @@ namespace WeatherSurfaces
             public float[] Ahead;               // one over how far ahead of the camera, as the game's own depth is read
             public Vector3[] Normals;
             public byte[] What;
+            public bool[] Glass;                // whether a pane is before it, for the paint alone
             public Texture2D Depth, Picture, Behind;
             public ShaderResourceView DepthView, BehindView;
             public RenderTargetView Target;
@@ -230,7 +252,7 @@ namespace WeatherSurfaces
             public YardPicture(Device device, int wide, int tall)
             {
                 Wide = wide; Tall = tall;
-                Ahead = new float[wide * tall]; Normals = new Vector3[wide * tall]; What = new byte[wide * tall];
+                Ahead = new float[wide * tall]; Normals = new Vector3[wide * tall]; What = new byte[wide * tall]; Glass = new bool[wide * tall];
                 var d = new Texture2DDescription { Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource };
                 Depth = new Texture2D(device, d);
                 DepthView = new ShaderResourceView(device, Depth);
@@ -264,6 +286,14 @@ namespace WeatherSurfaces
                     }
 
                     // (A pair of hands and a tool: a block in the lower right corner, half a metre to a metre off.)
+                    float seen = hit.Far > 0f ? hit.Far : 1e9f;
+                    into.Glass[x + y * into.Wide] = false;
+                    foreach (BoundingBox pane in YardPanes)
+                    {
+                        float? through = pane.Intersects(new Ray(now.Eye - now.Went, way));
+                        into.Glass[x + y * into.Wide] |= _yardPanes && through > 0f && through.Value < seen;
+                    }
+
                     if (hands && x > into.Wide * 0.62f && y > into.Tall * (1.3f - 0.8f * x / into.Wide))
                         hit = new YardHit { Far = 0.5f + 0.5f * (into.Tall - y) / into.Tall, Normal = Vector3.Up, What = 2 };
                     into.Ahead[x + y * into.Wide] = hit.Far > 0f ? 1f / hit.Far : 0f;
@@ -281,9 +311,12 @@ namespace WeatherSurfaces
             var light = new Half4[into.Wide * into.Tall];
             for (int n = 0; n < light.Length; n++)
             {
+                // (A pane takes a little of what is behind it, and puts a little grey of its own over it.)
                 Vector3 normal = into.Normals[n];
                 float grey = into.What[n] == 1 ? 0.22f : into.What[n] == 2 ? 0.13f : 0.10f, face = 0.62f + 0.38f * normal.Y;
                 light[n] = into.What[n] == 0 ? new Half4(sky.X, sky.Y, sky.Z, 1f) : new Half4(white * grey * face, white * grey * face * (into.What[n] == 2 ? 0.95f : 1f), white * grey * face * (into.What[n] == 2 ? 0.75f : 1.03f), 1f);
+                if (into.Glass[n])
+                    light[n] = new Half4(FromHalf(light[n].R) * 0.8f + white * 0.012f, FromHalf(light[n].G) * 0.84f + white * 0.016f, FromHalf(light[n].B) * 0.86f + white * 0.02f, 1f);
             }
 
             fixed (Half4* from = light)
@@ -356,7 +389,7 @@ namespace WeatherSurfaces
             context.UpdateSubresource(ref data, _constants);
             _testState = YardState(now, falls, blocks);
             FallShadow.Send(device, context, _testState);
-            _splashTest = new Splashes.Wanted { Camera = now.Camera, Flow = YardWorld(falls), Seconds = seconds };
+            _splashTest = new Splashes.Wanted { Camera = now.Camera, Flow = YardWorld(falls), Seconds = seconds, Panes = YardNet(now, blocks, seconds) };
             want.Wide = into.Wide;
             want.Tall = into.Tall;
             RainDrops.Move((Vector3)(now.Camera - _yardWas), new Vector3(falls.X, falls.Z, falls.Y), Math.Max(seconds, 1e-4f), 1f, 1f, -falls.Y);
@@ -369,6 +402,49 @@ namespace WeatherSurfaces
 
         private static Vector3D _yardWas;
         private static bool _yardMap;
+
+        private static PaneShadow _yardNet;
+        private static List<PaneShadow.Panes> _yardGlass;
+
+        // The net of what reaches the panes, as the drops on glass have it in the game.
+        private static PaneShadow YardNet(YardMoment now, bool blocks, float seconds)
+        {
+            if (!_yardPanes || !blocks)
+                return null;
+            if (_yardGlass == null)
+            {
+                var items = new List<Scene.GlassItem>();
+                foreach (BoundingBox pane in YardPanes)
+                {
+                    var triangles = new List<Scene.ModelTriangle>();
+                    Vector3 middle = pane.Center, half = pane.HalfExtents;
+                    foreach (int axis in new[] { 0, 1, 2 })
+                        foreach (float side in new[] { -1f, 1f })
+                        {
+                            Vector3 out_ = Vector3.Zero, u = Vector3.Zero, v = Vector3.Zero;
+                            out_.SetDim(axis, half.GetDim(axis) * side);
+                            u.SetDim((axis + 1) % 3, half.GetDim((axis + 1) % 3));
+                            v.SetDim((axis + 2) % 3, half.GetDim((axis + 2) % 3));
+                            triangles.Add(Scene.TriangleOf(out_ - u - v, out_ + u - v, out_ + u + v, true));
+                            triangles.Add(Scene.TriangleOf(out_ - u - v, out_ + u + v, out_ - u + v, true));
+                        }
+
+                    middle += YardFirst;
+                    items.Add(new Scene.GlassItem { Water = new PaneWater(), Centre = middle, Radius = half.Length(), Faces = new[] { Vector3.Right }, Places = Scene.PlacesOn(triangles), Outer = Scene.OuterOf(triangles), At = Matrix.CreateTranslation(middle) });
+                }
+
+                _yardGlass = new List<PaneShadow.Panes> { new PaneShadow.Panes { Grid = 5, Items = items.ToArray(), Own = true } };
+            }
+
+            if (_yardNet == null)
+                _yardNet = new PaneShadow();
+            MatrixD toWorld = MatrixD.Invert(YardInv(now.Went));
+            _yardNet.Follow(5, _yardGlass, now.Eye - now.Went + YardFirst);
+            _yardNet.Step(FallShadow.Ask(_testState, toWorld, FallShadow.Falling, 5), FallShadow.Ask(_testState, toWorld, FallShadow.Lasting, 5), seconds, 0.3f, null);
+            return _yardNet;
+        }
+
+        private static bool _yardPanes = true;
 
         // The splashes alone, with what DropsRun has in place for them.
         private static void YardSplashes(Device device, DeviceContext context, YardPicture into, RainDrops.Wanted want, bool draw)
@@ -407,9 +483,13 @@ namespace WeatherSurfaces
         }
 
         // Whether anything solid stands in the way the rain comes to a place: the plain truth, by a line through the yard itself.
-        private static bool YardDry(Vector3 at, Vector3 normal, Vector3 falls)
+        private static bool YardDry(Vector3 at, Vector3 normal, Vector3 falls, bool panes = false)
         {
             Vector3 up = -Vector3.Normalize(falls);
+            var line = new Ray(at + normal * 0.01f, up);
+            for (int n = 0; n < YardPanes.Length && panes; n++)
+                if (YardPanes[n].Intersects(line) != null)
+                    return true;
             return YardLook(at + normal * 0.01f, up).Far > 0f;
         }
 
@@ -442,6 +522,7 @@ namespace WeatherSurfaces
                 foreach (string what in TestSplashWhat.Split('+'))
                 {
                     _yardMap = false;
+                    _yardNet = null;
                     want.Many = TestRain;
                     YardSay("== {0}", what);
                     switch (what)
@@ -449,6 +530,7 @@ namespace WeatherSurfaces
                         case "count": YardCounts(device, context, use, want, falls); break;
                         case "place": YardPlaces(device, context, want, falls); break;
                         case "still": YardStill(device, context, want, falls); break;
+                        case "panes": YardWindows(device, context, want, falls); break;
                         case "time": YardTimes(device, context, want, falls * pace); break;
                         case "pictures": YardPictures(device, context, use, want, falls * pace); break;
                     }
@@ -577,6 +659,8 @@ namespace WeatherSurfaces
                         YardFrame(device, context, into, view.At, want, falls, dt, false, false, null);
                         foreach (Landed one in YardLanded(device, context, view.At, dt))
                         {
+                            if (one.Pane)
+                                continue;       // (those have a check of their own)
                             all++;
                             // How far is the nearest that is solid, along the way it faces?
                             YardHit under = YardLook(one.At + one.Normal * 0.25f, -one.Normal);
@@ -620,11 +704,102 @@ namespace WeatherSurfaces
                 for (int n = 0; n < 30; n++)
                 {
                     YardFrame(device, context, into, sky, want, falls, dt, false, false, null);
-                    some += YardLanded(device, context, sky, dt).Count;
+                    foreach (Landed one in YardLanded(device, context, sky, dt)) some += one.Pane ? 0 : 1;
                 }
 
                 YardJudge(some == 0, "looking at the sky: {0}", some);
             }
+        }
+
+        // The windows: how many land on each, where on it and on which side of it, from outside and from inside, and with the house under way.
+        private static void YardWindows(Device device, DeviceContext context, RainDrops.Wanted want, Vector3 falls)
+        {
+            const float dt = 1f / 60f;
+            var views = new[]
+            {
+                new { Name = "from outside, before the west window", At = YardFrom(new Vector3(0.8f, 1.7f, -5f), 90f, 0f), Speed = Vector3.Zero },
+                new { Name = "from inside the room", At = YardFrom(new Vector3(6.6f, 1.7f, -5f), -90f, -10f), Speed = Vector3.Zero },
+                new { Name = "by the pane under the roof", At = YardFrom(new Vector3(-8f, 1.7f, 4.4f), 90f, 0f), Speed = Vector3.Zero },
+                new { Name = "inside, the house going east at 12 m/s", At = YardFrom(new Vector3(6.6f, 1.7f, -5f), 90f, -10f), Speed = new Vector3(12f, 0f, 0f) },
+            };
+            using (var into = new YardPicture(device, 960, 540))
+                foreach (var view in views)
+                {
+                    int[] landed = new int[YardPanes.Length];
+                    int wrong = 0, inner = 0, off = 0, moved = 0, frames = 300;
+                    double hands = 0.0;
+                    _yardNet = null;
+                    for (int n = 0; n < frames; n++)
+                    {
+                        // (Under way it goes on from frame to frame, and the camera rides in it. The picture of it is the same.)
+                        Vector3 went = view.Speed * (n * dt);
+                        YardMoment now = view.At;
+                        if (view.Speed != Vector3.Zero)
+                            now = new YardMoment { Eye = now.Eye + went, Ahead = now.Ahead, Right = now.Right, Up = now.Up, Went = went, Speed = view.Speed, Camera = now.Camera + (Vector3D)YardWorld(went) };
+                        if (n == 0)
+                            YardSee(context, into, now, want.Lens, false);
+                        YardFrame(device, context, into, now, want, falls, dt, false, false, null);
+                        foreach (Landed one in YardLanded(device, context, now, dt))
+                        {
+                            if (!one.Pane)
+                                continue;
+                            Vector3 at = one.Rides ? one.At : one.At - went;
+                            if (one.Rides != (view.Speed != Vector3.Zero)) moved++;
+                            int which = 0;
+                            while (which < YardPanes.Length && (Vector3.Abs(at - YardPanes[which].Center) - YardPanes[which].HalfExtents).Max() > 0.004f) which++;
+                            if (which == YardPanes.Length) { off++; continue; }
+                            landed[which]++;
+                            Vector3 past = falls - view.Speed;
+                            // (On the face that the rain comes to, and not on the one behind it.)
+                            Vector3 half = YardPanes[which].HalfExtents, from = (at - YardPanes[which].Center) / half;
+                            int axis = half.X < half.Y && half.X < half.Z ? 0 : half.Y < half.Z ? 1 : 2;
+                            if (from.GetDim(axis) * past.GetDim(axis) > -0.9f * Math.Abs(past.GetDim(axis)) || one.Normal.GetDim(axis) * past.GetDim(axis) >= 0f) inner++;
+                            if (YardDry(at + one.Normal * 0.1f, one.Normal, past) && YardDry(at + one.Normal * 0.1f + new Vector3(0f, 0.45f, 0f), one.Normal, past) && YardDry(at + one.Normal * 0.1f - new Vector3(0f, 0.45f, 0f), one.Normal, past)) wrong++;
+                        }
+                    }
+
+                    var said = new StringBuilder();
+                    int all = 0;
+                    foreach (int one in landed) all += one;
+                    bool good = wrong <= all / 100 && inner == 0 && off == 0 && moved == 0;
+                    for (int k = 0; k < landed.Length; k++)
+                    {
+                        // (Where a pane is partly dry the net has the edge to half a metre.)
+                        // (How many there ought to be: thinned with the distance as all are, over the open part of the pane.)
+                        Vector3 past = falls - view.Speed;
+                        double should = 0.0;
+                        BoundingBox pane = YardPanes[k];
+                        Vector3 half = pane.HalfExtents;
+                        int axis = half.X < half.Y && half.X < half.Z ? 0 : half.Y < half.Z ? 1 : 2;
+                        const int cuts = 24;
+                        int open = 0;
+                        for (int i = 0; i < cuts * cuts; i++)
+                        {
+                            Vector3 at = pane.Center, out_ = Vector3.Zero;
+                            at.SetDim((axis + 1) % 3, at.GetDim((axis + 1) % 3) + ((i % cuts + 0.5f) / cuts * 2f - 1f) * half.GetDim((axis + 1) % 3));
+                            at.SetDim((axis + 2) % 3, at.GetDim((axis + 2) % 3) + ((i / cuts + 0.5f) / cuts * 2f - 1f) * half.GetDim((axis + 2) % 3));
+                            out_.SetDim(axis, -Math.Sign(past.GetDim(axis)));
+                            float away = (at - view.At.Eye).Length();
+                            if (away > 0.45f && !YardDry(at + out_ * 0.05f, out_, past, true))
+                            {
+                                open++;
+                                should += Math.Min(Math.Abs(past.GetDim(axis)), 2f * falls.Length()) * 4.0 * half.GetDim((axis + 1) % 3) * half.GetDim((axis + 2) % 3) / (cuts * cuts) * Math.Max(Math.Min(1.0, 25.0 / (away * away)), want.Crowd * Math.Pow(Math.Min(1.0, Math.Max(want.Close, 5f) / away), 4.0)) * MathHelper.Clamp((36f - away) / 16.2f, 0f, 1f);
+                            }
+                        }
+
+                        should *= RainDrops.Near * want.Many;
+                        double got = landed[k] / (frames * dt);
+                        good &= should < 0.5 ? got < 0.5 : Math.Abs(got / should - 1.0) < (open < cuts * cuts * 9 / 10 ? 0.35 : 0.1) + 3.0 / Math.Sqrt(should * frames * dt);
+                        said.AppendFormat(CultureInfo.InvariantCulture, "; {0} {1:0.0} a second (should be {2:0.0})", PaneNames[k], got, should);
+                    }
+
+                    // (What the processor does for them.)
+                    Vector2 took = YardTook(device, context, () => { }, () => { YardFrame(device, context, into, view.At, want, falls, dt, false, false, null); });
+                    _yardPanes = false;
+                    Vector2 less = YardTook(device, context, () => { }, () => { YardFrame(device, context, into, view.At, want, falls, dt, false, false, null); });
+                    _yardPanes = true;
+                    YardJudge(good, "{0}{1}; on dry places {2} (further than half a metre from where it is wet), on the inner face {3}, off the glass {4}, not kept as they should be {5}; for them {6:0.000} ms more on the card", view.Name, said, wrong, inner, off, moved, took.X - less.X);
+                }
         }
 
         // Whether each stays where it was born on the picture while the camera goes and turns: the light of the splashes alone, on black, against where their first places are to be seen now.
@@ -766,6 +941,42 @@ namespace WeatherSurfaces
                     }
                 }
 
+            // What the windows ask of the processor, with far more of them than there are at most places: 400 panes of 2.5 m round the camera, each of twelve triangles; and a model with 1500 triangles of glass gone through once, when it is first met.
+            {
+                YardMoment now = YardFrom(new Vector3(0f, 1.7f, 0f), 0f, 0f);
+                _testState = YardState(now, falls);
+                _yardGlass = null;
+                YardNet(now, true, 0.01f);
+                Scene.GlassItem one = _yardGlass[0].Items[0];
+                var many = new Scene.GlassItem[400];
+                for (int n = 0; n < many.Length; n++)
+                {
+                    many[n] = one;
+                    many[n].Centre = now.Eye + YardFirst + new Vector3(n % 20 * 1.5f - 15f, 6f + (n & 3), n / 20 * 1.5f - 15f);
+                    many[n].At = Matrix.CreateTranslation(many[n].Centre);
+                }
+
+                var net = new PaneShadow();
+                net.Follow(5, new List<PaneShadow.Panes> { new PaneShadow.Panes { Grid = 5, Items = many, Own = true } }, now.Eye + YardFirst);
+                MatrixD toWorld = MatrixD.Invert(YardInv(Vector3.Zero));
+                for (int n = 0; n < 40; n++)
+                    net.Step(FallShadow.Ask(_testState, toWorld, FallShadow.Falling, 5), FallShadow.Ask(_testState, toWorld, FallShadow.Lasting, 5), 1f / 60f, 0.3f, null);
+                YardSay("  400 windows near by, on the processor: " + Splashes.LayTook(net, _testState, want, new Splashes.Wanted { Camera = now.Camera, Flow = YardWorld(falls), Seconds = 1f / 90f }));
+                var glass = new List<Scene.ModelTriangle>();
+                for (int n = 0; n < 1500; n++)
+                {
+                    float a = n * 0.01f, b = a + 0.02f;
+                    glass.Add(Scene.TriangleOf(new Vector3((float)Math.Cos(a), n % 7 * 0.2f, (float)Math.Sin(a)), new Vector3((float)Math.Cos(b), n % 7 * 0.2f, (float)Math.Sin(b)), new Vector3((float)Math.Cos(a), n % 7 * 0.2f + 0.2f, (float)Math.Sin(a)), true));
+                }
+
+                Scene.OuterOf(glass);
+                long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                Scene.GlassFace[] outer = Scene.OuterOf(glass);
+                YardSay("  a model with 1500 triangles of glass, once: {0:0.00} ms ({1} of them outermost)", (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency, outer.Length);
+                _yardGlass = null;
+                _yardNet = null;
+            }
+
             TestTime = times;
         }
 
@@ -778,6 +989,10 @@ namespace WeatherSurfaces
                 new { Name = "deck", At = YardFrom(new Vector3(-3f, 1.75f, -10f), 0f, 35f), Hands = false },
                 new { Name = "wall-edge", At = YardFrom(new Vector3(0.3f, 1.9f, -4f), 0f, 18f), Hands = false },
                 new { Name = "roof-edge", At = YardFrom(new Vector3(-12.5f, 1.75f, 0f), 50f, 18f), Hands = false },
+                new { Name = "window-outside", At = YardFrom(new Vector3(1.6f, 1.75f, -6.2f), 65f, 2f), Hands = false },
+                new { Name = "window-inside", At = YardFrom(new Vector3(6.9f, 1.7f, -4.6f), -98f, -2f), Hands = false },
+                new { Name = "window-roof", At = YardFrom(new Vector3(6.25f, 1.7f, -6.3f), 0f, -55f), Hands = false },
+                new { Name = "window-dry", At = YardFrom(new Vector3(-8.6f, 1.7f, 3f), 70f, 3f), Hands = false },
                 new { Name = "slope", At = YardFrom(new Vector3(3.5f, 1.9f, 4f), 90f, 12f), Hands = false },
             };
             string[] only = TestSplashOnly.Length > 0 ? TestSplashOnly.Split('+') : null;

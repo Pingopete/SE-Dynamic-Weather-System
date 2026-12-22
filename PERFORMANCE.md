@@ -543,6 +543,17 @@ itself adds cost. Compare with a separate ordinary timing run if needed.
 The offline check in `tools/perf-trace-check.ps1` uses software Direct3D.
 It checks frame alignment and timing sums. It cannot predict hardware cost.
 
+## Rain splashes
+
+Splashes are found once, when they are born, and only drawn after that. A
+compute pass looks at up to 8192 random pixels a frame and keeps those where a
+drop would land; windows are chosen on the processor from the glass that the
+drops on glass already follow. The card holds at most 16384 (half a megabyte),
+released with the drops' own storage. Measured on an RTX 5080 at 3840 x 2160 in
+the hardest rain with the owner's settings: about 0.04 ms, and under 0.02 ms on
+the processor. Nothing runs without rain, in snow, or with "Splashes" at 0.
+`tools/splash-check.ps1` counts, places, times and draws them.
+
 ## Idle memory and settings checks
 
 Rain and snow particle storage is allocated only when the renderer searches for

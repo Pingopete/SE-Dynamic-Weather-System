@@ -62,7 +62,7 @@ namespace WeatherSurfaces
         public static readonly Part Shadow = new Part(31, "What keeps the rain off", "rain goes through roofs and into caves");
         public static readonly Part Drops = new Part(18, "Falling drops", "no rain or snow is seen falling close by");
         public static readonly Part EdgeDrips = new Part(35, "Drips from edges", "no water drips from the edges of roofs and rocks");
-        public static readonly Part Splashes = new Part(37, "Rain splashes", "rain lands on ground and blocks without a splash");
+        public static readonly Part Splashes = new Part(37, "Rain splashes", "rain lands without a splash");
         public static readonly Part NearRays = new Part(22, "Rays of the cloud where they are needed", "the cloud is drawn with an even, coarse spacing of rays");
         public static readonly Part CloudMap = new Part(23, "The planet's map of far cloud", "near rays draw the far cloud too");
         public static readonly Part FarPlanets = new Part(25, "Far planets", "other planets are seen without air and cloud, and ours goes out at once at six radii");

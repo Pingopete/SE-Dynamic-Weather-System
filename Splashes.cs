@@ -11,7 +11,7 @@ namespace WeatherSurfaces
 {
     internal static partial class WeatherState
     {
-        // The small splashes where rain lands on ground and blocks (Splashes.cs): how many for the same rain, 1: every drop close by makes one; 0: none. And how large.
+        // The small splashes where rain lands on ground, blocks and windows (Splashes.cs): how many for the same rain, 1: every drop close by makes one; 0: none. And how large.
         public static float Splashes = 1f;
         public static float SplashSize = 1f;
     }
@@ -25,7 +25,7 @@ namespace WeatherSurfaces
     /// How many there are is how many drops land: the falling drops' own number to a cubic metre (Base drop density, Near drop density, Near drop range, the test control), times how fast they
     /// come down (Drop speed), where it rains and as hard as it rains there.
     /// </summary>
-    internal static unsafe class Splashes
+    internal static unsafe partial class Splashes
     {
         private const int SplashBytes = 32;         // (struct Splash in the shader)
         private const int RoomMost = 16384, LooksMost = 8192;
@@ -55,6 +55,7 @@ namespace WeatherSurfaces
             public Vector3D Camera;         // where it is in the world, metres
             public Vector3 Flow;            // how the rain goes through the world, metres a second along its axes
             public float Seconds;           // since the last frame
+            public PaneShadow Panes;        // the windows near by and what of the rain reaches them; null: there are none, or it is not known
         }
 
         /// <summary>How far the sea's surface is from the middle of the planet the camera is at, metres: what is solid under it is not splashed upon. 0: no sea is known of.</summary>
@@ -86,6 +87,7 @@ namespace WeatherSurfaces
         internal static void Shaders(string sky, List<string[]> into)
         {
             into.Add(new[] { TextOf(sky), "CSSplash", "cs_5_0" });
+            into.Add(new[] { TextOf(sky), "CSSplashPanes", "cs_5_0" });
             into.Add(new[] { TextOf(sky), "VSSplash", "vs_5_0" });
             into.Add(new[] { TextOf(sky), "PSSplash", "ps_5_0" });
         }
@@ -97,10 +99,12 @@ namespace WeatherSurfaces
             Release();
             _device = device;
             using (ShaderBin.Built find = ShaderBin.Compile(TextOf(sky), "CSSplash", "cs_5_0"))
+            using (ShaderBin.Built panes = ShaderBin.Compile(TextOf(sky), "CSSplashPanes", "cs_5_0"))
             using (ShaderBin.Built strip = ShaderBin.Compile(TextOf(sky), "VSSplash", "vs_5_0"))
             using (ShaderBin.Built draw = ShaderBin.Compile(TextOf(sky), "PSSplash", "ps_5_0"))
             {
                 _find = new ComputeShader(device, find.Bytecode);
+                _panes = new ComputeShader(device, panes.Bytecode);
                 _strip = new VertexShader(device, strip.Bytecode);
                 _draw = new PixelShader(device, draw.Bytecode);
             }
@@ -120,6 +124,7 @@ namespace WeatherSurfaces
             _ring = GpuMemory.Made(new Buffer(device, new BufferDescription(RoomMost * SplashBytes, ResourceUsage.Default, BindFlags.UnorderedAccess | BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, SplashBytes)), "Splashes.ring");
             _ringInto = new UnorderedAccessView(device, _ring);
             _ringView = new ShaderResourceView(device, _ring);
+            PanesMake(device);
         }
 
         /// <summary>Whether any are to be seen with this rain: 0, none.</summary>
@@ -147,6 +152,8 @@ namespace WeatherSurfaces
             }
 
             Frame frame = Filled(many, want, now, state);
+            int landed = LandedNow = Lay(now.Panes, state, frame, frame.Clock.Y);
+            frame.From0.W = landed;
             _last = frame;
             context.UpdateSubresource(ref frame, _frame);
             if (frame.Looks == 0)
@@ -158,6 +165,8 @@ namespace WeatherSurfaces
             card.SetUnorderedAccessView(6, _ringInto);
             card.Set(_find);
             context.Dispatch(((int)frame.Looks + 63) / 64, 1, 1);
+            if (landed > 0)
+                PanesRun(context, landed);
             card.SetUnorderedAccessView(5, null);
             card.SetUnorderedAccessView(6, null);
             card.SetConstantBuffer(2, null);
@@ -285,7 +294,7 @@ namespace WeatherSurfaces
         }
 
         internal const float LifeIs = Life;
-        internal static bool OnPane(in One one) => false;
+        internal static bool OnPane(in One one) => (one.Kind & 128) != 0;
 
         /// <summary>Lets go of the room for them, when it has not rained for some while (with that of the drops).</summary>
         internal static void ReleaseStorage()
@@ -293,12 +302,14 @@ namespace WeatherSurfaces
             Drop(ref _ringView); Drop(ref _ringInto); Drop(ref _ring);
             Drop(ref _countInto); Drop(ref _count);
             Drop(ref _frame);
+            Drop(ref _landsView); Drop(ref _lands);
+            PanesReset();
         }
 
         internal static void Release()
         {
             ReleaseStorage();
-            Drop(ref _draw); Drop(ref _strip); Drop(ref _find);
+            Drop(ref _draw); Drop(ref _strip); Drop(ref _panes); Drop(ref _find);
             _device = null;
         }
 
@@ -349,7 +360,7 @@ namespace WeatherSurfaces
             double passed = Math.Max(RainDrops.Passed - _splashedAt, 0.0);      // (by the drops' own clock: they stand still when it does)
             _splashedAt = RainDrops.Passed;
             Vector3 flow = RainDrops.Flow;
-            return new Splashes.Wanted { Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 0.1) };
+            return new Splashes.Wanted { Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 0.1), Panes = PaneShadow.Main };
         }
     }
 }

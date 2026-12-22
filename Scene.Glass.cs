@@ -28,6 +28,7 @@ namespace WeatherSurfaces
             public float Radius;
             public Vector3[] Faces;     // unit; one of each pair of opposite ways is enough
             public GlassPlace[] Places; // places spread over its panes, in the frame of the model (all blocks of a kind share them)
+            public GlassFace[] Outer;   // the faces of its panes that something can land on, likewise; null: not known
             public Matrix At;           // and where that model stands on the grid
         }
 
@@ -35,6 +36,14 @@ namespace WeatherSurfaces
         internal struct GlassPlace
         {
             public Vector3 At, Normal;  // (the normal is out of one of its two faces, whichever)
+        }
+
+        /// <summary>A triangle of a pane that has no other glass before it, on the one side or on the other: where rain lands on the pane and is seen to (Splashes.Panes.cs).</summary>
+        internal struct GlassFace
+        {
+            public Vector3 A, B, C, Normal;     // (the normal: one of its two ways out)
+            public float Area;
+            public bool Along, Against;         // open on the side the normal is on; and on the other
         }
 
         /// <summary>All the glass of one grid. Made whole by the game's thread and never changed afterwards.</summary>
@@ -53,6 +62,7 @@ namespace WeatherSurfaces
             public Vector3[] Faces;
             public ModelTriangle[] Triangles;       // the glass alone
             public GlassPlace[] Places;
+            public GlassFace[] Outer;
         }
 
         private static readonly Dictionary<MyModel, ModelGlass> GlassOfModels = new Dictionary<MyModel, ModelGlass>();
@@ -129,7 +139,60 @@ namespace WeatherSurfaces
                     faces.Add(normal);
             }
 
-            return new ModelGlass { Centre = box.Center, Radius = box.HalfExtents.Length(), Faces = faces.ToArray(), Triangles = triangles.ToArray(), Places = PlacesOn(triangles) };
+            return new ModelGlass { Centre = box.Center, Radius = box.HalfExtents.Length(), Faces = faces.ToArray(), Triangles = triangles.ToArray(), Places = PlacesOn(triangles), Outer = OuterOf(triangles) };
+        }
+
+        // A pane is a flat box, and some are two or three behind one another: what comes to it from one side lands on the first face there, not on those behind.
+        private const float PaneThick = 0.3f;       // metres: glass no further before a face than this is of the same pane
+        private const int OuterMost = 4000;         // (a model with more triangles of glass than this is not gone through. The most any block of the game has is 1730)
+
+        internal static GlassFace[] OuterOf(List<ModelTriangle> triangles)
+        {
+            if (triangles.Count > OuterMost)
+                return null;
+            var all = new GlassFace[triangles.Count];
+            for (int n = 0; n < all.Length; n++)
+            {
+                ModelTriangle t = triangles[n];
+                Vector3 normal = Vector3.Cross(t.B - t.A, t.C - t.A);
+                float twice = normal.Length();
+                all[n] = new GlassFace { A = t.A, B = t.B, C = t.C, Area = twice * 0.5f, Normal = twice > 1e-7f ? normal / twice : Vector3.Zero, Along = true, Against = true };
+            }
+
+            var outer = new List<GlassFace>();
+            for (int n = 0; n < all.Length; n++)
+            {
+                GlassFace face = all[n];
+                if (face.Area < 1e-4f)
+                    continue;
+                Vector3 middle = (face.A + face.B + face.C) / 3f;
+                for (int m = 0; m < all.Length && (face.Along || face.Against); m++)
+                {
+                    float far = triangles[m].Size + PaneThick;
+                    if (m == n || Vector3.DistanceSquared(all[m].A, middle) > far * far)
+                        continue;
+                    float faces = Vector3.Dot(all[m].Normal, face.Normal);
+                    if (Math.Abs(faces) < 0.8f)
+                        continue;
+                    float over = Vector3.Dot(all[m].A - middle, all[m].Normal) / faces;       // (how far along the normal the plane of the other is)
+                    if (Math.Abs(over) > PaneThick)
+                        continue;
+                    bool same = Math.Abs(over) < 1e-3f;       // (the same place drawn twice, once for each side: the first of the two counts)
+                    if (same ? m > n : over > 0f ? !face.Along : !face.Against)
+                        continue;
+                    if (!Crosses(triangles[m], middle, face.Normal))
+                        continue;
+                    if (same || over > 0f)
+                        face.Along = false;
+                    if (same || over < 0f)
+                        face.Against = false;
+                }
+
+                if (face.Along || face.Against)
+                    outer.Add(face);
+            }
+
+            return outer.ToArray();
         }
 
         private const float PlacesApart = 0.35f;
@@ -308,7 +371,7 @@ namespace WeatherSurfaces
                 var faces = new Vector3[glass.Faces.Length];
                 for (int i = 0; i < faces.Length; i++)
                     faces[i] = Vector3.TransformNormal(glass.Faces[i], at);
-                GlassFound.Add(new GlassItem { Water = PaneWaterByPart.GetOrCreateValue(entity), Centre = Vector3.Transform(glass.Centre, at), Radius = glass.Radius, Faces = faces, Places = glass.Places, At = at });
+                GlassFound.Add(new GlassItem { Water = PaneWaterByPart.GetOrCreateValue(entity), Centre = Vector3.Transform(glass.Centre, at), Radius = glass.Radius, Faces = faces, Places = glass.Places, Outer = glass.Outer, At = at });
             }
 
             // (A door's panes are in its moving parts, models of their own hung in the door's.)

@@ -1197,7 +1197,7 @@ namespace WeatherSurfaces
 
             AddSection(ref y, "Splashes");
             AddSlider(ref y, "Splashes (x)", 0f, 3f, 2, () => WeatherState.Splashes, v => WeatherState.Splashes = v, 1f, null,
-                "How many splashes rain makes on ground and blocks. They follow the rain and the drop density and speed above. Zero: none.");
+                "How many splashes rain makes on ground, blocks and windows. They follow the rain and the drop density and speed above. Zero: none.");
             AddSlider(ref y, "Splash size (x)", 0.3f, 3f, 2, () => WeatherState.SplashSize, v => WeatherState.SplashSize = v, 1f, null,
                 "How large each splash is.");
 
