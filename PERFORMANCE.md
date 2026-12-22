@@ -272,7 +272,7 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 | Bounce and sky light | a quarter | 0.13 to 0.50 | a trace of grain on fine bumps, seen only enlarged |
 | Bounce light updates | every 2nd, 4th, 8th | 0.20, 0.30, 0.35; in the game 0.28, 0.41, 0.48 (e) | the light follows a changing sky up to 8 frames late |
 | Rain in the air | every 2nd, 3rd, 4th | 0.4, 0.5, 0.6 in heavy rain or snow; nothing without | a little grain, and rain just uncovered is coarser for a moment |
-| Air and haze | every 2nd, 3rd, 4th | 0.6, 0.8, 0.95 (e) | shafts beside moving ships come up to 0.1 s late |
+| Air and haze | every 2nd, 3rd, 4th | 0.6, 0.8 (e), 1.2 (1.64 to 0.41 of the air grid's own time) | shafts beside moving ships come up to 0.1 s late |
 | Wetness and rain shelter | every 2nd, 4th | 0.30, 0.45 (0.37 on the move) | thin lines along wet edges while moving |
 | Sky light updates | half rate, a quarter, an eighth | 0.14, 0.21, 0.25 (e) | the light follows drifting cloud in small steps |
 | Far cloud refresh | half rate, a quarter | 0.35, 0.5 in flight (e); nothing standing still | far cloud changes in slightly larger steps |
@@ -296,6 +296,14 @@ at "full" (from 15.8), 14.4 at "high", 13.2 at "good", 12.4 at "medium",
 measurement of a frame: `/ws perf levels` there is the judge. Measured in
 one go on the joined build, all of the cloud and rain drawing at its lowest
 saves 0.95 ms of 4.64 under a rain deck and 0.38 of 3.09 before a front.
+
+The lower steps keep pictures on the card. At 3840 x 2160, counted from the
+code: air and haze 177 MB, bounce and sky light at a quarter 92, wetness 66,
+rain in the air 11, so about 350 MB with all of them down. They are let go
+within half a minute of going back to full quality, but for the rain's 11.
+At full quality it is 3.5 MB more than before. Where the card's memory is
+already full that can cost more than the row saves: look at the frame time
+for a minute after moving a row, not only at once.
 
 The frame test says at the head of its table, and in the chat when it is
 not full quality, how the page stood. A `/ws perf flash` recording says it in
