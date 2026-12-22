@@ -367,8 +367,13 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
         /// Step 2, slow, safe to run on a background thread: compiles the game's material shaders against the
         /// planned files in a scratch folder. Touches nothing the game reads.
         /// </summary>
+        // How far the check below has got, for the notice on the screen (ShaderNotice.cs).
+        internal static volatile int CheckDone, CheckTotal;
+
         internal static bool Validate(string vanillaShadersDir, string liveDir, Plan plan, out string log)
         {
+            CheckDone = 0;
+            CheckTotal = Variants.Length;
             var sb = new StringBuilder();
             var timings = new StringBuilder();
             string stagingDir = liveDir.TrimEnd('\\', '/') + ".staging-" + Guid.NewGuid().ToString("N").Substring(0, 8);
@@ -393,6 +398,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                         if (!TryCompile(vanillaShadersDir, null, variant, out _, out _))
                         {
                             sb.AppendLine("skipped (not a valid vanilla combination): " + variant);
+                            CheckDone++;
                             continue;
                         }
 
@@ -404,6 +410,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
 
                     timings.AppendLine("  " + timer.ElapsedMilliseconds + " ms, " + instructions + " instructions: " + variant);
                     checkedCount++;
+                    CheckDone++;
                 }
 
                 // The grass, which is drawn by a shader of another kind. If it will not build with

@@ -74,6 +74,7 @@ namespace WeatherSurfaces
                 FrameFeed.Apply(_harmony);
                 ShelterFeed.Apply(_harmony);
                 ShaderMemo.Apply(_harmony);
+                ShaderNotice.Apply(_harmony);
                 Scene.ApplyCameraHook(_harmony);
                 Visor.Apply(_harmony);
                 StockWeather.Apply(_harmony);
@@ -112,10 +113,13 @@ namespace WeatherSurfaces
             Resolved.Fresh();
             Perf.Took("game: planet", updateStarted);
 
-            if (_reloadPending)
+            // (Held back for a frame or two, a third of a second at most, until the notice of it is on the screen: the game stands still on
+            // the last picture it drew, and that picture is to say why.)
+            if (_reloadPending && ShaderNotice.SeenBeforeReload())
             {
                 _reloadPending = false;
                 Diag.Mark("shaders: reload requested (first load)");
+                ShaderNotice.GameReloadAsked();
                 MyRenderProxy.ReloadEffects();
                 ShaderInstaller.NoteLoaded();
                 Log("Requested shader reload.");
@@ -245,6 +249,7 @@ namespace WeatherSurfaces
                     Diag.Mark("shaders: reload requested (new overlay)");
                     // Everything the reload will ask for was compiled moments ago; hand those results straight back.
                     ShaderMemo.Serve(20.0);
+                    ShaderNotice.GameReloadAsked();
                     MyRenderProxy.ReloadEffects();
                     ShaderInstaller.NoteLoaded();
                     Log("Requested shader reload.");
@@ -271,6 +276,7 @@ namespace WeatherSurfaces
             if (ShaderInstaller.Begin(true, out string message))
             {
                 Diag.Mark("shaders: reload requested (by hand, overlay unchanged)");
+                ShaderNotice.GameReloadAsked();
                 MyRenderProxy.ReloadEffects();
                 ShaderInstaller.NoteLoaded();
                 return "Nothing changed in the overlay; the game's shaders were reloaded.";
