@@ -86,8 +86,8 @@ float BoltPastBlocks(float3 p, float3 n, float3 to)
     return through;
 }
 
-// Past what the picture shows: close by for people, plants and stones, and further out for ridges and whatever no map has. What is seen from in front is taken to be as thick as a part of the
-// way gone, so that a post near the camera throws no shadow on the plain behind it.
+// Past what the picture shows: close by for people, plants and stones, and further out for ridges and whatever no map has. What is seen from in front is taken to be as thick as a small part
+// of the way gone, and of how far off it is itself. (With a third of the way a ship was as deep as it was wide and threw squares beside its shadow, and the struts of a cockpit marked the plain.)
 float BoltPastPicture(float3 p, float3 n, float3 l, float dist, float nudge)
 {
     float away = length(p), through = 1.0, first = 0.004 * away + 0.02, last = min(dist * 0.9, max(away * 1.5, 12.0));
@@ -104,7 +104,7 @@ float BoltPastPicture(float3 p, float3 n, float3 l, float dist, float nudge)
         if (any(at != saturate(at)))
             break;
         float there = BoltDeep((int2)(at * boltSize.xy)), behind = deep - there;
-        if (there > 0.0 && behind > first && behind < 0.3 + 0.35 * s)
+        if (there > 0.0 && behind > first && behind < min(0.4 + 0.12 * s, 0.1 + 0.3 * there))
             return 0.0;
     }
 

@@ -35,8 +35,7 @@ namespace WeatherSurfaces
             public Vector4[] High;                      // the slope of the skyline as seen from four heights on it, the lowest first
         }
 
-        private static Task<Skyline> _skyJob;
-        private static float _skyAsked, _skyFor;        // the bolt it is being worked out for, and the one whose skyline is in the texture
+        private static float _skyFor;                   // the bolt whose skyline is in the texture
         private static Skyline _sky;
         private static Texture2D _skyPicture;
         private static ShaderResourceView _skyView;
@@ -46,50 +45,53 @@ namespace WeatherSurfaces
         internal static bool TestSkyReady => _skyFor != 0f && _skyFor == _bolt.Seed;
         internal static double TestSkyTook;
 
-        // Asks for it when another bolt begins, and takes it once it is there. True: that of this bolt is in the texture.
-        private static bool SkylineReady(Device device, Vector3D camera)
+        // Has it worked out for a bolt as soon as that begins, the one that throws no shadow as well: it may have it the next instant.
+        private static void Hills(Chosen bolt, Vector3D camera)
+        {
+            if (bolt.Asked)
+            {
+                if (bolt.Job != null && bolt.Job.IsCompleted)
+                {
+                    bolt.Sky = bolt.Job.Status == TaskStatus.RanToCompletion ? bolt.Job.Result : null;
+                    bolt.Job = null;
+                }
+
+                return;
+            }
+
+            Func<Vector3D, Vector3D> ground = TestGround;
+            Sandbox.Game.Entities.MyPlanet planet = Planets.Now?.Sky?.Planet;
+            Vector3D centre = Planets.Now?.Sky?.Centre ?? Vector3D.Zero;
+            if (ground == null && planet != null)
+                ground = at => planet.GetClosestSurfacePointGlobal(ref at);
+            // (Not for one that is too far off to throw a shadow.)
+            if (ground == null || (bolt.Light - camera).Length() > 9000.0)
+                return;
+            bolt.Asked = true;
+            bolt.Job = Task.Run(() => Work(bolt, centre, camera, ground));
+        }
+
+        // True: that of the bolt that throws the shadow is in the texture.
+        private static bool SkylineReady(Device device)
         {
             if (_skyFor == _bolt.Seed)
                 return true;
-            if (_skyJob != null && _skyJob.IsCompleted)
+            if (_bolt.Sky == null)
+                return false;
+            if (_skyPicture == null)
             {
-                Skyline done = _skyJob.Status == TaskStatus.RanToCompletion ? _skyJob.Result : null;
-                _skyJob = null;
-                if (done != null && done.Seed == _bolt.Seed)
+                _skyPicture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                 {
-                    if (_skyPicture == null)
-                    {
-                        _skyPicture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
-                        {
-                            Width = SkyRings, Height = SkyWays, ArraySize = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float, SampleDescription = new SampleDescription(1, 0),
-                            Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
-                        }), "BoltShadow.skyline");
-                        _skyView = new ShaderResourceView(device, _skyPicture);
-                    }
-
-                    _context.UpdateSubresource(done.High, _skyPicture, 0, SkyRings * sizeof(Vector4));
-                    _sky = done;
-                    _skyFor = done.Seed;
-                    return true;
-                }
+                    Width = SkyRings, Height = SkyWays, ArraySize = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float, SampleDescription = new SampleDescription(1, 0),
+                    Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+                }), "BoltShadow.skyline");
+                _skyView = new ShaderResourceView(device, _skyPicture);
             }
 
-            if (_skyJob == null && _skyAsked != _bolt.Seed)
-            {
-                Func<Vector3D, Vector3D> ground = TestGround;
-                Sandbox.Game.Entities.MyPlanet planet = Planets.Now?.Sky?.Planet;
-                Vector3D centre = Planets.Now?.Sky?.Centre ?? Vector3D.Zero;
-                if (ground == null && planet != null)
-                    ground = at => planet.GetClosestSurfacePointGlobal(ref at);
-                if (ground != null)
-                {
-                    Chosen bolt = _bolt;
-                    _skyAsked = bolt.Seed;
-                    _skyJob = Task.Run(() => Work(bolt, centre, camera, ground));
-                }
-            }
-
-            return false;
+            _context.UpdateSubresource(_bolt.Sky.High, _skyPicture, 0, SkyRings * sizeof(Vector4));
+            _sky = _bolt.Sky;
+            _skyFor = _bolt.Seed;
+            return true;
         }
 
         private static Skyline Work(Chosen bolt, Vector3D centre, Vector3D camera, Func<Vector3D, Vector3D> ground)
@@ -127,7 +129,7 @@ namespace WeatherSurfaces
         {
             SharpDX.Utilities.Dispose(ref _skyView);
             SharpDX.Utilities.Dispose(ref _skyPicture);
-            _skyFor = _skyAsked = 0f;
+            _skyFor = 0f;
             _sky = null;
         }
     }

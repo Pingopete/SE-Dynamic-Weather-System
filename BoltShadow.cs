@@ -35,7 +35,7 @@ namespace WeatherSurfaces
         private const int Slot = 126;
         private const int Coarse = 8;                   // pixels to a place each way. Must match BoltShadow.hlsl
         private const float Reach = 8000f;              // metres from the light: the shadow is gone there, by degrees (the light itself is down to a tenth)
-        private const double KeptFor = 0.1;             // seconds that a picture is kept at the most: people and grids go on
+        private const double KeptFor = 0.1;             // seconds that a picture is kept at the most: people go on
 
         // ---- the planet in the way ------------------------------------------------------------------------------------------
 
@@ -87,9 +87,15 @@ namespace WeatherSurfaces
 
         // ---- which bolt throws the shadow -----------------------------------------------------------------------------------
 
-        private struct Chosen
+        // Kept by itself for each bolt that is lit, or was a moment ago: in a big storm two and three flicker at once, and the shadow goes to and fro between them with the light. Each time it has
+        // to be the shadow it was, with the hills in it from the first instant.
+        private sealed class Chosen
         {
             public float Seed;                          // tells one bolt from another
+            public long LitAt;                          // when it was last lit
+            public bool Asked;                          // its skyline is being worked out, or has been (BoltShadow.Hills.cs)
+            public Task<Skyline> Job;
+            public Skyline Sky;
             public float Peak;                          // the most light it has given at the camera
             public float Strength;                      // of its shadow, 0 to 1
             public Vector3D From, To, Light;            // its channel, and the place that the light is taken to come from
@@ -97,70 +103,85 @@ namespace WeatherSurfaces
         }
 
         private static readonly object Gate = new object();
-        private static Chosen _bolt;
-        private static long _litAt;                     // when it was last lit
+        private static readonly Chosen NoBolt = new Chosen();
+        private static readonly List<Chosen> Bolts = new List<Chosen>();
+        private static Chosen _bolt = NoBolt;           // the one that throws the shadow
         private static volatile bool _on;               // _bolt throws a shadow in this frame
 
         private static float Setting => MathHelper.Clamp(Resolved.Now?.LightningShadows ?? 0f, 0f, 1f);
 
-        // Of the two flashes lit, the bolt that throws the shadow. It stays the one it was while it lives, or a second one that flickers beside it would have the shadows jump about; only a
-        // plainly stronger one takes its place.
+        // The bolt of a flash: the one it was, or a new one.
+        private static Chosen Of(Vector3D camera, Vector4 at, Vector4 to)
+        {
+            foreach (Chosen one in Bolts)
+                if (one.Seed == to.W)
+                    return one;
+            Vector3D from = camera + new Vector3D(at.X, at.Y, at.Z), end = camera + new Vector3D(to.X, to.Y, to.Z), up = from - end;
+            double length = up.Length();
+            up = length > 1.0 ? up / length : Vector3D.Up;
+            Vector3D centre = Planets.Now?.Sky?.Centre ?? end - up;
+            var bolt = new Chosen { Seed = to.W, From = from, To = end };
+            // (One that comes to ground: from the bright part near its foot, where shadows are long. One that runs across under the cloud: from its middle.)
+            if (Vector3D.Dot(up, Vector3D.Normalize(end - centre)) > 0.5)
+            {
+                // (Higher for one further off, or a rise of the ground of a few metres would put a mile of country in its shade. As it was when it struck: it does not wander as the camera goes.)
+                double high = Math.Min(0.3 * length, MathHelper.Clamp(0.25 * (end - camera).Length(), 200.0, 450.0) * Resolved.Now.Planet.AirDepthLess);
+                bolt.Light = end + up * high;
+                bolt.Tall = (Vector3)(up * (0.5 * high));
+            }
+            else
+            {
+                bolt.Light = (from + end) * 0.5;
+                bolt.Tall = (Vector3)(up * Math.Min(0.15 * length, 150.0));
+            }
+
+            Bolts.Add(bolt);
+            return bolt;
+        }
+
+        // Of the two flashes lit, the bolt that throws the shadow: the one that is plainly the brighter just now. Not the one that will be: another bolt on its faint way down took the shadow from
+        // one that blazed, and the blazing one then shone through hills.
         private static void Choose(Vector3D camera, Vector4 at0, Vector4 to0, Vector4 hue0, Vector4 at1, Vector4 to1, Vector4 hue1)
         {
             float setting = Setting;
-            if (_bolt.Seed != 0f && (Stopwatch.GetTimestamp() - _litAt) / (double)Stopwatch.Frequency > 1.0)
-                _bolt = default;
-            int best = -1, had = -1;
-            var light = new float[2];
-            for (int n = 0; n < 2; n++)
+            long now = Stopwatch.GetTimestamp();
+            for (int k = Bolts.Count - 1; k >= 0; k--)
+                if (now - Bolts[k].LitAt > Stopwatch.Frequency)
+                {
+                    if (_bolt == Bolts[k])
+                        _bolt = NoBolt;
+                    Bolts.RemoveAt(k);
+                }
+
+            Chosen best = null;
+            float most = 0f, its = 0f;                  // the light of the brightest just now, and of the one that has the shadow
+            for (int n = 0; n < 2 && setting > 0f; n++)
             {
                 Vector4 at = n == 0 ? at0 : at1, to = n == 0 ? to0 : to1, hue = n == 0 ? hue0 : hue1;
                 if (at.W <= 0f || to.W < 0f)
                     continue;
+                Chosen bolt = Of(camera, at, to);
+                bolt.LitAt = now;
+                float light = at.W * Resolved.Now.LightningGround * 0.65f * Resolved.Now.WxCloudBright / (1f + (at.X * at.X + at.Y * at.Y + at.Z * at.Z) / 6250000f);
                 // (On its way down it has a fifteenth of its light: Lightning.Bright.)
-                float power = hue.W < 1f ? at.W / 0.065f : at.W, far2 = at.X * at.X + at.Y * at.Y + at.Z * at.Z;
-                light[n] = power * Resolved.Now.LightningGround * 0.65f * Resolved.Now.WxCloudBright / (1f + far2 / 6250000f);
-                if (to.W == _bolt.Seed)
-                    had = n;
-                if (best < 0 || light[n] > light[best])
-                    best = n;
+                bolt.Peak = Math.Max(bolt.Peak, hue.W < 1f ? light / 0.065f : light);
+                if (bolt == _bolt)
+                    its = light;
+                if (best == null || light > most)
+                {
+                    best = bolt;
+                    most = light;
+                }
             }
 
-            // (Dark between two strokes: the bolt is kept, or the next stroke could be another's.)
-            if (setting <= 0f || best < 0)
+            if (best == null)
             {
                 _on = false;
                 return;
             }
 
-            _litAt = Stopwatch.GetTimestamp();
-
-            if (had >= 0 && light[best] <= 1.5f * Math.Max(_bolt.Peak, light[had]))
-                best = had;
-            Vector4 a = best == 0 ? at0 : at1, b = best == 0 ? to0 : to1;
-            if (b.W != _bolt.Seed)
-            {
-                Vector3D from = camera + new Vector3D(a.X, a.Y, a.Z), end = camera + new Vector3D(b.X, b.Y, b.Z), up = from - end;
-                double length = up.Length();
-                up = length > 1.0 ? up / length : Vector3D.Up;
-                Vector3D centre = Planets.Now?.Sky?.Centre ?? end - up;
-                _bolt = new Chosen { Seed = b.W, From = from, To = end };
-                // (One that comes to ground: from the bright part near its foot, where shadows are long. One that runs across under the cloud: from its middle.)
-                if (Vector3D.Dot(up, Vector3D.Normalize(end - centre)) > 0.5)
-                {
-                    // (Higher for one further off, or a rise of the ground of a few metres would put a mile of country in its shade. As it was when it struck: it does not wander as the camera goes.)
-                    double high = Math.Min(0.3 * length, MathHelper.Clamp(0.25 * (end - camera).Length(), 200.0, 450.0) * Resolved.Now.Planet.AirDepthLess);
-                    _bolt.Light = end + up * high;
-                    _bolt.Tall = (Vector3)(up * (0.5 * high));
-                }
-                else
-                {
-                    _bolt.Light = (from + end) * 0.5;
-                    _bolt.Tall = (Vector3)(up * Math.Min(0.15 * length, 150.0));
-                }
-            }
-
-            _bolt.Peak = Math.Max(_bolt.Peak, light[best]);
+            if (its <= 0f || most > 1.5f * its)
+                _bolt = best;
             // Not where it cannot be seen: so far off that nothing near it is made out, or by day beside the light of the sky.
             Vector3D sky = Planets.Now?.Sky != null ? Vector3D.Normalize(camera - Planets.Now.Sky.Centre) : Vector3D.Up;
             float day = 0.25f * MathHelper.Clamp(2.5f * (float)Vector3D.Dot(sky, (Vector3D)(Planets.Now?.Sun ?? Vector3.Down)) + 0.05f, 0f, 1f);
@@ -179,9 +200,7 @@ namespace WeatherSurfaces
             Behind behind = Planet(camera, at);
             if (!_on || at.W <= 0f || to.W < 0f)
                 return behind;
-            Chosen bolt;
-            lock (Gate)
-                bolt = _bolt;
+            Chosen bolt = _bolt;
             if (to.W == bolt.Seed)
             {
                 Vector3 way = Between(camera, at, bolt, out float far);
@@ -191,7 +210,7 @@ namespace WeatherSurfaces
             return behind;
         }
 
-        private static Vector3 Between(Vector3D camera, Vector4 at, in Chosen bolt, out float far)
+        private static Vector3 Between(Vector3D camera, Vector4 at, Chosen bolt, out float far)
         {
             var to = new Vector3(at.X, at.Y, at.Z);
             far = Math.Max(to.Length(), 1f);
@@ -227,14 +246,16 @@ namespace WeatherSurfaces
         private static Vector4 _ofLens;
         private static long _ofTime;
         private static bool _ofBox, _ofSky;
+        private static readonly Vector4[] _ofGrids = new Vector4[RainStops.Most * 3];      // where the grids near by were: beside one under way a picture of a tenth of a second ago is ten metres off
 
         // (For the check: how often it was worked out; and the box of cloud, which the drawing of the cloud has in the game.)
         internal static int Made;
         internal static ShaderResourceView TestBox;
         internal static ShaderResourceView TestSees => _view;
+        internal static float TestSeed => _bolt.Seed;
         internal static Vector3D TestLight => _bolt.Light;
         internal static Vector3 TestTall => _bolt.Tall;
-        internal static void TestForget() { lock (Gate) { _bolt = default; _on = _shows = false; _ofSeed = 0f; } }
+        internal static void TestForget() { lock (Gate) { Bolts.Clear(); _bolt = NoBolt; _on = _shows = false; _ofSeed = 0f; } }
 
         /// <summary>A bolt throws its shadow in this frame, and the picture of that is there.</summary>
         private static bool _shows;
@@ -271,6 +292,8 @@ namespace WeatherSurfaces
                 {
                     _shows = false;
                     Choose(camera, at0, to0, hue0, at1, to1, hue1);
+                    foreach (Chosen one in Bolts)
+                        Hills(one, camera);
                     if (!_on)
                         return;
                     FallShadow.Keep(FallShadow.Straight);       // (so that the blocks of the grids near by are to hand though nothing falls here)
@@ -309,10 +332,10 @@ namespace WeatherSurfaces
                 Picture(device, across, down);
             int which = 0;
             ShaderResourceView cloud = TestBox ?? Sky.FlashBoxFor(_bolt.From, out which);
-            bool sky = SkylineReady(device, camera);
+            bool sky = SkylineReady(device);
             long now = Stopwatch.GetTimestamp();
             // (Read from a camera that has turned or gone a little it is still right: it knows the camera it was drawn from. Only what has come into view since is missing.)
-            if (!made && _ofSeed == _bolt.Seed && _ofBox == (cloud != null) && _ofSky == sky && _ofLens == lens && (now - _ofTime) / (double)Stopwatch.Frequency < KeptFor && Vector3D.DistanceSquared(camera, _ofCamera) < 0.02 * 0.02
+            if (!made && _ofSeed == _bolt.Seed && _ofBox == (cloud != null) && _ofSky == sky && _ofLens == lens && (now - _ofTime) / (double)Stopwatch.Frequency < KeptFor && Vector3D.DistanceSquared(camera, _ofCamera) < 0.02 * 0.02 && FallShadow.Unmoved(_ofGrids)
                 && Vector3.DistanceSquared(new Vector3(view.M13, view.M23, view.M33), new Vector3(_ofView.M13, _ofView.M23, _ofView.M33)) < 1e-6f
                 && Vector3.DistanceSquared(new Vector3(view.M12, view.M22, view.M32), new Vector3(_ofView.M12, _ofView.M22, _ofView.M32)) < 1e-6f)
                 return;
@@ -361,6 +384,7 @@ namespace WeatherSurfaces
             _ofSize = data.Size;
             _ofTime = now;
             _ofBox = cloud != null;
+            FallShadow.NoteWhere(_ofGrids);
             _ofSky = sky;
         }
 
@@ -485,7 +509,8 @@ namespace WeatherSurfaces
             lock (Gate)
             {
                 _on = _shows = _failed = false;
-                _bolt = default;
+                Bolts.Clear();
+                _bolt = NoBolt;
                 Let();
             }
         }

@@ -174,6 +174,9 @@ namespace WeatherSurfaces
             public double Power = 0.52;             // as LightDiscs.SurfaceFlashes hands it on: a middling bolt's first stroke at the owner's settings
             public bool Time, Many;                 // measure what it costs; with six grids near by
             public double Night = 0.02;             // the light of the night's sky, by an overcast day's
+            public Func<Bars, Vector3D> Near;       // something close to the eye: put into that, standing where it says
+            public Vector3D Goes;                   // what the camera goes on by from one frame to the next, metres
+            public double Turns;                    // and turns by, degrees: some frames of it are held against one another
         }
 
         private static MethodInfo _nowSetter;
@@ -217,7 +220,13 @@ namespace WeatherSurfaces
                     new Strike { Name = "a bolt behind the hills, 1 km off", File = "hills", Eye = Base.At(-60, 0, 190) + new Vector3D(0, 26, 0), To = Base.At(70, 0, 0) + new Vector3D(0, 6, 0), Foot = new Vector3D(860, 0, -640), Wide = 60 },
                     new Strike { Name = "cloud between the bolt and the ground", File = "cloud-between", Eye = front + new Vector3D(0, 14, 0), To = house, Foot = Beyond(front, house, 700, -14), Cloud = true },
                     new Strike { Name = "a flash inside the cloud, 2 km off", File = "in-cloud", Eye = front, To = house, Foot = new Vector3D(1500, 0, -1300), Bolt = false, Time = true },
-                    new Strike { Name = "a storm under the horizon, 28 km off", File = "horizon-28km", Eye = front, To = house, Foot = new Vector3D(23000, 0, -16000), High = 4000, Bolt = false, Night = 0.001 },
+                    new Strike { Name = "a storm under the horizon, 28 km off", File = "horizon-28km", Eye = front, To = house, Foot = new Vector3D(23000, 0, -16000), High = 4000, Bolt = false, Night = 0.001, Time = true },
+                    new Strike { Name = "a man before the camera, a bolt 1200 m behind it", File = "behind-man", Eye = Base.At(4, 0, 118) + new Vector3D(0.7, 2.3, 0), To = Base.At(4, 0, 60) + new Vector3D(0, 1.5, 0), Foot = Base.At(4, 0, 112) * new Vector3D(1, 0, 1) - Base.World.Translation * new Vector3D(1, 0, 1) - Beyond(Base.At(4, 0, 118), Base.At(4, 0, 60), 1200, 8), Time = true },
+                    new Strike { Name = "from a cockpit with struts, a bolt 1500 m behind it", File = "struts", Eye = Base.At(-14, 0, 175) + new Vector3D(0, 9, 0), To = house, Foot = Beyond(house, front, 1500, 12), Near = bars => Struts(bars, Base.At(-14, 0, 175) + new Vector3D(0, 9, 0), house) },
+                    new Strike { Name = "a bolt 12 m beside the camera", File = "beside", Eye = front, To = house, Foot = front * new Vector3D(1, 0, 1) - Base.World.Translation * new Vector3D(1, 0, 1) + Vector3D.Normalize(Vector3D.Cross((house - front) * new Vector3D(1, 0, 1), Vector3D.Up)) * 12.0 },
+                    new Strike { Name = "in the hangar with the bolt before its open door, 300 m off", File = "hangar-open", Eye = Base.At(12, 4, 8) + eye, To = Base.At(32, 6, 60), Foot = Beyond(house, front, 300, 20), Time = true },
+                    new Strike { Name = "by day, a bolt 300 m off", File = "day", Eye = front, To = house, Foot = Beyond(front, house, 300, -14), Night = 1.0 },
+                    new Strike { Name = "a ship, a bolt 300 m off, walking and turning", File = "moves", Eye = shipEye, To = craft + new Vector3D(0, 1, 0), Foot = Beyond(shipEye, craft, 300, 16), Goes = new Vector3D(0.35, 0, 0.1), Turns = 0.6 },
                     new Strike { Name = "six grids, a bolt 300 m off", File = "six-grids", Eye = front, To = house, Foot = Beyond(front, house, 300, -14), Time = true, Many = true },
                 };
                 byte[] asking, struck, fetching, struckFetching;
@@ -244,8 +253,12 @@ namespace WeatherSurfaces
                     return new Vector3D(way.X, BoltLand(way.X, way.Z), way.Z);
                 };
                 string only = Environment.GetEnvironmentVariable("WS_LIGHT_VIEW");
+                if (only == null || only.Split(',').Contains("flicker"))
+                    BoltFlicker(device);
                 foreach (Strike strike in strikes)
-                    if (only == null || only.Split(',').Contains(strike.File))
+                    if ((only == null || only.Split(',').Contains(strike.File)) && strike.Turns != 0.0)
+                        BoltMoves(device, strike, pictured, asking, struck, fetching, struckFetching, folder, hardware);
+                    else if (only == null || only.Split(',').Contains(strike.File))
                         BoltOne(device, strike, pictured, asking, struck, fetching, struckFetching, folder, hardware);
             }
             finally
@@ -264,6 +277,209 @@ namespace WeatherSurfaces
 
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
 
+        // The frame of a cockpit, a metre before the eye: thin bars over the whole picture.
+        private static Vector3D Struts(Bars into, Vector3D eye, Vector3D to)
+        {
+            MatrixD on = MatrixD.CreateWorld(eye, Vector3D.Normalize(to - eye), Vector3D.Up);
+            on.Translation = eye;
+            into.On.Place(on);
+            into.Gives = new Vector3D(0.2, 0.2, 0.22);
+            foreach (double x in new[] { -0.62, -0.05, 0.62 })
+            {
+                var bar = new BoundingBoxD(new Vector3D(x - 0.03, -0.7, -1.05), new Vector3D(x + 0.03, 0.7, -1.0));
+                into.All.Add(bar);
+                into.Low = Vector3D.Min(into.Low, bar.Min);
+                into.High = Vector3D.Max(into.High, bar.Max);
+            }
+
+            var dash = new BoundingBoxD(new Vector3D(-1.2, -0.6, -1.0), new Vector3D(1.2, -0.42, -0.8));
+            into.All.Add(dash);
+            into.Low = Vector3D.Min(into.Low, dash.Min);
+            into.High = Vector3D.Max(into.High, dash.Max);
+            return eye;
+        }
+
+        private static bool _boltGoesOn;            // the bolt of the frame before is still lit
+        private static Vector3[] _boltBefore, _boltAfter;
+
+        // Some frames one after another with the camera going on and turning: what share of its light each place on the ground keeps in the shade, held against the same place a frame before. Nothing in the world moves, so whatever changes there crawls.
+        private static void BoltMoves(Device device, Strike strike, Pictured p, byte[] asking, byte[] struck, byte[] fetching, byte[] struckFetching, string folder, bool hardware)
+        {
+            const int w = FewWide, h = FewHigh;
+            double tanX = Math.Tan(strike.Wide * Math.PI / 360.0), tanY = tanX * h / w;
+            float[] had = null, hadDepth = null;
+            Vector3D hadEye = default;
+            MatrixD hadLook = default;
+            string name = strike.File;
+            Vector3D way = strike.To - strike.Eye;
+            for (int k = 0; k < 5; k++)
+            {
+                strike.File = name + "-" + k;
+                _boltGoesOn = k > 0;
+                BoltOne(device, strike, p, asking, struck, fetching, struckFetching, folder, hardware);
+                MatrixD look = MatrixD.CreateWorld(strike.Eye, Vector3D.Normalize(strike.To - strike.Eye), new Vector3D(0, 1, 0));
+                var share = new float[w * h];
+                for (int i = 0; i < share.Length; i++)
+                    share[i] = (float)(Lum((Vector3D)_boltAfter[i]) / Math.Max(Lum((Vector3D)_boltBefore[i]), 1e-6));
+                if (had != null)
+                {
+                    double sum = 0.0;
+                    long many = 0, plain = 0, much = 0;
+                    var gate = new object();
+                    Parallel.For(0, h, new ParallelOptions { MaxDegreeOfParallelism = 8 }, y =>
+                    {
+                        double s = 0.0;
+                        long n = 0, a = 0, b = 0;
+                        for (int x = 0; x < w; x++)
+                        {
+                            int i = x + w * y;
+                            if (p.Depth[i] <= 0f)
+                                continue;
+                            Vector3D q = strike.Eye + Ray(look, tanX, tanY, (x + 0.5) / w, (y + 0.5) / h) * (0.05 / p.Depth[i]) - hadEye;
+                            double deep = Vector3D.Dot(q, hadLook.Forward), u = (Vector3D.Dot(q, hadLook.Right) / deep / tanX * 0.5 + 0.5) * w - 0.5, v = (0.5 - Vector3D.Dot(q, hadLook.Up) / deep / tanY * 0.5) * h - 0.5;
+                            int iu = (int)Math.Floor(u), iv = (int)Math.Floor(v);
+                            if (deep < 0.1 || iu < 0 || iv < 0 || iu >= w - 1 || iv >= h - 1)
+                                continue;
+                            double fu = u - iu, fv = v - iv, was = 0.0;
+                            bool fits = true;
+                            for (int c = 0; c < 4; c++)
+                            {
+                                int j = iu + (c & 1) + w * (iv + (c >> 1));
+                                fits &= hadDepth[j] > 0f && Math.Abs(0.05 / hadDepth[j] - deep) < 0.02 * deep;
+                                was += had[j] * ((c & 1) == 1 ? fu : 1.0 - fu) * ((c >> 1) == 1 ? fv : 1.0 - fv);
+                            }
+
+                            if (!fits)
+                                continue;
+                            double off = Math.Abs(share[i] - was);
+                            s += off;
+                            n++;
+                            a += off > 0.05 ? 1 : 0;
+                            b += off > 0.15 ? 1 : 0;
+                        }
+
+                        lock (gate)
+                        {
+                            sum += s;
+                            many += n;
+                            plain += a;
+                            much += b;
+                        }
+                    });
+                    _say("      frame " + k + " against the one before it, place by place: changes by " + F(sum / Math.Max(many, 1), "0.0000") + " in the mean; by more than 0.05 on " + F(100.0 * plain / Math.Max(many, 1), "0.00") + "% of the places, by more than 0.15 on " + F(100.0 * much / Math.Max(many, 1), "0.00") + "%");
+                }
+
+                had = share;
+                hadDepth = (float[])p.Depth.Clone();
+                hadEye = strike.Eye;
+                hadLook = look;
+                strike.Eye += strike.Goes;
+                way = Vector3D.TransformNormal(way, MatrixD.CreateRotationY(strike.Turns * Math.PI / 180.0));
+                strike.To = strike.Eye + way;
+            }
+
+            _boltGoesOn = false;
+            strike.File = name;
+        }
+
+        // Two bolts at once, each with strokes of its own and the second begun while the first blazes, as Lightning.cs has them: the shadow has to be that of the brighter, with its hills there, and not to go to and fro without need.
+        private static void BoltFlicker(Device device)
+        {
+            var any = new Random(11);
+            int frames = 0, wrong = 0, turns = 0, bare = 0, bareBright = 0, needed = 0;
+            using (var depth = new Texture2D(device, new Texture2DDescription { Width = 64, Height = 64, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource }))
+            using (var seen = new ShaderResourceView(device, depth))
+            {
+                double Bright(double age, double leader, int strokes, double power, double seed)
+                {
+                    if (age < 0.0 || age > leader + 0.25 + 0.08 * strokes)
+                        return 0.0;
+                    if (age < leader)
+                        return power * (0.05 + 0.03 * Math.Abs(Math.Sin(age * 90.0 + seed)));
+                    age -= leader;
+                    double sum = 0.0;
+                    for (int i = 0; i < strokes; i++)
+                    {
+                        double at = i * 0.075 + 0.02 * Math.Abs(Math.Sin(seed * (i + 1) * 12.9898));
+                        if (age >= at)
+                            sum += (i == 0 ? 1.0 : 0.35 + 0.6 * Math.Abs(Math.Sin(seed * (i + 3) * 78.233))) * Math.Exp(-(age - at) / 0.05);
+                    }
+
+                    return power * sum;
+                }
+
+                Vector3D camera = Base.World.Translation + new Vector3D(0, 5, 0);
+                Matrix view = Matrix.Identity;
+                var projection = new Matrix(1f, 0, 0, 0, 0, 1f, 0, 0, 0, 0, 0, -1f, 0f, 0f, 0.05f, 0f);
+                for (int go = 0; go < 12; go++)
+                {
+                    BoltShadow.TestForget();
+                    double[] leader = { 0.05 + 0.2 * any.NextDouble(), 0.05 + 0.2 * any.NextDouble() }, begins = { 0.0, 0.35 * any.NextDouble() }, power = { 0.5 + any.NextDouble(), 0.5 + any.NextDouble() }, seed = { 3.0 + 800.0 * any.NextDouble(), 3.0 + 800.0 * any.NextDouble() };
+                    int[] strokes = { 2 + any.Next(4), 2 + any.Next(4) };
+                    var foot = new Vector3D[2];
+                    for (int n = 0; n < 2; n++)
+                    {
+                        double round = any.NextDouble() * 6.283, off = 400.0 + 2500.0 * any.NextDouble();
+                        foot[n] = new Vector3D(Math.Cos(round) * off, -5.0, Math.Sin(round) * off);
+                    }
+
+                    float had = 0f;
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    for (int f = 0; f < 60; f++)
+                    {
+                        double age = clock.Elapsed.TotalSeconds;
+                        var at = new Vector4[2];
+                        var to = new[] { new Vector4(0, 0, 0, -1), new Vector4(0, 0, 0, -1) };
+                        var hue = new[] { Vector4.One, Vector4.One };
+                        double[] now = new double[2];
+                        for (int n = 0; n < 2; n++)
+                        {
+                            double lit = Bright(age - begins[n], leader[n], strokes[n], power[n], seed[n]);
+                            if (lit <= 0.002)
+                                continue;
+                            Vector3D flash = foot[n] + new Vector3D(0, 1900, 0);
+                            at[n] = new Vector4((Vector3)flash, (float)lit);
+                            to[n] = new Vector4((Vector3)foot[n], (float)seed[n]);
+                            hue[n] = new Vector4(1f, 1f, 1f, age - begins[n] < leader[n] ? 0.5f : 1.5f);
+                            now[n] = lit / (1.0 + flash.LengthSquared() / 6250000.0);
+                        }
+
+                        // (The brighter of the two first, as Lightning.Fill hands them over.)
+                        int a = at[1].W > at[0].W ? 1 : 0, b = 1 - a;
+                        BoltShadow.Cast(device, device.ImmediateContext, seen, camera, view, projection, at[a], to[a], hue[a], at[b], to[b], hue[b]);
+                        if (now[0] + now[1] > 0.0)
+                        {
+                            float throws = BoltShadow.TestSeed;
+                            int which = throws == (float)seed[0] ? 0 : throws == (float)seed[1] ? 1 : -1;
+                            frames++;
+                            wrong += which < 0 || now[which] * 1.5001 < now[1 - which] ? 1 : 0;
+                            if (had != 0f && had != throws)
+                            {
+                                turns++;
+                                needed += which >= 0 && now[which] > 1.4999 * now[1 - which] ? 1 : 0;
+                            }
+
+                            had = throws;
+                            if (!BoltShadow.TestSkyReady)
+                            {
+                                bare++;
+                                bareBright += which >= 0 && now[which] > 0.15 ? 1 : 0;
+                            }
+                        }
+
+                        Thread.Sleep(15);
+                    }
+                }
+            }
+
+            _say("   two bolts at once, 12 times: " + frames + " frames; the shadow not of the brighter in " + wrong + "; it went over to the other " + turns + " times, " + needed + " of them because that was more than 1.5 times as bright; without its hills in " + bare + " frames, " + bareBright + " of them while it blazed");
+            if (wrong > 0 || turns != needed || bareBright > 0)
+            {
+                _failed = true;
+                _say("      WRONG");
+            }
+        }
+
         private static void BoltOne(Device device, Strike strike, Pictured p, byte[] asking, byte[] struck, byte[] fetching, byte[] struckFetching, string folder, bool hardware)
         {
             const double near = 0.05;
@@ -279,6 +495,14 @@ namespace WeatherSurfaces
                     more.Fill(26, 0, 4, 28, 4, 44, 3, Colour(0.3, 0.3, 0.33));
                     Things.Add(more);
                 }
+            int hadFine = Fine.Count;
+            if (strike.Near != null)
+            {
+                var bars = new Bars { On = new Thing(51, 1.0, Vector3I.Zero, Vector3I.One, MatrixD.Identity) };
+                strike.Near(bars);
+                Fine.Add(bars);
+            }
+
             SkyTimes = strike.Night;
             SendSky(device);
             strike.Eye.Y = Math.Max(strike.Eye.Y, BoltLand(strike.Eye.X, strike.Eye.Z) + 1.5);
@@ -289,7 +513,7 @@ namespace WeatherSurfaces
             foot.Y = fromMid < 5000.0 ? BoltLand(foot.X, foot.Z) : Math.Sqrt(Math.Max(BoltBall * BoltBall - fromMid * fromMid, 0.0)) - BoltBall;
             Vector3D up = Vector3D.Normalize(foot - (mid - new Vector3D(0, BoltBall, 0))), flash = foot + up * strike.High;
             var at0 = new Vector4((Vector3)(flash - camera), (float)strike.Power);
-            var to0 = new Vector4((Vector3)((strike.Bolt ? foot : flash) - camera), strike.Bolt ? 0.05f + 0.9f * (Math.Abs(strike.File.GetHashCode()) % 997) / 997f : -1f);
+            var to0 = new Vector4((Vector3)((strike.Bolt ? foot : flash) - camera), strike.Bolt ? 0.05f + 0.9f * (Math.Abs(strike.File.Split('-')[0].GetHashCode()) % 997) / 997f : -1f);
             var hue0 = new Vector4(0.92f, 0.97f, 1.25f, 1f);
             const float bright = 0.5f * 16f * 1.3f * 2.0333f;
 
@@ -386,7 +610,8 @@ namespace WeatherSurfaces
                     LightLattice.Told all = Tell(camera);
                     if (now)
                     {
-                        BoltShadow.TestForget();
+                        if (!_boltGoesOn)
+                            BoltShadow.TestForget();
                         BoltShadow.Cast(device, c, pictures[0], camera, view, projection, at0, to0, hue0, Vector4.Zero, new Vector4(0, 0, 0, -1), Vector4.One);
                         for (int n = 0; strike.Bolt && n < 200 && !BoltShadow.TestSkyReady; n++)
                         {
@@ -453,6 +678,8 @@ namespace WeatherSurfaces
                 Lit(told ? with : asks);
                 c.ClearState();
                 Vector3[] after = Read(device, target, wide, high);
+                _boltBefore = before;
+                _boltAfter = after;
                 double shown = 0.2 / Math.Max(Mean(before, p), 1e-6);
                 BoltSave(Path.Combine(folder, strike.File + "-before.ppm"), before, p, shown, strike, look, tanX, tanY, near, flash, foot);
                 BoltSave(Path.Combine(folder, strike.File + "-now.ppm"), after, p, shown, strike, look, tanX, tanY, near, flash, foot);
@@ -503,6 +730,7 @@ namespace WeatherSurfaces
             {
                 BoltShadow.TestBox = null;
                 Things.RemoveRange(hadThings, Things.Count - hadThings);
+                Fine.RemoveRange(hadFine, Fine.Count - hadFine);
                 c.ClearState();
                 for (int k = owned.Count - 1; k >= 0; k--)
                     owned[k].Dispose();
