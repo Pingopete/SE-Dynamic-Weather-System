@@ -279,6 +279,17 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 | Grids with own light | 4, 3, 2 grids | 0.17, 0.30, 0.42; a third of that with bounce and sky light at a quarter | ships left out are lit as if in the open: rooms too bright |
 | Cloud coarseness | coarse | 0.2 to 0.4 | small steps at the rims of cloud, most against a bright sky |
 
+"Rain drop map size" stands apart: it is there for the card's memory, the
+quality slider leaves it alone and `/ws perf levels` does not hold it.
+The maps of windows and visor take 340 MB at full, 236 at five sixths,
+151 at two thirds and 85 at half. The drops' step takes the card 0.40,
+0.29, 0.21 and 0.15 ms. Going over costs about a millisecond once on the
+drawing thread (4 the first time) and 0.3 to 1.5 on the card. The card
+holds both sizes until it has finished that frame. Five sixths can hardly
+be told from full; at two thirds trails break into beads within a metre
+or two of a window; at half drops are plainly coarser there. On the visor
+no step shows much. (`tools/overlay-check.ps1 -Only drop-sizes`)
+
 "Quality against speed" goes by the last column, the least visible first:
 the first three rows' first steps at "high", all but the last two rows at
 their lowest at "low", and those two only at "fastest". The savings do not

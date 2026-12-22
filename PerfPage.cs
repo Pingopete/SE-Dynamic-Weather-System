@@ -183,13 +183,13 @@ namespace WeatherSurfaces
             Values = new[] { 3072f, 2560f, 2048f, 1536f },
             Says = step => step == 0 ? "uses " + Megabytes(DropSim.BytesAt(0)) : "saves " + Megabytes(DropSim.BytesAt(0) - DropSim.BytesAt(step)),
             Hint = "How finely the drops on windows and visor are kept. Smaller saves the card's memory: "
-                + "104 MB at five sixths, 189 MB at two thirds, 255 MB at half. It saves next to no time. The drops stay where they are and as large as they are. Lost at the left: drops and trails are softer close by.",
+                + "104 MB at five sixths, 189 MB at two thirds, 255 MB at half; time hardly at all (0.1 to 0.2 ms). The drops stay as many and as large. Lost at the left: close to a window drops are softer and trails break into beads.",
         };
 
         // ======== the list ======== (in the order the page has them, each section's rows together)
         internal static readonly Control[] All = { Rain, Air, SkyLight, Bounce, WetPixels, CloudRefresh, LightPixels, CloudCoarse, WetFar, Grids };
 
-        // Rows that give up picture for the card's memory and next to no time: the slider over the rest leaves them alone and `/ws perf levels` does not hold them, since there is nothing in it for the clock.
+        // Rows that give up picture for the card's memory and hardly any time (0.1 to 0.2 ms, outside the game): the slider over the rest leaves them alone and `/ws perf levels` does not hold them, since that is too little for it to tell from noise.
         // (To put one under the slider: move it up into All and give it a Quality line and a Card line. Its figure beside it is then what the test measured, a time, in place of the megabytes.)
         internal static readonly Control[] Apart = { DropMaps };
     }
