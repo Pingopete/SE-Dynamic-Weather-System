@@ -327,7 +327,7 @@ namespace WeatherSurfaces
         public static float DuskBright = 1f;        // by how much the light of a low sun and of the dusk is raised (0 = not at all, as in life)
         public static float DuskColour = 1.25f;     // how strong the colours of a low sun and of the dusk are (1 = as in life, 0 = grey)
         public static float DuskPurple = 1f;        // how much thin haze there is high up, which is what turns the dusk purple after the sun is down (0 = none)
-        public static float CloudSkyLight = 0.8f;   // how strongly the sky lights the cloud: its tops and sides by day, all of it at dusk; the stars and moons by night with a twelfth of it (Sky.NightOnCloud). In the file: cloudSkyLevel (cloudSkyLight before 21 December 2026, one strength for day and night)
+        public static float CloudSkyLight = 0.8f;   // how strongly the sky lights the cloud while the sun's light gets to it: its tops and sides by day and at sunset; after sunset and at night a twelfth of it (Sky.NightOnCloud, Sky.SunOnCloud). In the file: cloudSkyLevel (cloudSkyLight before 21 December 2026, one strength for day and night)
         public static float CloudSkyColour = 0.8f;  // how much of the sky's colour that light has (0 = white, 1 = all of it)
         public static float CloudGroundLight = 0.2f;    // how strongly the ground's light lights the cloud's underside
         public static bool CloudLetsDown = true;    // air, haze, rain and snow under cloud are lit by what the cloud lets down, and not by a clear sky's light made less

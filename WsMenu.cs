@@ -820,7 +820,7 @@ namespace WeatherSurfaces
         {
             AddSection(ref y, "The light of sun and sky");
             AddSlider(ref y, "Sky light on cloud", 0f, 3f, 2, () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.8f, null,
-                "How strongly the sky lights cloud, by day and at dusk. Starlight and moonlight on cloud follow at a twelfth of it.");
+                "How strongly the sky lights cloud by day and at sunset. Once the sun's light is gone, and at night, cloud takes a twelfth of it.");
             AddSlider(ref y, "Sky light colour on cloud", 0f, 2.5f, 2, () => WeatherState.CloudSkyColour, v => WeatherState.CloudSkyColour = v, 0.8f, null,
                 "0: white. 1: the sky's own colour.");
             AddSlider(ref y, "Sky fill in cloud shade", 0f, 3f, 2, () => WeatherState.SkyFillCloud, v => WeatherState.SkyFillCloud = v, 1f, null,

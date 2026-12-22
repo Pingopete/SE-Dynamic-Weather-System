@@ -2198,7 +2198,8 @@ float3 WalkTint(float4 sums, float hazed, float4 where4)
         // (The record: the sky's light and the ground's, each with a strength of its own, and the sky's with one for its colour. How much of each there is at
         // a place in the cloud goes by how much cloud stands over it and how much under it: see the walk.)
         float3 mean;
-        float strength = CloudSkyStrength(RecAmbient(rel, RecAt(rel), fromSky, fromGround, mean));
+        RecAmbient(rel, RecAt(rel), fromSky, fromGround, mean);
+        float strength = CloudSkyStrength(sunColour, fromSky);
         float3 greyed = GreyedTint(fromSky, dot(normalize(rel), sun.xyz)) * (dot(fromSky, RecSeen) * strength);
         fromSky = RecColoured(fromSky, recCloud.y) * (strength * airGives.rgb);
         fromGround *= recCloud.z * airGives.rgb;
