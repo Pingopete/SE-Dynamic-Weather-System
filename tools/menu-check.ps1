@@ -608,7 +608,11 @@ public static class WsMenuCheck
             {
                 List<Item> a = wasOn[n].Items, b = on[n].Items;
                 // The longest run of controls the two have in the same order, by what they are and say and where they stand across.
-                Func<Item, string> key = i => i.Kind + "|" + i.Text + "|" + i.Font + "|" + Math.Round(i.X0, 3) + "|" + Math.Round(i.X1, 3);
+                // (What says nothing, the line under a heading or a slider, goes by the words before it too: since the PERFORMANCE page took rows off
+                // other pages, 22 December, the line of a heading that is gone could be taken for the next heading's.)
+                var after = new Dictionary<Item, string>();
+                foreach (List<Item> page in new[] { a, b }) { string words = ""; foreach (Item i in page) { if (string.IsNullOrEmpty(i.Text)) after[i] = words; else words = i.Text; } }
+                Func<Item, string> key = i => i.Kind + "|" + i.Text + "|" + i.Font + "|" + Math.Round(i.X0, 3) + "|" + Math.Round(i.X1, 3) + (string.IsNullOrEmpty(i.Text) ? "|" + after[i] : "");
                 var L = new int[a.Count + 1, b.Count + 1];
                 for (int i = a.Count - 1; i >= 0; i--)
                     for (int j = b.Count - 1; j >= 0; j--)
