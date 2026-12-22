@@ -10,7 +10,7 @@ namespace WeatherSurfaces
     /// 6,000 s on the stock planet) or in shares of a day, heights in shares of the weather's depth, distances in radians or shares of the depth: so the
     /// same numbers hold on every planet. Winds are metres a second everywhere.
     /// </summary>
-    internal static class AirRules
+    internal static partial class AirRules
     {
         // the air mass
         public static float Coldest = -12f, SunWarms = 43f;         // C: what ground without sun asks the air to be, and how much more the equator's sun gives it
@@ -256,7 +256,7 @@ namespace WeatherSurfaces
                     Grad(_scratch, x, y, out float ge, out float gn);
                     RiseE[i] = ge / R; RiseN[i] = gn / R;
                     Colder[i] = fall * Math.Min(Region[i], 1.35f * deep);
-                    Richer[i] = (float)Math.Exp(AirRules.WetSteep * Colder[i]);
+                    Richer[i] = (float)Math.Exp(AirRules.WetSteep * Colder[i]); Thins[i] = AirRules.TryThins > 0f ? (float)Math.Exp(-AirRules.TryThins * AirRules.WetSteep * Colder[i]) : 1f;
                 }
             Mean(RiseE, _cRiseE); Mean(RiseN, _cRiseN);
 
@@ -370,7 +370,7 @@ namespace WeatherSurfaces
                     Heat[i] = Sun.Day > 0 ? Math.Max(Vector3.Dot(Way(x, y), sun), 0f) * 0.8f : Clime[i] / (float)Math.PI; Shade[i] = 0.8f; Mixed[i] = (0.06f + 0.25f * Heat[i]) * Depth; Soil[i] = 0.35f * rains * (1f - Arid[i]);
                     float wet = 2.2f * (_scratch[i] + 0.21f * rains * (1f - _scratch[i]));
                     WarmKept[i] = Warm[i] = Mass[i]; WarmSince[i] = DampSince[i] = ChillSince[i] = 0f;
-                    DampKept[i] = Damp[i] = Full(Warm[i] - Colder[i]) * holds * wet / (wet + 0.25f);
+                    DampKept[i] = Damp[i] = Full(Warm[i] - Colder[i]) * holds * wet / (wet + 0.25f) / Thins[i];
                     ChillKept[i] = Chill[i] = 0f;
                 }
             Mean(Warm, CWarm); Mean(Damp, CDamp); Mean(Heat, CHeat); for (int i = 0; i < CN; i++) CHeat[i] *= 0.45f;

@@ -30,13 +30,14 @@ namespace WeatherSurfaces
             float globe = (float)(all / area);
             for (int k = 0; k < 38; k++) _zone[k] = _zoneN[k] > 0f ? _zone[k] / _zoneN[k] : globe;
 
+            bool released = Release();
             for (int i = 0; i < CN; i++)
             {
                 float at = (_latC[i] / (float)Math.PI + 0.5f) * 35.999f; int k = (int)at; float f = at - k;
                 float zone = _zone[k] + (_zone[k + 1] - _zone[k]) * f;
                 float warmer = CSmooth[i] - (globe + (zone - globe) * BeltShare);         // where there are belts they already stand for the warmth of their latitude
                 warmer /= (float)Math.Sqrt(1f + warmer * warmer / (AirRules.WarmMost * AirRules.WarmMost));
-                CPress[i] = _beltC[i] - AirRules.WarmLow * (warmer + Tide[i]);
+                CPress[i] = _beltC[i] - AirRules.WarmLow * (warmer + Tide[i] + (released ? _released[i] : 0f));
                 CPressUp[i] = AirRules.WarmHigh * CSmooth[i] + 0.4f * CPress[i];
             }
 
@@ -52,6 +53,13 @@ namespace WeatherSurfaces
                     float ge = (CPressUp[r + y * CW] - CPressUp[l + y * CW]) / (2f * CStep * CCos[y]);
                     float up = y > 0 ? CPressUp[x + (y - 1) * CW] : CPressUp[turn], down = y < CH - 1 ? CPressUp[x + (y + 1) * CW] : CPressUp[turn + y * CW];
                     float gn = (up - down) / (2f * CStep);
+                    if (AirRules.TryFlatTropics > 0f)
+                    {
+                        // What part of its warmth's slope the air higher up can keep: where the planet's turning is weak it runs level at once.
+                        float edge = Belts > 0f ? (float)Math.Sin(AirRules.TryFlatTropics * Math.PI / (2.0 * Belts)) * 2f * SpinRate * By.Spin : 0f, keeps = Belts > 0f ? _fC[i] * _fC[i] * _fC[i] * _fC[i] / (_fC[i] * _fC[i] * _fC[i] * _fC[i] + edge * edge * edge * edge) : 1f;
+                        float te = (CSmooth[r + y * CW] - CSmooth[l + y * CW]) / (2f * CStep * CCos[y]), tu = y > 0 ? CSmooth[x + (y - 1) * CW] : CSmooth[turn], td = y < CH - 1 ? CSmooth[x + (y + 1) * CW] : CSmooth[turn + y * CW], tn = (tu - td) / (2f * CStep);
+                        ge -= AirRules.WarmHigh * te * (1f - keeps); gn -= AirRules.WarmHigh * tn * (1f - keeps);
+                    }
                     Balance(-ge, -gn, _fC[i], AirRules.RubUpper, AirRules.RubUpperMore, out float ve, out float vn);
                     // (Bounded with the control in it: multiplied after, Wind at 3 let it blow at 120 m/s up there and tore every tower over.)
                     float soft = By.Wind / (float)Math.Sqrt(1f + By.Wind * By.Wind * (ve * ve + vn * vn) / (40f * 40f));
@@ -248,6 +256,17 @@ namespace WeatherSurfaces
                 low.Grown = Math.Min(low.Grown, 1f);
 
                 Vector3 go = WindAt(CSteerE, CSteerN, low.At) * AirRules.Steer;
+                if (AirRules.TryLowSteer > 0f && low.Moist > 0f)
+                {
+                    // One that lives on rain in warm wet air has no wind higher up to lean on: it goes with the low wind round it (its own wind cancels round the ring).
+                    Vector3 by = Vector3.Zero;
+                    for (int k = 0; k < 8; k++)
+                    {
+                        Vector3 p = Vector3.Normalize(low.At + (east * RingCos[k] + north * RingSin[k]) * size * 2.5f); Place(p, W, H, out float px, out float py); Axes(p, out Vector3 pe, out Vector3 pn);
+                        by += (pe * At(CarryE, W, H, px, py) + pn * At(CarryN, W, H, px, py)) / 8f;
+                    }
+                    by -= low.At * Vector3.Dot(by, low.At); go += (by - go) * AirRules.TryLowSteer * low.Moist;
+                }
                 go *= 1f / (float)Math.Sqrt(1f + go.LengthSquared() / (14f * 14f));
                 float lat = Vector3.Dot(low.At, Sun.Axis); Vector3 poleward = Sun.Axis * Math.Sign(lat); poleward -= low.At * Vector3.Dot(poleward, low.At);
                 go += poleward * (AirRules.LowDrift * low.Grown * BeltShare * (1f - Ease(0.7f, 0.9f, Math.Abs(lat))));
@@ -284,7 +303,7 @@ namespace WeatherSurfaces
                     float lee = Sat(-(CSteerE[i] * _cRiseE[i] + CSteerN[i] * _cRiseN[i]) / 1.2f) * Sat(contrast * 1.5f) * spins;
                     float moist = Sat((CWarm[i] - 21f) / 7f) * Sat((CDamp[i] - 9f) / 5f) * Sat((sinLat - 0.05f) / 0.12f);
                     float hot = Sat((CHeat[i] - 0.4f) / 0.3f) * Sat((CWarm[i] - 18f) / 10f);
-                    float rate = front + 0.8f * lee + 0.5f * moist + 0.3f * hot;
+                    float rate = front + 0.8f * lee + AirRules.TryMoistBorn * moist + 0.3f * hot;
                     if (rate > 0f)
                     {
                         Vector3 n = CWay(x, y);
@@ -294,7 +313,7 @@ namespace WeatherSurfaces
                             if (d2 < 36f) rate *= Sat((d2 - 5f) / 20f);
                         }
                     }
-                    CRate[i] = rate; _kindA[i] = front + 0.8f * lee; _kindB[i] = 0.5f * moist; _kindC[i] = 0.3f * hot;
+                    CRate[i] = rate; _kindA[i] = front + 0.8f * lee; _kindB[i] = AirRules.TryMoistBorn * moist; _kindC[i] = 0.3f * hot;
                     sum += rate * CCos[y] * CStep * CStep;
                 }
             double want = Draw(), where = Draw(); ReadyFor = sum;
@@ -310,8 +329,8 @@ namespace WeatherSurfaces
                     float all = _kindA[i] + _kindB[i] + _kindC[i] + 1e-6f, a = _kindA[i] / all, b = _kindB[i] / all, c = _kindC[i] / all;
                     float f = Vector3.Dot(at, _spin);
                     var low = new Low { At = at, Born = at, Contrast = a, Moist = b, Heat = c, Grown = 0.2f };
-                    low.Size = MathHelper.Clamp(AirRules.LowSize * (float)Math.Exp(AirRules.LowSpread * Bell()) * (a + 0.6f * b + 0.8f * c), 0.02f, 0.16f);
-                    low.Want = MathHelper.Clamp(AirRules.LowWind * (float)Math.Exp(AirRules.LowWindSpread * Bell()) * (a + 1.35f * b + 0.5f * c), 4f, 34f);
+                    low.Size = MathHelper.Clamp(AirRules.LowSize * (float)Math.Exp(AirRules.LowSpread * Bell()) * (a + AirRules.TryMoistSize * b + 0.8f * c), 0.02f, 0.16f);
+                    low.Want = MathHelper.Clamp(AirRules.LowWind * (float)Math.Exp(AirRules.LowWindSpread * Bell()) * (a + AirRules.TryMoistWind * b + 0.5f * c), 4f, 34f);
                     low.Way = Math.Abs(f) > 1e-7f ? Math.Sign(f) : Draw() < 0.5 ? -1f : 1f;
                     Lows[LowCount++] = low; BornSoFar++;
                     return;
