@@ -234,6 +234,12 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             public readonly List<KeyValuePair<string, string>> Files = new List<KeyValuePair<string, string>>();
             public string Fingerprint;
             public bool AlreadyLive;
+
+            /// <summary>What the fingerprint is made from, part by part (ShaderPass.Parts).</summary>
+            public string[] Parts;
+
+            /// <summary>True when this very set passed the check before and was not compiled again (ShaderPass.TryUse).</summary>
+            public bool CheckedBefore;
         }
 
         /// <summary>True when the last successful <see cref="Build"/> wrote new files, false when the live folder was already current.</summary>
@@ -342,7 +348,8 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 plan.Files.Add(new KeyValuePair<string, string>(TerrainRelativePath, patchedTerrain));
                 plan.Files.Add(new KeyValuePair<string, string>(GlassRelativePath, patchedGlass));
                 plan.Files.Add(new KeyValuePair<string, string>(OverlayRelativePath, overlaySource));
-                plan.Fingerprint = Fingerprint(vanillaShadersDir, plan.Files);
+                plan.Parts = FingerprintParts(vanillaShadersDir, liveDir, plan.Files);
+                plan.Fingerprint = ShaderPass.NameOf(plan.Parts);
                 plan.AlreadyLive = IsLiveCurrent(liveDir, plan.Files, plan.Fingerprint);
 
                 log = null;
@@ -897,9 +904,9 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
             }
         }
 
-        // Covers our files and the game headers the overlay relies on, so a game update
-        // that changes any of them forces a fresh validation.
-        private static string Fingerprint(string vanillaDir, List<KeyValuePair<string, string>> files)
+        // Covers everything the compiler is given and the compiler itself (see ShaderPass), so that an update of the
+        // game, of the plugin or of the compiler forces a fresh validation, and nothing else does.
+        private static string[] FingerprintParts(string vanillaDir, string liveDir, List<KeyValuePair<string, string>> files)
         {
             var sb = new StringBuilder();
 
@@ -911,20 +918,20 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
 
             foreach (KeyValuePair<string, string> file in files)
                 sb.Append(file.Key).Append('\0').Append(file.Value).Append('\0');
+            string plugin = ShaderPass.Sha(Encoding.UTF8.GetBytes(sb.ToString()));
 
-            foreach (string dependency in new[] { "Frame.hlsli", @"Geometry\PixelTemplateBase.hlsli", "Common.hlsli", @"Math\Math.hlsli",
-                BufferWriter, @"GBuffer\GBuffer.hlsli", @"Geometry\Passes\GBuffer\PixelStage.hlsli", @"Geometry\VertexTemplateBase.hlsli",
-                LightingShader, @"Lighting\LightDefs.hlsli", GrassShader, @"Foliage\GrassFoliage.hlsli", @"Foliage\RockFoliage.hlsli" })
-            {
-                string path = Path.Combine(vanillaDir, dependency);
-                sb.Append(File.Exists(path) ? File.ReadAllText(path) : "<missing>").Append('\0');
-            }
-
+            // What the check builds: a pass says nothing about a shader it did not build.
+            sb.Clear();
             foreach (Variant variant in Variants)
                 sb.Append(variant).Append('\0');
+            foreach (string[] reader in CsmReaders)
+                sb.Append(string.Join("|", reader)).Append('\0');
+            foreach (string[] form in LightingForms)
+                sb.Append("light ").Append(string.Join("|", form)).Append('\0');
+            sb.Append(GrassShader).Append('|').Append(GrassMacro).Append("|ROCK_FOLIAGE").Append('\0');
+            string checks = ShaderPass.Sha(Encoding.UTF8.GetBytes(sb.ToString()));
 
-            using (SHA1 sha = SHA1.Create())
-                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString()))).Replace("-", "");
+            return ShaderPass.Parts(vanillaDir, liveDir, plugin, checks);
         }
 
         private static int CountOccurrences(string text, string value)

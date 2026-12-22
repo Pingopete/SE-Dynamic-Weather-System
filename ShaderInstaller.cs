@@ -130,7 +130,7 @@ namespace WeatherSurfaces
                 var result = new Result { Plan = plan };
                 try
                 {
-                    result.Ok = ShaderOverride.Validate(vanillaDir, liveDir, plan, out result.Log);
+                    result.Ok = ShaderPass.Check(vanillaDir, liveDir, plan, out result.Log);
                 }
                 catch (Exception ex)
                 {
@@ -202,6 +202,7 @@ namespace WeatherSurfaces
             if (outcome.Failed > 0)
             {
                 ShaderMemo.Stop();
+                ShaderPass.Void(LiveDir, Fingerprint);      // (whatever passed it before: the game's own shaders say otherwise)
                 // Reloading now would make the game hit the same failure on its render thread, which is fatal.
                 Restore();
                 message = "New overlay not applied: " + outcome.Failed + " of the game's " + outcome.Total
