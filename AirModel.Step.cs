@@ -115,7 +115,7 @@ namespace WeatherSurfaces
             float D = Depth, tall = D / 5700f, scale = AirRules.Scale * tall, perScale = 1f / scale, perD = 1f / D, heatBy = By.Heat, day = DayShare * AirRules.HourWarms * heatBy, per = dt / Crossing;
             float grow = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.07 * Sun.Day : 1200.0)) : 0f, sinks = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.06 * Sun.Day : 1200.0)) : 0f;
             float takes = per / AirRules.AirTakes, gives = per / AirRules.GivesOff, chillGone = dt / (2400f * (float)Math.Sqrt(tall)), dews = Math.Min(per * 16f, 0.5f), holds = Holds, swing = AirRules.Swing * heatBy, perFull = 1f / (AirRules.CloudFull - AirRules.CloudFrom);
-            float perLid = 1f / Math.Max(By.Lid, 0.1f), perComes = 1f / AirRules.ComesBy, raisesBy = Math.Min(By.Instability, 1f);
+            float perLid = By.LidHigh, lidWarms = By.LidWarms, keeps = AirRules.StormsKeep * Math.Min(By.Rising, 1f), perComes = 1f / AirRules.ComesBy, raisesBy = Math.Min(By.Instability, 1f);
             const float room = 0.86f;
             fixed (float* warmA = Warm, dampA = Damp, chillA = Chill, warmKept = WarmKept, dampKept = DampKept, chillKept = ChillKept, warmSince = WarmSince, dampSince = DampSince, chillSince = ChillSince, heatA = Heat, mixedA = Mixed, shadeA = Shade, soilA = Soil)
             fixed (float* water0 = Land.Water, airWater = AirWater, airHeats = AirHeats, answers = Answers, colder = Colder, richer = Richer, clime = Clime, mass = Mass, crags = Crags, aridA = Arid, riseE = RiseE, riseN = RiseN)
@@ -176,7 +176,9 @@ namespace WeatherSurfaces
                         float mixed = mixedA[i]; if (moves) mixedA[i] = mixed += (reach - mixed) * (reach > mixed ? grow : sinks);
 
                         // ---- rising air
-                        float stirs = 2.05f * sunny / Root(sunny + 0.1f) + (under > 0f ? 0.45f * under : 0f), rises = stirs + 1.3f * front + pushes + 0.5f * lift + 0.5f * climbs;
+                        // (What the sun stirs goes on growing with the depth it has stirred, which is greatest some hours after noon.)
+                        float deepens = mixed * perD * AirRules.StirsDeep; if (deepens > 1.2f) deepens = 1.2f;
+                        float stirs = 2.05f * sunny / Root(sunny + 0.1f) * (1f - AirRules.StirsLag + AirRules.StirsLag * deepens) + (under > 0f ? 0.45f * under : 0f), rises = stirs + 1.3f * front + pushes + 0.5f * lift + 0.5f * climbs;
                         if (ch > 0.3f) rises /= 1f + 0.35f * ch;
                         rises *= By.Rising; if (rises > 3f) rises = 3f;
 
@@ -196,8 +198,12 @@ namespace WeatherSurfaces
                         float fog = lies > 0.92f ? Sat((lies - 0.92f) * 12f) * (1f - act) * still * (1f - 0.5f * cover) * (1f - arid) : 0f;      // (with wind it lifts into low cloud; and the air that sinks over a desert leaves none, not even beside water)
 
                         // ---- what low air is worth, lifted, against the air above it
-                        float worth = (t + (ts - ground) + (2.5f + AirRules.FrontFeeds * line) * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid, feeds = AirRules.DryEats + AirRules.DampFeeds * high1, breaks = worth > 0f && feeds > 0f ? worth * feeds * By.Instability / AirRules.BreaksBy : 0f;     // (dry air up there eats what rises through it)
+                        // (At night only the lowest of it cools with the ground: NightKept. The control Lid on heaps is so much warmer or colder air above.)
+                        float over1 = (warms < 0f ? warms * (1f - AirRules.NightKept) : warms) - ch;
+                        float worth = (t + over1 + (2.5f + AirRules.FrontFeeds * line) * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid - lidWarms, feeds = AirRules.DryEats + AirRules.DampFeeds * high1, breaks = worth > 0f && feeds > 0f ? worth * feeds * By.Instability / AirRules.BreaksBy : 0f;     // (dry air up there eats what rises through it)
                         breaks = breaks / Root(1f + breaks * breaks * (1f / 2.25f));       // (never over 1.5, and the hottest side of a planet is not all the same)
+                        // (Where what is through the lid goes on by itself, air goes on rising with no sun to stir it.)
+                        float goes = CellRule.GoesOn(breaks) * keeps; if (rises < goes) rises = goes;
 
                         // ---- rain
                         float showery = 1f - 0.7f * Sat(breaks * (stirs + pushes) * 1.2f);      // (where the ground heats air that will rise by itself, lift breaks up into showers)
@@ -219,7 +225,7 @@ namespace WeatherSurfaces
                             deep = thick < rains ? 1f - thick / rains : 0f;
                             showers = CellShare(0.42f * cover * virga, rainsFrom + Seen, thick, u, strong);
                             pours = CellShare(0.42f * cover * virga, rains, thick, u, strong);
-                            thunder = CellShare(0.11f * cover * virga, 0.62f, thick, u, strong) * CellRule.GoesOn(breaks);     // (no lightning where nothing goes on rising by itself: the cells' own rule)
+                            thunder = CellShare(0.11f * cover * virga, Thunders(thick), thick, u, strong) * CellRule.GoesOn(breaks);     // (no lightning where nothing goes on rising by itself: the cells' own rule)
                         }
                         float drizzle = cover * Sat((top - AirRules.DrizzleFrom) * 6f) * (1f - steady) * Sat((mixed - 0.6f * baseOver) * perD * 16f) * (1f - Sat(pours * 6f));
 
@@ -266,11 +272,15 @@ namespace WeatherSurfaces
         // cells' own rain falls on (tools\falls-check.ps1, the map). Counted by Grown the model had half the cells' share.
         private const float Seen = 0.05f;
 
+        // How high a cell must be able to get to thunder: 0.62 of the depth, and well through its lid, as the cells' own rule has it (CellRule.Shape, Charge). (By the height alone every heap under a lid as thick as that was counted.)
+        private static float Thunders(float thick) { float through = 1.1f * thick + 0.08f; return through > 0.62f ? through : 0.62f; }
+
         // The share of the ground under cells that get so high (a share of the weather depth), of `most` where every cell would: the lid stands thick over the base, the air is u unstable and rises
         // so strongly (strong: 1 over it). Through the lid a cell gets on by what is left of its strength. The same sums for showers and for thunder, here and in AirModel.Wide.cs.
         private static float CellShare(float most, float height, float thick, float u, float strong)
         {
             const float room = 0.86f;
+            if (height >= room) return 0f;
             float need = thick >= height ? height / thick : 1f - Log((room - height) / (room - thick)) / (1.6f * u), k = need * strong;
             return k < 4f ? most / (1f + k * k * k * (1f + 0.2f * (k - 1f))) : 0f;
         }

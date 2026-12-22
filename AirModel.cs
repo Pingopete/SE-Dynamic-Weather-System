@@ -40,7 +40,8 @@ namespace WeatherSurfaces
         // the air above
         // K: how much colder than the air mass under it the air above would be by itself, over cold ground, and how much more over the hottest. Under 0 it lies warmer: that is the lid which most days
         // have in a temperate or cold country, so that low air wants more than its own warmth, a front or a wet hot day, to break through. (At 1.5 and 6 it thundered on 62 of 100 days there.)
-        public static float HighCools = -7f, HighCoolsWarm = 10.5f;
+        // (14 over the hottest and not 10.5: the low air of the hot lands was worth less than nothing against the air above it, on the mean of a day, so the towers there stopped half way up.)
+        public static float HighCools = -7f, HighCoolsWarm = 14f;
         public static float HighSinks = 7f, HighLifts = 3f;         // K: how much warmer air that sinks broadly gets it, and how much colder air that is lifted
         public static float HighWarms = 90f;                        // K a crossing that showers over the whole of a place would warm it
         public static float HighDries = 1f;                      // share a crossing in which it dries of itself
@@ -61,6 +62,10 @@ namespace WeatherSurfaces
         public static float LidOver = 1.35f;                        // ordinary heaps reach this many times as high as the air is stirred
         public static float SheetNight = 0.05f;                     // share of the weather depth that the air under a sheet which nearly closes the sky stays stirred to through the night: its top cools, the cold sinks through it and keeps it turning over, so the sheet holds and thickens till morning
         public static float LidMoist = 4f;                          // and so much more again where the air round the cloud is moist (fully where Condition.Dry is 0.3 and under, none from 0.5, and none over a desert): dry air mixed into a heap from above stops it, moist air lets it grow on, high enough to shower
+        // storms by the hour
+        public static float NightKept = 0.6f;                       // share of the ground's cooling at night that the air a storm feeds on does not have: only what lies on the ground cools so far, and the day's air keeps over it
+        public static float StormsKeep = 0.85f;                     // rising air that is left where the air goes on by itself (CellRule.GoesOn), when no sun stirs it: storms go on into the night
+        public static float StirsLag = 0.8f, StirsDeep = 3.3f;      // how much of the rising air over sunny ground goes by how high the air is stirred by now (1/StirsDeep of the depth for all of it): so heaps are strongest some hours after noon
         // anvils
         public static float AnvilFrom = 0.55f;                      // share of the room under the top of the weather from which a tower through its lid begins to spread
         public static float AnvilSpreads = 1.1f, AnvilStretch = 4f; // half-widths of its tower that it grows by while that stands, and how much longer it gets down the wind for each of its lean
@@ -73,7 +78,7 @@ namespace WeatherSurfaces
         public static float FrontWide = 0.6f;                       // depths: over how far round its line a cold front tells. The largest heaps stand 1.1 depths apart, and most would miss a narrower one.
         public static float ColdSinks = 3f;                         // how hard the cold air sinks and spreads behind the line: that clears the sky there for some two or three depths
         public static float FrontLifts = 1.8f;                      // rising air before a strong cold front, on top of what any front gives
-        public static float FrontRaises = 0.12f;                    // depths that the lid is raised there for each g/kg the air holds: heaps under it get high enough to rain. It is the lid alone that rises, not the stirred layer: that keeps for an hour and more, and left grey drizzle behind every front on a long day
+        public static float FrontRaises = 0.04f;                    // depths that the lid is raised there for each g/kg the air holds: heaps under it get high enough to rain. It is the lid alone that rises, not the stirred layer: that keeps for an hour and more, and left grey drizzle behind every front on a long day
         public static float FrontFeeds = 5f;                        // K that low air is worth more there for each g/kg it holds: the warmest and wettest of it goes first, and here and there breaks through
     }
 

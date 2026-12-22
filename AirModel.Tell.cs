@@ -155,7 +155,7 @@ namespace WeatherSurfaces
             Spread(CSteerE, _upE, windComponent: true);
             Spread(CSteerN, _upN, windComponent: true);
             Dips(); Level();
-            float D = Depth, tall = D / 5700f, perLid = 1f / Math.Max(By.Lid, 0.1f), lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
+            float D = Depth, tall = D / 5700f, perLid = By.LidHigh, lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
             Bands(cy =>
             {
                 for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++)
