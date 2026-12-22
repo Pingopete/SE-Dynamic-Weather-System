@@ -77,6 +77,7 @@ namespace WeatherSurfaces
             into.Add(new[] { StruckText, "CSStruckFind", "cs_5_0" });
             into.Add(new[] { FlashText, "CSFlash", "cs_5_0" });
             into.Add(new[] { FlashShapeText, "CSFlashShape", "cs_5_0" });
+            FarFlashShaders(into);
         }
 
         // ---- in the game's frame, and in the offline pictures --------------------------------------------------------
@@ -1145,6 +1146,17 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetShaderResources(0, NoInputs);
                 GpuTime.Detail(c, "flash on the cloud");
                 Mark?.Invoke("the flash on the cloud");
+            }
+
+            /// <summary>For a frame with distant flashes and no other: the mean light of the cloud round about, lent to the pixel stage (a frame with a flash near by has it there already).</summary>
+            public void Mean(DeviceContext c, Buffer draw, ShaderResourceView farLight, ShaderResourceView farDistance, bool on)
+            {
+                if (_struck) return;
+                Level last = _levels[_use - 1];
+                if (on)
+                    _flash.Mean(c, _numbers, draw, last.See[0], last.See[1], farLight, farDistance);
+                else
+                    c.PixelShader.SetShaderResource(FlashBox.Slot + 1, null);
             }
 
             /// <summary>What Draw reads besides what the sky's drawing always reads; and lets go of it again.</summary>

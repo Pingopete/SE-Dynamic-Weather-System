@@ -1,0 +1,412 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Device = SharpDX.Direct3D11.Device;
+
+namespace WeatherSurfaces
+{
+    // For the checks (tools/far-lightning-check.ps1): distant lightning outside the game, on a planet with weather a long run has kept or in a made-up scene. How many storms there are and what the search through them
+    // costs; pictures of the same sky at several moments, with and without the flashes; and what the flashes cost on the card.
+    internal static partial class Lightning
+    {
+        /// <summary>For the checks: none is given a full light.</summary>
+        internal static bool TestNoFull;
+
+        /// <summary>And how fast the weather runs, times the player's time.</summary>
+        internal static double TestRate = 1.0;
+
+        /// <summary>Has the lightning go on for so long, sixty times a second, by a clock of its own. Gives how many flashes there were of far storms, and of near ones.</summary>
+        internal static Vector2I TestRun(Vector3D camera, double seconds)
+        {
+            if (TestNow == 0)
+                TestNow = 1000000000L;
+            long until = TestNow + (long)(seconds * System.Diagnostics.Stopwatch.Frequency);
+            using (ConditionsView view = Conditions.Take())
+                Conditions.HoldClock(view.Clock, TestRate);
+            int far = 0, near = 0;
+            while (TestNow < until)
+            {
+                TestNow += System.Diagnostics.Stopwatch.Frequency / 60;
+                long was = _made;
+                Update(camera);
+                if (_made == was)
+                    continue;
+                lock (Sync)
+                {
+                    if (Flashes.Count > 0 && Flashes[Flashes.Count - 1].Far) far++; else near++;
+                }
+            }
+
+            return new Vector2I(far, near);
+        }
+
+        internal static List<double[]> TestSpots(Vector3D camera) =>
+            FarSpots.Select(one => new[] { Vector3D.Distance(one.Ground, camera), one.Strength, one.Often, one.Tall, one.Wide, FarRate(Resolved.Now.Lightning, one.Strength, _farClock) * one.Often }).ToList();
+
+        /// <summary>For the checks: a flash in the middle of a storm, as Update puts one there.</summary>
+        internal static FarLight TestLight(Vector3D from, Vector3D camera, Vector3 up, float wide, float tall, float power, bool bolt)
+        {
+            Vector3D at = from + (Vector3D)up * (0.45 * tall) - camera;
+            return new FarLight
+            {
+                At = new Vector4((Vector3)at, power), To = new Vector4((Vector3)(bolt ? from - (Vector3D)up * 1200.0 - camera : at), bolt ? 3.7f : -1f),
+                Hue = new Vector4(Vector3.One, 1f), Body = new Vector4(wide, 0.55f * tall, 0.45f * tall, 0f),
+            };
+        }
+    }
+
+    internal static unsafe partial class Sky
+    {
+        /// <summary>For the checks: the moments pictures are taken of, seconds from now, each to its own file; how often over the light is drawn to be timed (0: not); what it said.</summary>
+        internal static double[] TestFarMoments;
+        internal static string[] TestFarPaths;
+        internal static int TestFarTime;
+        internal static string TestFarSaid = "";
+        internal static Vector3D TestFarCentre;
+
+        // In the offline picture, where the game has CloudDraw.Distant.
+        private static void TestDistant(Device device, DeviceContext context, Vector3D middle, int wide, int tall, Texture2D picture, bool floaty)
+        {
+            Vector3D camera = TestFarCentre - middle;
+            if (TestFarTime > 0 && TestFarLights != null)
+            {
+                Lightning.FarLight[] lights = TestFarLights;
+                var none = new Lightning.FarLight[0];
+                var said = new StringBuilder();
+                using (var done = new Query(device, new QueryDescription { Type = QueryType.Event }))
+                {
+                    double on = 0.0, off = 0.0, made = 0.0;
+                    for (int round = 0; round < 8; round++)
+                    {
+                        TestFarLights = round % 2 == 0 ? lights : none;
+                        context.End(done);
+                        while (!context.GetData(done, out int before) || before == 0) { device.DeviceRemovedReason.CheckError(); }
+                        long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                        for (int again = 0; again < TestFarTime; again++)
+                            CloudDraw.Distant(device, context, camera, wide, tall);
+                        long given = System.Diagnostics.Stopwatch.GetTimestamp();
+                        context.End(done);
+                        while (!context.GetData(done, out int after) || after == 0) { device.DeviceRemovedReason.CheckError(); }
+                        double took = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / TestFarTime;
+                        if (round < 2)
+                            continue;       // (the card wakes up)
+                        if (round % 2 == 0)
+                        {
+                            on += took / 3.0;
+                            made += (given - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / TestFarTime / 3.0;
+                            if (round == 6)
+                                said.AppendFormat(CultureInfo.InvariantCulture, "\n  {0} flashes given, {1} drawn, over {2:0.00} pictures in all, {3} channels", lights.Length, FarFlashesDrawn, FarFlashPixels / ((double)wide * tall), FarBoltsDrawn);
+                        }
+                        else
+                            off += took / 3.0;
+                    }
+
+                    said.AppendFormat(CultureInfo.InvariantCulture, "\n  on the card {0:0.0000} ms a frame with them, {1:0.0000} without; the processor's part of that {2:0.0000} ms", on, off, made);
+                }
+
+                TestFarLights = lights;
+                TestFarSaid += said;
+                if (_farFlashFault.Length > 0)
+                    TestFarSaid += "\n  FAULT: " + _farFlashFault;
+            }
+
+            if (TestFarMoments == null)
+            {
+                if (TestFarTime == 0)
+                    CloudDraw.Distant(device, context, camera, wide, tall);
+                return;
+            }
+
+            Texture2DDescription d = picture.Description;
+            using (var before = new Texture2D(device, new Texture2DDescription { Width = wide, Height = tall, MipLevels = 1, ArraySize = 1, Format = d.Format, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default }))
+            using (var read = new Texture2D(device, new Texture2DDescription { Width = wide, Height = tall, MipLevels = 1, ArraySize = 1, Format = d.Format, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }))
+            {
+                context.CopyResource(picture, before);
+                double at = 0.0;
+                for (int n = 0; n < TestFarMoments.Length; n++)
+                {
+                    bool none = double.IsNaN(TestFarMoments[n]);
+                    if (n > 0)
+                        context.CopyResource(before, picture);
+                    if (!none)
+                    {
+                        if (TestFarLights == null)
+                            Lightning.TestRun(camera, TestFarMoments[n] - at);
+                        at = TestFarMoments[n];
+                        CloudDraw.Distant(device, context, camera, wide, tall);
+                    }
+
+                    context.CopyResource(picture, read);
+                    SharpDX.DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                    try
+                    {
+                        if (!floaty)
+                            throw new InvalidOperationException("wants Sky.TestScreen=1");
+                        var pixels = new byte[wide * tall * 4];
+                        float mean;
+                        double sum = 0.0, most = 0.0;
+                        for (int y = 0; y < tall; y++)
+                        {
+                            float* line = (float*)((byte*)box.DataPointer + y * box.RowPitch);
+                            for (int x = 0; x < wide; x++)
+                            {
+                                double light = line[x * 4] * 0.3 + line[x * 4 + 1] * 0.6 + line[x * 4 + 2] * 0.1;
+                                sum += light;
+                                most = Math.Max(most, light);
+                            }
+                        }
+
+                        fixed (byte* to = pixels)
+                            mean = TourScreen.Show((byte*)box.DataPointer, box.RowPitch, wide, tall, 0.8f, null, to);
+                        TestFarSaid += string.Format(CultureInfo.InvariantCulture, "\n  {0}: {1} flashes, {2} channels; the light the exposure goes by {3:0.0000}, mean {4:0.000000}, most {5:0.0000}", Path.GetFileName(TestFarPaths[n]),
+                            none ? 0 : FarFlashesDrawn, none ? 0 : FarBoltsDrawn, mean, sum / ((double)wide * tall), most);
+                        using (var bitmap = new System.Drawing.Bitmap(wide, tall, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+                        {
+                            var into = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, wide, tall), System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                            for (int y = 0; y < tall; y++)
+                            {
+                                byte* line = (byte*)into.Scan0 + y * into.Stride;
+                                for (int x = 0; x < wide; x++)
+                                {
+                                    line[x * 4] = pixels[(y * wide + x) * 4 + 2];
+                                    line[x * 4 + 1] = pixels[(y * wide + x) * 4 + 1];
+                                    line[x * 4 + 2] = pixels[(y * wide + x) * 4];
+                                    line[x * 4 + 3] = 255;
+                                }
+                            }
+
+                            bitmap.UnlockBits(into);
+                            bitmap.Save(TestFarPaths[n], System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                    }
+                    finally
+                    {
+                        context.UnmapSubresource(read, 0);
+                    }
+                }
+            }
+
+            if (_farFlashFault.Length > 0)
+                TestFarSaid += "\n  FAULT: " + _farFlashFault;
+        }
+    }
+
+    internal sealed partial class WeatherMap
+    {
+        /// <summary>
+        /// `asked`, name=value with ; between: state (a file a run has kept) or scene (ConditionScenes). way (latitude,longitude of what is under the camera; none: where on the dark side the most storms are in view).
+        /// from (radii from the planet's middle) or high (metres over the low ground), and then storm (the camera stands so many metres along the ground from the fiercest storm there is there). moments (seconds, with , between, "none": without flashes).
+        /// path (.png; -1, -2, ... are put to it). lights (so many flashes, one in each of the storms in view, whatever the weather would make; bolts: with a channel). time (how often each is drawn, to be timed). sun (its height over the camera's foot, degrees).
+        /// </summary>
+        public static string FarLightning(string asked)
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            var plan = new Planned(asked);
+            var said = new StringBuilder();
+            Sky.TestScene = plan.Number("scene", 0f);
+            Resolved.Fresh();
+            Sky.TellRainPlanet();
+            WeatherMap map = MadeUpNew();
+            bool real = Sky.TestScene < 0.5f;
+            Vector3 sun = Vector3.Up;
+            if (plan.Word("state").Length > 0)
+            {
+                byte[] state;
+                using (var file = File.OpenRead(plan.Word("state")))
+                using (var packed = new GZipStream(file, CompressionMode.Decompress))
+                using (var whole = new MemoryStream())
+                {
+                    packed.CopyTo(whole);
+                    state = whole.ToArray();
+                }
+
+                map = Unpack(state, out string why);
+                if (map == null)
+                    return "failed: " + why;
+                _now = map;
+                map._air.Threads = QuickThreads;
+                map.Ready();
+                map._clock = map._air.Clock;
+                map._toldClock = double.NaN;
+                map._started = false;
+                sun = Vector3.Normalize(map._sky.At(map._clock));
+            }
+
+            float low = Planets.Now.LowGround, from = plan.Number("from", 0f), high = from > 0f ? (from - 1f) * low : plan.Number("high", 2f);
+            var one = new TourView { Name = "lightning", Title = "lightning", Height = high, Lens = plan.Number("lens", 1f) };
+            Vector3D centre;
+            float lowKnown;
+            if (!Sky.StormPlanet(out centre, out lowKnown))
+                return "failed: no planet";
+            Sky.TestFarCentre = centre;
+
+            Vector3 foot = plan.Word("way").Length > 0 ? WayOf(plan.Word("way")) : real ? -sun : Vector3.Normalize(new Vector3(1f, 0.35f, 0.2f)), forward = Vector3.Zero;
+            // The cells there are all round, and where the camera goes by them.
+            int passes = plan.Word("way").Length > 0 && plan.Number("storm", 0f) <= 0f ? 1 : 3;
+            for (int pass = 0; pass < passes; pass++)
+            {
+                Vector3 right = Vector3.Normalize(Vector3.Cross(forward != Vector3.Zero ? forward : Math.Abs(foot.Y) < 0.9f ? Vector3.Up : Vector3.Right, foot));
+                ConditionScenes.ForPicture(foot, right, low, 3500f * Resolved.Now.Planet.AirDepth);
+                CloudInterval cells;
+                using (ConditionsView view = Conditions.Take())
+                {
+                    CloudCells.Step(view, foot, Math.Max(high, 500f), 3200f, 5, true);
+                    using (CloudCells.ReadCurrent(out cells))
+                    {
+                        if (cells?.Rule == null)
+                            return "failed: no cells";
+                        var storms = new List<Cell>();
+                        for (int kind = 1; kind < 3; kind++)
+                            foreach (int n in cells.Charged[kind])
+                                storms.Add(cells.At(kind, n, view.Clock));
+                        if (pass == 0)
+                            said.AppendFormat(c, "\n  {0} cells that can make lightning within reach (the fiercest {1:0.00}, together {2:0.0})", storms.Count, storms.Count > 0 ? storms.Max(s => s.Charge) : 0f, storms.Sum(s => s.Charge));
+                        if (storms.Count == 0 || pass == passes - 1)
+                            continue;
+                        if (plan.Number("storm", 0f) > 0f)
+                        {
+                            // Beside the fiercest (with a tall top), so far off along the ground, the way there kept.
+                            Cell best = storms.OrderByDescending(s => (forward == Vector3.Zero ? 0f : -8f * Vector3.Distance(s.Way, Vector3.Normalize(foot + forward * (plan.Number("storm", 0f) / low)))) + s.Charge * s.Height).First();
+                            Vector3 back = Vector3.Normalize(Vector3.Cross(best.Way, Math.Abs(best.Way.Y) < 0.9f ? Vector3.Up : Vector3.Right));
+                            float turn = MathHelper.ToRadians(plan.Number("turn", 0f)), off = plan.Number("storm", 0f) / low;
+                            back = back * (float)Math.Cos(turn) + Vector3.Cross(best.Way, back) * (float)Math.Sin(turn);
+                            foot = Vector3.Normalize(best.Way * (float)Math.Cos(off) + back * (float)Math.Sin(off));
+                            forward = Vector3.Normalize(best.Way - foot * Vector3.Dot(best.Way, foot));
+                            said.AppendFormat(c, "\n  the storm: charge {0:0.00}, base {1:0} m, height {2:0} m, half as wide {3:0} m, {4:0.0} km off along the ground; it shows over the edge of the planet: {5}", best.Charge, best.Base, best.Height, best.Radius,
+                                off * low / 1000f, Lightning.OverTheEdge(Vector3.Dot(best.Way, foot), low + high, low, best.Base + best.Height) ? "yes" : "no");
+                        }
+                        else if (real)
+                        {
+                            // Where the most are in view, over the dark side.
+                            double edge = low / (low + high), most = -1.0;
+                            Vector3 best = foot;
+                            for (int k = 0; k < 400; k++)
+                            {
+                                float y = 1f - 2f * (k + 0.5f) / 400f, a = 2.399963f * k, flat = (float)Math.Sqrt(1f - y * y);
+                                var way = new Vector3(flat * (float)Math.Cos(a), y, flat * (float)Math.Sin(a));
+                                if (Vector3.Dot(way, sun) > -0.45f)
+                                    continue;
+                                double sum = 1e-3 * -Vector3.Dot(way, sun);
+                                foreach (Cell s in storms)
+                                    sum += s.Charge * Math.Max(Vector3.Dot(s.Way, way) - edge * 1.05, 0.0) * (Vector3.Dot(s.Way, sun) < 0f ? 1.0 : 0.0);
+                                if (sum > most) { most = sum; best = way; }
+                            }
+
+                            foot = best;
+                        }
+                    }
+                }
+            }
+
+            float up = MathHelper.ToRadians(plan.Number("up", 0f));
+            if (from > 0f)
+            {
+                one.Forward = -foot;
+                // (Aimed at the edge of the planet instead, so much over it.)
+                if (plan.Number("edge", 0f) > 0f)
+                {
+                    Vector3 aside = Vector3.Normalize(Vector3.Cross(foot, Vector3.Up));
+                    float down = (float)Math.Asin(1f / from);
+                    one.Forward = -foot * (float)Math.Cos(down) + aside * (float)Math.Sin(down);
+                    one.Up = foot;
+                }
+                else
+                    one.Up = Vector3.Up;
+            }
+            else
+                one.Forward = forward == Vector3.Zero ? Conditions.North(foot) : forward * (float)Math.Cos(up) + foot * (float)Math.Sin(up);
+            one.Foot = foot;
+            one.Sun = plan.Word("sun").Length > 0 || !real
+                ? Vector3.Normalize(foot * (float)Math.Sin(MathHelper.ToRadians(plan.Number("sun", -50f))) + Conditions.East(foot) * (float)Math.Cos(MathHelper.ToRadians(plan.Number("sun", -50f)))) : sun;
+            Vector3D camera = centre + (Vector3D)foot * (low + high);
+
+            // The storms as they are found, and what looking for them costs.
+            Lightning.Stop();
+            Lightning.TestNow = 0;
+            Lightning.FarDrawn = true;
+            Lightning.TestRate = plan.Number("rate", 1f);
+            Lightning.TestNoFull = plan.Number("nofull", 0f) > 0f;
+            Lightning.FarTicks = Lightning.FarRounds = Lightning.FarLooked = 0;
+            Vector2I made = Lightning.TestRun(camera, 30.0);
+            List<double[]> spots = Lightning.TestSpots(camera);
+            said.AppendFormat(c, "\n  in view: {0} storms, {1:0.00} flashes a second asked for; in 30 s {2} flashes of far storms and {3} of near ones; the search {4:0.0000} ms a round, {5} cells worked out a round", spots.Count, spots.Sum(s => s[5]), made.X, made.Y,
+                Lightning.FarTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Math.Max(Lightning.FarRounds, 1), Lightning.FarLooked / Math.Max(Lightning.FarRounds, 1));
+            foreach (double[] s in spots.OrderBy(s => s[0]).Take((int)plan.Number("list", 0f)))
+                said.AppendFormat(c, "\n    {0:0.0} km off, strength {1:0.00}, share {2:0.00}, {3:0} m tall, {4:0} m half as wide, a flash every {5:0.0} s", s[0] / 1000.0, s[1], s[2], s[3], s[4], 1.0 / Math.Max(s[5], 1e-6));
+
+            int lights = (int)plan.Number("lights", 0f);
+            Sky.TestFarLights = null;
+            if (lights > 0)
+            {
+                // (One in each cell of the kind that grows into storms, whether it has lightning or not: how much is lit is what is asked.)
+                var into = new List<Lightning.FarLight>();
+                using (ConditionsView view = Conditions.Take())
+                using (CloudCells.ReadCurrent(out CloudInterval cells))
+                {
+                    var all = new List<Cell>();
+                    for (int kind = 2; kind > 0; kind--)
+                        for (int n = 0; n < Math.Min(cells.A.Count[kind], cells.B.Count[kind]); n++)
+                        {
+                            if (Vector3.Dot(cells.A.Cells[kind][n].Way, foot) < low / (low + high) * 1.02)
+                                continue;
+                            Cell s = cells.At(kind, n, view.Clock);
+                            if (s.Height > 1500f && (plan.Number("within", 0f) <= 0f || Vector3D.Distance(centre + (Vector3D)s.Way * low, camera) < plan.Number("within", 0f)))
+                                all.Add(s);
+                        }
+
+                    said.AppendFormat(c, "\n  {0} cells over 1500 m tall in view for the flashes put there", all.Count);
+                    all = all.OrderByDescending(s => s.Height).Take(Math.Max(lights * 4, 1)).ToList();
+                    var rng = new Random(5);
+                    while (into.Count < lights && all.Count > 0)
+                    {
+                        int k = rng.Next(all.Count);
+                        Cell s = all[k];
+                        all.RemoveAt(k);
+                        into.Add(Lightning.TestLight(centre + (Vector3D)s.Way * (low + s.Base), camera, s.Way, s.Radius, s.Height, Resolved.Now.LightningLight * plan.Number("power", 1f), plan.Number("bolts", 0f) > 0f));
+                    }
+                }
+
+                Sky.TestFarLights = into.ToArray();
+            }
+
+            string path = plan.Word("path");
+            string[] moments = plan.Word("moments").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            Sky.TestFarMoments = moments.Length == 0 ? null : moments.Select(m => m.Trim() == "none" ? double.NaN : double.Parse(m, c)).ToArray();
+            Sky.TestFarPaths = moments.Select((m, n) => Path.ChangeExtension(path, null) + "-" + (n + 1) + ".png").ToArray();
+            Sky.TestFarTime = (int)plan.Number("time", 0f);
+            Sky.TestFarSaid = "";
+            if (path.Length == 0)
+                return "ok" + said;
+            Tour.Now = one;
+            string drawn;
+            try
+            {
+                drawn = Sky.Picture(new byte[W * H * 2], path, 1);
+            }
+            finally
+            {
+                Tour.Now = null;
+                Sky.TestFarMoments = null;
+                Sky.TestFarLights = null;
+                Sky.TestFarTime = 0;
+                Lightning.Stop();
+                Lightning.TestNow = 0;
+            }
+
+            return (drawn.StartsWith("ok") ? "ok" : drawn) + said + Sky.TestFarSaid + string.Join("", drawn.Split('\n').Where(l => l.Contains("as the game shows it") || l.Contains("light ") && Sky.TestHash > 0.5f).Select(l => "\n" + l));
+        }
+
+        private static Vector3 WayOf(string asked)
+        {
+            float[] of = asked.Split(' ', ',').Select(v => MathHelper.ToRadians(float.Parse(v, CultureInfo.InvariantCulture))).ToArray();
+            return new Vector3((float)(Math.Cos(of[0]) * Math.Cos(of[1])), (float)Math.Sin(of[0]), (float)(Math.Cos(of[0]) * Math.Sin(of[1])));
+        }
+    }
+}

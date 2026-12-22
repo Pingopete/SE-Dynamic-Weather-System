@@ -26,7 +26,7 @@ namespace WeatherSurfaces
     /// The light is real light in the drawing (Sky.cs): it lights the cloud from inside, the rain,
     /// and through the picture of the sky's light the ground and everything on it.
     /// </summary>
-    internal static class Lightning
+    internal static partial class Lightning
     {
         private struct Flash
         {
@@ -40,6 +40,9 @@ namespace WeatherSurfaces
             public bool Known;              // in a storm of the new weather
             public System.Threading.Tasks.Task<ThunderSynth.Made> Sound;       // its thunder, being made or made (null: the game's own is used)
             public Vector3 Hue;             // its own colour at full saturation
+            public bool Far;                // of a storm that is only seen (Lightning.Far.cs): no thunder
+            public bool Full;               // it has one of the two full lights
+            public float Wide, Over, Under; // its storm: half as wide, and how much of it is over the flash and under it, metres
         }
 
         private struct Spot
@@ -140,7 +143,7 @@ namespace WeatherSurfaces
         {
             try
             {
-                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                long now = Clock();
                 double dt = _last == 0 ? 0.0 : Math.Min(Seconds(_last, now), 0.5);
                 _last = now;
 
@@ -154,10 +157,12 @@ namespace WeatherSurfaces
                 if (bare && !_atBare)
                     Stop();
                 _atBare = bare;
+                // (What storms there are on the planet it goes round are seen from there all the same: Lightning.Far.cs.)
                 if (bare)
                 {
                     Status = "Lightning: none. " + Planets.NoAirSays();
-                    return;
+                    Spots.Clear();
+                    Near = false;
                 }
 
                 // (Only while the model runs and has a map of its own: the drawing keeps its last copy of the map when
@@ -176,7 +181,8 @@ namespace WeatherSurfaces
                 Vector3 east = WeatherState.East, north = WeatherState.North;
                 double within = Resolved.Now.Planet.LightningReach;
                 long step = PerfTrace.On ? Perf.Now() : 0;
-                StormsInReach(camera, within, now);
+                if (!bare)
+                    StormsInReach(camera, within, now);
                 PerfTrace.Leg(ref step, "lightning: check storm list");
 
                 float all = 0f;
@@ -202,24 +208,40 @@ namespace WeatherSurfaces
                 lock (Sync)
                 {
                     lit = Flashes.Count;
+                    _farLit = 0;
+                    foreach (Flash flash in Flashes)
+                        _farLit += flash.Far ? 1 : 0;
+                    lit -= _farLit;
                     if (lit < 60)
                     {
                         lit = 0;
                         foreach (Flash flash in Flashes)
-                            lit += Seconds(flash.Start, now) < flash.Lasts ? 1 : 0;
+                            lit += !flash.Far && Seconds(flash.Start, now) < flash.Lasts ? 1 : 0;
                     }
                 }
 
-                if (all > 0f && lit < 12 && Rng.NextDouble() < rate * dt)
+                bool near = all > 0f && lit < 12 && Rng.NextDouble() < rate * dt;
+                bool seen = FarPick(camera, now, dt, setting, out Spot chosen, out Vector3 eastThere, out Vector3 northThere) && !near;
+                PerfTrace.Leg(ref step, "lightning: distant storms");
+                if (seen)
                 {
-                    double pick = Rng.NextDouble() * all;
-                    Spot chosen = Spots[0];
-                    foreach (Spot spot in Spots)
+                    east = eastThere;
+                    north = northThere;
+                }
+
+                if (near || seen)
+                {
+                    if (near)
                     {
-                        chosen = spot;
-                        pick -= spot.Often;
-                        if (pick <= 0.0)
-                            break;
+                        double pick = Rng.NextDouble() * all;
+                        chosen = Spots[0];
+                        foreach (Spot spot in Spots)
+                        {
+                            chosen = spot;
+                            pick -= spot.Often;
+                            if (pick <= 0.0)
+                                break;
+                        }
                     }
 
                     // (Close to the middle of its tower: within a hundred and fifty metres of where the tower was found, and
@@ -303,9 +325,22 @@ namespace WeatherSurfaces
                         // seen through rain); a few, seen through a lot of dusty or hazy air, come out pale yellow.
                         Hue = Tint(Rng.NextDouble()),
                     };
-                    flash.Sound = MakeThunder(camera, flash);
+                    if (flash.Known)
+                    {
+                        flash.Wide = chosen.Wide;
+                        flash.Under = (float)Vector3D.Dot(flash.At - chosen.Cloud, chosen.Up);
+                        flash.Over = chosen.Tall - flash.Under;
+                    }
+
+                    flash.Far = flash.Heard = seen;
+                    if (!seen)
+                        flash.Sound = MakeThunder(camera, flash);
                     lock (Sync)
+                    {
+                        GiveFull(ref flash, camera, now);
                         Flashes.Add(flash);
+                    }
+
                     _made++;
                 }
 
@@ -356,9 +391,9 @@ namespace WeatherSurfaces
                 if (!WsMenu.IsOpen)
                     return;
 
-                Status = "Lightning: " + Spots.Count + " storm" + (Spots.Count == 1 ? "" : "s") + " in reach that can make it (strength in all "
+                Status = bare ? "Lightning: none here. " + Planets.NoAirSays() + FarSays() : "Lightning: " + Spots.Count + " storm" + (Spots.Count == 1 ? "" : "s") + " in reach that can make it (strength in all "
                     + all.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "), a flash about every "
-                    + (rate > 1e-4 ? (1.0 / rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s" : "never") + "; " + _made + " so far. Thunder: " + (!WeatherState.ThunderMade ? "the game's own" : ThunderVoice.Problem.Length > 0 ? "the game's own (" + ThunderVoice.Problem + ")" : "made from each flash, " + ThunderVoice.Count + " sounding") + ".";
+                    + (rate > 1e-4 ? (1.0 / rate).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s" : "never") + "; " + _made + " so far. Thunder: " + (!WeatherState.ThunderMade ? "the game's own" : ThunderVoice.Problem.Length > 0 ? "the game's own (" + ThunderVoice.Problem + ")" : "made from each flash, " + ThunderVoice.Count + " sounding") + "." + FarSays();
             }
             catch (Exception ex)
             {
@@ -389,7 +424,7 @@ namespace WeatherSurfaces
             lock (Sync)
             {
                 Flashes.Clear();
-                Flashes.Add(new Flash { At = camera, To = camera, Start = System.Diagnostics.Stopwatch.GetTimestamp(), Power = 1f, Lasts = 10f, Strokes = 1 });
+                Flashes.Add(new Flash { At = camera, To = camera, Start = System.Diagnostics.Stopwatch.GetTimestamp(), Power = 1f, Lasts = 10f, Strokes = 1, Full = true });
             }
 
             _atBare = false;
@@ -577,6 +612,20 @@ namespace WeatherSurfaces
             return (float)(sum * flash.Power);
         }
 
+        private static Vector3 Coloured(in Flash flash, float colour)
+        {
+            Vector3 tint = Vector3.Max(Vector3.One + (flash.Hue - Vector3.One) * colour, new Vector3(0.05f));
+            return tint / Math.Max(0.3f * tint.X + 0.5f * tint.Y + 0.2f * tint.Z, 0.05f);
+        }
+
+        // How far down its bolt has got; and once down, 1 and how much is left of the branches, which die away over the first stroke.
+        private static float Grown(in Flash flash, double aged)
+        {
+            return !flash.Bolt ? 1f
+                : aged < flash.Leader ? (float)(aged / Math.Max(flash.Leader, 1e-3))
+                : 1f + MathHelper.Clamp(1f - (float)((aged - flash.Leader) / (0.2 * flash.Stretch)), 0f, 1f);
+        }
+
         /// <summary>
         /// Drawing thread: the two brightest flashes lit just now, for the shaders (in the new weather: the brightest as seen from
         /// here, so that a far one does not put out one that is near). Each as where it is in the cloud from the
@@ -591,27 +640,23 @@ namespace WeatherSurfaces
             at0 = at1 = Vector4.Zero;
             to0 = to1 = new Vector4(0f, 0f, 0f, -1f);
             float light = use.LightningLight;
-            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            long now = Clock();
             float best0 = 0f, best1 = 0f;
             lock (Sync)
             {
                 foreach (Flash flash in Flashes)
                 {
-                    float bright = Bright(flash, Seconds(flash.Start, now)) * light;
+                    // (The others have a cheap light on cloud alone: Lightning.Far.cs. Those that are a good way off have that too, and the less of this one the further off they are.)
+                    if (!flash.Full)
+                        continue;
+                    float bright = Bright(flash, Seconds(flash.Start, now)) * light * FullShare(Vector3D.Distance(flash.At, camera));
                     if (bright <= 0.002f)
                         continue;
 
                     var at = new Vector4((Vector3)(flash.At - camera), bright);
                     var to = new Vector4((Vector3)(flash.To - camera), flash.Bolt ? flash.Seed : -1f);
                     // (White with none of its colour; its own colour at 1; pushed further from white past that. Kept as bright either way.)
-                    Vector3 tint = Vector3.Max(Vector3.One + (flash.Hue - Vector3.One) * colour, new Vector3(0.05f));
-                    tint /= Math.Max(0.3f * tint.X + 0.5f * tint.Y + 0.2f * tint.Z, 0.05f);
-                    // (How far down its bolt has got; and once down, 1 and how much is left of the branches, which die away over the first stroke.)
-                    double aged = Seconds(flash.Start, now);
-                    float grown = !flash.Bolt ? 1f
-                        : aged < flash.Leader ? (float)(aged / Math.Max(flash.Leader, 1e-3))
-                        : 1f + MathHelper.Clamp(1f - (float)((aged - flash.Leader) / (0.2 * flash.Stretch)), 0f, 1f);
-                    var hue = new Vector4(tint, grown);
+                    var hue = new Vector4(Coloured(flash, colour), Grown(flash, Seconds(flash.Start, now)));
                     float shows = flash.Known ? bright * (float)Seen(((Vector3)(flash.At - camera)).Length()) : bright;
                     if (shows > best0)
                     {
@@ -644,6 +689,7 @@ namespace WeatherSurfaces
             lock (Sync)
                 Flashes.Clear();
             Spots.Clear();
+            FarStop();
             Active = Near = false;
         }
     }

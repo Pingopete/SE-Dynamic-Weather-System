@@ -153,6 +153,7 @@ namespace WeatherSurfaces
         // Thunder made from each flash's own shape (ThunderSynth), not the game's recording; and how it is to sound.
         public static bool ThunderMade = true, ThunderHeadphones = true;
         public static float ThunderCrack = 1f, ThunderPeals = 1.0042f, ThunderWidth = 1.3557f;
+        public static float LightningFar = 1f;             // how bright the lightning of storms a long way off is on their cloud (0: only the storms round about have any)
         public static float LightningLength = 0.6008f;       // how long flashes go on (a scale on the usual: 1 = a few tenths of a second)
         public static float LightningAcross = 0.4062f;     // of the flashes that do not come to ground, the share seen as a channel running across under the cloud
         public static float LightningBolts = 0.0569f;     // the share of flashes that come to ground as a bolt (the rest stay in the cloud)

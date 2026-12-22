@@ -5792,6 +5792,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
                 if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, _peakView);
                 _context.Draw(3, 0);
+                if (drawnNew)
+                    CloudDraw.Distant(device, _context, camera, width, height);
+                else
+                    WeatherSurfaces.Lightning.FarDrawn = false;
                 if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, null);
                 if (plumeShadows)
                 {
@@ -7683,6 +7687,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         context.Draw(3, 0);
+                        if (drawnNew)
+                            TestDistant(device, context, middleExact, wide, tall, picture, floaty);
                         if (flicker)
                         {
                             parts?.Mark("laid over the world");

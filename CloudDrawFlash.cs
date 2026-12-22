@@ -100,6 +100,25 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetConstantBuffer(7, null);
             }
 
+            /// <summary>
+            /// The mean light of the cloud round about alone, for a frame that has only distant flashes (CloudDrawFar.cs), lent to the pixel stage. `far`, `farDistance`: the map's two (null: there is no map).
+            /// </summary>
+            public void Mean(DeviceContext c, Buffer near, Buffer draw, ShaderResourceView a, ShaderResourceView b, ShaderResourceView far, ShaderResourceView farDistance)
+            {
+                c.ComputeShader.SetConstantBuffer(7, near);
+                c.ComputeShader.SetConstantBuffer(DrawContract.ConstantsSlot, draw);
+                c.ComputeShader.SetShaderResources(DrawContract.SlotFarLight, far, farDistance, a, b);
+                c.ComputeShader.SetUnorderedAccessView(0, _meanTo);
+                c.ComputeShader.Set(_shape);
+                c.Dispatch(Across / 8, Down / 6, 1);
+                c.ComputeShader.Set(null);
+                c.ComputeShader.SetUnorderedAccessView(0, null);
+                c.ComputeShader.SetShaderResources(DrawContract.SlotFarLight, null, null, null, null);
+                c.ComputeShader.SetConstantBuffer(DrawContract.ConstantsSlot, null);
+                c.ComputeShader.SetConstantBuffer(7, null);
+                c.PixelShader.SetShaderResource(Slot + 1, _meanSee);
+            }
+
             public void Show(DeviceContext c, bool on)
             {
                 c.PixelShader.SetShaderResource(Slot + 1, on ? _meanSee : null);

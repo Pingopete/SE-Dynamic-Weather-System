@@ -50,6 +50,8 @@
     <EmbeddedResource Include="Shaders\CloudDrawFlash.hlsl" LogicalName="CloudDrawFlash.hlsl" />
     <EmbeddedResource Include="Shaders\CloudDrawFlashMean.hlsl" LogicalName="CloudDrawFlashMean.hlsl" />
     <EmbeddedResource Include="Shaders\CloudDrawFlashShape.hlsl" LogicalName="CloudDrawFlashShape.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudDrawFlashFar.hlsl" LogicalName="CloudDrawFlashFar.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudDrawFlashFarList.hlsl" LogicalName="CloudDrawFlashFarList.hlsl" />
     <EmbeddedResource Include="Shaders\CloudDrawWalk.hlsl" LogicalName="CloudDrawWalk.hlsl" />
     <EmbeddedResource Include="Shaders\CloudDraw.hlsl" LogicalName="CloudDraw.hlsl" />
     <EmbeddedResource Include="Shaders\CloudDrawLay.hlsl" LogicalName="CloudDrawLay.hlsl" />
