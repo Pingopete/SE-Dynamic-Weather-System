@@ -21,7 +21,7 @@ namespace WeatherSurfaces
     /// The arrays are the game's own classes (VRage.Render11), their slices are changed by the game's own code, and what the plugin
     /// does with them is the very code that runs in the game; made up are only the clock, the card's fill and what lies where.
     /// </summary>
-    internal static class MemoryTestCheck
+    internal static partial class MemoryTestCheck
     {
         private static readonly StringBuilder Said = new StringBuilder();
         private static int _failed;
@@ -333,6 +333,7 @@ namespace WeatherSurfaces
 
                 Plays();
                 Breaks();
+                Harder(device, harmony);
                 Real(device);
             }
             finally

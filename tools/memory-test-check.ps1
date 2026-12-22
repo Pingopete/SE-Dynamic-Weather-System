@@ -9,6 +9,8 @@
 #   4. The test from beginning to end with the game's own array classes, whose slices its own code changes meanwhile: every way it can
 #      go, what it says, under 90 s; and cut short in every phase by an error, an unload, a stop, the world left and the game's
 #      own renewal of the array. Each time every slice in every size is compared byte for byte with what the game put there.
+#      Then harder (MemoryTest.Check.Harder.cs): unloaded while the drawing thread does not answer, another device or a lost card in the middle, a missing
+#      call, a gauge that falls silent, and 100 tests with everything at random (WS_MEMORY_TESTS for another number).
 #   5. With -Card (half a minute, 14 GB of the card: not while anybody plays): three arrays of the ground's size, the card filled up
 #      beside them until something is pushed out. The gauge must show it, the small test must name it, and once there is room for it
 #      the array made anew by the plugin's own code must be fast again.

@@ -332,8 +332,8 @@ namespace WeatherSurfaces
                 Lightning.Stop();
                 WeatherMap.Shutdown();
                 Log("unload: menu closed, chat unregistered; removing game patches");
+                GroundArrays.Unhooked();    // (before they go, not after: a change of the game's in between would be missed)
                 _harmony?.UnpatchAll(HarmonyId);
-                GroundArrays.Unhooked();
                 Log("unload: patches removed; releasing render resources");
                 MoonShadow.Release();
                 ShelterFeed.Dispose();

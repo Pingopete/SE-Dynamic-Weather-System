@@ -51,8 +51,8 @@ namespace WeatherSurfaces
         private static bool _hooked;
         private static volatile Remake _watched;
 
-        /// <summary>Whether an array can be made anew: the game's fields are as expected and its changes of slices are seen.</summary>
-        internal static bool CanRemake => _hooked && _inner != null;
+        /// <summary>Whether an array can be made anew: the game's fields are as expected, its changes of slices are seen, and its drawing thread can be asked to put things back.</summary>
+        internal static bool CanRemake => _hooked && _inner != null && _enqueue != null;
 
         internal static void Apply(Harmony harmony)
         {
@@ -73,7 +73,7 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>On unload, when the patches are gone: what the game changes is no longer seen.</summary>
+        /// <summary>On unload, just before the patches go: what the game changes is no longer seen from here on.</summary>
         internal static void Unhooked() => _hooked = false;
 
         internal static void Bind()

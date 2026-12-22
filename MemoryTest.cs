@@ -169,9 +169,16 @@ namespace WeatherSurfaces
             {
                 if (!_running)
                     return;
-                _device = device;
                 try
                 {
+                    if (_device != null && !ReferenceEquals(_device, device))
+                    {
+                        // (The game has made its device anew. Nothing of the old one may be handed to the new one, not even a list of commands.)
+                        End("the game made its graphics device anew", null);
+                        return;
+                    }
+
+                    _device = device;
                     if (_from == default(Vector3D))
                         _from = camera;
                     _moved = Math.Max(_moved, Vector3D.Distance(_from, camera));
@@ -182,7 +189,7 @@ namespace WeatherSurfaces
                 }
                 catch (Exception ex)
                 {
-                    End("an error: " + ex.Message, device.ImmediateContext);
+                    EndSafely("an error: " + ex.Message, device);
                 }
             }
         }
@@ -224,6 +231,8 @@ namespace WeatherSurfaces
                 if (!_remake.Holds)
                 {
                     _notes.Add(_remaking + ": the game made its own anew meanwhile; ours was let go.");
+                    _tiny?.Dispose();
+                    _tiny = null;
                     _remake.Drop(c);
                     _remake = null;
                     Go(Phase.Choose);
@@ -526,19 +535,62 @@ namespace WeatherSurfaces
                 return;
             _asked = Now;
             if (!GroundArrays.OnDrawingThread(() => EndNow(why)))
-                EndNow(why, false);
+                EndHere(why);
         }
 
-        private static void EndNow(string why, bool drawing = true)
+        // Drawing thread, from the game's own list of things to do there, which catches nothing: no error may leave this.
+        private static void EndNow(string why)
         {
             lock (Gate)
                 if (_running)
-                    End(why, drawing ? _device?.ImmediateContext : null);
+                    EndSafely(why, _device);
+        }
+
+        // Any other thread. An array that is being made anew is never touched from here, not even let go: the drawing thread may be reading
+        // its view at this very moment. (There is none if the drawing thread cannot be asked: GroundArrays.CanRemake.)
+        private static void EndHere(string why)
+        {
+            if (!Monitor.TryEnter(Gate, 1000))
+                return;
+            try
+            {
+                if (_running && _remake == null)
+                    EndSafely(why, null);
+            }
+            finally
+            {
+                Monitor.Exit(Gate);
+            }
+        }
+
+        // Gate held.
+        private static void EndSafely(string why, Device device)
+        {
+            DeviceContext c = null;
+            try
+            {
+                c = device == null || device.IsDisposed ? null : device.ImmediateContext;
+            }
+            catch
+            {
+                // (A device that is no more: an array in place is then no longer the game's either, and is only let go.)
+            }
+
+            try
+            {
+                End(why, c);
+            }
+            catch (Exception ex)
+            {
+                try { Plugin.Log("Memory test: ended with an error: " + ex); } catch { }
+            }
         }
 
         /// <summary>
         /// Before the plugin is unloaded, its patches still in place: the test ends and what it began is put back, on the drawing
-        /// thread if that answers within a second, otherwise here (without the card: GroundArrays.Remake.Drop knows).
+        /// thread. If that does not come round within a second, an array that is in the making is left to it: what was asked stays in the
+        /// game's list and is done when it does, also after the unload (GroundArrays.Remake.Drop knows that its hook is then gone).
+        /// Everything else ends here.
         /// </summary>
         internal static void Unload(string why)
         {
@@ -550,7 +602,7 @@ namespace WeatherSurfaces
                     done.Wait(1000);
             }
 
-            EndNow(why, false);
+            EndHere(why);
         }
 
         // Gate held. `early`: what cut it short, or null when it went its whole way.
@@ -593,8 +645,19 @@ namespace WeatherSurfaces
                 _recording = false;
             }
 
-            List<string> said = Verdict(early);
-            string table = Table(early, said);
+            List<string> said;
+            string table;
+            try
+            {
+                said = Verdict(early);
+                table = Table(early, said);
+            }
+            catch (Exception ex)
+            {
+                table = "The memory test ended" + (early == null ? "" : " early: " + early) + ". Its table could not be put together: " + ex;
+                said = new List<string> { "The memory test ended" + (early == null ? "" : " early: " + early) + ". What it found could not be put into words." };
+            }
+
             string folder = TestFolder ?? Path.Combine(DataFolder.Weather, "perf");
             string name = "memory-test-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt";
             ThreadPool.QueueUserWorkItem(_ =>
@@ -628,7 +691,8 @@ namespace WeatherSurfaces
             Spell before = _spells[0], after = _spells.Find(s => s.Name.StartsWith("after", StringComparison.Ordinal) && s.Ground.Count > 0);
             string ground = double.IsNaN(before.Ms) ? "The time of the ground could not be read." : "The ground took " + Num(before.Ms, "0.0") + " ms a frame.";
             if (early != null)
-                said.Add("The memory test ended early: " + early + "." + (_wasNew || _lowered ? " What it had not proven was put back." : " Nothing was changed."));
+                said.Add("The memory test ended early: " + early + "." + (_wasNew || _lowered ? " What it had not proven was put back." : " Nothing was changed.")
+                    + (_remade.Count > 0 ? " Made anew and kept: " + Few(_remade) + "." : ""));
             string push = before.PushedMost < 0 ? "How much was pushed out of the card could not be read." : before.PushedMost > GpuMemory.PushedOut.Much
                 ? "Up to " + Size(before.PushedMost) + " of the game's data was pushed out of the card." : "Next to nothing was pushed out of the card (" + Size(before.PushedMost) + ").";
             said.Add("Memory test. " + ground + " " + push + (before.RoomMost >= 0 ? " Room on the card: " + Size(before.RoomLeast) + "." : ""));
