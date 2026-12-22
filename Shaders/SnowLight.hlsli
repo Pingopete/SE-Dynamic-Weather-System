@@ -22,7 +22,7 @@ cbuffer WS_SnowNumbers : register(b12)
     float4 wsSnowAsk : packoffset(WS_SNOW_NUMBERS);     // x = light in the snow we lay, y = in the planet's own, z = sparkle
 };
 
-#define WS_SNOW_TAPS 12
+#define WS_SNOW_TAPS 8
 
 uint WS_SnowMark(int2 at)
 {

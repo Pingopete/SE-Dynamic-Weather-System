@@ -26,7 +26,7 @@ namespace WeatherSurfaces
         /// <summary>Whether any of the three is asked for just now (drawing thread; the lighting takes the shader that can do it by this).</summary>
         internal static bool Wanted { get; private set; }
 
-        /// <summary>For the status page: how many of the game's ground materials are taken for snow.</summary>
+        /// <summary>For the log: how many of the game's ground materials are taken for snow.</summary>
         internal static string Said = "Planet snow: not looked for yet.";
 
         /// <summary>The numbers of it for the shaders (ws_snowLight), once a frame on the drawing thread.</summary>
