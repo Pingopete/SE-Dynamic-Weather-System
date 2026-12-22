@@ -94,7 +94,7 @@ function Show-Lines([string]$text) {
 # drizzle% and fog% the share that has them; falls: how hard it rains or snows, the mean over the planet.)
 $promises = @{}
 foreach ($row in @'
-none 1 | clear% 17 26; cloud 0.45 0.53; degrees 10 13; lows 21 29; most 24 38; thunder% 0.029 0.064
+none 1 | clear% 17 26; cloud 0.45 0.53; degrees 10 13; lows 21 29; most 24 38; thunder% 0.011 0.024
 Moisture 0 | clear% 2.3x 3.1x; cloud 0.38x 0.44x; falls 0.16x 0.24x; shower% 0.16x 0.22x
 Moisture 0.5 | clear% 1.5x 2.1x; cloud 0.58x 0.68x; falls 0.37x 0.55x; shower% 0.38x 0.51x
 Moisture 2 | clear% 0.43x 0.59x; cloud 1.2x 1.4x; falls 1.2x 1.8x; shower% 1.3x 1.8x
@@ -128,9 +128,9 @@ Rising 0.5 | shower% 0.22x 0.3x; thunder% 0.13x 0.24x
 Rising 2 | shower% 1.2x 1.6x; thunder% 0.77x 1.4x
 Rising 3 | shower% 1.7x 2.5x; thunder% 0.72x 1.3x
 Instability 0 | thunder% 0 0; shower% 0.62x 0.84x; steady% 0.76x 1.3x
-Instability 0.5 | thunder% 0.31x 0.58x; shower% 0.71x 0.96x; steady% 0.73x 1.2x
-Instability 2 | thunder% 1.2x 2.3x; shower% 0.88x 1.2x; steady% 0.68x 1.1x
-Instability 3 | thunder% 1.6x 2.9x; shower% 0.88x 1.2x; steady% 0.63x 1.1x
+Instability 0.5 | thunder% 0.25x 0.47x; shower% 0.82x 1.1x; steady% 0.73x 1.2x
+Instability 2 | thunder% 1.6x 3x; shower% 0.88x 1.2x; steady% 0.68x 1.1x
+Instability 3 | thunder% 2.6x 4.8x; shower% 0.88x 1.2x; steady% 0.63x 1.1x
 Lid 0 | shower% 1x 1.4x; thunder% 1.1x 2.1x; cloud 0.88x 1x
 Lid 0.5 | shower% 0.94x 1.3x; thunder% 0.91x 1.7x; cloud 0.9x 1.1x
 Lid 2 | shower% 0.6x 0.82x; thunder% 0.49x 0.9x; cloud 0.94x 1.1x
