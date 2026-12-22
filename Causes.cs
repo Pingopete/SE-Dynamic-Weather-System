@@ -19,6 +19,8 @@ namespace WeatherSurfaces
         public static float TryReleaseWide = 0.08f; // radians it is evened over
         public static float TryArid = 1f;           // times the deserts' own dryness and sinking
         public static float TryFlatTropics = 0f;    // share of the way to the first clear belt where the air higher up can keep half of its slope of warmth (0: everywhere all of it, so that high cloud and lows of the hot lands go east against the trades)
+        public static float TryLowSteer = 0f;       // how far a low that lives on rain goes with the low wind round it and not with the wind higher up (0: all lows go with that)
+        public static float TrySlope = 1f;          // how much the lift and the sinking on slopes count (1: 1.5 m/s of rise is all there is)
         public static float TryThins = 0f;          // how far the water of the low air thins out with the height of the land as the air's own coldness has it (0: air over high land holds as much as low down, and is the fuller for the cold)
         public static float TryConvWets = 0f;       // share of what runs together that stays in the low air as water
         public static float TryHighTells = 0f;      // fullness at the top of the stirred air for each 1 of fullness higher up

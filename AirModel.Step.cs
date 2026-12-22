@@ -164,7 +164,7 @@ namespace WeatherSurfaces
                         float cold = comes0[i] > 0f ? comes0[i] * perComes : 0f; cold *= cold; cold = cold * cold / (1f + cold * cold);      // (so steeply that a cool wind off the sea is none)
                         float before = 0.5f - 1.5f * under; before = before < 0f ? 0f : before > 1f ? 1f : before;      // (which side of it this is)
                         float line = cold * before, pushes = AirRules.FrontLifts * line;
-                        float slope = (cloudE[i] * riseE[i] + cloudN[i] * riseN[i]) * (1f / 1.5f); slope = slope > 1f ? 1f : slope < -1f ? -1f : slope;
+                        float slope = (cloudE[i] * riseE[i] + cloudN[i] * riseN[i]) * (1f / 1.5f) * AirRules.TrySlope; slope = slope > 1f ? 1f : slope < -1f ? -1f : slope;
                         float climbs = slope > 0f ? slope : 0f;
                         float broad = 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (1f - 0.25f * climbs);
                         if (slope < 0f) sink -= 0.5f * slope; sink += AirRules.ColdSinks * cold * (1f - before);
