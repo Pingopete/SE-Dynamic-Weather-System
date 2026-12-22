@@ -53,14 +53,13 @@ float3 WS_SnowSunk(int2 at, float3 place, float3 facing, float3 sun, float here,
     float3 across = normalize(cross(facing, abs(facing.z) < 0.7 ? float3(0, 0, 1) : float3(1, 0, 0))), down = cross(facing, across);
     float3 sum = here, every = 1.0;
     float2 mid = place.xy / -place.z;
-    float turn = frac(52.9829189 * frac(dot(float2(at), float2(0.06711056, 0.00583715))));       // (evenly spread over any few pixels that lie together: Jimenez 2014)
     // (Close by it reaches over more pixels, and is asked for in more places.)
     int taps = (int)clamp(reach * pixels / -place.z / 5.0, 6.0, 16.0);
     [loop] for (int k = 0; k < taps; k++)
     {
-        // (Evenly outwards, turned each time by the golden angle; neighbouring pixels each look in other places, or the edge of a shadow would be seen many times over.)
-        float r = (k + turn) / taps * reach, c, s;
-        sincos((k + turn) * 2.3999632, s, c);
+        // (Evenly outwards, turned each time by the golden angle. The same for every pixel: turned otherwise from one to the next it is smoother in a still, and swims as the camera goes along.)
+        float r = (k + 0.5) / taps * reach, c, s;
+        sincos((k + 0.5) * 2.3999632, s, c);
         float3 to = place + (across * c + down * s) * r;
         int2 there = at + (int2)round((to.xy / -to.z - mid) * float2(pixels, -pixels));
         uint mark = WS_SnowMark(there);
