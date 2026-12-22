@@ -1130,24 +1130,9 @@ namespace WeatherSurfaces
             var plan = new Planned(asked);
             Resolved.Fresh();
             MadeUpNew();        // (for what stands behind every picture of the made-up planet: its record, its ground)
-            byte[] state;
-            using (var file = File.OpenRead(plan.Word("state")))
-            using (var packed = new GZipStream(file, CompressionMode.Decompress))
-            using (var whole = new MemoryStream())
-            {
-                packed.CopyTo(whole);
-                state = whole.ToArray();
-            }
-
-            WeatherMap map = Unpack(state, out string why);
+            WeatherMap map = SatOpen(plan.Word("state"), out string why);
             if (map == null)
                 return "failed: " + why;
-            _now = map;
-            map._air.Threads = QuickThreads;
-            map.Ready();
-            map._clock = map._air.Clock;
-            map._toldClock = double.NaN;
-            map._started = false;
             string path = plan.Word("path"), what = plan.Word("what", "disc");
             float low = Planets.Now.LowGround;
             Vector3 sun = Vector3.Normalize(map._sky.At(map._clock)), foot = SatWay(0.0, plan.Number("lon", 0f));
@@ -1160,7 +1145,7 @@ namespace WeatherSurfaces
                 one.Lens = SatelliteView.LensOf(from);
                 one.Up = SatelliteView.PictureUp;
             }
-            else
+            else if (plan.Word("storm").Length == 0)
             {
                 float[] of = plan.Word("way").Split(' ', ',').Select(v => float.Parse(v, c)).ToArray();
                 float off = plan.Number("off", 14000f), high = plan.Number("height", 3000f);
@@ -1192,6 +1177,8 @@ namespace WeatherSurfaces
                     one.Sun = Vector3.Normalize(way * 0.6f + back * 0.7f);
             }
 
+            if (plan.Word("storm").Length > 0)
+                AnvilEye(map, plan, one);
             Tour.Now = one;
             string said;
             try

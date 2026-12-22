@@ -71,7 +71,7 @@ namespace WeatherSurfaces
             // (It comes as the tower nears the top of the weather, and spreads out over some minutes: by its height alone it came in two and a half.)
             // (And only a tower that has gone through its lid has one: that is what brings it up against the top. Where the lid itself stood just under the top, as over high ground in the north and south, every
             // plain heap that stopped at its lid had an anvil: three of four belonged to no storm. The towers of the warm lands, with far more room over them, stopped at six tenths of it and had none.)
-            float amount = Ease(AirRules.AnvilFrom, AirRules.AnvilFrom + 0.15f, reached / Math.Max(room, 1f)) * Sat((own - 1.15f * lid) / (0.2f * Depth)) * Ease(0.25f, 0.5f, age) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low) * storm;
+            float amount = Capped(reached, own, lid, room) * Ease(0.25f, 0.5f, age) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low) * storm;
             float there = 1f - Ease(0.6f, 1f, (way - set.Foot).Length() * Radius / Math.Max(set.Reach[2], 1f));
             // (Where it is and how large are worked out also before there is any of it, so that the interval it comes in knows where it begins: CloudInterval.Hang.)
             if (there <= 0f)
@@ -91,9 +91,13 @@ namespace WeatherSurfaces
             anvil.Radius = Math.Min(Wide(own), widest) * swollen * (float)Math.Sqrt(keep) * (AirRules.AnvilBegins + AirRules.AnvilSpreads * (Sat((age - 0.35f) / 0.65f) + 0.6f * Sat((age - 1f) / AnvilOutlives))) * there;
             anvil.Core = tower;
             anvil.Stretch = 1f + AirRules.AnvilStretch * Math.Min(blows, 0.25f);
-            anvil.Old = Ease(0.62f, 1f + AnvilOutlives, age);
+            // (Once the tower lets go of it nothing feeds it: it thins to a veil in fibres. As solid as before it hung over the last of the tower like a cloud of another kind.)
+            anvil.Old = Math.Max(Ease(0.62f, 1f + AnvilOutlives, age), 0.8f * Ease(0.84f, 1.08f, age));
             return anvil;
         }
+
+        // How much of an anvil a tower makes that gets to `own` of itself and has got to `reached` of that: it has to go through its lid and come near the top of the weather.
+        private float Capped(float reached, float own, float lid, float room) => Ease(AirRules.AnvilFrom, AirRules.AnvilFrom + 0.15f, reached / Math.Max(room, 1f)) * Sat((own - 1.15f * lid) / (0.2f * Depth));
 
         // Apply only to the drawing copy, after StormGrowth. The ice continues
         // to track the maximum rise and shear independently of the live column.
@@ -121,10 +125,19 @@ namespace WeatherSurfaces
             // remnant back across the sky to meet a new tower.
             float offset = (crown - cap.Way).Length() * Radius;
             contact *= 1f - Ease(main.Wide, 2f * main.Wide, offset);
-            contact *= 1f - Ease(0.72f, 0.88f, cell.Age);
+            contact *= 1f - Ease(0.88f, 0.97f, cell.Age);
             cap.Way = Vector3.Normalize(Vector3.Lerp(cap.Way, crown, contact));
             cap.Core = main.Wide * (radius / cell.Radius) * contact;
             return cap;
+        }
+
+        /// <summary>How deep the drawing hangs an anvil under its own top at a place so far from its middle, metres: the same sum as PSAnvils in CloudMaps.hlsl.</summary>
+        internal float AnvilDeep(ref AnvilShape cap, Vector3 off)
+        {
+            float along = Vector3.Dot(off, cap.Along), far = off.Length(), across = (float)Math.Sqrt(Math.Max(far * far - along * along, 0f)), core = Math.Max(cap.Core, 1f), wide = Math.Max(cap.Radius, 1f);
+            float down = Sat(along / (wide * cap.Stretch)), x = along / (along > 0f ? cap.Stretch : 0.7f), y = across / (1f + 0.5f * down), in1 = Sat(1f - (float)Math.Sqrt(x * x + y * y) / wide);
+            float flare = Sat(1f - far / (2.4f * core));
+            return Depth * (0.025f + (1f - 0.6f * cap.Old) * (0.055f * Ease(0f, 0.4f, in1) + 0.075f * in1 * in1 * in1)) + Math.Min(0.2f * Depth, core) * Sat(5.35f * cap.Core / wide) * flare * flare;
         }
 
         // How far the wind up there has taken an anvil from over its tower's foot, in lives at the shear's speed: it takes it at nothing until 0.75 of the life, at the whole of the shear from 1.1, and between those at a speed that rises smoothly (the integral of Ease).

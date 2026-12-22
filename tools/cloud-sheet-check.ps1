@@ -41,7 +41,7 @@ public static class CloudSheetCheck {
         string sky=(string)a.GetType("WeatherSurfaces.CloudMaps",true).GetProperty("Text",flags).GetValue(null,null);
         string walk=(string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NewText",flags).GetValue(null,null);
         string rim=Regex.Match(walk,@"float rimDistance = [^\n]+\s+float rim = [^\n]+;").Value;
-        string direct=Regex.Match(walk,@"float soft = 0\.9 [^\n]+\s+float sunlight = [^\n]+\s+sunlight \*= sunShows [^\n]+;").Value;
+        string direct=Regex.Match(walk,@"float soft = 0\.9 [^\n]+\s+(?:float thrown = [^\n]+\s+)?float sunlight = [^\n]+\s+(?:(?://|float sunKept)[^\n]+\s+)*sunlight \*= sunShows [^\n]+;").Value;
         string soften=Regex.Match(walk,@"if \(icy\)\s+sunlight \*= 0\.8;").Value;
         string floor=Part(sky,"Floors PSFloor(");
         floor=floor.Substring(floor.IndexOf("float amount = -log("));
@@ -66,7 +66,7 @@ struct Cell {float4 d;};
 static const float4 passE1=float4(1,0,0,0),passN1=float4(0,1,0,0);
 struct AnvilSums{float4 sum;float4 flow;};
 float3 WayOf(float2 at,out float2 m){m=at;return float3(at/60000,1);}
-"+Part(sky,"struct DrawnSwell","};")+Part(sky,"AnvilSums PSAnvils(")+@"
+"+Regex.Match(sky,@"(?m)^#define AnvilRing [\d.]+").Value+"\n"+Part(sky,"struct DrawnSwell","};")+Part(sky,"AnvilSums PSAnvils(")+@"
 float DepthOf(float x,float r){
     DrawnSwell i=(DrawnSwell)0;
     i.at.x=x; i.a=float4(0,0,1,5000); i.b=float4(1,6200,2,0); i.c=float4(1,0,0,r);
@@ -171,10 +171,10 @@ void CS(uint3 id : SV_DispatchThreadID){
         Console.WriteLine("Anvil core from trace ice {0:F6}, from solid ice {1:F3}",pixels[N*4+2],pixels[N*4+3]);
         if(!(pixels[N*4+2]<0.001 && pixels[N*4+3]>0.9))bad++;
         int s=N*8, t=N*12, u=N*16;
-        Console.WriteLine("Ice depth {0:F1} m. Shoulders on 2 km and 800 m radii {1:F1}, {2:F1} m. Extra depth 2 km away {3:F1} m.",
+        Console.WriteLine("Ice depth {0:F1} m. Flares on 2 km and 800 m radii {1:F1}, {2:F1} m. Extra depth 2 km away {3:F1} m.",
             pixels[s],pixels[s+1]-pixels[s],pixels[s+2]-pixels[s],pixels[s+3]);
-        if(!(Math.Abs(pixels[s]-883.5)<0.01 && Math.Abs(pixels[s+1]-1254)<0.01
-            && pixels[s+2]>pixels[s] && pixels[s+2]-pixels[s]<157 && Math.Abs(pixels[s+3])<0.01))bad++;
+        if(!(Math.Abs(pixels[s]-883.5)<0.01 && Math.Abs(pixels[s+1]-2003.5)<0.01
+            && pixels[s+2]>pixels[s] && pixels[s+2]-pixels[s]<449 && pixels[s+3]<80))bad++;
         Console.WriteLine("Added silver lining, water {0:F3}, ice {1:F3}. At ten degrees 1x {2:F3}, 3x {3:F3}.",
             pixels[t],pixels[t+1],pixels[t+2],pixels[t+3]);
         if(!(pixels[t]>2 && Math.Abs(pixels[t]-pixels[t+1])<0.001 && pixels[t+2]>0
