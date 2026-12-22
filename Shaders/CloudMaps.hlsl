@@ -419,8 +419,8 @@ Targets PSDomes(Drawn i)
 
 // ---- the even sheet's swells, and the anvils: added up -----------------------------------------------------------------
 
-// How far round an anvil the cirrus thins out, in the anvil's own widths. (The map has one height for all the ice over a place. By the mean of the two an anvil that spread out under cirrus was drawn up to
-// a kilometre and more over the tower that feeds it, with blue between. The air that rose in the storm sinks round it, so there the sky does clear.)
+// How far round an anvil the cirrus thins out, in the anvil's own widths. (The map has one height for all the ice over a place. By the mean of the two an anvil under cirrus was drawn
+// up to half a kilometre higher in its middle, and more at its rim, than its tower reaches. The air that rose in the storm sinks round it, so there the sky does clear.)
 #define AnvilRing 1.3
 
 struct DrawnSwell

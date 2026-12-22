@@ -158,7 +158,7 @@ if ($Real) {
         $path = Join-Path (Resolve-Path $Out).Path "$name.png"
         $began = Get-Date
         $said = [string]$map.GetMethod("SatelliteReal", $all).Invoke($null, @([string]"state=$(Join-Path $Real "$which.weather");what=$name;path=$path;$($more -join ';')"))
-        Write-Output ("{0}: {1} ({2:0} s)" -f $name, (($said -split "`n" | Where-Object { $_ -match "^ok|^failed|^ +the (new drawing|walk):" }) -join "; "), ((Get-Date) - $began).TotalSeconds)
+        Write-Output ("{0}: {1} ({2:0} s)" -f $name, (($said -split "`n" | Where-Object { $_ -match "^ok|^failed|\d ms\b" }) -join "; "), ((Get-Date) - $began).TotalSeconds)
     }
     if ($Storms) { exit 0 }
     foreach ($view in ($Views -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
