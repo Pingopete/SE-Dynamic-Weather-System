@@ -123,8 +123,9 @@ void CSStruckFind(uint3 id : SV_DispatchThreadID)
             ats[2] = 0.0;
             [branch] if (cutUse.z > 0.5)
             {
-                float4 far = FarLight.GatherAlpha(Exact, to);
-                ats[2] = far > 0.002 ? FarDistance.GatherGreen(Exact, to) * 1000.0 / max(far, 1e-4) : 0.0;
+                // (Only what the near cloud lets be seen of it: the map has cloud behind a tower too, and where that was the nearest to the flash the dark tower had some of its light, in its shape.)
+                float4 far = FarLight.GatherAlpha(Exact, to) * (1.0 - OneLeast(whole));
+                ats[2] = far > 0.004 ? FarDistance.GatherGreen(Exact, to) * 1000.0 * (1.0 - OneLeast(whole)) / max(far, 1e-4) : 0.0;
             }
 
             [unroll] for (int k = 0; k < 3; k++)
