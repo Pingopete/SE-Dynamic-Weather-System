@@ -4321,6 +4321,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             into.Add(new[] { NewText, "PSRainDust", "ps_5_0" });      // (the dust in the air: DustAir.hlsl)
             RainDrops.Shaders(NewText, into);
             EdgeDrips.Shaders(NewText, into);
+            Splashes.Shaders(NewText, into);
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
@@ -9195,6 +9196,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             TestBehindDone();
             RainDrops.Release();
             EdgeDrips.Release();
+            Splashes.Release();
             VolumeRelease();
             ShapeRelease();
             Dispose(ref _shapeShader);
@@ -9283,6 +9285,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             Faults.Clear(Faults.NewClouds);
             Faults.Clear(Faults.Drops);
             Faults.Clear(Faults.EdgeDrips);
+            Faults.Clear(Faults.Splashes);
             Faults.Clear(Faults.NearRays);
             Faults.Clear(Faults.CloudMap);
         }

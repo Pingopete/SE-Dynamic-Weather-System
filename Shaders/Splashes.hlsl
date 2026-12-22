@@ -1,0 +1,294 @@
+// Rain hitting what is solid: a small bright splash where a drop lands, on ground and blocks alike.
+//
+// (This text comes after that of the falling drops, RainDrops.hlsl, and goes by its light, its map of the rain and its shelter. Splashes.cs runs it.)
+//
+// Where they are is chosen on the picture, once, when a splash is born: so many places of the picture are looked at in a frame, by chance; what is
+// solid there says how far off the place is and which way its surface lies; and it is taken by a chance that goes by how much surface that place of the
+// picture stands for, how hard it rains there and how squarely the rain meets it. So there are as many to a square metre as the rain asks for however the
+// surface is seen. What is taken is written into a ring of them, the oldest first to be written over, with its place in the world, its light and
+// its moment: all that costs anything (its shelter, its light) is done once in its life of a fifth of a second. From then on it is only drawn, at its
+// place in the world, so it stands still on the surface whatever the camera does. On a grid under way its place is kept in the grid's own cells and rides with it.
+//
+//   CSSplash            looks for the places of the splashes born on this frame.
+//   VSSplash, PSSplash  a small strip for each that lives: a ring that spreads on the surface, and a few drops thrown up from it.
+
+cbuffer SplashFrame : register(b2)
+{
+    float4 splashFrom[2];   // xyz: where the camera is from each of the two marks in the world that places are kept from, metres along the world's axes (the mark in use, and the one before it, are told apart by one bit of a splash)
+    float4 splashFlow;      // xyz: how the rain goes through the world, metres a second along its axes; w: how many drops there are to a cubic metre in the heaviest rain, close by
+    float4 splashReach;     // x: every drop makes its splash out to here, metres; y: how many times as many there are out to z; w: as far as there are any
+    float4 splashLook;      // x: how large they are, metres (from the middle of the ring to its side); y: how strongly they show; z: how long one lives, seconds; w: nearer than this there are none, metres
+    float4 splashClock;     // x: the clock, seconds; y: how long this frame is; z: half a pixel at a metre off; w: the sea's radius from the planet's middle, metres (0: none known)
+    uint4 splashNow;        // x: how many places are looked at on this frame; y: how many splashes there is room for; z: another number every frame; w: which of the two marks is in use
+    uint4 splashGrids[2];   // for each grid that keeps the rain off: a number that stays its own while it is about, and 0 in the lowest bit unless it is under way
+};
+
+struct Splash
+{
+    float3 at;              // from its mark, metres along the world's axes; or a place in the cells of its grid
+    float born;             // by the clock
+    uint faces;             // which way out its surface faces, as seen by the world or by its grid: 11, 10 and 11 bits
+    uint light;             // red and green
+    uint more;              // blue; and how strongly it shows
+    uint kind;              // the lowest 8 bits: a chance of its own; bit 8: its mark; bits 9 to 11: which grid it rides on, and 1 (0: none); the rest: that grid's number
+};
+
+RWByteAddressBuffer SplashCount : register(u5);     // how many have been written since the beginning
+RWStructuredBuffer<Splash> SplashInto : register(u6);
+StructuredBuffer<Splash> SplashRing : register(t76);
+
+#define SPLASH_ROUND 4096.0     // the clock begins again after so many seconds
+
+uint SplashPacked(float3 way)
+{
+    uint3 p = (uint3)(saturate(way * 0.5 + 0.5) * float3(2047.0, 1023.0, 2047.0) + 0.5);
+    return p.x | (p.y << 11) | (p.z << 21);
+}
+
+float3 SplashUnpacked(uint p)
+{
+    return normalize(float3(p & 2047, (p >> 11) & 1023, p >> 21) * float3(2.0 / 2047.0, 2.0 / 1023.0, 2.0 / 2047.0) - 1.0);
+}
+
+uint SplashGrid(uint which)
+{
+    return splashGrids[which >> 2][which & 3];
+}
+
+// One over how far ahead whatever is solid is, at a pixel: over a flat surface that goes evenly across the picture. 0: nothing there.
+float SplashNear(int2 pixel)
+{
+    float depth = Depth.Load(int3(pixel, 0));
+    return depth > 0.0 ? abs((depth + lens.z) / lens.w) : 0.0;
+}
+
+// How many times the full number of splashes there are so far off.
+float SplashThins(float away)
+{
+    float full = min(splashReach.x / max(away, 0.01), 1.0), close = min(splashReach.z / max(away, 0.01), 1.0);
+    return max(full * full, splashReach.y * close * close * close * close) * saturate((splashReach.w - away) / (0.45 * splashReach.w));
+}
+
+[numthreads(64, 1, 1)]
+void CSSplash(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= splashNow.x)
+        return;
+    uint4 chance = DropChance(uint4(id.x, splashNow.z, 0x51A5Bu, id.x ^ 0x9E3779B9u));
+    float4 own = (chance >> 8) * (1.0 / 16777216.0);
+
+    // What is there, and how far off?
+    float2 size = 1.0 / dropSway.zw;
+    int2 pixel = clamp((int2)(own.xy * size), 2, (int2)size - 3);
+    float middle = SplashNear(pixel), ahead = 1.0 / max(middle, 1e-9);
+    float2 uv = (pixel + 0.5) * dropSway.zw;
+    float3 v = float3((uv * 2.0 - 1.0) * float2(1.0, -1.0) * lens.xy, 1.0);       // (a metre ahead)
+    float away = length(v) * ahead;
+    [branch] if (middle <= 0.0 || away >= splashReach.w || away <= splashLook.w)
+        return;
+
+    // Most places are let go by their chance alone, before anything is asked of them: no surface there would get so many. (`fast`: rain is taken to land no faster than
+    // twice as fast as it falls, however fast a ship goes through it: or in fast flight there would be nothing but splashes, each gone before it is seen.)
+    float fast = 2.0 * length(splashFlow.xyz), tried = splashFlow.w * splashClock.y * SplashThins(away) / splashNow.x, spread = 4.0 * lens.x * lens.y * ahead * ahead;
+    [branch] if (own.z >= tried * fast * spread * 33.0)
+        return;
+
+    // Which way does it face? One over how far ahead goes evenly across a flat surface: how fast it does each way is the surface. Of the two sides, the one that differs less: at the
+    // edge of a thing the other is what is behind it.
+    float left = middle - SplashNear(pixel - int2(2, 0)), right2 = SplashNear(pixel + int2(2, 0)) - middle, over = middle - SplashNear(pixel - int2(0, 2)), under = SplashNear(pixel + int2(0, 2)) - middle;
+    float2 slopes = float2(abs(left) < abs(right2) ? left : right2, abs(over) < abs(under) ? over : under) / (4.0 * dropSway.zw * lens.xy) * float2(1.0, -1.0);
+    float3 faces = -normalize(float3(slopes, middle - dot(slopes, v.xy)));      // (as the camera has it, towards the camera)
+    float3 at = (right.xyz * v.x + up.xyz * v.y - back.xyz) * ahead, normal = right.xyz * faces.x + up.xyz * faces.y - back.xyz * faces.z;
+
+    // On a grid? Then the rain goes past it as it is under way.
+    float3 goes = splashFlow.xyz;
+    int rides = -1, count = (int)(fallHead.x + 0.5);
+    float3 clear = at;          // (a place just off the surface, clear of the part of a block that has the face)
+    [loop] for (int e = 0; e < count && rides < 0; e++)
+    {
+        float3 cell = FallInCells(e, at);
+        [branch] if (all(cell > -0.4) && all(cell < fallBox[e].xyz + 0.4))
+        {
+            rides = e;
+            goes -= fallSpeed[e].xyz;
+            float3 leaves = FallTurned(e, normal) / max(fallSpeed[e].w, 1e-3), open = cell + leaves * 0.03125;
+            float gone = 0.03125;
+            [loop] for (int k = 0; k < 3 && FallLevelAt(e, open) > 0; k++)
+            {
+                open += leaves * 0.125;
+                gone += 0.125;
+            }
+            clear = at + normal * (gone / max(fallSpeed[e].w, 1e-3));
+        }
+    }
+
+    float meets = min(-dot(normal, goes), fast);
+    if (meets <= 0.0)
+        return;
+
+    // How many land there in this frame, on as much surface as one of the places looked at stands for?
+    float3 p = float3(dot(at, fallsSide.xyz), dot(at, fallsNorth.xyz), dot(at, fallsUp.xyz));
+    float rains = 1.0, drift = 0.0, many = 1.0;
+    [branch] if (falls.z > 0.5)
+    {
+        rains = DropRain(p, drift, many);
+        many *= 1.0 - drift;
+    }
+    float lands = tried * many * meets * spread / max(abs(dot(faces, v)), 0.03);
+    if (own.z >= lands)
+        return;
+
+    // Under water? (What is solid there is the floor of the sea.)
+    if (splashClock.w > 0.0 && length(at - planet.xyz) < splashClock.w)
+        return;
+
+    // Under a roof, in a cave: by what keeps the drops off, asked just off the surface. A share of what gets through open work gets through, by its own chance.
+    [branch] if (FallPastGround(at, normal, FALL_NOW) < 0.5)
+        return;
+    [branch] if (fallHead.x > 0.5)
+    {
+        float reaches;
+        [branch] if (FallProjection[0].x != 0.0)
+            reaches = FallProjectedDrops(clear);
+        else
+            reaches = FallPastBlocks(clear, fallGoes[FALL_NOW].xyz);
+        if (reaches <= own.w)
+            return;
+    }
+
+    // Its light: white water, thrown up in small drops. It scatters what comes to it, sun, sky, lamps and lightning, as a flake of snow does, though not all of it.
+    DropShone on = DropLitAt(at, p, false);
+    float shade = recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
+    float3 light = (on.sunlight * (0.9 * on.sunOn) + (on.fromSky + DropSky.Load(int3(2, 16, 0)).rgb) * (1.3 * shade)) * sunGives.rgb * (tuneG.x * 0.25 / 1.1)
+        + on.lamps * (0.9 * rainWay.w) + Flashes(at) * (0.5 * ground.y);
+    float shows = splashLook.y * DropLeft(at / away, uv, away, rains);
+    if (BadWeatherPixel(float4(light, shows)) || shows <= 0.003)
+        return;
+
+    Splash made;
+    uint4 more = DropChance(chance.wzyx);
+    uint grid = rides >= 0 ? SplashGrid((uint)rides) : 0u;
+    bool moves = (grid & 1u) != 0;
+    made.at = moves ? FallInCells(rides, at) : at + splashFrom[splashNow.w].xyz;
+    made.born = splashClock.x - splashClock.y * ((more.x >> 8) * (1.0 / 16777216.0));       // (not all of a frame's at one moment)
+    made.faces = SplashPacked(moves ? FallTurned(rides, normal) / max(fallSpeed[rides].w, 1e-3) : normal);
+    made.light = f32tof16(light.r) | (f32tof16(light.g) << 16);
+    made.more = f32tof16(light.b) | (f32tof16(shows) << 16);
+    made.kind = (more.y & 255u) | (splashNow.w << 8) | (moves ? ((uint)rides + 1u) << 9 : 0u) | (grid & 0xFFFFF000u);
+    uint place;
+    SplashCount.InterlockedAdd(0, 1, place);
+    SplashInto[place % splashNow.y] = made;
+}
+
+// ---- the drawing -------------------------------------------------------------------------------------------------------
+
+struct SplashSeen
+{
+    float4 pos : SV_Position;
+    float3 on : TEXCOORD0;                          // where in it, in sizes of its own: across, and up along the way its surface faces; and how far ahead of the camera
+    nointerpolation float4 light : TEXCOORD1;       // its light, and how strongly it shows
+    nointerpolation float4 how : TEXCOORD2;         // how far through its life it is; how flat its surface is seen (the sine of the angle); how much of its height is seen; how plain it is, 0 a few pixels to 1
+    nointerpolation float2 own : TEXCOORD3;         // its chance, as an angle; and how many of its sizes one pixel is
+};
+
+// Where a splash is now, from the camera, and which way its surface faces. False: it is no more.
+bool SplashAt(Splash s, out float3 at, out float3 faces)
+{
+    uint rides = (s.kind >> 9) & 7;
+    faces = SplashUnpacked(s.faces);
+    at = s.at - splashFrom[(s.kind >> 8) & 1].xyz;
+    [branch] if (rides > 0)
+    {
+        // (The grids may have been handed over in another order than when it was born: it is found by its number.)
+        uint e = rides - 1, number = s.kind & 0xFFFFF000u;
+        [loop] for (uint k = 0; k < 6 && (SplashGrid(e) & 0xFFFFF000u) != number; k++)
+            e = k;
+        if ((SplashGrid(e) & 0xFFFFF000u) != number)
+            return false;
+        float3 r0 = fallRow[e * 3].xyz, r1 = fallRow[e * 3 + 1].xyz, r2 = fallRow[e * 3 + 2].xyz;
+        float3 off = s.at - float3(fallRow[e * 3].w, fallRow[e * 3 + 1].w, fallRow[e * 3 + 2].w);
+        at = (r0 * off.x + r1 * off.y + r2 * off.z) / max(dot(r0, r0), 1e-9);
+        faces = normalize(r0 * faces.x + r1 * faces.y + r2 * faces.z);
+    }
+    return true;
+}
+
+SplashSeen VSSplash(uint id : SV_VertexID)
+{
+    SplashSeen o = (SplashSeen)0;
+    o.pos = float4(0.0, 0.0, -1.0, 1.0);        // (nothing is drawn of it)
+    Splash s = SplashRing[id / 6];
+    float chance = (s.kind & 255u) / 256.0, lives = splashLook.z * (0.7 + 0.6 * frac(chance * 7.0)), old = splashClock.x - s.born;
+    old += old < 0.0 ? SPLASH_ROUND : 0.0;
+    float t = old / lives;
+    [branch] if (t >= 1.0)
+        return o;
+    float3 at, faces;
+    if (!SplashAt(s, at, faces))
+        return o;
+    float3 v = DropInView(at), out3 = DropInView(faces);
+    float2 here = v.xy / max(v.z, 1e-3);
+    if (v.z < 0.4 || any(abs(here) > lens.xy * 1.02))
+        return o;
+
+    // Is what it landed on still there? Something in front of it hides it; and if what it lay on has gone from there, a door, a ship, somebody's shoulder, it goes too.
+    // (How far off a surface is goes by up to so much from one pixel to the next: more the flatter it is seen.)
+    float pixel = 2.0 * splashClock.z * v.z, square = dot(out3, v), slant = v.z * length(out3.xy) / max(abs(square), 1e-3);
+    float solid = 1.0 / max(SplashNear((int2)((0.5 + float2(0.5, -0.5) * here / lens.xy) / dropSway.zw)), 1e-9);
+    if (abs(solid - v.z) > 0.04 + 0.004 * v.z + 1.5 * pixel * slant)
+        return o;
+
+    // Its shape on the picture: `rise` is the way its surface faces there. Not smaller than can be seen: a far one is a speck, the fainter for being drawn larger than it is.
+    float size = splashLook.x * (0.55 + 0.9 * chance * chance), flat = saturate(abs(square) / max(length(v), 1e-3));
+    float2 rise = out3.xy - here * out3.z;
+    float tall = min(length(rise), 1.0);
+    rise = tall > 1e-3 ? normalize(rise) : float2(0.0, 1.0);
+    float drawn = max(size, 1.1 * pixel), fainter = size / drawn;
+    uint corner = id % 6;
+    corner = corner < 3 ? corner : corner == 3 ? 2 : corner == 4 ? 1 : 3;
+    float edge = 1.0 + pixel / drawn;
+    float2 on = float2((corner & 1) ? edge : -edge, corner >= 2 ? max(1.35 * tall + 0.16, flat) + edge - 1.0 : -max(flat, 0.35) - (edge - 1.0));
+    float2 spot = here + (float2(rise.y, -rise.x) * on.x + rise * on.y) * (drawn / v.z);
+    o.pos = float4(spot / lens.xy * v.z, 0.5 * v.z, v.z);
+    o.on = float3(on, v.z);
+    o.light = float4(f16tof32(s.light & 0xFFFF), f16tof32(s.light >> 16), f16tof32(s.more & 0xFFFF), f16tof32(s.more >> 16) * fainter);
+    o.how = float4(t, max(flat, 0.12), tall, saturate((drawn / pixel - 2.5) / 5.0));
+    o.own = float2(chance * 6.2831853, pixel / drawn);
+    return o;
+}
+
+float4 PSSplash(SplashSeen i) : SV_Target
+{
+    // Hidden by what is in front of it. (Its middle has been looked at already: this cuts it off along the edge of a near thing.)
+    float solid = DropSolid(i.pos.xy * dropSway.zw), t = i.how.x, fades = 1.0 - t;
+    clip(solid - i.on.z + 0.06 + 0.02 * i.on.z);
+    float soft = max(i.own.y, 0.05);
+
+    // Far off: a speck that is there and goes.
+    float2 round = i.on.xy * float2(1.0, 1.0 / max(i.how.y, 0.6)) - float2(0.0, 0.25 * i.how.z);
+    float speck = saturate(1.0 - dot(round, round)) * fades * 0.8, shape = 0.0;
+    [branch] if (i.how.w > 0.0)
+    {
+        // The ring, lying on the surface: it runs outwards and thins.
+        float2 lies = float2(i.on.x, i.on.y / i.how.y);
+        float runs = 0.25 + 0.65 * sqrt(t), wide = 0.10 + 0.16 * fades;
+        shape = saturate((wide + soft - abs(length(lies) - runs)) / (wide + soft)) * fades * fades * 0.55;
+
+        // The burst where the drop hit, at first; and what is thrown up from it: five drops that go up and outwards and come down again.
+        float2 burst = (i.on.xy - float2(0.0, 0.25 * i.how.z * t)) / float2(0.34, 0.20 + 0.45 * i.how.z);
+        shape += saturate(1.0 - dot(burst, burst)) * saturate(1.0 - 2.2 * t) * 1.1;
+        [unroll] for (int k = 0; k < 5; k++)
+        {
+            float angle = i.own.x + k * 1.2566371 + 0.5 * sin(i.own.x * 3.0 + k * 2.1), high = 0.75 + 0.45 * sin(i.own.x * 5.0 + k * 3.7);
+            float2 way = float2(cos(angle), sin(angle) * i.how.y) * (0.2 + 0.7 * t) + float2(0.0, i.how.z * high * 4.0 * t * (1.05 - t));
+            float thick = 0.13 * (1.0 - 0.45 * t) + 0.5 * soft;
+            float2 from = (i.on.xy - way) / thick;
+            shape += saturate(1.0 - dot(from, from)) * saturate(2.5 * fades) * saturate(9.0 * t - 0.6) * 0.9;      // (not before they have left the burst: together the two were a small star)
+        }
+    }
+
+    float shows = saturate(lerp(speck, shape, i.how.w) * i.light.w);
+    clip(shows - 0.004);
+    float4 result = float4(i.light.rgb * shows, shows * 0.6);       // (some of what is behind it is seen through it: it adds more light than it hides)
+    return BadWeatherPixel(result) ? 0.0 : result;
+}
