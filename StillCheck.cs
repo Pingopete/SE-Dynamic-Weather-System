@@ -75,7 +75,7 @@ namespace WeatherSurfaces
                 new KeyValuePair<string, float[]>("shade", air.Shade), new KeyValuePair<string, float[]>("soil", air.Soil), new KeyValuePair<string, float[]>("highdamp", air.HighDampF), new KeyValuePair<string, float[]>("base", air.BaseOver),
                 new KeyValuePair<string, float[]>("conv", air.Conv), new KeyValuePair<string, float[]>("windE", air.CloudE), new KeyValuePair<string, float[]>("windN", air.CloudN), new KeyValuePair<string, float[]>("carryE", air.CarryE),
                 new KeyValuePair<string, float[]>("carryN", air.CarryN), new KeyValuePair<string, float[]>("ts", air.Ts), new KeyValuePair<string, float[]>("breaks", air.Breaks), new KeyValuePair<string, float[]>("under", air.Under),
-                new KeyValuePair<string, float[]>("showers", air.Showers),
+                new KeyValuePair<string, float[]>("showers", air.Showers), new KeyValuePair<string, float[]>("fog", air.Fog), new KeyValuePair<string, float[]>("thunder", air.Thunder), new KeyValuePair<string, float[]>("highcover", air.HighCover),
             };
             string[] toldNames = { "low", "layered", "deck", "dry", "steadyTold" };
             var means = new double[own.Length + toldNames.Length][];
