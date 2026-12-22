@@ -2245,6 +2245,9 @@ float3 WalkTint(float4 sums, float hazed, float4 where4)
 //@CloudDraw.hlsl
 //@CloudDrawLay.hlsl
 //@CloudDrawNear.hlsl
+#ifdef NEAR_STRUCK
+//@CloudDrawFlash.hlsl
+#endif
 #endif
 // The walk along one line of sight: for PSWalk, one line a pixel, and for the near rays of the new drawing (CloudDrawWalk.hlsl), one line a corner of
 // their squares, from and to where their list says (NEAR_RAYS).
@@ -4096,6 +4099,10 @@ Drawn PSDraw(VOut i)
     float showRain = 1.0 - cloudOnly * (1.0 - frontRain), showCloud = 1.0 - rain.a * frontRain;
     cloud = float4(rain.rgb * showRain + cloudLight * showCloud, 1.0 - (1.0 - rain.a) * (1.0 - cloudOnly));
 
+#ifdef NEAR_STRUCK
+    // (Only in the shader that draws frames with a flash in them: CloudDrawFlash.hlsl.)
+    flash = Struck(i.pos.xy, i.uv, dir, solid, cloudAt, cloudOnly, cloudLight, showCloud, flash);
+#endif
     // Cloud shadow laid over the picture: only if the game's own sunlight could not be given it.
     float shaded = 1.0 - shadow * tuneE.x * (1.0 - tuneF.w);
 
@@ -4145,6 +4152,9 @@ Drawn PSDraw(VOut i)
         // sky seen through it: the sky just round the edge of every far cloud was tinted as the cloud was, and the sky a
         // pixel further out, with no cloud on its line, was not. An outline, yellow or pink, round every far cloud.)
         float3 warmed = airGrid.y > 0.5 ? 1.0 : lerp(lerp(1.0, warmRain, saturate(rain.a)), warmBehind, saturate(cloudOnly));
+#ifdef NEAR_STRUCK
+        rainFlash *= warmRain;      // (through the air before the rain, like its own light: without it far rain stood out blue-white and square in brown haze)
+#endif
         // (And lightning's light on all of it, this frame's: it is not in anything that is built up over frames.)
         // (On the rain as far as the rain shows past the cloud, like its own light: whole, the lit rain was seen through the top of the storm it falls from.)
         float3 added = air.rgb + flash + air.a * rainFlash * showRain + air.a * (joined + through * behind.rgb * warmed);
@@ -6229,13 +6239,17 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestPerf = -1f, TestPerfFrom = 0f, TestPerfTo = 1e6f, TestPerfTurns = 0f;
         //   TestFlash     how bright a flash of lightning is, three kilometres ahead and to the right, in the measured pictures TestFlashAt and the one after, and again half as bright three pictures on (0: none).
         //   TestWallBars  over 0: the wall (TestWall) is a railing of bars so many metres apart, each a tenth of that thick, and open between them.
-        public static float TestFlash = 0f, TestFlashAt = 8f, TestWallBars = 0f;
+        //   TestFlashFar  over -1: the flash is in the cloud so many metres on over the ground, TestFlashAside to the right of that, TestFlashHigh over the low ground, and comes down to it if TestFlashBolt is 1.
+        //   TestFlashFor  it is lit in so many measured pictures on end (0: as told above).
+        public static float TestFlash = 0f, TestFlashAt = 8f, TestWallBars = 0f, TestFlashFar = -1f, TestFlashAside = 0f, TestFlashHigh = 5000f, TestFlashBolt = 0f, TestFlashFor = 0f;
 
         private static void TestFlashNow(int shot, ref Constants data)
         {
             if (TestFlash <= 0f) return;
             int since = shot - (int)TestFlashAt;
             float bright = since == 0 || since == 1 ? TestFlash : since == 3 ? TestFlash * 0.5f : 0f;
+            if (TestFlashFor > 0f)
+                bright = since >= 0 && since < TestFlashFor ? TestFlash : 0f;
             WeatherSurfaces.Lightning.Active = bright > 0f;
             if (bright <= 0f) return;
             var ahead = -new Vector3(data.Back.X, data.Back.Y, data.Back.Z);
@@ -6244,6 +6258,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             data.FlashAt0 = new Vector4(at + up * 1200f, bright);
             data.FlashTo0 = new Vector4(at, 0.37f);
             data.FlashHue0 = new Vector4(0.9f, 0.95f, 1.3f, 1f);
+            if (TestFlashFar <= -1f) return;
+            var middle = new Vector3D(data.Planet.X, data.Planet.Y, data.Planet.Z);
+            var over = (Vector3D)up;
+            Vector3D on = Vector3D.Normalize((Vector3D)ahead - over * Vector3D.Dot((Vector3D)ahead, over)), aside = Vector3D.Cross(on, over);
+            double turn = TestFlashFar / data.Ground.X, turnAside = TestFlashAside / data.Ground.X;
+            Vector3D way = Vector3D.Normalize(over * Math.Cos(turn) + on * Math.Sin(turn) + aside * Math.Tan(turnAside));
+            var from = (Vector3)(middle + way * (data.Ground.X + TestFlashHigh));
+            data.FlashAt0 = new Vector4(from, bright);
+            data.FlashTo0 = TestFlashBolt > 0.5f ? new Vector4((Vector3)(middle + way * data.Ground.X), 0.37f) : new Vector4(from, -1f);
         }
         private static string _turnsSaid = "";
 
