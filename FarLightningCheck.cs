@@ -85,8 +85,8 @@ namespace WeatherSurfaces
                 var said = new StringBuilder();
                 using (var done = new Query(device, new QueryDescription { Type = QueryType.Event }))
                 {
-                    double on = 0.0, off = 0.0, made = 0.0;
-                    for (int round = 0; round < 8; round++)
+                    List<double> on = new List<double>(), off = new List<double>(), made = new List<double>();
+                    for (int round = 0; round < 32; round++)
                     {
                         TestFarLights = round % 2 == 0 ? lights : none;
                         context.End(done);
@@ -98,20 +98,25 @@ namespace WeatherSurfaces
                         context.End(done);
                         while (!context.GetData(done, out int after) || after == 0) { device.DeviceRemovedReason.CheckError(); }
                         double took = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / TestFarTime;
-                        if (round < 2)
+                        if (round < 4)
                             continue;       // (the card wakes up)
                         if (round % 2 == 0)
                         {
-                            on += took / 3.0;
-                            made += (given - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / TestFarTime / 3.0;
-                            if (round == 6)
+                            on.Add(took);
+                            made.Add((given - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / TestFarTime);
+                            if (round == 4)
                                 said.AppendFormat(CultureInfo.InvariantCulture, "\n  {0} flashes given, {1} drawn, over {2:0.00} pictures in all, {3} channels", lights.Length, FarFlashesDrawn, FarFlashPixels / ((double)wide * tall), FarBoltsDrawn);
                         }
                         else
-                            off += took / 3.0;
+                            off.Add(took);
                     }
 
-                    said.AppendFormat(CultureInfo.InvariantCulture, "\n  on the card {0:0.0000} ms a frame with them, {1:0.0000} without; the processor's part of that {2:0.0000} ms", on, off, made);
+                    // (The PC may be at other work meanwhile, which only ever makes a turn longer: the middle one of the fourteen turns, and the quickest.)
+                    on.Sort();
+                    off.Sort();
+                    made.Sort();
+
+                    said.AppendFormat(CultureInfo.InvariantCulture, "\n  on the card {0:0.0000} ms a frame with them ({1:0.0000} the quickest turn), {2:0.0000} without; the processor's part {3:0.0000} ms ({4:0.0000})", on[on.Count / 2], on[0], off[off.Count / 2], made[made.Count / 2], made[0]);
                 }
 
                 TestFarLights = lights;
@@ -287,8 +292,19 @@ namespace WeatherSurfaces
                             Cell best = storms.OrderByDescending(s => (forward == Vector3.Zero ? 0f : -8f * Vector3.Distance(s.Way, Vector3.Normalize(foot + forward * (plan.Number("storm", 0f) / low)))) + s.Charge * s.Height).First();
                             Vector3 back = Vector3.Normalize(Vector3.Cross(best.Way, Math.Abs(best.Way.Y) < 0.9f ? Vector3.Up : Vector3.Right));
                             float turn = MathHelper.ToRadians(plan.Number("turn", 0f)), off = plan.Number("storm", 0f) / low;
-                            back = back * (float)Math.Cos(turn) + Vector3.Cross(best.Way, back) * (float)Math.Sin(turn);
-                            foot = Vector3.Normalize(best.Way * (float)Math.Cos(off) + back * (float)Math.Sin(off));
+                            // (From the side that has the lowest ground on the way.)
+                            Vector3 square = Vector3.Cross(best.Way, back), way = back;
+                            float least = float.MaxValue;
+                            for (int k = 0; k < 36; k++)
+                            {
+                                float round = turn + k * MathHelper.TwoPi / 36f, hill = 0f;
+                                Vector3 to = back * (float)Math.Cos(round) + square * (float)Math.Sin(round);
+                                for (int j = 1; j <= 40; j++)
+                                    hill = Math.Max(hill, GroundAt(map, Vector3.Normalize(best.Way * (float)Math.Cos(off * j / 40f) + to * (float)Math.Sin(off * j / 40f))) * (1f + 0.1f * (j - 20) / 20f));
+                                if (hill < least) { least = hill; way = to; }
+                            }
+
+                            foot = Vector3.Normalize(best.Way * (float)Math.Cos(off) + way * (float)Math.Sin(off));
                             forward = Vector3.Normalize(best.Way - foot * Vector3.Dot(best.Way, foot));
                             beside = best;
                             said.AppendFormat(c, "\n  the storm: charge {0:0.00}, base {1:0} m, height {2:0} m, half as wide {3:0} m, {4:0.0} km off along the ground; it shows over the edge of the planet: {5}", best.Charge, best.Base, best.Height, best.Radius,
@@ -317,6 +333,9 @@ namespace WeatherSurfaces
                 }
             }
 
+            // (Over the ground that is there.)
+            if (from <= 0f)
+                one.Height = high += Math.Max(GroundAt(map, foot), 0f);
             float up = MathHelper.ToRadians(plan.Number("up", 0f));
             if (from > 0f)
             {
@@ -428,6 +447,8 @@ namespace WeatherSurfaces
 
             return (drawn.StartsWith("ok") ? "ok" : drawn) + said + Sky.TestFarSaid + string.Join("", drawn.Split('\n').Where(l => l.Contains("as the game shows it") || l.Contains("light ") && Sky.TestHash > 0.5f).Select(l => "\n" + l));
         }
+
+        private static float GroundAt(WeatherMap map, Vector3 way) => Globe.At(map._land.Height, Globe.W, Globe.H, way);
 
         private static Vector3 WayOf(string asked)
         {

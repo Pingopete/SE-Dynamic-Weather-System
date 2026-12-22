@@ -6,7 +6,7 @@
 #include "CloudDrawFlashFarList.hlsl"
 
 // The furthest from a flash that its cheap light goes, metres: there it is a hundredth of what it is close by, and it goes out softly on the way (on an even veil of cloud its edge was seen, as that of a disc). (As FarReach in CloudDrawFar.cs.)
-static const float FarFlashReach = 7000.0;
+static const float FarFlashReach = 6500.0;
 
 // How much of what is so far off is seen through the rain in front of it.
 float FarFlashRain(float2 pos, float far)
@@ -50,9 +50,10 @@ FarFlashCloud FarFlashSees(float2 pos, float solid)
         float4 count = float4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));     // (as Gather gives them)
         float4 whole = OneA.GatherAlpha(Exact, mid), body = OneC.GatherAlpha(Exact, mid), rest = max(whole - body, 0.0);
         float4 bodyMid = OneB.GatherGreen(Exact, mid), restMid = OneB.GatherAlpha(Exact, mid);
-        o.first = count * body * step(0.0005, body);
+        // (What is less than some thousandths may be only what the numbers of the pictures are rounded by, and then it stands nowhere.)
+        o.first = count * body * step(0.004, body);
         o.firstAt = bodyMid / max(body, 0.0005);
-        o.rest = count * rest * step(0.0005, rest);
+        o.rest = count * rest * step(0.004 + 0.004 * body, rest);
         o.restAt = restMid / max(rest, 0.0005);
         o.own = near.rgb;
         [branch] if (firm)
@@ -118,8 +119,10 @@ float4 PSFarFlash(FarFlashOut i) : SV_Target
                 light += FarFlashLit(n, Stood(dir, cloud.farAt) * cloud.farAt) * cloud.far;
             // (The last breath of a cloud goes out softly: Struck.)
             light *= saturate(cloud.hides * 40.0 - 0.2);
-            [branch] if (dot(light, 1.0) > 1e-4)
+            [branch] if (dot(light, 1.0) > 1e-6)
                 light *= AirShowsTo(dir, i.uv, cloud.at) * FarFlashRain(i.pos.xy, cloud.at) * StruckShape(i.uv, cloud.own, cloud.hides, cloud.at);
+            else
+                light = 0.0;
         }
     }
 

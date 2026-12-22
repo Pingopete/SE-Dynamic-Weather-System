@@ -76,10 +76,11 @@ namespace WeatherSurfaces
         private sealed class FarFlashes : IDisposable
         {
             private const int Slot = 9;                                     // (b9: the borders' numbers take it up after this, their own way)
-            private const double Reach = 7000.0;                            // FarFlashReach
+            private const double Reach = 6500.0;                            // FarFlashReach
             // Flashes that are so near that their light is over a good part of the picture: no more of them at once than so many times the whole picture. The rest wait until one is over: each lasts
             // a few tenths of a second.
             private const double PicturesMost = 1.5;
+            private const int BoltsMost = 8;
 
             [StructLayout(LayoutKind.Sequential)]
             private struct Numbers
@@ -181,8 +182,10 @@ namespace WeatherSurfaces
                         if (part > 0.1 && pictures + part > PicturesMost)
                             continue;
                         pictures += part;
-                        // Its channel, if that is long enough on the picture: from twenty pixels, whole from sixty. (It is drawn a pixel wide however far off it is, and further off it is the fainter for that.)
-                        double off = Math.Max(at.Length(), 1.0), pixels = along / off * height / (2.0 * data.Lens.Y), shown = Math.Min(Math.Max((pixels - 20.0) / 40.0, 0.0), 1.0) * Math.Min(1.0, 30000.0 / off);
+                        // Its channel, if that is long enough on the picture: from thirty pixels, whole from eighty, and no more than a few at once: each costs as much as five flashes' light. (It is drawn a pixel wide however far off it is, and further off it is the fainter for that.)
+                        double off = Math.Max(at.Length(), 1.0), pixels = along / off * height / (2.0 * data.Lens.Y), shown = Math.Min(Math.Max((pixels - 30.0) / 50.0, 0.0), 1.0) * Math.Min(1.0, 30000.0 / off);
+                        if (bolts == BoltsMost)
+                            shown = 0.0;
                         to[count] = from[n].At;
                         to[Lightning.FarMost + count] = from[n].To;
                         to[2 * Lightning.FarMost + count] = from[n].Hue;
@@ -212,8 +215,11 @@ namespace WeatherSurfaces
                             if (body.W <= 0f)
                                 continue;
                             Vector3 at = Drawn(Three(to[n]), ref data), end = Drawn(Three(to[Lightning.FarMost + n]), ref data);
-                            if (!Rect((at + end) * 0.5f, 0.75 * (end - at).Length(), ref data, width, height, out Vector4 rect))
+                            // (Round both its ends, as wide as it and its branches wander.)
+                            double wanders = 0.4 * (end - at).Length();
+                            if (!Rect(at, wanders, ref data, width, height, out Vector4 a) & !Rect(end, wanders, ref data, width, height, out Vector4 b))
                                 continue;
+                            var rect = new Vector4(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.Z, b.Z), Math.Max(a.W, b.W));
                             to[kept] = to[n];
                             to[Lightning.FarMost + kept] = to[Lightning.FarMost + n];
                             to[2 * Lightning.FarMost + kept] = to[2 * Lightning.FarMost + n];
