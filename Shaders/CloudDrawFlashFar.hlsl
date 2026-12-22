@@ -94,6 +94,34 @@ FarFlashCloud FarFlashSees(float2 pos, float solid)
     return o;
 }
 
+// The light on the map's cloud here. At the outline of a cloud its photographs have it stand between that cloud and whatever is seen beside it, and where the flash stood so far off there was a bright line along
+// it: so no more light than the brightest of the cloud a few pixels off to four sides has.
+float3 FarFlashFar(uint n, float2 pos, float3 dir, float t)
+{
+    float3 light = FarFlashLit(n, Stood(dir, t) * t);
+    float here = dot(light, 1.0);
+    [branch] if (here < 1e-5)
+        return light;
+    float2 many;
+    FarLight.GetDimensions(many.x, many.y);
+    int off = max((int)(many.y / 200.0 + 0.5), 2);
+    float most = 0.0;
+    bool any1 = false;
+    [unroll] for (int k = 0; k < 4; k++)
+    {
+        int3 at = int3(int2(pos) + int2(k == 0 ? off : k == 1 ? -off : 0, k == 2 ? off : k == 3 ? -off : 0), 0);
+        float hides = FarLight.Load(at).a;
+        [branch] if (hides > 0.02)
+        {
+            float beside = FarDistance.Load(at).y * 1000.0 / hides;
+            most = max(most, dot(FarFlashLit(n, Stood(dir, beside) * beside), 1.0));
+            any1 = true;
+        }
+    }
+
+    return any1 ? light * min(1.0, 1.1 * most / here) : light;
+}
+
 float4 PSFarFlash(FarFlashOut i) : SV_Target
 {
     uint n = i.n;
@@ -116,7 +144,7 @@ float4 PSFarFlash(FarFlashOut i) : SV_Target
             }
 
             [branch] if (cloud.far > 0.0005)
-                light += FarFlashLit(n, Stood(dir, cloud.farAt) * cloud.farAt) * cloud.far;
+                light += FarFlashFar(n, i.pos.xy, dir, cloud.farAt) * cloud.far;
             // (The last breath of a cloud goes out softly: Struck.)
             light *= saturate(cloud.hides * 40.0 - 0.2);
             [branch] if (dot(light, 1.0) > 1e-6)

@@ -77,10 +77,10 @@ namespace WeatherSurfaces
         {
             private const int Slot = 9;                                     // (b9: the borders' numbers take it up after this, their own way)
             private const double Reach = 6500.0;                            // FarFlashReach
-            // Flashes that are so near that their light is over a good part of the picture: no more of them at once than so many times the whole picture. The rest wait until one is over: each lasts
-            // a few tenths of a second.
-            private const double PicturesMost = 1.5;
-            private const int BoltsMost = 8;
+            // No more of them at once than are over half the picture together (one alone may be over all of it): that is some thirty from two radii, sixteen from one and a half, and a few in a ship among the
+            // storms, where the two full lights are too. The rest wait until one is over: each lasts a few tenths of a second.
+            private const double PicturesMost = 0.5;
+            private const int BoltsMost = 4;
 
             [StructLayout(LayoutKind.Sequential)]
             private struct Numbers
@@ -179,7 +179,7 @@ namespace WeatherSurfaces
                         if (!Rect(channel ? (at + end) * 0.5f : at, Reach + 0.5 * along, ref data, width, height, out Vector4 rect))
                             continue;
                         double part = (rect.Z - rect.X) * (double)(rect.W - rect.Y);
-                        if (part > 0.1 && pictures + part > PicturesMost)
+                        if (count > 0 && pictures + part > PicturesMost)
                             continue;
                         pictures += part;
                         // Its channel, if that is long enough on the picture: from thirty pixels, whole from eighty, and no more than a few at once: each costs as much as five flashes' light. (It is drawn a pixel wide however far off it is, and further off it is the fainter for that.)
