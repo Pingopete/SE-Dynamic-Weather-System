@@ -108,7 +108,7 @@ namespace WeatherSurfaces
             V one = V.One, none = V.Zero, two = new V(2f), three = new V(3f), half = new V(0.5f), seventh = new V(1f / 7f), sixteenth = new V(0.0625f);
             V vD = new V(D), vTall = new V(tall), vScale = new V(scale), vPerScale = new V(perScale), vPerD = new V(perD), vHeatBy = new V(heatBy), vDay = new V(day), vPer = new V(per), vGrow = new V(grow), vSinks = new V(sinks);
             V vTakes = new V(takes), vGives = new V(gives), vChillGone = new V(chillGone), vDews = new V(dews), vHolds = new V(holds), vSwing = new V(swing), vPerFull = new V(perFull), vPerLid = new V(perLid), vPerComes = new V(perComes), leastRoom = new V(0.04f * D);
-            V byRising = new V(By.Rising), byInstability = new V(By.Breaks), byHigh = new V(By.High), byRain = new V(By.Rain);
+            V byRising = new V(By.Rising), byInstability = new V(By.StormsWorth), byHigh = new V(By.High), byRain = new V(By.Rain);
 
             float* room1 = stackalloc float[8 * 20];
             float* hand = room1, aBreaks = room1 + 24, aRises = room1 + 32, aThick = room1 + 40, aCover = room1 + 48, aVirga = room1 + 56, aShowers = room1 + 64, aThunder = room1 + 72, aRs = room1 + 96, aHigh = room1 + 104, aFog = room1 + 112, aArid = room1 + 120, aDry = room1 + 128, aLid = room1 + 136, aDeep = room1 + 144, aPours = room1 + 152;
