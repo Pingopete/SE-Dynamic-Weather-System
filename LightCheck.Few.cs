@@ -366,9 +366,12 @@ namespace WeatherSurfaces
         private static void Blades(Pictured p)
         {
             var any = new Random(7);
+            var only = new Random(8);
+            double share = double.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_SHARE") ?? "1", System.Globalization.CultureInfo.InvariantCulture);
+            bool[] rough = Enumerable.Range(0, (FewWide / 32 + 1) * (FewHigh / 32 + 1)).Select(n => only.NextDouble() < share).ToArray();
             for (int k = 0; k < p.Depth.Length; k++)
             {
-                if (p.Depth[k] <= 0f)
+                if (p.Depth[k] <= 0f || !rough[k % FewWide / 32 + k / FewWide / 32 * (FewWide / 32 + 1)])
                     continue;
                 double round = any.NextDouble() * 2.0 * Math.PI, off = 0.3 * any.NextDouble();
                 p.Depth[k] *= (float)(1.0 + 0.2 * any.NextDouble());
@@ -444,6 +447,20 @@ namespace WeatherSurfaces
                     new View { Name = "hills by the ship", At = Ship.At(-24, 0, -16) + new Vector3D(0, 3.4, 0), To = Ship.At(16, 2, 22), Wide = 75 },
                     new View { Name = "the ship under way", At = Ship.At(-24, 0, -16) + new Vector3D(0, 3.4, 0), To = Ship.At(16, 2, 22), Wide = 75 },
                 };
+                // (And where little or nothing can be saved, or grass is at its hardest. Only when asked for by name.)
+                Vector3D On(Vector3D at, double up) => new Vector3D(at.X, Hill(at.X, at.Z) + up, at.Z);
+                Vector3D field = Base.At(20, 4, 150) + eye, meadow = Ship.At(-24, 0, -16), wall = Base.At(-10, 0, 74), under = Ship.At(-5, 0, 2);
+                if (only != null)
+                    views.AddRange(new[]
+                    {
+                        new View { Name = "mostly sky", At = field, To = field + new Vector3D(0.1, 0.62, -1.0), Wide = 80 },
+                        new View { Name = "nothing but sky", At = field, To = field + new Vector3D(0.1, 3.0, 1.0), Wide = 80 },
+                        new View { Name = "high over the land", At = field + new Vector3D(0, 600, 0), To = field + new Vector3D(0, 100, -900), Wide = 80 },
+                        new View { Name = "low in the grass", At = On(meadow, 0.3), To = On(meadow, 0.3) + (Ship.At(16, 2, 22) - meadow) * new Vector3D(1, 0, 1), Wide = 75 },
+                        new View { Name = "down at the grass", At = On(meadow, 1.7), To = On(meadow, 0.0) + new Vector3D(1.2, 0, 0.8), Wide = 75 },
+                        new View { Name = "along the wall", At = On(wall, 1.7), To = On(Base.At(-4, 0, 20), 0.3), Wide = 75 },
+                        new View { Name = "below the ship", At = On(under, 0.9), To = On(Ship.At(16, 0, 12), 0.2), Wide = 75 },
+                    });
                 foreach (int weather in (Environment.GetEnvironmentVariable("WS_LIGHT_SKY") ?? "1,0").Split(',').Select(int.Parse))
                 {
                     Light(weather);
@@ -555,7 +572,7 @@ namespace WeatherSurfaces
                     frame = Buffer.Create(device, Frame(look, tanX, tanY, near, wide, high), new BufferDescription(2048, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
                 }
 
-                bool noLattice = false, noDraw = false, noWork = false;
+                bool noLattice = false, noDraw = false, noWork = false, asGame = false;
                 Buffer world = null;
                 void Light(DeviceContext to, int step, PixelShader with)
                 {
@@ -577,6 +594,12 @@ namespace WeatherSurfaces
                         LightFew.Always = true;
                         LightFew.Work(device, to, pictures[0], pictures[2], frame, wide, high);
                         LightFew.Always = false;
+                    }
+
+                    if (asGame)
+                    {
+                        LightFew.Hear(c);
+                        to.PixelShader.Set(LightFew.Work(device, to, pictures[0], pictures[2], frame, wide, high) ? fetches : lean);
                     }
 
                     to.OutputMerger.SetRenderTargets(into);
@@ -774,7 +797,7 @@ namespace WeatherSurfaces
                         continue;
                     int few = (int)PerfPage.LightPixels.Values[step];
                     Save(name + "-off", off);
-                    _say("      one in " + few + ": " + F(ms, "0.000") + " ms, " + F(fullMs - ms, "0.000") + " less (asking first " + F(firsts[step], "0.000") + ", looking " + F(looks[step] - firsts[step], "0.000") + ", asking after all " + F(asks[step] - looks[step], "0.000") + ", lighting " + F(ms - asks[step], "0.000") + "); " + F(100.0 * asked / lit, "0.0") + "% of the surfaces were asked after all" + (asked > wide * high / LightFew.OneIn ? " (TOO MANY: in the game every pixel asks for itself)" : "") + "; off by more than 1 step "
+                    _say("      one in " + few + ": " + F(ms, "0.000") + " ms, " + F(fullMs - ms, "0.000") + " less (asking first " + F(firsts[step], "0.000") + ", looking " + F(looks[step] - firsts[step], "0.000") + ", asking after all " + F(asks[step] - looks[step], "0.000") + ", lighting " + F(ms - asks[step], "0.000") + "); " + F(100.0 * asked / lit, "0.0") + "% of the surfaces were asked after all" + (LightFew.Dearer((double)asked / (wide * high), (double)lit / (wide * high)) ? " (TOO MANY: in the game every pixel asks for itself)" : "") + "; off by more than 1 step "
                         + F(100.0 * over1 / lit, "0.00") + "%, more than 4 " + F(100.0 * over4 / lit, "0.000") + "%, more than 16 " + F(100.0 * over16 / lit, "0.0000") + "% (" + over16 + " pixels), at the most " + F(worst, "0.0"));
                 }
 
@@ -784,6 +807,7 @@ namespace WeatherSurfaces
                     LightFew.Release();
                     WeatherState.PerfLightPixels = PerfPage.LightPixels.Last;
                     LightLattice.Run(device, Tell(view.At));
+                    Query drawn = Own(new Query(device, new QueryDescription { Type = QueryType.Event }));
                     int Until(bool crowded, int most)
                     {
                         for (int n = 1; n <= most; n++)
@@ -791,8 +815,11 @@ namespace WeatherSurfaces
                             Light(c, 0, lean);
                             LightFew.Work(device, c, pictures[0], pictures[2], frame, wide, high);
                             c.ClearState();
+                            // (Until it is done: the processor standing in for the card would be seconds behind.)
+                            c.End(drawn);
                             c.Flush();
-                            Thread.Sleep(20);
+                            while (!c.GetData(drawn, out int _))
+                                Thread.Sleep(1);
                             LightFew.Hear(c);
                             if (LightFew.Crowded == crowded)
                                 return n;
@@ -804,20 +831,48 @@ namespace WeatherSurfaces
                     noWork = true;
                     int gone = Until(true, 12);
                     int many = LightFew.AskedAfterAll(c);
-                    bool tooMany = many > wide * high / LightFew.OneIn;
-                    _failed |= tooMany != gone > 0;
-                    string said = "      in the game: " + F(100.0 * many / (wide * high), "0.0") + "% of the picture would have to ask after all, " + (tooMany ? "too many; " : "few enough; ")
+                    double size = (double)wide * high;
+                    bool tooMany = LightFew.Dearer(many / size, lit / size);
+                    // (How much is surfaces it knows by one pixel in 256 only: close to the limit either may come out.)
+                    _failed |= tooMany != gone > 0 && LightFew.Dearer(many / size * 1.03, lit / size * 0.97) == LightFew.Dearer(many / size * 0.97, lit / size * 1.03);
+                    string said = "      in the game: " + F(100.0 * many / (wide * high), "0.0") + "% of the picture would have to ask after all, " + (tooMany ? "too many for what is in sight; " : "few enough; ")
                         + (gone > 0 ? "every pixel asks for itself from frame " + (gone + 1) + " on" : "it stays so");
                     if (gone > 0)
                     {
                         Light(c, 0, lean);
                         bool fetched = LightFew.Work(device, c, pictures[0], pictures[2], frame, wide, high);
                         c.ClearState();
-                        c.UpdateSubresource(new float[wide * high], depth, 0, wide * 4);
+                        if (times > 2)
+                        {
+                            // (Two whole rounds of looking again in each span.)
+                            double Lot(bool game)
+                            {
+                                asGame = game;
+                                double took = Timed(device, 3, () =>
+                                {
+                                    for (int n = 0; n < 240; n++)
+                                        Light(c, 0, lean);
+                                }, () => c.ClearState());
+                                asGame = false;
+                                return took / 240.0;
+                            }
+
+                            double plain = 1e9, looking = 1e9;
+                            for (int round = 0; round < 4; round++)
+                            {
+                                plain = Math.Min(plain, Lot(false));
+                                looking = Math.Min(looking, Lot(true));
+                            }
+
+                            _say("      240 frames so, looked at again twice: " + F(looking, "0.0000") + " ms a frame, every pixel for itself with no looking " + F(plain, "0.0000"));
+                        }
+                        c.UpdateSubresource(Enumerable.Repeat(0.01f, wide * high).ToArray(), depth, 0, wide * 4);
+                        c.UpdateSubresource(Enumerable.Repeat(512u | 512u << 10 | 1023u << 20, wide * high).ToArray(), normal, 0, wide * 4);
                         int back = Until(false, 200);
                         c.UpdateSubresource(p.Depth, depth, 0, wide * 4);
+                        c.UpdateSubresource(p.Normal, normal, 0, wide * 4);
                         _failed |= fetched || back < 0 || back > 130;
-                        said += "; with nothing in sight it goes back after " + back + " frames";
+                        said += "; before a flat wall it goes back after " + back + " frames";
                     }
 
                     noWork = false;
@@ -857,10 +912,15 @@ namespace WeatherSurfaces
                     var each = new double[steps + 1];
                     var hadNow = new float[steps + 1][];
                     float[] hadShown = null;
-                    double own = 0.0;
+                    double own = 0.0, walk = double.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_WALK") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+                    long ownLeaps = 0;
+                    var leaps = new long[steps + 1];
+                    Vector3D stood = view.At, looked = view.To, ahead = Vector3D.Normalize((looked - stood) * new Vector3D(1, 0, 1));
                     for (int n = 0; n < sway; n++)
                     {
                         Wind = n / 60.0;
+                        view.At = stood + ahead * (walk * n);
+                        view.To = looked + ahead * (walk * n);
                         Look(Environment.GetEnvironmentVariable("WS_LIGHT_WIND") == "1" ? 0.0 : n * 0.33 * 2.0 * tanX / wide);
                         float[] now0 = null;
                         for (int step = 0; step <= steps; step++)
@@ -874,7 +934,11 @@ namespace WeatherSurfaces
                             {
                                 now0 = now;
                                 for (int k = 0; k < now.Length && hadShown != null; k++)
+                                {
                                     own += (now[k] - hadShown[k]) * (now[k] - hadShown[k]);
+                                    ownLeaps += Math.Abs(now[k] - hadShown[k]) > 16f ? 1 : 0;
+                                }
+
                                 hadShown = now;
                                 continue;
                             }
@@ -888,6 +952,7 @@ namespace WeatherSurfaces
                                 sum[step] += d * d;
                                 each[step] += (now[k] - hadNow[step][k]) * (now[k] - hadNow[step][k]);
                                 jumps[step] += Math.Abs(d) > 4.0 ? 1 : 0;
+                                leaps[step] += Math.Abs(now[k] - hadNow[step][k]) > 16f ? 1 : 0;
                             }
 
                             had[step] = gap;
@@ -895,9 +960,11 @@ namespace WeatherSurfaces
                         }
                     }
 
+                    view.At = stood;
+                    view.To = looked;
                     double count = (double)lit * Math.Max(sway - 1, 1);
                     for (int step = 1; step <= steps; step++)
-                        _say("      one in " + (int)PerfPage.LightPixels.Values[step] + ", " + (Environment.GetEnvironmentVariable("WS_LIGHT_WIND") == "1" ? "the grass moving in the wind" : "the camera turning a third of a pixel a frame") + ": what is off changes by " + F(Math.Sqrt(sum[step] / count), "0.000") + " steps from frame to frame (this picture itself by " + F(Math.Sqrt(each[step] / count), "0.000") + ", the full one by " + F(Math.Sqrt(own / count), "0.000") + "), by more than 4 at " + F(100.0 * jumps[step] / count, "0.0000") + "% of the pixels");
+                        _say("      one in " + (int)PerfPage.LightPixels.Values[step] + ", " + (Environment.GetEnvironmentVariable("WS_LIGHT_WIND") == "1" ? "the grass moving in the wind" : walk > 0.0 ? "walking " + F(walk, "0.00") + " m a frame" : "the camera turning a third of a pixel a frame") + ": what is off changes by " + F(Math.Sqrt(sum[step] / count), "0.000") + " steps from frame to frame (this picture itself by " + F(Math.Sqrt(each[step] / count), "0.000") + ", the full one by " + F(Math.Sqrt(own / count), "0.000") + "), by more than 4 at " + F(100.0 * jumps[step] / count, "0.0000") + "% of the pixels; pixels that change by more than 16 from one frame to the next: " + F(100.0 * leaps[step] / count, "0.000") + "%, in the full one " + F(100.0 * ownLeaps / count, "0.000") + "%");
                 }
 
                 // The step moved up and down in flight, with the bounce light brought up to date every eighth frame: each picture must be what it would be had that step always been

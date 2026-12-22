@@ -269,7 +269,7 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 
 | Row | Steps | ms saved at each step | What is lost |
 | --- | --- | --- | --- |
-| Bounce and sky light | a quarter | 0.13 to 0.50; over grass 0.36 to 0.50; nothing where too few pixels fit together | a trace of grain on fine bumps, and grass in shade a little softer, seen only enlarged |
+| Bounce and sky light | a quarter | 0.13 to 0.50; over grass 0.36 to 0.50; nothing where too few pixels fit together, or where nearly all is sky | a trace of grain on fine bumps, and grass in shade a little softer, seen only enlarged |
 | Bounce light updates | every 2nd, 4th, 8th | 0.20, 0.30, 0.35; in the game 0.28, 0.41, 0.48 (e) | the light follows a changing sky up to 8 frames late |
 | Rain in the air | every 2nd, 3rd, 4th | 0.4, 0.5, 0.6 in heavy rain or snow; nothing without | a little grain, and rain just uncovered is coarser for a moment |
 | Air and haze | every 2nd, 3rd, 4th | 0.6, 0.8 (e), 1.2 (1.64 to 0.41 of the air grid's own time) | shafts beside moving ships come up to 0.1 s late |

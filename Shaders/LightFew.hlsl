@@ -42,8 +42,9 @@ uint2 FewAsk(int2 at, float depth)
 
 #if LL_FEW_PART == 1
 RWTexture2D<uint2> Few : register(u0);
+RWByteAddressBuffer Count : register(u1);       // its second word: how much of the picture is surfaces, by one pixel in 16 x 16 (LightFew.Dearer)
 [numthreads(8, 8, 1)]
-void main(uint3 i : SV_DispatchThreadID)
+void main(uint3 i : SV_DispatchThreadID, uint3 t : SV_GroupThreadID)
 {
     int2 at = (int2)i.xy * 2;
     if (LL_FEW_IS == 0 || any(at >= (int2)fewSize))
@@ -51,7 +52,12 @@ void main(uint3 i : SV_DispatchThreadID)
     float depth = FewDepth.Load(int3(at, 0));
     uint2 says = 0;
     [branch] if (depth > 0.0)
+    {
         says = FewAsk(at, depth);
+        [branch] if (all(t.xy == 4))
+            Count.InterlockedAdd(4, 1);
+    }
+
     Few[i.xy] = says;
 }
 #endif

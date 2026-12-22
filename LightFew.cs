@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -22,7 +23,7 @@ namespace WeatherSurfaces
     /// Reading the lattices is the dear part of what this plugin adds to the game's lighting. Just before that lighting this asks them for one
     /// pixel in each square of four. Then it looks at each of the others: where the two beside it lie on its own surface, face as it does and say
     /// nearly the same, it will go by them; where not (edges, railings, grooves, the rim of a shadow) it is put on a list, and those are asked as well (Shaders\LightFew.hlsl).
-    /// Grass and leaves, of which no two pixels lie on one surface, go by what grows or lies beside them about as far off. If the list still comes to more than one pixel in ten (Crowded), asking so
+    /// Grass and leaves, of which no two pixels lie on one surface, go by what grows or lies beside them about as far off. If the list still comes to more than one pixel in ten, or next to nothing but sky is in sight (Dearer), asking so
     /// would take longer than every pixel asking by itself: then every pixel does, and once in two seconds it is looked whether that is still so.
     /// The lighting only fetches the answers. Everything else of it, the textures, the sun and its shadows, stays at full size.
     ///
@@ -383,7 +384,9 @@ namespace WeatherSurfaces
                 stage.SetShaderResource(0, depth);
                 stage.SetShaderResource(1, faces);
                 ComputeShaderStage compute = _context.ComputeShader;
+                _context.ClearUnorderedAccessView(_countTo, new RawInt4(0, 0, 0, 0));
                 compute.SetUnorderedAccessView(0, _fewTo);
+                compute.SetUnorderedAccessView(1, _countTo);
                 compute.Set(Parts[1]);
                 _context.Dispatch((_wide / 2 + 7) / 8, (_high / 2 + 7) / 8, 1);
 
@@ -412,7 +415,6 @@ namespace WeatherSurfaces
         // Which of the pixels that have not asked cannot go by those beside them, and those asked too.
         private static void LookAndAskAgain(CommonShaderStage stage, ComputeShaderStage compute, int wide, int high, bool ask)
         {
-            _context.ClearUnorderedAccessView(_countTo, new RawInt4(0, 0, 0, 0));
             compute.SetUnorderedAccessView(0, _waysTo);
             compute.SetUnorderedAccessView(1, _ownTo);
             compute.SetUnorderedAccessView(2, _countTo);
@@ -450,15 +452,25 @@ namespace WeatherSurfaces
             public Buffer Copy;
             public Query Done;
             public bool Out;
-            public int Age, Room;
+            public int Age, Turn, Wide, High;
         }
 
         private static readonly Counted[] Counts = new Counted[4];
         private static bool _crowded;
-        private static int _unlooked;
+        private static int _unlooked, _turn, _heard;
 
         /// <summary>Whether so many pixels had to ask after all that every one asks for itself instead.</summary>
         internal static bool Crowded => _crowded;
+
+        /// <summary>Whether every pixel asking for itself takes less time, by how much of the picture would have to ask after all and how much of it is surfaces. (Looking costs its tenth of a
+        /// millisecond whatever is in sight, and only surfaces save anything: a picture that is nearly all sky is not worth it.)</summary>
+        internal static bool Dearer(double asked, double surfaces) => asked > Math.Min(1.0 / OneIn, surfaces * 0.2 - 0.02);
+
+        private static double _asked = -1.0, _surfacesSeen;
+
+        /// <summary>For the frame test's file: what the card said last. Null while the row has not been down.</summary>
+        internal static string Said => _asked < 0.0 ? null : "\"Bounce and sky light\" at a quarter, when last down: " + (100.0 * _asked).ToString("0.0", CultureInfo.InvariantCulture) + "% of the picture had to ask after all, "
+            + (100.0 * _surfacesSeen).ToString("0", CultureInfo.InvariantCulture) + "% was surfaces" + (_crowded ? "; too many, so every pixel asked for itself and nothing was saved." : ".");
 
         /// <summary>For the check: the answers are fetched whatever the count is.</summary>
         internal static bool Always;
@@ -473,7 +485,9 @@ namespace WeatherSurfaces
                 _context.End(one.Done);
                 one.Out = true;
                 one.Age = 0;
-                one.Room = _room;
+                one.Turn = ++_turn;
+                one.Wide = _wide;
+                one.High = _high;
                 return;
             }
         }
@@ -491,11 +505,17 @@ namespace WeatherSurfaces
                     if (reads.GetData(one.Done, AsynchronousFlags.DoNotFlush, out int ready) && ready != 0)
                     {
                         SharpDX.DataBox box = reads.MapSubresource(one.Copy, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
-                        int many = SharpDX.Utilities.Read<int>(box.DataPointer);
+                        int many = SharpDX.Utilities.Read<int>(box.DataPointer), lit = SharpDX.Utilities.Read<int>(box.DataPointer + 4);
                         reads.UnmapSubresource(one.Copy, 0);
                         one.Out = false;
+                        // (Two may come at once, and in any order: the later one counts. And one of a picture of another size says nothing.)
+                        if (one.Turn - _heard <= 0 || one.Wide != _wide || one.High != _high)
+                            continue;
+                        _heard = one.Turn;
                         // (Back only when it is well under: else it would go to and fro.)
-                        _crowded = many > (_crowded ? one.Room * 4L / 5 : one.Room);
+                        _asked = many / ((double)one.Wide * one.High);
+                        _surfacesSeen = Math.Min(lit * 256.0 / ((double)one.Wide * one.High), 1.0);
+                        _crowded = Dearer(_asked * (_crowded ? 1.25 : 1.0), _surfacesSeen * (_crowded ? 0.9 : 1.0));
                     }
                     else if (++one.Age > 60)
                         one.Out = false;

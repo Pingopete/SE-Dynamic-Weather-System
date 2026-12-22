@@ -656,6 +656,7 @@ namespace WeatherSurfaces
             text.AppendLine().Append("Full picture: ").Append(N(FullMs)).Append(" ms a frame, ").Append(Fps(FullMs)).Append(" FPS, from ").Append(FullFrames).Append(" settled frames. ")
                 .Append(Holds).Append(" of ").Append(_course.Holds.Length).Append(" holds seen, ").Append(Hitches).AppendLine(" hitches left out.");
             text.Append("The PERFORMANCE page as set: ").Append(Stands ?? "every row at full quality").AppendLine(".");
+            if (LightFew.Said != null) text.AppendLine(LightFew.Said);
             text.AppendLine(LimitLine());
             if (!double.IsNaN(WaitShare))
                 text.Append("The drawing thread waited for the card for over half a millisecond in ").Append(N(100.0 * WaitShare, "0")).Append("% of frames. Other waits between frames: ").Append(N(Between)).AppendLine(" ms.");
