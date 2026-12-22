@@ -9,15 +9,16 @@
 static const float FarFlashReach = 6500.0;
 
 // How much of what is so far off is seen through the rain in front of it.
-float FarFlashRain(float2 pos, float far)
+// (Read as the drawing itself reads it, by how far off what is solid stands here: read plainly, the rain ran out toward every ridge and the lit cloud behind it shone through there as a dotted line.)
+float FarFlashRain(float2 pos, float solid, float far)
 {
     [branch] if (oneRain.x < 0.5)
         return 1.0;
-    float2 at = pos / (oneRain.z * oneRain.xy);
-    float hides = OneFall.SampleLevel(Smooth, at, 0).a;
+    OneRained fall = FallAtPixel(pos, solid, false);
+    float hides = fall.rain.a;
     [branch] if (hides < 0.002)
         return 1.0;
-    return OneFallAt.SampleLevel(Smooth, at, 0).g / hides < far ? saturate(1.0 - hides) : 1.0;
+    return fall.at.g / hides < far ? saturate(1.0 - hides) : 1.0;
 }
 
 // The light on cloud at p (where it stands, from the camera) from flash n.
@@ -132,7 +133,8 @@ float4 PSFarFlash(FarFlashOut i) : SV_Target
     float by = length(seen - dir * max(dot(seen, dir), 0.0));
     [branch] if (by < FarFlashReach + length(channel))
     {
-        FarFlashCloud cloud = FarFlashSees(i.pos.xy, Solid(dir, i.uv, stretch));
+        float solid = Solid(dir, i.uv, stretch);
+        FarFlashCloud cloud = FarFlashSees(i.pos.xy, solid);
         [branch] if (cloud.hides > 0.0005)
         {
             [unroll] for (int k = 0; k < 4; k++)
@@ -148,7 +150,7 @@ float4 PSFarFlash(FarFlashOut i) : SV_Target
             // (The last breath of a cloud goes out softly: Struck.)
             light *= saturate(cloud.hides * 40.0 - 0.2);
             [branch] if (dot(light, 1.0) > 1e-6)
-                light *= AirShowsTo(dir, i.uv, cloud.at) * FarFlashRain(i.pos.xy, cloud.at) * StruckShape(i.uv, cloud.own, cloud.hides, cloud.at);
+                light *= AirShowsTo(dir, i.uv, cloud.at) * FarFlashRain(i.pos.xy, solid, cloud.at) * StruckShape(i.uv, cloud.own, cloud.hides, cloud.at);
             else
                 light = 0.0;
         }
@@ -173,7 +175,7 @@ float4 PSFarBolt(FarFlashOut i) : SV_Target
         {
             FarFlashCloud cloud = FarFlashSees(i.pos.xy, solid);
             float through = saturate(1.0 - dot(cloud.first, step(cloud.firstAt, boltFar)) - dot(cloud.rest, step(cloud.restAt, boltFar)) - (cloud.farAt < boltFar ? cloud.far : 0.0));
-            light = lerp(farHue[n].rgb, 1.0, 0.5) * AirShowsTo(dir, i.uv, boltFar) * (FarFlashRain(i.pos.xy, boltFar) * bolt * farAt[n].w * farBody[n].w * 8.0 * through * ground.y * max(sunGives.r, max(sunGives.g, sunGives.b)));
+            light = lerp(farHue[n].rgb, 1.0, 0.5) * AirShowsTo(dir, i.uv, boltFar) * (FarFlashRain(i.pos.xy, solid, boltFar) * bolt * farAt[n].w * farBody[n].w * 8.0 * through * ground.y * max(sunGives.r, max(sunGives.g, sunGives.b)));
         }
     }
 
