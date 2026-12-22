@@ -36,12 +36,17 @@ namespace WeatherSurfaces
         internal static bool TestPlain;       // (for comparing: drops drawn into the smaller maps as into the full ones)
 
         private const int Settles = 8;      // frames for which the slider has to have stood still: dragged across the steps, the maps are made anew once
+        private const int Sharpest = 24;    // steps in which every map that is looked at has had its turn to be drawn afresh, the wider ones stepped every other time
         private static int _askedFor, _stood;
+
+        /// <summary>The windows' maps were just made anew and are not all drawn afresh yet: steps are wanted, also while the game is paused.</summary>
+        internal static bool Sharpening => _main != null && _main.Maps != null && _main.Sharpens > 0;
 
         /// <summary>
         /// Drawing thread, once a frame, after the drops have been moved on and before anything reads the maps, also while the game is paused. Maps of another size than the one
         /// that is set are made anew, one set of them a frame. What is in them goes over in the same frame, stretched to fit, so that nothing on the glass blinks; the drops
-        /// are then drawn over it at their sharpest within a quarter of a second. The old ones are let go of in that frame, and the card is rid of them once it has drawn it.
+        /// are then drawn afresh, all that sit on a map at once, a map a step (Set.Anew): what is seen a quarter of a second later is what this size looks like, but for trails, which take four seconds to fade.
+        /// The old ones are let go of in that frame, and the card is rid of them half a second later (GiveBack).
         /// Maps nobody is looking at (RestMain, RestVisor) are only let go of, and made at the new size when they are next wanted.
         /// </summary>
         internal static void Fit(Device device)
@@ -59,9 +64,38 @@ namespace WeatherSurfaces
                 return;
             }
 
+            GiveBack(device);
             if (_device == null || !ReferenceEquals(_device, device) || !FitOne(_main, step))
                 return;
             FitOne(_visor, step);
+        }
+
+        // The driver keeps what is let go of, for the next thing that is made: without this the card held 397 MB after full, five sixths, two thirds, where 160 are in use (Windows'
+        // own figure for the process; five seconds later it was the same). So once the windows' maps have been another size for half a second, and the card is done with the old ones, it is
+        // told once to give back what nobody uses. That can hold the drawing up for a frame (1 to 9 ms in the tests, 26 in one with all the rest of the plugin), which is why nothing but a move of this row asks for it.
+        private const int GivesBackAfter = 30;
+        private static int _givesBack;
+
+        private static void GiveBack(Device device)
+        {
+            if (_givesBack <= 0 || --_givesBack > 0)
+                return;
+            long started = Perf.Now();
+            try
+            {
+                using (var card = device.QueryInterfaceOrNull<SharpDX.DXGI.Device3>())
+                {
+                    if (card == null)
+                        return;
+                    card.Trim();
+                }
+
+                Plugin.Log("Rain drop maps: the card's driver gave back what it had kept, in " + PerfTrace.Ms(Perf.Now() - started).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " ms.");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("Rain drop maps: the card's driver could not be told to give back what it had kept: " + ex.Message);
+            }
         }
 
         /// <summary>The same at once, for one set, whatever the slider has done. For the checks.</summary>
@@ -72,6 +106,8 @@ namespace WeatherSurfaces
         {
             if (set?.Maps == null || set.Resolution == SizeAt(set.Full, step))
                 return true;
+            if (ReferenceEquals(set, _main))
+                _givesBack = GivesBackAfter;
             if (set.IdleSeconds > 0f)
             {
                 ReleaseMaps(set);
@@ -87,9 +123,10 @@ namespace WeatherSurfaces
             }
             catch (Exception ex)
             {
-                // (No room on the card for both, most likely. Everything is let go of and made at its next step, as after any other error in the drops.)
+                // (No room on the card for the old and the new at once, most likely. Everything is let go of and made at the size that is set at the next step, with room for one then:
+                // the drops are laid out again as wet as the rain has made things. Only if that fails too do they stop. It cannot go round: maps made there are of the right size.)
                 Release();
-                Plugin.Log(set.Fault.Name + " stopped while their maps were made anew: " + ex + " " + Faults.Stop(set.Fault, ex));
+                Plugin.Log(set.Name + " drops: their maps could not be made anew at another size beside the old ones; both are let go of and they begin again. " + ex);
             }
 
             return false;
@@ -132,6 +169,8 @@ namespace WeatherSurfaces
                     _context.OutputMerger.SetRenderTargets(set.Targets[map]);
                     _context.PixelShader.SetShaderResource(0, slices[map]);
                     _context.Draw(3, 0);
+                    set.Anew[map] = true;
+                    set.Sharpens = Sharpest;
                 }
 
                 using (CommandList commands = _context.FinishCommandList(false))

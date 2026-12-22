@@ -248,6 +248,8 @@ namespace WeatherSurfaces
             public readonly float[] FadeDebt, Waited, StepSeconds, FadeSteps;
             public readonly bool[] Stepped;     // per map: worked out at this step
             public readonly bool[] Wipe;        // per map: its picture is to be cleared before anything is drawn in it
+            public readonly bool[] Anew;        // per map: at its next step all its sitting drops are drawn, not the fifteenth whose turn it is, over nothing (DropSim.Size.cs: its picture was made in another size)
+            public int Sharpens;                // for so many steps yet some map may have that before it
 
             public int MapCount => Levels * 3;
 
@@ -276,6 +278,7 @@ namespace WeatherSurfaces
                 FadeSteps = new float[levels * 4];
                 Stepped = new bool[levels * 3];
                 Wipe = new bool[levels * 3];
+                Anew = new bool[levels * 3];
             }
 
             public int MovingCount
@@ -540,6 +543,8 @@ float4 PSRub(DropOut i) : SV_Target
             }
 
             int flat = 0, begun = 0, work = 0;
+            bool anew = false;
+            if (set.Sharpens > 0) set.Sharpens--;
             bool trace = PerfTrace.On;
             int wanted = 0, stepped = 0, starts = 0, paused = 0, resumed = 0, stale = 0;
             long moving = 0, sitting = 0, seeding = 0, arrivals = 0, packing = 0;
@@ -629,8 +634,12 @@ float4 PSRub(DropOut i) : SV_Target
                         PerfTrace.Put("drop_start", set.Name, !plane.Placed ? 1 : expired ? 2 :
                             wentX > set.Reach || wentY > set.Reach ? 3 : 4, map, plane.Rest);
                 }
+                // (One a step here too, and none in a step in which a map begins: that has as much to list, and the same room to list it in.)
+                bool all = set.Anew[map] && !begins && !anew && begun == 0;
+                if (all || begins) set.Anew[map] = false;
+                anew |= all;
                 MapStep job = set.Jobs[map];
-                job.Prepare(plane, map, ref input, begins, elapsed, drawn, trace);
+                job.Prepare(plane, map, ref input, begins, all, elapsed, drawn, trace);
                 Steps[stepped++] = job;
                 if (!begins) work += plane.MovingCount + plane.Used / Slices;
             }
@@ -662,7 +671,7 @@ float4 PSRub(DropOut i) : SV_Target
                 arrivals += job.Arrivals;
 
                 FirstFlat[map] = flat;
-                Quad(ref flat, 0f, 0f, 1f, 1f, set.FadeSteps[level * 4], set.FadeSteps[level * 4 + 1], set.FadeSteps[level * 4 + 2], set.FadeSteps[level * 4 + 3]);
+                Quad(ref flat, 0f, 0f, 1f, 1f, set.FadeSteps[level * 4], set.FadeSteps[level * 4 + 1], set.FadeSteps[level * 4 + 2], job.All ? 1f : set.FadeSteps[level * 4 + 3]);
 
                 int bandStart = flat;
                 float edge = set.Period * 0.5f;
@@ -1012,6 +1021,7 @@ float4 PSRub(DropOut i) : SV_Target
             private readonly Random Rng;
             private Plane _plane;
             private bool _begin, _trace;
+            internal bool All;      // every sitting drop is listed at this step (Set.Anew)
             private float _drawSize;
             private Stamp[] _stamps;
             private int _stampCount;
@@ -1019,7 +1029,7 @@ float4 PSRub(DropOut i) : SV_Target
             internal int ContactSamples, MovingSteps;
             private int _samplePhase;
 
-            // At most one map begins in Move. Its much larger scratch buffers
+            // At most one map begins, or lists all it has, in Move. Its much larger scratch buffers
             // are shared across frames and never accessed by ongoing maps.
             private static Stamp[] _cold;
             internal MapStep(int seed)
@@ -1028,9 +1038,11 @@ float4 PSRub(DropOut i) : SV_Target
                 _next ^= unchecked((uint)seed * 2654435761u);
             }
 
-            internal void Prepare(Plane plane, int map, ref Inputs input, bool begins, float seconds, float drawn, bool trace)
+            internal void Prepare(Plane plane, int map, ref Inputs input, bool begins, bool all, float seconds, float drawn, bool trace)
             {
                 Map = map;
+                All = all;
+                if ((begins || all) && _cold == null) _cold = new Stamp[MaxSitting];
                 OnMap(ref input, map / 3, map % 3);
                 _plane = plane;
                 _begin = begins;
@@ -1048,7 +1060,6 @@ float4 PSRub(DropOut i) : SV_Target
                 long stamp = _trace ? Perf.Now() : 0;
                 if (_begin)
                 {
-                    if (_cold == null) _cold = new Stamp[MaxSitting];
                     plane.Clear();
                     plane.Placed = true;
                     plane.LastX = _centre.X;
@@ -1066,6 +1077,15 @@ float4 PSRub(DropOut i) : SV_Target
                     if (_trace) Charge(ref stamp, ref Seeding);
                     Arrive(plane, _drawSize);
                     if (_trace) Charge(ref stamp, ref Arrivals);
+                    if (All)
+                    {
+                        // (What this step has listed so far is among them.)
+                        _stampCount = 0;
+                        Bead[] beads = plane.Sitting;
+                        for (int i = 0; i < plane.Used; i++)
+                            if (beads[i].R > 0f && Math.Abs(beads[i].X - _centre.X) <= _set.Reach && Math.Abs(beads[i].Y - _centre.Y) <= _set.Reach)
+                                Sit(beads[i].X, beads[i].Y, beads[i].R, _drawSize);
+                    }
                 }
             }
 
@@ -1076,7 +1096,7 @@ float4 PSRub(DropOut i) : SV_Target
                 int take = Math.Min(_stampCount, MaxInstances - MaxMoving - _drawn);
                 if (take > 0)
                 {
-                    Array.Copy(_begin ? _cold : _stamps, 0, Stamps, _sat, take);
+                    Array.Copy(_begin || All ? _cold : _stamps, 0, Stamps, _sat, take);
                     _sat += take;
                     _drawn += take;
                 }
@@ -1865,12 +1885,12 @@ float4 PSRub(DropOut i) : SV_Target
             // A sitting drop as a round stamp.
             private void Sit(float x, float y, float r, float drawn)
             {
-                if (!_begin)
+                if (!_begin && !All)
                 {
                     if (_stamps == null) _stamps = new Stamp[MaxSitting / Slices + 4096];
                     if (_stampCount == _stamps.Length) Array.Resize(ref _stamps, _stampCount * 2);
                 }
-                ref Stamp o = ref (_begin ? _cold : _stamps)[_stampCount++];
+                ref Stamp o = ref (_begin || All ? _cold : _stamps)[_stampCount++];
                 float u = x * _set.InversePeriod, v = y * _set.InversePeriod;
                 o.U = u - FloorCell(u);
                 o.V = v - FloorCell(v);
