@@ -280,6 +280,7 @@ namespace WeatherSurfaces
                     });
                 }
 
+                _nearRays.Struck(c, _numbers, _mapOn ? _map.FarLight : null, _mapOn ? _map.FarDistance : null);
                 c.Rasterizer.SetViewport(0, 0, f.Width, f.Height);
                 Said = Tell(ref f, lid, mapWork);
                 _filled = _nearRays;

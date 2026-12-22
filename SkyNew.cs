@@ -33,7 +33,7 @@ namespace WeatherSurfaces
 
         private static string _newText;
 
-        internal static string NewText => _newText ?? (_newText = WithoutNear(WholeText));
+        internal static string NewText => _newText ?? (_newText = WithoutNear(WithoutStruck(WholeText)));
 
         /// <summary>The whole text, with what only the near rays' shaders read in it (between #ifdef NEAR_RAYS and its #else or #endif).</summary>
         internal static string WholeText => _wholeText ?? (_wholeText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
@@ -41,7 +41,7 @@ namespace WeatherSurfaces
 
         // Every other shader gets the text without the near rays' parts. It would leave them out by itself; but a shader is kept under a name made from its whole text (ShaderBin),
         // so one word changed in the near rays had all sixty others built again: twenty minutes, or a minute's wait in the game after a hot reload.
-        internal static string WithoutNear(string text)
+        internal static string WithoutNear(string text, string part = "NEAR_RAYS")
         {
             var kept = new System.Text.StringBuilder(text.Length);
             int deep = 0;               // how many #if deep in a part of the near rays' (0: not in one)
@@ -51,8 +51,8 @@ namespace WeatherSurfaces
                 string l = line.TrimStart();
                 if (deep == 0)
                 {
-                    if (l.StartsWith("#ifdef NEAR_RAYS")) { deep = 1; skip = true; }
-                    else if (l.StartsWith("#ifndef NEAR_RAYS")) { deep = 1; skip = false; }
+                    if (l.StartsWith("#ifdef " + part)) { deep = 1; skip = true; }
+                    else if (l.StartsWith("#ifndef " + part)) { deep = 1; skip = false; }
                     else kept.Append(line).Append('\n');
                     continue;
                 }

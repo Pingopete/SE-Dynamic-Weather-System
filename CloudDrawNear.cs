@@ -47,7 +47,7 @@ namespace WeatherSurfaces
         private static string _nearText;
 
         // (What belongs to the near rays stands between #ifdef NEAR_RAYS and #endif in the sky's text: every other shader gets the text without it, WithoutNear.)
-        internal static string NearText => _nearText ?? (_nearText = "#define NEAR_RAYS 1\n" + WholeText);
+        internal static string NearText => _nearText ?? (_nearText = "#define NEAR_RAYS 1\n" + WithoutStruck(WholeText));
 
         private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "CSNearPattern:cs_5_0", "CSNearWish:cs_5_0", "CSNearEnough:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
 
@@ -72,6 +72,11 @@ namespace WeatherSurfaces
 
             into.Add(new[] { RainPartText, "PSOneRainPart", "ps_5_0" });
             into.Add(new[] { RainPartText, "PSOneRainCarry", "ps_5_0" });
+            into.Add(new[] { StruckText, "PSDraw", "ps_5_0" });
+            into.Add(new[] { StruckText, "CSStruck", "cs_5_0" });
+            into.Add(new[] { StruckText, "CSStruckFind", "cs_5_0" });
+            into.Add(new[] { FlashText, "CSFlash", "cs_5_0" });
+            into.Add(new[] { FlashShapeText, "CSFlashShape", "cs_5_0" });
         }
 
         // ---- in the game's frame, and in the offline pictures --------------------------------------------------------
@@ -199,7 +204,10 @@ namespace WeatherSurfaces
             private int _use;                                   // so many of them are in use, the widest first (Coarse)
             private readonly Tile[] _tiles = new Tile[4];       // 4, 8, 16 and 32 pixels wide
             private readonly PixelShader _tile, _nextTile, _rain, _rainSoft;
-            public readonly PixelShader Draw;
+            private readonly PixelShader _draw, _drawStruck;
+            private readonly FlashBox _flash;
+            private bool _struck;                               // the last frame drawn has a flash in it
+            public PixelShader Draw => _struck ? _drawStruck : _draw;
             private readonly ComputeShader _cut, _spread, _walkList, _far, _pattern, _wish, _enough;
             private readonly Level _told;                       // the rays' own answers, each at its place among the finest corners (two lots)
             private const int ListMost = 524288;
@@ -330,7 +338,9 @@ namespace WeatherSurfaces
                 _rainCarry = Pixel(device, "PSOneRainCarry", RainPartText);
                 _rainPartNumbers = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(RainPartNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudDrawNear.rainPartNumbers");
                 _rainSoft = Pixel(device, "PSOneRainSoft");
-                Draw = Pixel(device, "PSDraw");
+                _draw = Pixel(device, "PSDraw");
+                _drawStruck = Pixel(device, "PSDraw", StruckText);
+                _flash = new FlashBox(device);
                 _cut = Compute(device, "CSOneCut");
                 _spread = Compute(device, "CSOneSpread");
                 _walkList = Compute(device, "CSNear");
@@ -384,7 +394,7 @@ namespace WeatherSurfaces
                 foreach (Level l in _levels) l.Dispose();
                 _told?.Dispose(); _wasFar?.Dispose(); _pattern?.Dispose(); _wish?.Dispose(); _enough?.Dispose();
                 foreach (Tile t in _tiles) t.Dispose();
-                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainPart, _rainCarry, _rainPartNumbers, _rainSoft, Draw, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
+                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rain, _rainPart, _rainCarry, _rainPartNumbers, _rainSoft, _draw, _drawStruck, _flash, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
                 foreach (Buffer b in _sumsLate) b.Dispose();
                 foreach (Query done in _copied) done?.Dispose();
@@ -500,7 +510,7 @@ namespace WeatherSurfaces
                 {
                     Size = new Vector4(Wide, Tall, 1f / Wide, 1f / Tall),
                     Rule = new Vector4(tolerance, grain, layerTop, pixel),
-                    Light = new Vector4(0.8f / sunny, 0.5f, lightning ? 1f : 0f, solid != null ? 1f : 0f),
+                    Light = new Vector4(0.8f / sunny, 0.5f, lightning ? 1f : 0f, solid != null ? 1f : 0f),       // (z: for the rain and the lay; the rays themselves walk as if there were no flash)
                     Last = new Vector4(last.Across, last.Down, last.Step, lots ? 1f : 0f),
                     Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, _rainCell, 0f),
                     Look = new Vector4(Math.Max(Math.Min(TestNearLooks, LooksAt[PerfPage.At(PerfPage.CloudCoarse)]), 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
@@ -566,6 +576,19 @@ namespace WeatherSurfaces
 
                 Lend(c);
                 Lent?.Invoke(c, true);
+                _struck = lightning;
+                if (lightning)
+                {
+                    // The cloud between the flash and what is round it, for the lay (CloudDrawFlash.hlsl); and then the rays are walked without the flash: they are the near cloud's alone, and are laid where cloud that is dark asks for them.
+                    _flash.Fill(c);
+                    Mark?.Invoke("the cloud round the flash");
+                    GpuTime.Detail(c, "cloud round the flash");
+                    Constants dark = data;
+                    dark.FlashAt0.W = dark.FlashAt1.W = 0f;
+                    c.UpdateSubresource(ref dark, _constants);
+                    _n.Light.Z = 0f;
+                }
+
                 if (lots)
                     Lots(c, dummies, ride);
                 for (int k = 0; k < _use && !lots; k++)
@@ -643,6 +666,12 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetConstantBuffer(7, null);
                 Lent?.Invoke(c, false);
                 c.ComputeShader.Set(null);
+                if (lightning)
+                {
+                    c.UpdateSubresource(ref data, _constants);
+                    _n.Light.Z = 1f;
+                }
+
                 _n.Grid = new Vector4(_x, _y, last.Step, 0f);
                 Put(c);
                 _wasRight = new Vector4(data.Right.X, data.Right.Y, data.Right.Z, _x);
@@ -1103,6 +1132,21 @@ namespace WeatherSurfaces
                 _y = (float)(y - Math.Floor(y / Widest) * Widest);
             }
 
+            /// <summary>
+            /// In a frame with a flash, before the lay: its light on the cloud (CSStruck, CloudDrawFlash.hlsl), and the shape of the cloud under it, from the rays' own pictures and the map's (null: there is none).
+            /// The sky's constants must be the lay's.
+            /// </summary>
+            public void Struck(DeviceContext c, Buffer draw, ShaderResourceView farLight, ShaderResourceView farDistance)
+            {
+                if (!_struck) return;
+                Level last = _levels[_use - 1];
+                Lend(c);
+                _flash.Light(c, _numbers, draw, last.See[0], last.See[1], last.See[2], farLight, farDistance);
+                c.ComputeShader.SetShaderResources(0, NoInputs);
+                GpuTime.Detail(c, "flash on the cloud");
+                Mark?.Invoke("the flash on the cloud");
+            }
+
             /// <summary>What Draw reads besides what the sky's drawing always reads; and lets go of it again.</summary>
             public void Show(DeviceContext c, bool on)
             {
@@ -1110,6 +1154,8 @@ namespace WeatherSurfaces
                 for (int n = 0; n < 5; n++) c.PixelShader.SetShaderResource(70 + n, on ? last.See[n] : null);
                 for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, on ? _rainSee[3 + n] : null);
                 c.PixelShader.SetConstantBuffer(7, on ? _numbers : null);
+                if (_struck)
+                    _flash.Show(c, on);
             }
         }
     }
