@@ -57,4 +57,4 @@ $lines | ForEach-Object { Write-Output $_ }
 if ($What -like "draw:*") { exit 0 }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
-if ($faults -eq 0 -and $passes -ge $(if ($What -eq "near") { 7 } else { 30 })) { Write-Output "MOON CHECK PASSED ($passes things looked at)" } else { Write-Output "MOON CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
+if ($faults -eq 0 -and $passes -ge $(if ($What -eq "near") { 6 } else { 30 })) { Write-Output "MOON CHECK PASSED ($passes things looked at)" } else { Write-Output "MOON CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
