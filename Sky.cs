@@ -6146,17 +6146,56 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestFlickerSays = 0f;
         //   TestPerf      the steps of the PERFORMANCE page's rows that act on the sky, a digit for each: rain in the air, air and haze, cloud shadow, cloud refresh, cloud coarseness (30001: the first at 3, the last at 1; under 0: as the settings say).
         //   TestPerfFrom, TestPerfTo   the measured pictures they hold for; before and after, everything is at full quality. (A row changed in the middle of a moving picture.)
-        public static float TestPerf = -1f, TestPerfFrom = 0f, TestPerfTo = 1e6f;
+        //   TestPerfTurns (with TestTime) so many rounds, in each of which every step up to TestPerf's is timed in its turn, so that other work on the card falls on all of them alike; the quickest and the middle one of each are said.
+        public static float TestPerf = -1f, TestPerfFrom = 0f, TestPerfTo = 1e6f, TestPerfTurns = 0f;
+        private static string _turnsSaid = "";
 
         private static void TestPerfNow(int shot)
         {
             if (TestPerf < 0f) return;
-            int steps = shot >= TestPerfFrom && shot < TestPerfTo ? (int)(TestPerf + 0.5f) : 0;
-            WeatherState.PerfRain = steps / 10000 % 10;
-            WeatherState.PerfAir = steps / 1000 % 10;
-            WeatherState.PerfCloudShadow = steps / 100 % 10;
-            WeatherState.PerfCloudRefresh = steps / 10 % 10;
-            WeatherState.PerfCloudCoarse = steps % 10;
+            TestPerfSet(shot >= TestPerfFrom && shot < TestPerfTo ? (int)(TestPerf + 0.5f) : 0, 9);
+        }
+
+        private static void TestPerfTimed(Device device, DeviceContext context, Query done, int times, ref DrawFrame drawing)
+        {
+            int all = (int)(TestPerf + 0.5f), last = 0;
+            for (int n = all; n > 0; n /= 10) last = Math.Max(last, n % 10);
+            var ms = new System.Collections.Generic.List<double>[last + 1];
+            for (int n = 0; n <= last; n++) ms[n] = new System.Collections.Generic.List<double>();
+            for (int turn = 0; turn < (int)TestPerfTurns; turn++)
+                for (int n = 0; n <= last; n++)
+                {
+                    TestPerfSet(all, n);
+                    for (int lap = 0; lap < 2; lap++)       // (the first of the two lets it settle at the step)
+                    {
+                        context.End(done);
+                        while (!context.GetData(done, out int before) || before == 0) { device.DeviceRemovedReason.CheckError(); }
+                        long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                        for (int again = 0; again < (lap == 0 ? 8 : times); again++)
+                            CloudDraw.Frame(ref drawing, ref _testData);
+                        context.End(done);
+                        while (!context.GetData(done, out int after) || after == 0) { device.DeviceRemovedReason.CheckError(); }
+                        if (lap == 1)
+                            ms[n].Add((System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / times);
+                    }
+                }
+            _turnsSaid = "\n  in turns";
+            for (int n = 0; n <= last; n++)
+            {
+                ms[n].Sort();
+                _turnsSaid += string.Format(System.Globalization.CultureInfo.InvariantCulture, "; step {0}: {1:0.000} ms, the middle one {2:0.000}", n, ms[n][0], ms[n][ms[n].Count / 2]);
+            }
+            TestPerfSet(all, 9);
+        }
+
+        // Every row at its digit of `steps`, and none lower than `most`.
+        private static void TestPerfSet(int steps, int most)
+        {
+            WeatherState.PerfRain = Math.Min(most, steps / 10000 % 10);
+            WeatherState.PerfAir = Math.Min(most, steps / 1000 % 10);
+            WeatherState.PerfCloudShadow = Math.Min(most, steps / 100 % 10);
+            WeatherState.PerfCloudRefresh = Math.Min(most, steps / 10 % 10);
+            WeatherState.PerfCloudCoarse = Math.Min(most, steps % 10);
         }
         private static readonly System.Text.StringBuilder _flickerLines = new System.Text.StringBuilder();
         private static double _walkMs;
@@ -7356,6 +7395,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 {
                                     using (var done = new Query(device, new QueryDescription { Type = QueryType.Event }))
                                     {
+                                        if (TestPerfTurns > 0.5f)
+                                            TestPerfTimed(device, context, done, times, ref drawing);
                                         for (int lap = 0; lap < 2; lap++)
                                         {
                                             context.End(done);
@@ -7695,7 +7736,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     }
 
                     nearSaid = (_nearRays != null ? _nearRays.Said() : "") + (CloudDraw.On ? "\n  " + CloudDraw.Said : "")
-                        + (CloudDraw.On && _drawNewMs > 0.0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the new drawing: {0:0.000} ms a frame for {1} x {2} pixels, its own passes without the lay over the world (mean of {3} frames{4})", _drawNewMs, wide, tall, Math.Max((int)TestTime, 1), TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") : "");
+                        + (CloudDraw.On && _drawNewMs > 0.0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the new drawing: {0:0.000} ms a frame for {1} x {2} pixels, its own passes without the lay over the world (mean of {3} frames{4})", _drawNewMs, wide, tall, Math.Max((int)TestTime, 1), TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") + _turnsSaid : "");
                     Release();
                 }
 

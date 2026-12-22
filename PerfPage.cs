@@ -76,16 +76,18 @@ namespace WeatherSurfaces
             NearFarOnly = true,
         };
 
-        // ---- cloud coarseness: the near rays' tolerance and finest spacing. Value: how many times the difference that is let pass before a square of rays is cut finer.
+        // ---- cloud coarseness: the near rays' finest spacing, how far each is walked, and their tolerance. Value: how many times the difference that is let pass before a square of rays is cut finer. The lower step also leaves
+        // out the finest spacing, 2 pixels, which is what most of the saving comes from, and gives each ray fewer looks (CloudDrawNear.cs, LooksAt). A step without the 4 pixels as well was tried and saved no more: stepped, flickering rims
+        // for nothing.
         internal static readonly Control CloudCoarse = new Control("perfCloudCoarse", nameof(WeatherState.PerfCloudCoarse), () => WeatherState.PerfCloudCoarse, v => WeatherState.PerfCloudCoarse = v)
         {
-            On = false,
+            On = true,
             Section = Reach,
             Label = "Cloud coarseness",
-            Names = new[] { "fine", "medium", "coarse", "coarsest" },
-            Values = new[] { 1f, 1.5f, 2f, 3f },
-            Hint = "How coarsely the nearer cloud may be drawn. Lost at the left: small folds and wisps soften, and thin edges can look blurred.",
-            Quality = new[] { 0, 0, 0, 1, 2, 3 },
+            Names = new[] { "fine", "soft" },
+            Values = new[] { 1f, 1.2f },
+            Hint = "How coarsely the nearer cloud may be drawn. Lost at the left: the rims of cloud and the smallest folds and wisps are about twice as soft.",
+            Quality = new[] { 0, 0, 0, 1, 1, 1 },
             Card = FrameTest.OurSky,
             CatchUpMs = FrameTest.CatchUp,
             NearFarOnly = true,

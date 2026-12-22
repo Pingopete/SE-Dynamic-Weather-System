@@ -243,6 +243,7 @@ namespace WeatherSurfaces
                     _nearRays.MapPlaces = _mapOn ? _map.Plan.ShotCount * DrawContract.PlacesInTile : 0;
                     _nearRays.MapShotsTo = _mapOn ? _map.ShotOut : null;
                     _nearRays.Lent = Lend;
+                    _nearRays.Coarse(c, PerfPage.At(PerfPage.CloudCoarse));
                     _nearRays.Blown = f.Jumped ? Vector3.Zero : (Vector3)(f.Wind * f.Seconds);
                     _nearRays.Waits = TestDrawWarm > 0f && TestDrawWaits > 0.5f && !Timing;      // (offline: the walk's counts are waited for and said under the picture; not while it is timed)
                     NearRun(c, ref held, f.Depth3D, f.Maps, f.MapSettings, f.Moved, f.WasBack, Marks);
