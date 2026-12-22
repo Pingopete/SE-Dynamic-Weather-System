@@ -28,6 +28,7 @@ namespace WeatherSurfaces
             {
                 Told(double.NaN, over);
                 Step();
+                if (AirRules.TryStorms > 0f) StormsTake();
             }
         }
 

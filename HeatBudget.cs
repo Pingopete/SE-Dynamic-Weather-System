@@ -73,6 +73,25 @@ namespace WeatherSurfaces
 
     internal sealed partial class WeatherMap
     {
+        private CellField _takeField; private CellSet _takeSet; private CellRule _takeRule;
+        private static readonly float[] TakeReach = { 1e-3f, 1e-3f, 1e6f };
+
+        // Trial TryStorms: the large cells of this moment, by the cells' own rule, and what they do to the air.
+        private void StormsTake()
+        {
+            var watch = Stopwatch.StartNew();
+            if (_takeField == null) { _takeField = new CellField(); _takeSet = new CellSet(); }
+            using (ConditionsView view = SatTold())
+            {
+                if (_takeRule == null) _takeRule = SatRule(view);
+                double told = watch.Elapsed.TotalMilliseconds;
+                _takeField.Make(view, _air.Clock);
+                _takeRule.Find(_takeField, Vector3.Up, TakeReach, _takeSet);
+                _air.StormsTook(_takeSet);
+                _air.Took += watch.Elapsed.TotalMilliseconds - told; _air.Taken++;
+            }
+        }
+
         public static string HeatBudget(string asked)
         {
             CultureInfo c = CultureInfo.InvariantCulture;
@@ -187,6 +206,8 @@ namespace WeatherSurfaces
             text.Append("\nhigh cloud % by 5 degrees: ").Append(string.Join(" ", Enumerable.Range(0, 18).Select(b => (100 * count.Narrow[b, 2] / count.Narrow[b, 0]).ToString("0", c))));
             text.Append("\nstorms at a time by 5 degrees: ").Append(string.Join(" ", Enumerable.Range(0, 18).Select(b => (count.Narrow[b, 7] / looks).ToString("0.00", c)))).Append('\n');
             for (int b = 0; b < 18; b++) { Put("lat " + 5 * b, "any cloud %", 100 * count.Narrow[b, 1] / count.Narrow[b, 0]); Put("lat " + 5 * b, "high cloud %", 100 * count.Narrow[b, 2] / count.Narrow[b, 0]); Put("lat " + 5 * b, "storms at a time", count.Narrow[b, 7] / looks); }
+            text.Append("\nstorms per 1000 km2, by scope: ").Append(string.Join("; ", Enumerable.Range(0, SatScopes).Where(k => k == 0 || k > SatBelts).Select(k => SatScopeName(k) + " " + (1000.0 * count.Cells[k, 4] / Math.Max(places.Area[k], 1e-6) / looks).ToString("0.000", c)))).Append('\n');
+            foreach (int k in Enumerable.Range(1 + SatBelts + SatBelts / 2, SatHeights + SatGrounds)) { Put(SatScopeName(k), "storms per 1000 km2", 1000.0 * count.Cells[k, 4] / Math.Max(places.Area[k], 1e-6) / looks); Put(SatScopeName(k), "storms' share %", 100.0 * count.Cells[k, 4] / Math.Max(count.Cells[0, 4], 1e-6)); }
             text.Append("\nlarge cells by belt: all | strong enough for the lid % | air goes on % | both % | flashing %\n");
             for (int b = 0; b < 6; b++)
             {
@@ -224,7 +245,7 @@ namespace WeatherSurfaces
                 for (int k = 1; k < 7; k++) { double v = tally.CSum[b, k] / tally.CSum[b, 0]; text.Append(F(v).PadLeft(12)); Put(AirModel.Tallied.Name(AirModel.Tallied.Belts + 2 + b), "upper: " + AirModel.Tallied.CTerms[k], v); }
                 text.Append('\n');
             }
-            text.Append("\ntime ").Append(F(watch.Elapsed.TotalSeconds)).Append(" s; ms a step by part: ").Append(string.Join(" ", air.Ms.Select(v => F(v / Math.Max(air.Steps, 1))))).Append('\n');
+            text.Append("\ntime ").Append(F(watch.Elapsed.TotalSeconds)).Append(" s; ms a step by part: ").Append(string.Join(" ", air.Ms.Select(v => F(v / Math.Max(air.Steps, 1))))).Append("; storms' own work ms ").Append(F(air.Took / Math.Max(air.Taken, 1))).Append('\n');
             File.WriteAllText(Path.Combine(into, "budget.txt"), text.ToString());
             File.WriteAllText(Path.Combine(into, "numbers.csv"), csv.ToString());
             Conditions.Clear();
