@@ -40,8 +40,8 @@ namespace WeatherSurfaces
         // the air above
         // K: how much colder than the air mass under it the air above would be by itself, over cold ground, and how much more over the hottest. Under 0 it lies warmer: that is the lid which most days
         // have in a temperate or cold country, so that low air wants more than its own warmth, a front or a wet hot day, to break through. (At 1.5 and 6 it thundered on 62 of 100 days there.)
-        // (13 over the hottest and not 10.5: the low air of the hot lands was worth less than nothing against the air above it, on the mean of a day, so the towers there stopped half way up. At 14 thunder was heard in 28 of 100 hours at the equator.)
-        public static float HighCools = -7f, HighCoolsWarm = 13f;
+        // (11.5 over the hottest and not 10.5: the low air of the hot lands was worth less than nothing against the air above it, on the mean of a day, so the towers there stopped half way up. At 14 thunder was heard in 28 of 100 hours at the equator. 13 until the sky between heaps opened: the sun then warms the ground more.)
+        public static float HighCools = -7f, HighCoolsWarm = 11.5f;
         public static float HighSinks = 7f, HighLifts = 3f;         // K: how much warmer air that sinks broadly gets it, and how much colder air that is lifted
         public static float HighWarms = 90f;                        // K a crossing that showers over the whole of a place would warm it
         public static float HighDries = 1f;                      // share a crossing in which it dries of itself
@@ -56,6 +56,9 @@ namespace WeatherSurfaces
         public static float DryEats = -0.5f, DampFeeds = 2.4f;      // an instability under upper air of a fullness h counts so much: DryEats + DampFeeds x h, none under 0 (dry air up there eats what rises through it)
         public static float BreaksBy = 12f;                         // K that low air is worth over the air above for an instability of 1
         public static float SheetFrom = 0.69f, SheetBy = 7f;        // fullness from which cloud holds with nothing rising into it, and how fast it comes to hold all of it
+        public static float HeapsOpen = 0.4f, HeapsOpenBy = 1.4f;   // share of the sky that stays open between heaps where the sun stirs the air well, and how fast it comes to that
+        public static float PatchFull = 0.06f, PatchOpen = 0.8f, PatchHigh = 0.2f;    // the patches of fuller and drier air (AirModel.Patches.cs): how much fuller at the top of the stirred air, and by how much of itself the sky between heaps is less open there; and how much fuller the air higher up is (the high veil lay round the equator as one even ribbon)
+        public static float PatchFine = 6f;                         // lumps of them to a radius of the planet
         public static float AridDries = 0.24f;                      // how much less full the air over a desert is at the top of the stirred layer, besides what its sinking takes
         public static float AridLid = 20f;                          // K: how much warmer the air over a desert lies than its neighbours' (it sinks there): taken from what low air is worth
         public static float FogNight = 0.55f;                       // how much fuller the air gets that lies on wet ground through a still, clear night

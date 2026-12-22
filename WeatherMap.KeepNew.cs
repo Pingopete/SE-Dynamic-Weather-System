@@ -298,7 +298,7 @@ namespace WeatherSurfaces
             {
                 _land = new AirGround();
                 _sky = new AirSun();
-                var air = new AirModel { Land = _land, Sun = _sky, Threads = QuickThreads };
+                var air = new AirModel { Land = _land, Sun = _sky, Threads = QuickThreads, PatchSeed = Own };
                 air.PutBack(seen.From);
                 _air = air;
                 _ordinary = seen.Ordinary;

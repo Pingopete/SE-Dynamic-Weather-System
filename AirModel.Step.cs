@@ -24,7 +24,7 @@ namespace WeatherSurfaces
 
             Pressure(); Mark(0);
             Push(); Mark(1);
-            Winds(); Mark(2);
+            Winds(); Patches(); Mark(2);
             Meetings(); Mark(3);
 
             // Everything is read where its air was when the fields were last kept, and what has been put in since is added where it was put in.
@@ -62,7 +62,7 @@ namespace WeatherSurfaces
         /// <summary>After a load, and for nothing else: what the last step found, worked out again from the saved state without moving it on.</summary>
         public void FindOut()
         {
-            Pressure(); Push(); Winds(); Meetings();
+            Pressure(); Push(); Winds(); Patches(); Meetings();
             Spread(HighDamp, HighDampF); Spread(HighWarm, HighWarmF); Spread(SunLag, SunLagF);
             var show = (float[])CShow.Clone(); var heat = (float[])CHeat.Clone();
             Vector3 sun = Sun.At(Clock);
@@ -118,7 +118,7 @@ namespace WeatherSurfaces
             float perLid = By.LidHigh, lidWarms = By.LidWarms, keeps = AirRules.StormsKeep * Math.Min(By.Rising, 1f), perComes = 1f / AirRules.ComesBy, raisesBy = Math.Min(By.Instability, 1f);
             const float room = 0.86f;
             fixed (float* warmA = Warm, dampA = Damp, chillA = Chill, warmKept = WarmKept, dampKept = DampKept, chillKept = ChillKept, warmSince = WarmSince, dampSince = DampSince, chillSince = ChillSince, heatA = Heat, mixedA = Mixed, shadeA = Shade, soilA = Soil)
-            fixed (float* water0 = Land.Water, airWater = AirWater, airHeats = AirHeats, answers = Answers, colder = Colder, richer = Richer, clime = Clime, mass = Mass, crags = Crags, aridA = Arid, riseE = RiseE, riseN = RiseN)
+            fixed (float* water0 = Land.Water, airWater = AirWater, airHeats = AirHeats, answers = Answers, colder = Colder, richer = Richer, clime = Clime, mass = Mass, crags = Crags, aridA = Arid, patchA = Patch, riseE = RiseE, riseN = RiseN)
             fixed (float* conv0 = Conv, front0 = Front, comes0 = Comes, cloudE = CloudE, cloudN = CloudN, groundE = GroundE, groundN = GroundN, highF = HighDampF, highWarm = HighWarmF, sunLag = SunLagF, sinLon = SinLon, cosLon = CosLon)
             fixed (float* outTs = Ts, outCover = Cover, outFog = Fog, outLift = Lift, outRises = Rises, outBreaks = Breaks, outSteady = Steady, outDrizzle = Drizzle, outShowers = Showers, outThunder = Thunder, outFull = TopFull, outBase = BaseOver, outHigh = HighCover, outUnder = Under, outLayer = Layer, outSinks = Sinks)
                 for (int y = cy * 4; y < cy * 4 + 4; y++)
@@ -178,7 +178,7 @@ namespace WeatherSurfaces
                         // ---- rising air
                         // (What the sun stirs goes on growing with the depth it has stirred, which is greatest some hours after noon.)
                         float deepens = mixed * perD * AirRules.StirsDeep; if (deepens > 1.2f) deepens = 1.2f;
-                        float stirs = 2.05f * sunny / Root(sunny + 0.1f) * (1f - AirRules.StirsLag + AirRules.StirsLag * deepens) + (under > 0f ? 0.45f * under : 0f), rises = stirs + 1.3f * front + pushes + 0.5f * lift + 0.5f * climbs;
+                        float bySun = 2.05f * sunny / Root(sunny + 0.1f) * (1f - AirRules.StirsLag + AirRules.StirsLag * deepens), stirs = bySun + (under > 0f ? 0.45f * under : 0f), rises = stirs + 1.3f * front + pushes + 0.5f * lift + 0.5f * climbs;
                         if (ch > 0.3f) rises /= 1f + 0.35f * ch;
                         rises *= By.Rising; if (rises > 3f) rises = 3f;
 
@@ -187,14 +187,17 @@ namespace WeatherSurfaces
                         float act = rises * 1.4f; if (act > 1f) act = 1f;                    // (by day the base is where air off the warm ground condenses; at night what is left lies by the air's own fullness)
                         float rb = ra + (rs - ra) * act, baseOver = rb < 1f ? scale * (1f - rb) : 0f;
                         float thin = (mixed * perD - 0.2f) * 4f; thin = thin < 0f ? 0f : thin > 1f ? 1f : thin;
-                        float top = ra + (0.5f - 0.3f * thin * (1f - high1)) * mixed * perScale * (ra < 1f ? 1f : 0f) + 0.22f * broad - 0.18f * sink - AirRules.AridDries * arid;
+                        float top = ra + (0.5f - 0.3f * thin * (1f - high1)) * mixed * perScale * (ra < 1f ? 1f : 0f) + 0.22f * broad - 0.18f * sink - AirRules.AridDries * arid + AirRules.PatchFull * patchA[i];
                         float cover = (top - AirRules.CloudFrom) * perFull; cover = cover <= 0f ? 0f : cover >= 1f ? 1f : cover * cover * (3f - 2f * cover);
                         // Heaps want air that rises: without it only air that is nearly full holds cloud.
                         float sheet = (top - AirRules.SheetFrom) * AirRules.SheetBy; sheet = sheet < 0f ? 0f : sheet > 1f ? 1f : sheet;
                         float holdsUp = 0.25f + 0.75f * act; if (sheet > holdsUp) holdsUp = sheet; cover *= holdsUp;
+                        // Where the sun stirs it, air sinks between the heaps as much as rises in them, and the sky between them opens: a day of heaps never closes by itself, and the sun breaks up what lay there in the
+                        // morning. (By the fullness alone every place within twenty degrees of the equator closed over each noon, but for the deserts. The sheet of broad lift, below, is another thing.)
+                        float goesUp = cover; cover *= 1f - AirRules.HeapsOpen * (1f - AirRules.PatchOpen * patchA[i]) * Sat(bySun * AirRules.HeapsOpenBy);
                         // Fog: the ground has cooled the air on it until it is full, and there is no wind to stir it.
                         float blow = Root(groundE[i] * groundE[i] + groundN[i] * groundN[i]);
-                        float still = Sat((4.5f - blow) * 0.5f), lies = rs + AirRules.FogNight * still * water * (1f - cover) * (1f - Sat(heat * 4f));      // (on a still, clear night the air that lies on wet ground cools further than the rest of it)
+                        float still = Sat((4.5f - blow) * 0.5f), lies = rs + AirRules.FogNight * (0.8f + 0.5f * patchA[i]) * still * water * (1f - cover) * (1f - Sat(heat * 4f));      // (on a still, clear night the air that lies on wet ground cools further than the rest of it; more in some places and less in others, or the calm belt at thirty degrees has a line of fog right round the planet each night)
                         float fog = lies > 0.92f ? Sat((lies - 0.92f) * 12f) * (1f - act) * still * (1f - 0.5f * cover) * (1f - arid) : 0f;      // (with wind it lifts into low cloud; and the air that sinks over a desert leaves none, not even beside water)
 
                         // ---- what low air is worth, lifted, against the air above it
@@ -208,7 +211,7 @@ namespace WeatherSurfaces
                         // ---- rain
                         float showery = 1f - 0.7f * Sat(breaks * (stirs + pushes) * 1.2f);      // (where the ground heats air that will rise by itself, lift breaks up into showers)
                         float moist = Sat((top - 0.72f) * 4f) * Sat((high - 0.35f) * 2.5f);
-                        float layered = Sat(2.2f * (broad - 0.12f)) * Sat((top - 0.7f) * 4f) * showery; if (layered > cover) cover = layered;
+                        float layered = Sat(2.2f * (broad - 0.12f)) * Sat((top - 0.7f) * 4f) * showery; if (layered > cover) cover = layered; if (layered > goesUp) goesUp = layered;
                         float virga = (1f - 0.75f * Sat((baseOver / tall - 800f) * (1f / 1200f))) * (1f - 0.8f * arid);      // (what falls through deep or desert air dries up on the way)
                         float steady = Sat(AirRules.SteadyBy * (broad - AirRules.SteadyFrom)) * moist * virga * showery;
                         // The share of the ground that has a shower on it, as the cells' own rule gives it: see CellShare.
@@ -227,10 +230,10 @@ namespace WeatherSurfaces
                             pours = CellShare(0.42f * cover * virga, rains, thick, u, strong);
                             thunder = CellShare(0.11f * cover * virga, Thunders(thick), thick, u, strong) * CellRule.GoesOn(breaks);     // (no lightning where nothing goes on rising by itself: the cells' own rule)
                         }
-                        float drizzle = cover * Sat((top - AirRules.DrizzleFrom) * 6f) * (1f - steady) * Sat((mixed - 0.6f * baseOver) * perD * 16f) * (1f - Sat(pours * 6f));
+                        float drizzle = cover * Sat((top - AirRules.DrizzleFrom) * 6f) * (1f - steady) * Sat((mixed - 0.6f * baseOver) * perD * 16f) * (1f - Sat(pours * 6f)) * Sat((cover - 0.9f) * 12f);      // (from a closed sheet, and not where the sun has broken it up)
 
                         // ---- the sun through the cloud, for the next step
-                        float highCover = (high - 0.45f) * (1f / 0.55f); highCover = highCover <= 0f ? 0f : highCover >= 1f ? 1f : highCover * highCover * (3f - 2f * highCover);
+                        float highCover = (high + AirRules.PatchHigh * patchA[i] - 0.45f) * (1f / 0.55f); highCover = highCover <= 0f ? 0f : highCover >= 1f ? 1f : highCover * highCover * (3f - 2f * highCover);
                         highCover *= By.High; if (highCover > 1f) highCover = 1f;
 
                         outTs[i] = ts; outCover[i] = cover; outFog[i] = fog; outLift[i] = broad; outRises[i] = rises; outBreaks[i] = breaks; outSteady[i] = steady; outDrizzle[i] = drizzle; outShowers[i] = showers; outThunder[i] = thunder;
@@ -244,7 +247,8 @@ namespace WeatherSurfaces
                         // (What the air loses and how it is cooled go by where the showers pour, not by all the ground where a little of their rain is seen.)
                         float falls = (1.1f * steady + 3.2f * pours * (0.5f + 0.5f * deep) + 0.12f * drizzle) * By.Rain;     // (a heap that rains under its lid rains half as hard as a tower)
                         // Heaps carry water up out of the low air; broad lift carries it up too, but what flows in below is as wet as what left.
-                        float heaps = ra * 0.5f * rises * cover * (0.3f + breaks) * per, upward = heaps + ra * 4f * broad * broad * per;
+                        // (Heaps with clear sky between them carry as much as if they stood close: what sinks between them is dry.)
+                        float heaps = ra * 0.5f * rises * goesUp * (0.3f + breaks) * per, upward = heaps + ra * 4f * broad * broad * per;
                         CLift[ci] += upward * 0.0625f; CRain[ci] += (steady + 1.5f * pours) * 0.0625f; CShow[ci] += pours * deep * 0.0625f;
                         float lost = (q * (falls + (top > 1f ? 1.5f * (top - 1f) : 0f)) + q * (1f - 0.7f * high1) * AirRules.Dries * (0.25f + intoAir + 0.8f * sink + (colder[i] > AirRules.HighLandFrom ? AirRules.HighLandDries * (colder[i] - AirRules.HighLandFrom) : 0f))) * per + heaps * full * 0.5f;
                         float can = full * holds, give = water * (0.4f + 0.1f * blow) * (AirRules.GivesDark + AirRules.GivesSun * heat) * gives; if (give > 1f) give = 1f;

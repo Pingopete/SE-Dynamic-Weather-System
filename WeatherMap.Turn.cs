@@ -170,7 +170,7 @@ namespace WeatherSurfaces
 
             // From the newest step at or before what is shown, the steps are those of the weather that is shown.
 
-            var air = new AirModel { Land = _land, Sun = new AirSun(), Threads = QuickThreads };
+            var air = new AirModel { Land = _land, Sun = new AirSun(), Threads = QuickThreads, PatchSeed = Own };
             air.Sun.Axis = _sky.Axis;
             air.Sun.Start = _sky.Start;
             air.Sun.Day = _sky.Day;

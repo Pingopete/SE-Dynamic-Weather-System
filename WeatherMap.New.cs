@@ -257,7 +257,7 @@ namespace WeatherSurfaces
             _land = land;
             _sky = sky;
             _sky.Go(_key == 0L ? TestPath() : SunPath.Now);
-            _air = new AirModel { Land = land, Sun = sky, Quick = true, Threads = QuickThreads };
+            _air = new AirModel { Land = land, Sun = sky, Quick = true, Threads = QuickThreads, PatchSeed = Own };
             Inputs(use);
             _air.Measure();
         }
@@ -345,6 +345,9 @@ namespace WeatherSurfaces
             return other;
         }
 
+        // What the patches of the air go by (AirModel.Patches.cs): the planet's and the world's own number.
+        private uint Own => (uint)(_seed ^ (_seed >> 32));
+
         // After a kept state has been put back: what follows from it is worked out again. (None of it is in the state, and none of
         // it changes the state.)
         private void Ready()
@@ -352,6 +355,7 @@ namespace WeatherSurfaces
             if (!_fresh)
                 return;
             _fresh = false;
+            _air.PatchSeed = Own;
             _air.By.Take(Resolved.Fresh());     // (they are not in the state: what is told first would be told with every one of them at 1)
             _air.Measure();
             _air.FindOut();
@@ -363,6 +367,7 @@ namespace WeatherSurfaces
         {
             long began = Stopwatch.GetTimestamp();
             Ready();
+            _air.PatchSeed = Own;
             _air.Advance();
             _clock = _air.Clock;
             Sound();
