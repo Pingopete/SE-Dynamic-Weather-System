@@ -21,6 +21,7 @@ param(
     [int]$Frames = 12,
     [double]$Gap = 10,
     [int]$Side = 680, [int]$Maps = 0,
+    [string]$Which = "LowsWatch",   # (LowsDoubt: the weather as it is, hour by hour, for sums made elsewhere)
     [switch]$Again,
     [string]$Set = "",              # (with -Real: name=value pairs of test fields, as Sky.TestBig=2)
     [double]$Radii = 6.61,          # (with -Real: how far from the planet's middle the disc is seen from. From 6.61 the real drawing lays all but the widest cloud out evenly; from about 2.2 it draws the storms one by one.)
@@ -87,7 +88,7 @@ if ($One) {
     Open-Plugin
     Use-Settings (Join-Path $One "settings.txt")
     $asked = "into=$One;name=$(Split-Path $One -Leaf);days=$($Days.ToString($inv));hours=$($Hours.ToString($inv));every=5;threads=$Threads;seed=$Seed;lon=$($Lon.ToString($inv));frames=$Frames;gap=$($Gap.ToString($inv));side=$Side;maps=$Maps"
-    Write-Output ([string]$map.GetMethod("LowsWatch", $all).Invoke($null, @([string]$asked)))
+    Write-Output ([string]$map.GetMethod($Which, $all).Invoke($null, @([string]$asked)))
     Write-Output "RUN DONE"
     exit 0
 }
@@ -213,7 +214,7 @@ if (-not $Table -and $wanted.Count) {
     while ($queue.Count -or $going.Count) {
         while ($queue.Count -and $going.Count -lt $Atonce) {
             $into = $queue.Dequeue()
-            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -One `"$into`" -Days $($Days.ToString($inv)) -Hours $($Hours.ToString($inv)) -Every $Every -Threads $Threads -Seed $($seedOf[$into]) -Lon $($Lon.ToString($inv)) -Frames $Frames -Gap $($Gap.ToString($inv)) -Side $Side -Maps $Maps -Ground `"$Ground`" -PluginDll `"$used`" -GameBin `"$GameBin`""
+            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -One `"$into`" -Days $($Days.ToString($inv)) -Hours $($Hours.ToString($inv)) -Every $Every -Threads $Threads -Seed $($seedOf[$into]) -Lon $($Lon.ToString($inv)) -Frames $Frames -Gap $($Gap.ToString($inv)) -Side $Side -Maps $Maps -Which $Which -Ground `"$Ground`" -PluginDll `"$used`" -GameBin `"$GameBin`""
             $p = Start-Process powershell.exe $words -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $into "log.txt") -RedirectStandardError (Join-Path $into "errors.txt")
             [void]$p.Handle
             $going[$into] = @{ P = $p; At = Get-Date }

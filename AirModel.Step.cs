@@ -316,9 +316,10 @@ namespace WeatherSurfaces
                         float over2 = 1f; if (AirRules.TryRound > 0f) { float w2 = cloudE[i] * cloudE[i] + cloudN[i] * cloudN[i]; over2 = w2 / (w2 + AirRules.TryRound * AirRules.TryRound); }     // (what share of it the wind takes over the hills: a weak one goes round them)
                         float slope = (cloudE[i] * riseE[i] + cloudN[i] * riseN[i]) * (1f / 1.5f) * AirRules.TrySlope * over2; slope = slope > 1f ? 1f : slope < -1f ? -1f : slope;
                         float climbs = slope > 0f ? slope : 0f;
-                        float glide = glides0[i], lifted = 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (glide > 0f ? 1f - AirRules.TryGlide * glide : 1f), held = lifted;
-                        if (AirRules.TryHeld > 0f) { held = Raised[i]; if (moves) Raised[i] = held += (lifted - held) * (lifted > held ? heldUp : heldDown); if (lifted > held) held = lifted; }
-                        float broad = AirRules.TryHeld > 0f || AirRules.TryGlide > 0f ? 1f - (1f - held) * (1f - AirRules.TryClimbs * climbs) : 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (1f - AirRules.TryClimbs * climbs);
+                        float glide = glides0[i], lifted = 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (glide > 0f ? 1f - AirRules.TryGlide * glide : 1f), held = lifted, calm = AirRules.TryLayerCalm > 0f ? 1f - Sat(AirRules.TryLayerCalm * Loaded[i]) : 1f;      // (Loaded: what the air is worth for rising by itself, as it was a step ago)
+                        if (AirRules.TryHeld > 0f && AirRules.TryHeldFronts > 0f) held = lifted = 1f - (1f - lifted) / (1f - 0.8f * lift * AirRules.TryHeldFronts);
+                        if (AirRules.TryHeld > 0f) { held = Raised[i]; float to = lifted * calm; if (moves) Raised[i] = held += (to - held) * (to > held ? heldUp : heldDown); if (to > held) held = to; }
+                        float broad = AirRules.TryHeld > 0f || AirRules.TryGlide > 0f ? 1f - (1f - (held > lifted ? held : lifted)) * (1f - 0.8f * lift * AirRules.TryHeldFronts) * (1f - AirRules.TryClimbs * climbs) : 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (1f - AirRules.TryClimbs * climbs);
                         if (slope < 0f) sink -= 0.5f * slope; sink += AirRules.ColdSinks * cold * (1f - before); if (glide < 0f) sink -= AirRules.TryGlideSinks * glide; if (AirRules.TryHeld > 0f && moves && sink > 0f) Raised[i] -= Raised[i] * Math.Min(sink * heldDown * AirRules.TryHeldSinks, 1f);
                         float arid = aridA[i] * AirRules.TryArid; broad *= 1f - 0.7f * arid; if (sink < 0.8f * arid) sink = 0.8f * arid;
 
@@ -344,7 +345,7 @@ namespace WeatherSurfaces
                         float act = rises * 1.4f; if (act > 1f) act = 1f;                    // (by day the base is where air off the warm ground condenses; at night what is left lies by the air's own fullness)
                         float rb = ra + (rs - ra) * act, baseOver = rb < 1f ? scale * (1f - rb) : 0f;
                         float thin = (mixed * perD - 0.2f) * 4f; thin = thin < 0f ? 0f : thin > 1f ? 1f : thin;
-                        float top = ra + AirRules.TryHighTells * (high1 - 0.45f) + (0.5f - 0.3f * thin * (1f - high1)) * mixed * perScale * (ra < 1f ? 1f : 0f) + 0.22f * broad + AirRules.TryFills * (held > AirRules.TryFillsFrom ? held - AirRules.TryFillsFrom : 0f) * ra * (1f - 0.7f * arid) - 0.18f * sink - AirRules.AridDries * arid;
+                        float top = ra + AirRules.TryHighTells * (high1 - 0.45f) + (0.5f - 0.3f * thin * (1f - high1)) * mixed * perScale * (ra < 1f ? 1f : 0f) + 0.22f * broad + AirRules.TryFills * (held > AirRules.TryFillsFrom ? held - AirRules.TryFillsFrom : 0f) * ra * (1f - AirRules.TryFillsArid * arid) - 0.18f * sink - AirRules.AridDries * arid;
                         float cover = (top - AirRules.CloudFrom) * perFull; cover = cover <= 0f ? 0f : cover >= 1f ? 1f : cover * cover * (3f - 2f * cover);
                         // Heaps want air that rises: without it only air that is nearly full holds cloud.
                         float sheet = (top - AirRules.SheetFrom) * AirRules.SheetBy; sheet = sheet < 0f ? 0f : sheet > 1f ? 1f : sheet;
@@ -382,7 +383,7 @@ namespace WeatherSurfaces
                         float moist = Sat((top - 0.72f) * 4f) * Sat((high - 0.35f) * 2.5f);
                         float layered = Sat(2.2f * (broad - 0.12f)) * Sat((top - 0.7f) * 4f) * showery; if (layered > cover) cover = layered; if (layered > goesUp) goesUp = layered;
                         float virga = (1f - 0.75f * Sat((baseOver / tall - 800f) * (1f / 1200f))) * (1f - 0.8f * arid);      // (what falls through deep or desert air dries up on the way)
-                        float steady = Sat(AirRules.SteadyBy * ((AirRules.TryHeld > 0f ? broad - 0.5f * (held - lifted) : broad) - AirRules.SteadyFrom)) * moist * virga * showery;
+                        float steady = Sat(AirRules.SteadyBy * ((AirRules.TryHeld > 0f ? broad - 0.5f * (held > lifted ? held - lifted : 0f) : broad) - AirRules.SteadyFrom)) * moist * virga * showery;
                         // The share of the ground that has a shower on it, as the cells' own rule gives it: see CellShare.
                         // (How dry the air round the cloud is, as the conditions tell it: in moist air heaps grow higher and rain from lower down.)
                         float dry = DryOf(rs > 1f ? 1f : rs, high, cover, fog, arid, Ease(0.04f, 0.3f, fog));

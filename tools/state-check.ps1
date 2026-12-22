@@ -63,6 +63,7 @@ if ($SettingsFile) {
     $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
     foreach ($line in Get-Content $SettingsFile) {
         $at = $line.IndexOf("=")
+        if ($line -cmatch "^AirRules\.(\w+)=(.*)$") { $plugin.GetType("WeatherSurfaces.AirRules").GetField($Matches[1], $all).SetValue($null, [single]::Parse($Matches[2], [Globalization.CultureInfo]::InvariantCulture)); continue }      # (a trial's number)
         if ($at -gt 0) { $apply.Invoke($null, @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())) | Out-Null }
     }
     Write-Output "Settings: $SettingsFile"

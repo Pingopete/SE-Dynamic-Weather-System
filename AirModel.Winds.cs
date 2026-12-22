@@ -270,6 +270,11 @@ namespace WeatherSurfaces
                 low.Grown = Math.Min(low.Grown, 1f);
 
                 Vector3 go = WindAt(CSteerE, CSteerN, low.At) * AirRules.Steer;
+                if (AirRules.TrySteerRound > 0f)
+                {
+                    Vector3 round = Vector3.Zero; for (int k = 0; k < 8; k++) round += WindAt(CSteerE, CSteerN, Vector3.Normalize(low.At + (east * RingCos[k] + north * RingSin[k]) * size * 2.5f));
+                    round -= low.At * Vector3.Dot(round, low.At); go += (round * (AirRules.Steer / 8f) - go) * AirRules.TrySteerRound;
+                }
                 if (AirRules.TryLowSteer > 0f && low.Moist > 0f)
                 {
                     // One that lives on rain in warm wet air has no wind higher up to lean on: it goes with the low wind round it (its own wind cancels round the ring).

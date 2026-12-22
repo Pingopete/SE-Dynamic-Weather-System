@@ -18,6 +18,11 @@ namespace WeatherSurfaces
         public static float TryFillsFrom = 0.12f;                   // (from so much lift on: what is lifted less than that is mixed with the drier air round it as fast as it cools)
         public static float TryGlideDries = 0f;                     // the same rising and sinking for the air higher up: it gets colder where warm air slides up under it, and warmer and drier where the wind brings colder air
         public static float TryHeldSinks = 6f;                      // how much sooner sinking air takes a lifted layer down
+        // (Found by the challenge of the above, globe\causes\LOWS-CHALLENGE.md. Each at 0 leaves it as it was.)
+        public static float TryLayerCalm = 0f;                      // how strongly air that would go on rising by itself refuses to rise as a layer: what lifts it there goes into heaps and towers with sinking air between them. Without it the standing lift of the belt at the equator lay there as a grey sheet
+        public static float TryHeldFronts = 0f;                     // share of the lift of air that merely runs together (without a slope of warmth to slide up on) that is not held as a raised layer
+        public static float TryFillsArid = 0.7f;                    // how much less lifted air fills over a desert than its own dryness makes it: a part of the old mask of the deserts, 0 for none
+        public static float TrySteerRound = 0f;                     // share of the wind higher up that a low goes by which is taken from the country round it and not from its middle, where the warm and the cold air it has itself wound up make a wind of their own to the pole
         public static float TryAloftWarm = 0f;                      // 1: the lows' wind aloft carries the warmth up there too
         public static float TryLineCools = 0f;                      // K that the air over a cold front's line is colder for being thrown up with the rest: whole layers go up there, and what goes up cools faster than the air round it does with height. (The coarse map of the air higher up, 3 km a cell, can not see so narrow a thing.)
         public static float TryStalls = 0f;                         // how much of its way a low loses once the warm and the cold air that it lives between are wound up in it: the wind aloft it goes by is made by just that difference
