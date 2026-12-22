@@ -7375,6 +7375,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             CloudDraw.Marks = flicker && parts != null ? parts.Mark : (Action<string>)null;
                             drawnNew = CloudDraw.Frame(ref drawing, ref _testData);
                             CloudDraw.Marks = null;
+                            if (shot == 0)
+                                _flickerLines.Clear();      // (each picture says its own)
                             if (flicker && TestFlickerSays > 0.5f)
                                 _flickerLines.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "\n  shot {0}: saw near {1:0} map {2:0} began inside {4:0} lots {5:0} bad {6:0} ride {7:0.0} corner {8:0.0} {9:0.0}; {3}", shot, TestSawNear, TestSawMap, CloudDraw.Said, TestSawInside, TestSawBatches, TestSawBad, _nearRays?.Distance ?? 0f, _nearRays?.GridX ?? 0f, _nearRays?.GridY ?? 0f);
                             CloudDraw.Timing = false;
