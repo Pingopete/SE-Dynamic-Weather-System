@@ -56,6 +56,7 @@ namespace WeatherSurfaces
             }
             Spread(HighDamp, HighDampF); Spread(HighWarm, HighWarmF); Spread(SunLag, SunLagF); Mark(7);
 
+            if (AirRules.TryCarried > 0f) { Along(Loaded); Along(LoadedRise); }
             bool keep = SinceKept >= Hold;
             Array.Clear(CShow, 0, CN); Array.Clear(CLift, 0, CN); Array.Clear(CRain, 0, CN); Array.Clear(CHeat, 0, CN);
             Bands(cy => GroundBand(cy, sun, keep, Dt)); Mark(8);
@@ -67,6 +68,24 @@ namespace WeatherSurfaces
 
         public readonly float[] Loaded = new float[N];      // (trial TryClimb: how unstable the air was that is now on its way up)
         public readonly float[] LoadedRise = new float[N], Gust = new float[N];      // (trials TryRise, TryGust)
+        private void Along(float[] field)
+        {
+            float per = Dt / R / Step;
+            Bands(cy =>
+            {
+                for (int y = cy * 4; y < cy * 4 + 4; y++)
+                {
+                    float wide = 1f / Math.Max(Cos[y], 0.05f);
+                    for (int x = 0; x < W; x++)
+                    {
+                        int i = x + y * W;
+                        _alongs[i] = At(field, W, H, x - MathHelper.Clamp(CloudE[i] * per * wide, -8f, 8f), y + CloudN[i] * per);
+                    }
+                }
+            });
+            Array.Copy(_alongs, field, N);
+        }
+        private readonly float[] _alongs = new float[N];
         public double Took; public long Taken;              // (trial: ms that the storms' own work took, and how often)
 
         /// <summary>Trial TryStorms: what the storms that stand do to the air, where they stand: rain and cold dry air that comes down under them, and the warmth they bring up.</summary>

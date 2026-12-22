@@ -227,7 +227,7 @@ namespace WeatherSurfaces
                 }
                 text.Append('\n');
             }
-            foreach (int g in new[] { AirModel.Tallied.Belts + 2, AirModel.Tallied.Belts + 3, AirModel.Tallied.Belts + 4, AirModel.Tallied.Belts + 5, 2 * AirModel.Tallied.Belts + 6 })
+            foreach (int g in new[] { 2 * AirModel.Tallied.Belts + 4, AirModel.Tallied.Belts + 2, AirModel.Tallied.Belts + 3, AirModel.Tallied.Belts + 4, AirModel.Tallied.Belts + 5, 2 * AirModel.Tallied.Belts + 6 })
             {
                 text.Append("\nby hour: ").Append(AirModel.Tallied.Name(g)).Append('\n');
                 foreach (string term in new[] { "ts", "q", "low worth", "upper worth", "worth K", "worth > 0 %", "goes on %", "mixed/depth", "lid/depth", "rising", "upper fullness", "lid K", "thunder %" })
