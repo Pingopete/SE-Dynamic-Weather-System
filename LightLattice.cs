@@ -507,10 +507,10 @@ namespace WeatherSurfaces
             {
                 own.Calm = Shift(own, own.StoodLast, world) <= 1e-5 ? own.Calm + 1 : 0;
                 if (Shift(own, own.StoodAt, world) > StoodWithin)
-                {
                     own.Steady = false;
+                // (Also one that has come back to where it stood: else it would be doubted for good.)
+                if (!own.Steady)
                     own.Resettles = own.Calm >= CalmFrames;
-                }
             }
 
             own.StoodLast = world;
