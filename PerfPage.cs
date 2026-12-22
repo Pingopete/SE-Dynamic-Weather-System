@@ -99,7 +99,7 @@ namespace WeatherSurfaces
             Label = "Bounce light updates",
             Names = new[] { "every frame", "every 2nd", "every 4th", "every 8th" },
             Values = new[] { 1f, 2f, 4f, 8f },
-            Hint = "How often the soft light in rooms and shade is brought up to date. Lost at the left: a room lights up a moment later when a door opens or the sky changes.",
+            Hint = "How often the soft light in rooms and shade follows the sky and sun. Lost at the left: it follows a changing sky up to eight frames late. Lightning, moving ships and new blocks do not wait.",
             Quality = new[] { 0, 1, 1, 2, 3, 3 },
             Card = FrameTest.Setup | FrameTest.End,
             CatchUpMs = FrameTest.CatchUp,
@@ -108,13 +108,13 @@ namespace WeatherSurfaces
         // ---- lighting: the bounce light read and our sky light on every lit pixel. Value: worked out for one pixel in so many.
         internal static readonly Control LightPixels = new Control("perfLightPixels", nameof(WeatherState.PerfLightPixels), () => WeatherState.PerfLightPixels, v => WeatherState.PerfLightPixels = v)
         {
-            On = false,
+            On = true,
             Section = Fewer,
             Label = "Bounce and sky light",
             Names = new[] { "all pixels", "half", "a quarter" },
             Values = new[] { 1f, 2f, 4f },
-            Hint = "How many pixels work out the soft light on surfaces for themselves. The others take it from neighbours on the same surface. Lost at the left: soft light blurs a little on fine bumps and thin parts.",
-            Quality = new[] { 0, 0, 0, 1, 1, 2 },
+            Hint = "How many pixels work out the soft light on surfaces for themselves. The others take it from the pixels beside them. Edges, railings and grooves always work it out. Lost at the left: soft light is a trace smoother on fine bumps.",
+            Quality = new[] { 0, 1, 1, 2, 2, 2 },     // (hardly to be seen even held side by side, so it comes early: tools\light-check.ps1 -What few)
             Card = FrameTest.Lighting,
         };
 

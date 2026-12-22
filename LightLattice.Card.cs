@@ -35,6 +35,7 @@ namespace WeatherSurfaces
         {
             for (int part = 1; part <= 6; part++)
                 into.Add(new[] { TextOf(part), "main", "cs_5_0" });
+            LightFew.Shaders(into);
         }
 
         private static string TextOf(int part) => ShaderText.Get("LightLattice.hlsl", "#define LL_PART " + part);
@@ -290,6 +291,8 @@ namespace WeatherSurfaces
             // (What spares the shader going through the list where it has nothing to find: how many of them rest, in the fifteenth place, which is no lattice's; and
             // how far from the camera the farthest corner of any of them lies, with a little over so that rounding never leaves a surface out that is in one.)
             order[14] = (uint)rests;
+            // (And in the sixteenth, for one pixel in how many the game's lighting is to have this light worked out: LightFew.cs.)
+            order[15] = FewTold = LightFew.Few;
             for (int k = 0; k < count; k++)
                 Numbers[WrapAt + k].W = order[k];
             double reach = 0.0;
@@ -703,6 +706,12 @@ namespace WeatherSurfaces
             stage.SetShaderResource(SkySlot, on ? _skyView : null);
         }
 
+        /// <summary>For one pixel in how many the shaders have been told that the lattices are asked (LightFew.Few, as the frame began).</summary>
+        internal static uint FewTold;
+
+        /// <summary>Whether this frame's light is there to be bound.</summary>
+        internal static bool Handed => _handed && _litView != null;
+
         /// <summary>The light from all round is the old one again from the next frame on; what is known is kept.</summary>
         internal static void Hold()
         {
@@ -733,6 +742,7 @@ namespace WeatherSurfaces
         public static void Release()
         {
             _handed = false;
+            LightFew.Release();
             LetClocks();
             _timing = null;
             _clockRefused = false;

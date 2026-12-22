@@ -160,13 +160,15 @@ namespace WeatherSurfaces
         private static Texture2D _sky;
         private static ShaderResourceView _skyView;
 
+        internal static double SkyTimes = 1.0;          // (what the sky that is sent is multiplied by: LightCheck.Often.cs)
+
         internal static void SendSky(Device device)
         {
             var texels = new VRageMath.PackedVector.HalfVector4[128 * 64];
             for (int y = 0; y < 64; y++)
                 for (int x = 0; x < 128; x++)
                 {
-                    Vector3D way = ProbeWay((x + 0.5) / 128.0, (y + 0.5) / 64.0), l = way.Y > 0.0 ? SkyFrom(way) : Vector3D.Zero;
+                    Vector3D way = ProbeWay((x + 0.5) / 128.0, (y + 0.5) / 64.0), l = way.Y > 0.0 ? SkyFrom(way) * SkyTimes : Vector3D.Zero;
                     texels[x + 128 * y] = new VRageMath.PackedVector.HalfVector4((float)l.X, (float)l.Y, (float)l.Z, 1f);
                 }
 
@@ -651,6 +653,8 @@ namespace WeatherSurfaces
                     Same(device);
                 if (what.Contains("cubes"))
                     Cubes(device);
+                if (what.Contains("few"))
+                    FewPixels(device, hardware, vanilla, folder);
                 if (what.Contains("pictures"))
                     Pictures(device, vanilla, folder);
                 LightLattice.Release();

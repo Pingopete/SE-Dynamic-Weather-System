@@ -1,0 +1,647 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Buffer = SharpDX.Direct3D11.Buffer;
+using Device = SharpDX.Direct3D11.Device;
+
+namespace WeatherSurfaces
+{
+    // The check of "Bounce and sky light" on the PERFORMANCE page (LightFew.cs; tools\light-check.ps1 -What few): the hard place of LightCheck.Cubes.cs drawn at the owner's
+    // size by the game's lighting shader, with the light from all round worked out for every pixel, for half of them and for a quarter. What is hard about it for neighbours to answer
+    // for each other is in the picture only: hills, railings and a grating of thin bars, grooves and bumps in the way surfaces face, puddles. Said for each step: what the lighting
+    // costs, how many pixels had to ask for themselves after all, and how many differ from the full picture by more than 1, 4 and 16 of the screen's 255 steps.
+    internal static partial class LightCheck
+    {
+        private const int FewWide = 3840, FewHigh = 2160;
+
+        // Thin things that stand in the picture and not in the lattices (which know nothing finer than a quarter of a block): bars, laid in one thing's axes, metres.
+        private sealed class Bars
+        {
+            public Thing On;
+            public Vector3D Low = new Vector3D(1e9), High = new Vector3D(-1e9);
+            public readonly List<BoundingBoxD> All = new List<BoundingBoxD>();
+            public Vector3D Gives = new Vector3D(0.35, 0.33, 0.2);
+
+            // (In parts from the thing's lowest corner, as Thing.At has it.)
+            public void Add(double x0, double y0, double z0, double x1, double y1, double z1)
+            {
+                Vector3D a = (new Vector3D(x0, y0, z0) / 4.0 + (Vector3D)On.Min - 0.5) * On.Size, b = (new Vector3D(x1, y1, z1) / 4.0 + (Vector3D)On.Min - 0.5) * On.Size;
+                All.Add(new BoundingBoxD(a, b));
+                Low = Vector3D.Min(Low, a);
+                High = Vector3D.Max(High, b);
+            }
+        }
+
+        private static readonly List<Bars> Fine = new List<Bars>();
+
+        private static bool Slab(in Vector3D p, in Vector3D d, in Vector3D low, in Vector3D high, double most, out double t, out int axis)
+        {
+            double enter = 0.0, leave = most;
+            axis = -1;
+            t = 0.0;
+            for (int k = 0; k < 3; k++)
+            {
+                double dk = d.GetDim(k), pk = p.GetDim(k);
+                if (Math.Abs(dk) < 1e-12)
+                {
+                    if (pk < low.GetDim(k) || pk > high.GetDim(k))
+                        return false;
+                    continue;
+                }
+
+                double a = (low.GetDim(k) - pk) / dk, b = (high.GetDim(k) - pk) / dk;
+                if (a > b)
+                    (a, b) = (b, a);
+                if (a > enter)
+                {
+                    enter = a;
+                    axis = k;
+                }
+
+                leave = Math.Min(leave, b);
+            }
+
+            t = enter;
+            return enter < leave && axis >= 0;
+        }
+
+        private static double Hill(double x, double z) => GroundRelief * (Math.Sin(x * 0.55) * Math.Cos(z * 0.43) + 0.4 * Math.Sin(x * 1.9 + z * 1.3));
+
+        // What a pixel shows: Nearest's things, the bars, and the ground with its hills. `kind`: 0 ground, 1 a thing, 2 a bar.
+        private static bool Seen(Vector3D from, Vector3D way, double most, out double far, out Vector3D normal, out Vector3D gives, out int kind)
+        {
+            bool hit = false;
+            far = most;
+            normal = default;
+            gives = default;
+            kind = 0;
+            foreach (Thing thing in Things)
+            {
+                double by = 1.0;
+                if (!thing.Away && Meets(thing, from, way, far, out double t, out Vector3D n, out uint colour, ref by) && t < far)
+                {
+                    hit = true;
+                    far = t;
+                    normal = n;
+                    gives = new Vector3D(colour & 255, colour >> 8 & 255, colour >> 16 & 255) / 255.0;
+                    kind = 1;
+                }
+            }
+
+            foreach (Bars bars in Fine)
+            {
+                Vector3D p = Vector3D.Transform(from, bars.On.Inv), d = Vector3D.TransformNormal(way, bars.On.Inv);
+                if (!Slab(p, d, bars.Low - 1e-3, bars.High + 1e-3, far, out _, out _))
+                    continue;
+                foreach (BoundingBoxD bar in bars.All)
+                    if (Slab(p, d, bar.Min, bar.Max, far, out double t, out int axis) && t < far)
+                    {
+                        hit = true;
+                        far = t;
+                        Vector3D n = Vector3D.Zero;
+                        n.SetDim(axis, d.GetDim(axis) > 0.0 ? -1.0 : 1.0);
+                        normal = Vector3D.TransformNormal(n, bars.On.World);
+                        gives = bars.Gives;
+                        kind = 2;
+                    }
+            }
+
+            // (The hills go on for a hundred and fifty metres; then the ground is level.)
+            double high = GroundRelief * 1.4, reach = Math.Min(far, 150.0), s = 0.0, had = from.Y - Hill(from.X, from.Z);
+            if (way.Y < 0.0 || from.Y < high)
+            {
+                if (from.Y > high)
+                    s = (from.Y - high) / -way.Y;
+                double last = s;
+                while (s < reach)
+                {
+                    s += Math.Max(0.04, 0.012 * s);
+                    Vector3D at = from + way * s;
+                    if (at.Y > high && way.Y > 0.0)
+                        break;
+                    double over = at.Y - Hill(at.X, at.Z);
+                    if (over < 0.0)
+                    {
+                        double a = last, b = s;
+                        for (int k = 0; k < 30; k++)
+                        {
+                            double m = (a + b) * 0.5;
+                            Vector3D x = from + way * m;
+                            if (x.Y < Hill(x.X, x.Z)) b = m; else a = m;
+                        }
+
+                        if (b < far)
+                        {
+                            hit = true;
+                            far = b;
+                            Vector3D x = from + way * b;
+                            const double e = 0.02;
+                            normal = Vector3D.Normalize(new Vector3D(Hill(x.X - e, x.Z) - Hill(x.X + e, x.Z), 2.0 * e, Hill(x.X, x.Z - e) - Hill(x.X, x.Z + e)));
+                            gives = (Vector3D)GroundGives;
+                            kind = 0;
+                        }
+
+                        return hit;
+                    }
+
+                    last = s;
+                }
+            }
+
+            if (way.Y < -1e-9 && from.Y / -way.Y > 150.0 && from.Y / -way.Y < far)
+            {
+                hit = true;
+                far = from.Y / -way.Y;
+                normal = new Vector3D(0, 1, 0);
+                gives = (Vector3D)GroundGives;
+                kind = 0;
+            }
+
+            return hit;
+        }
+
+        private static double Grain(int x, int y, int z)
+        {
+            unchecked
+            {
+                uint h = (uint)x * 73856093u ^ (uint)y * 19349663u ^ (uint)z * 83492791u;
+                h ^= h >> 13;
+                h *= 0x5bd1e995u;
+                h ^= h >> 15;
+                return h / 4294967295.0 * 2.0 - 1.0;
+            }
+        }
+
+        private static double Noise(Vector3D p)
+        {
+            int x = (int)Math.Floor(p.X), y = (int)Math.Floor(p.Y), z = (int)Math.Floor(p.Z);
+            double u = p.X - x, v = p.Y - y, w = p.Z - z, sum = 0.0;
+            u = u * u * (3.0 - 2.0 * u);
+            v = v * v * (3.0 - 2.0 * v);
+            w = w * w * (3.0 - 2.0 * w);
+            for (int k = 0; k < 8; k++)
+                sum += Grain(x + (k & 1), y + (k >> 1 & 1), z + (k >> 2)) * ((k & 1) != 0 ? u : 1.0 - u) * ((k >> 1 & 1) != 0 ? v : 1.0 - v) * (k >> 2 != 0 ? w : 1.0 - w);
+            return sum;
+        }
+
+        // The way a surface faces once its texture has had its say: on blocks grooves between plates of 0.625 m and a fine unevenness of some four degrees, on the ground stones and
+        // clods to some twenty. Finer than the pixels it goes away, as it does out of the game's smaller copies of its textures.
+        private static Vector3D Bumped(Vector3D at, Vector3D n, int kind, double pixel, Thing on)
+        {
+            Vector3D push = Vector3D.Zero;
+            void Wave(double size, double tilt)
+            {
+                tilt /= 1.0 + 4.0 * (pixel / size) * (pixel / size);
+                if (tilt < 1e-3)
+                    return;
+                push += new Vector3D(Noise(at / size), Noise(at / size + 31.7), Noise(at / size - 17.3)) * tilt;
+            }
+
+            if (kind == 0)
+            {
+                Wave(0.35, 0.35);
+                Wave(0.09, 0.3);
+                Wave(0.025, 0.25);
+            }
+            else
+            {
+                Wave(0.05, 0.08);
+                Wave(0.012, 0.08);
+            }
+
+            if (kind == 1 && on != null)
+            {
+                Vector3D p = Vector3D.Transform(at, on.Inv), local = Vector3D.TransformNormal(n, on.Inv);
+                for (int k = 0; k < 3; k++)
+                {
+                    if (Math.Abs(local.GetDim(k)) > 0.5)
+                        continue;
+                    double cell = p.GetDim(k) / 0.625, off = (cell - Math.Round(cell)) * 0.625;
+                    if (Math.Abs(off) > 0.012)
+                        continue;
+                    Vector3D side = Vector3D.Zero;
+                    side.SetDim(k, off > 0.0 ? -0.8 : 0.8);
+                    push += Vector3D.TransformNormal(side, on.World) / (1.0 + 4.0 * (pixel / 0.024) * (pixel / 0.024));
+                }
+            }
+
+            push -= n * Vector3D.Dot(push, n);
+            return Vector3D.Normalize(n + push);
+        }
+
+        private sealed class Pictured
+        {
+            public readonly float[] Depth = new float[FewWide * FewHigh];
+            public readonly uint[] Colour = new uint[FewWide * FewHigh], Normal = new uint[FewWide * FewHigh], More = new uint[FewWide * FewHigh];
+            public readonly byte[] Sunlit = new byte[FewWide * FewHigh];
+        }
+
+        private static void Picture(View view, MatrixD look, double tanX, double tanY, double near, Pictured into)
+        {
+            double pixelWide = 2.0 * tanX / FewWide;
+            Thing on = Base;
+            Parallel.For(0, FewHigh, new ParallelOptions { MaxDegreeOfParallelism = int.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_THREADS") ?? "4") }, y =>
+            {
+                Thread.CurrentThread.Priority = System.Threading.ThreadPriority.BelowNormal;
+                for (int x = 0; x < FewWide; x++)
+                {
+                    Vector3D way = Ray(look, tanX, tanY, (x + 0.5) / FewWide, (y + 0.5) / FewHigh);
+                    double length = way.Length(), sees = 1.0;
+                    way /= length;
+                    int k = x + FewWide * y;
+                    into.Depth[k] = 0f;
+                    into.Colour[k] = into.Normal[k] = into.More[k] = 0;
+                    into.Sunlit[k] = 0;
+                    if (!Seen(view.At, way, 2000.0, out double far, out Vector3D n, out Vector3D gives, out int kind))
+                        continue;
+                    into.Depth[k] = (float)(near / (far / length));
+                    Vector3D at = view.At + way * far, shown = Bumped(at, n, kind, far * pixelWide, on);
+                    into.Colour[k] = Srgb(gives.X) | Srgb(gives.Y) << 8 | Srgb(gives.Z) << 16;
+                    Vector3D v = new Vector3D(Vector3D.Dot(shown, look.Right), Vector3D.Dot(shown, look.Up), Vector3D.Dot(shown, look.Backward));
+                    double p = Math.Sqrt(Math.Max(v.Z, -0.999) * 8.0 + 8.0);
+                    into.Normal[k] = (uint)Math.Min(Math.Max((v.X / p + 0.5) * 1023.0 + 0.5, 0), 1023) | (uint)Math.Min(Math.Max((v.Y / p + 0.5) * 1023.0 + 0.5, 0), 1023) << 10 | 1023u << 20;
+                    // (Puddles where the ground and the decks lie level, wet gloss round them, and dry walls.)
+                    double wet = n.Y > 0.9 ? Noise(at / 1.7) : -1.0;
+                    into.More[k] = 0u | (wet > 0.25 ? 240u : wet > -0.4 ? 180u : 90u) << 8;
+                    if (wet > 0.25)
+                    {
+                        // (Water lies level.)
+                        v = new Vector3D(Vector3D.Dot(n, look.Right), Vector3D.Dot(n, look.Up), Vector3D.Dot(n, look.Backward));
+                        p = Math.Sqrt(Math.Max(v.Z, -0.999) * 8.0 + 8.0);
+                        into.Normal[k] = (uint)Math.Min(Math.Max((v.X / p + 0.5) * 1023.0 + 0.5, 0), 1023) | (uint)Math.Min(Math.Max((v.Y / p + 0.5) * 1023.0 + 0.5, 0), 1023) << 10 | 1023u << 20;
+                    }
+
+                    double lit = Vector3D.Dot(n, (Vector3D)Sun);
+                    if (lit > 0.0 && Beam.X > 0f && !Nearest(at + n * 4e-3, (Vector3D)Sun, 2000.0, out _, out _, out _, ref sees))
+                        into.Sunlit[k] = (byte)(255.0 * sees);
+                }
+            });
+        }
+
+        private static double Tone(double v)
+        {
+            v = Math.Max(v, 0.0);
+            v = v * (2.51 * v + 0.03) / (v * (2.43 * v + 0.59) + 0.14);
+            v = Math.Min(v, 1.0);
+            return 255.0 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.Pow(v, 1.0 / 2.4) - 0.055);
+        }
+
+        private static void FewPixels(Device device, bool hardware, string vanilla, string folder)
+        {
+            _say("== bounce and sky light for every pixel, for half and for a quarter (" + FewWide + " x " + FewHigh + ")");
+            Directory.CreateDirectory(folder);
+            byte[] code = ShaderOverride.LightingAsPatched(vanilla, Path.Combine(folder, "staging"));
+            byte[] fetching;
+            using (ShaderBin.Built built = ShaderBin.Compile(LightFew.LightingText(vanilla), "__pixel_shader", "ps_5_0"))
+                fetching = built.Bytecode.Data;
+            using (var reader = new SharpDX.D3DCompiler.ShaderReflection(fetching))
+                _say("   the lighting shader that fetches: " + reader.Description.InstructionCount + " instructions, " + reader.Description.TempRegisterCount + " registers");
+            string only = Environment.GetEnvironmentVariable("WS_LIGHT_VIEW");
+            int times = int.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_TIMES") ?? "30"), sway = int.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_SWAY") ?? "0");
+            GroundRelief = 0.8;
+            Fine.Clear();
+            int hadStep = WeatherState.PerfLightPixels;
+            var pictured = new Pictured();
+            try
+            {
+                BuildHard();
+                // A railing along the slab before the hangar (posts of 6 cm each 1.25 m, three rails of 4 cm), a catwalk of bars 4 cm wide each 12 cm over the hangar floor, and a ladder.
+                var rail = new Bars { On = Base };
+                for (double x = 4; x <= 48; x += 2)
+                    rail.Add(x, 4, 78, x + 0.1, 5.7, 78.1);
+                foreach (double y in new[] { 4.6, 5.15, 5.65 })
+                    rail.Add(4, y, 78.02, 48, y + 0.065, 78.085);
+                Fine.Add(rail);
+                var walk = new Bars { On = Base, Gives = new Vector3D(0.3, 0.3, 0.3) };
+                for (double x = 34; x <= 48; x += 0.2)
+                    walk.Add(x, 7.0, 30, x + 0.065, 7.08, 50);
+                for (double z = 30; z <= 50; z += 0.8)
+                    walk.Add(34, 6.95, z, 48, 7.05, z + 0.065);
+                Fine.Add(walk);
+                var ladder = new Bars { On = Base };
+                for (double y = 4.4; y < 20; y += 0.5)
+                    ladder.Add(2.4, y, 30, 2.47, y + 0.07, 31);
+                ladder.Add(2.38, 4, 29.9, 2.48, 20, 30);
+                ladder.Add(2.38, 4, 31, 2.48, 20, 31.1);
+                Fine.Add(ladder);
+
+                Vector3D eye = new Vector3D(0.0, 1.75, 0.0);
+                var views = new List<View>
+                {
+                    new View { Name = "among the posts", At = Base.At(30, 4, 22) + eye, To = Base.At(8, 8, 8), Wide = 85 },
+                    new View { Name = "through the doorway", At = Base.At(34, 4, 46) + eye, To = Base.At(72, 7, 40), Wide = 75 },
+                    new View { Name = "over the grating", At = Base.At(41, 7, 54) + eye, To = Base.At(40, 6, 34), Wide = 80 },
+                    new View { Name = "at the railing", At = Base.At(24, 4, 70) + eye, To = Base.At(34, 4.5, 82), Wide = 85 },
+                    new View { Name = "the room with a window", At = Base.At(90, 4, 30) + eye, To = Base.At(56, 8, 48), Wide = 85 },
+                    new View { Name = "before the hangar", At = Base.At(20, 4, 150) + eye, To = Base.At(40, 10, 60), Wide = 80 },
+                    new View { Name = "hills by the ship", At = Ship.At(-24, 0, -16) + new Vector3D(0, 3.4, 0), To = Ship.At(16, 2, 22), Wide = 75 },
+                    new View { Name = "the ship under way", At = Ship.At(-24, 0, -16) + new Vector3D(0, 3.4, 0), To = Ship.At(16, 2, 22), Wide = 75 },
+                };
+                foreach (int weather in (Environment.GetEnvironmentVariable("WS_LIGHT_SKY") ?? "1,0").Split(',').Select(int.Parse))
+                {
+                    Light(weather);
+                    SendSky(device);
+                    foreach (View view in views)
+                    {
+                        view.Weather = weather;
+                        // (Under way: its lattices go along with it, and what they say is multiplied into what the rest says.)
+                        Ship.Velocity = view.Name.Contains("under way") ? new Vector3(0f, 0f, 12f) : Vector3.Zero;
+                        if (only == null || view.Name.Contains(only))
+                            FewOne(device, code, fetching, view, pictured, folder, times, sway);
+                    }
+                }
+            }
+            finally
+            {
+                WeatherState.PerfLightPixels = hadStep;
+                GroundRelief = 0.0;
+                Fine.Clear();
+                _ground = null;
+                LightLattice.Release();
+            }
+        }
+
+        private static void FewOne(Device device, byte[] code, byte[] fetching, View view, Pictured p, string folder, int times, int sway)
+        {
+            const double near = 0.05;
+            const int wide = FewWide, high = FewHigh;
+            double tanX = Math.Tan(view.Wide * Math.PI / 360.0), tanY = tanX * high / wide;
+            DeviceContext c = device.ImmediateContext;
+            var owned = new List<IDisposable>();
+            T Own<T>(T one) where T : IDisposable
+            {
+                owned.Add(one);
+                return one;
+            }
+
+            try
+            {
+                Texture2D Room(int w, int h, Format format) => Own(new Texture2D(device, new Texture2DDescription { Width = w, Height = h, ArraySize = 1, MipLevels = 1, Format = format, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource }));
+                ShaderResourceView Still<T>(T[] from, int w, int h, Format format, int each) where T : struct
+                {
+                    Texture2D texture = Room(w, h, format);
+                    c.UpdateSubresource(from, texture, 0, w * each);
+                    return Own(new ShaderResourceView(device, texture));
+                }
+
+                Texture2D depth = Room(wide, high, Format.R32_Float), colour = Room(wide, high, Format.R8G8B8A8_UNorm_SRgb), normal = Room(wide, high, Format.R10G10B10A2_UNorm), more = Room(wide, high, Format.R8G8B8A8_UNorm), sunlit = Room(wide, high, Format.R8_UNorm);
+                var pictures = new Dictionary<int, ShaderResourceView>
+                {
+                    [0] = Own(new ShaderResourceView(device, depth)), [1] = Own(new ShaderResourceView(device, colour)), [2] = Own(new ShaderResourceView(device, normal)), [3] = Own(new ShaderResourceView(device, more)),
+                    [4] = Still(new ushort[wide * high], wide, high, Format.R8G8_UInt, 2), [12] = Still(new byte[] { 255 }, 1, 1, Format.R8_UNorm, 1), [19] = Own(new ShaderResourceView(device, sunlit)),
+                    [15] = Still(Lut(), 64, 64, Format.R32G32_Float, 8), [ShaderOverride.SkyLightSlot] = Still(SkyCells(), 8, 7, Format.R32G32B32A32_Float, 16), [ShaderOverride.SkySeenSlot] = _skyView,
+                };
+                VertexShader whole;
+                using (ShaderBin.Built built = ShaderBin.Compile("struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; }; V main(uint i : SV_VertexID) { V v; v.uv = float2((i << 1) & 2, i & 2); v.p = float4(v.uv * float2(2, -2) + float2(-1, 1), 0, 1); return v; }", "main", "vs_5_0"))
+                    whole = Own(new VertexShader(device, built.Bytecode));
+                PixelShader pixel = Own(new PixelShader(device, code)), fetches = Own(new PixelShader(device, fetching));
+                string wasCode = Environment.GetEnvironmentVariable("WS_LIGHT_WAS_CODE");
+                PixelShader was = string.IsNullOrEmpty(wasCode) ? null : Own(new PixelShader(device, File.ReadAllBytes(wasCode)));
+                SamplerState smooth = Own(new SamplerState(device, new SamplerStateDescription { Filter = Filter.MinMagMipLinear, AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp, MaximumLod = float.MaxValue }));
+                Texture2D target = Own(new Texture2D(device, new Texture2DDescription { Width = wide, Height = high, ArraySize = 1, MipLevels = 1, Format = Format.R11G11B10_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource }));
+                RenderTargetView into = Own(new RenderTargetView(device, target));
+
+                Buffer frame = null;
+                void Look(double turned)
+                {
+                    MatrixD look = MatrixD.CreateWorld(view.At, Vector3D.Transform(Vector3D.Normalize(view.To - view.At), MatrixD.CreateRotationY(turned)), new Vector3D(0, 1, 0));
+                    Picture(view, look, tanX, tanY, near, p);
+                    c.UpdateSubresource(p.Depth, depth, 0, wide * 4);
+                    c.UpdateSubresource(p.Colour, colour, 0, wide * 4);
+                    c.UpdateSubresource(p.Normal, normal, 0, wide * 4);
+                    c.UpdateSubresource(p.More, more, 0, wide * 4);
+                    c.UpdateSubresource(p.Sunlit, sunlit, 0, wide);
+                    frame?.Dispose();
+                    frame = Buffer.Create(device, Frame(look, tanX, tanY, near, wide, high), new BufferDescription(2048, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+                }
+
+                bool noLattice = false, noDraw = false;
+                void Light(DeviceContext to, int step, PixelShader with)
+                {
+                    to.Rasterizer.SetViewport(0, 0, wide, high);
+                    to.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                    to.VertexShader.Set(whole);
+                    to.PixelShader.Set(step > 0 ? fetches : with);
+                    to.PixelShader.SetConstantBuffer(0, frame);
+                    for (int s = 0; s < 4; s++)
+                        to.PixelShader.SetSampler(s, smooth);
+                    foreach (KeyValuePair<int, ShaderResourceView> one in pictures)
+                        to.PixelShader.SetShaderResource(one.Key, one.Value);
+                    LightLattice.Bind(to.PixelShader, noLattice);
+                    LightFew.Work(device, to, pictures[0], pictures[2], frame, wide, high);
+                    to.OutputMerger.SetRenderTargets(into);
+                    if (!noDraw)
+                        to.Draw(3, 0);
+                }
+
+                double Shade(int step, PixelShader with, int count)
+                {
+                    WeatherState.PerfLightPixels = step;
+                    LightLattice.Told told = Tell(view.At);
+                    LightLattice.Run(device, told);
+                    return Timed(device, count, () => Light(c, step, with), () => c.ClearState());
+                }
+
+                LightLattice.Release();
+                _ground = null;
+                Settle(device, view.At);
+                Look(0.0);
+                int lit = p.Depth.Count(d => d > 0f);
+                string title = SkyNames[view.Weather] + ", " + view.Name;
+                if (was != null)
+                {
+                    Shade(0, was, 3);
+                    double then = Shade(0, was, times);
+                    Vector3[] before = Read(device, target, wide, high);
+                    Shade(0, pixel, 3);
+                    double now = Shade(0, pixel, times);
+                    Vector3[] after = Read(device, target, wide, high);
+                    int differ = Enumerable.Range(0, before.Length).Count(k => before[k] != after[k]);
+                    double again = Shade(0, was, times), now2 = Shade(0, pixel, times);
+                    _say("   " + title + ": every pixel, against the shader as it was: " + (differ == 0 ? "the same to the last bit" : differ + " PIXELS DIFFER") + "; as it was " + F(then, "0.000") + " and " + F(again, "0.000") + " ms, now " + F(now, "0.000") + " and " + F(now2, "0.000"));
+                    _failed |= differ != 0;
+                }
+
+                // (Others may be at work on the card: the steps take turns, and of each the quickest of the middles is taken.)
+                int steps0 = PerfPage.LightPixels.Last;
+                double[] best = Enumerable.Repeat(1e9, steps0 + 1).ToArray(), asks = (double[])best.Clone(), firsts = (double[])best.Clone(), looks = (double[])best.Clone();
+                double none = 1e9;
+                for (int round = 0; round < 8 && times > 2; round++)
+                {
+                    for (int step = 0; step <= steps0; step++)
+                        best[step] = Math.Min(best[step], Shade(step, pixel, times));
+                    noDraw = true;
+                    for (int step = 1; step <= steps0; step++)
+                    {
+                        asks[step] = Math.Min(asks[step], Shade(step, pixel, times));
+                        LightFew.PartsDone = 1;
+                        firsts[step] = Math.Min(firsts[step], Shade(step, pixel, times));
+                        LightFew.PartsDone = 2;
+                        looks[step] = Math.Min(looks[step], Shade(step, pixel, times));
+                        LightFew.PartsDone = 4;
+                    }
+
+                    noDraw = false;
+                    noLattice = true;
+                    none = Math.Min(none, Shade(0, pixel, times));
+                    noLattice = false;
+                }
+
+                Vector3[] full = null;
+                double fullMs = 0.0, shown = 1.0;
+                var shownFull = new float[3 * wide * high];
+                for (int step = 0; step <= PerfPage.LightPixels.Last; step++)
+                {
+                    Shade(step, pixel, 1);
+                    double ms = best[step];
+                    int asked = LightFew.AskedAfterAll(c);
+                    Vector3[] got = Read(device, target, wide, high);
+                    if (step == 0)
+                    {
+                        full = got;
+                        fullMs = ms;
+                        double log = 0.0;
+                        int many = 0;
+                        for (int k = 0; k < full.Length; k += 7)
+                            if (p.Depth[k] > 0f)
+                            {
+                                log += Math.Log(Math.Max(Lum((Vector3D)full[k]), 1e-4));
+                                many++;
+                            }
+
+                        shown = 0.18 / Math.Exp(log / Math.Max(many, 1));
+                        _say("   " + title + ": every pixel " + F(ms, "0.000") + " ms (" + F(100.0 * lit / (wide * high), "0") + "% of the picture is surfaces); with no lattices to read " + F(none, "0.000") + " ms");
+                    }
+
+                    var bytes = new byte[3 * wide * high];
+                    var off = new byte[3 * wide * high];
+                    long over1 = 0, over4 = 0, over16 = 0;
+                    double worst = 0.0;
+                    
+                    for (int k = 0; k < got.Length; k++)
+                    {
+                        double most = 0.0;
+                        for (int j = 0; j < 3; j++)
+                        {
+                            double v = Tone(got[k].GetDim(j) * shown);
+                            bytes[3 * k + j] = (byte)(v + 0.5);
+                            if (step == 0)
+                                shownFull[3 * k + j] = (float)v;
+                            most = Math.Max(most, Math.Abs(v - shownFull[3 * k + j]));
+                        }
+
+                        over1 += most > 1.0 ? 1 : 0;
+                        over4 += most > 4.0 ? 1 : 0;
+                        over16 += most > 16.0 ? 1 : 0;
+                        worst = Math.Max(worst, most);
+                        off[3 * k] = off[3 * k + 1] = off[3 * k + 2] = (byte)Math.Min(most * 12.0, 255.0);
+                    }
+
+                    string name = "few-" + SkyNames[view.Weather] + "-" + view.Name.Replace(" ", "-") + "-" + step;
+                    void Save(string file, byte[] of)
+                    {
+                        using (FileStream to = File.Create(Path.Combine(folder, file + ".ppm")))
+                        {
+                            byte[] head = System.Text.Encoding.ASCII.GetBytes("P6\n" + wide + " " + high + "\n255\n");
+                            to.Write(head, 0, head.Length);
+                            to.Write(of, 0, of.Length);
+                        }
+                    }
+
+                    Save(name, bytes);
+                    if (step == 0)
+                        continue;
+                    int few = (int)PerfPage.LightPixels.Values[step];
+                    Save(name + "-off", off);
+                    _say("      one in " + few + ": " + F(ms, "0.000") + " ms, " + F(fullMs - ms, "0.000") + " less (asking first " + F(firsts[step], "0.000") + ", looking " + F(looks[step] - firsts[step], "0.000") + ", asking after all " + F(asks[step] - looks[step], "0.000") + ", lighting " + F(ms - asks[step], "0.000") + "); " + F(100.0 * asked / lit, "0.0") + "% of the surfaces were asked after all; off by more than 1 step "
+                        + F(100.0 * over1 / lit, "0.00") + "%, more than 4 " + F(100.0 * over4 / lit, "0.000") + "%, more than 16 " + F(100.0 * over16 / lit, "0.0000") + "% (" + over16 + " pixels), at the most " + F(worst, "0.0"));
+                }
+
+                // As the game does it: into a list, which is played afterwards. (The answers are asked for in a list of their own inside it.)
+                for (int step = 1; step <= PerfPage.LightPixels.Last; step++)
+                {
+                    Shade(step, pixel, 1);
+                    Vector3[] straight = Read(device, target, wide, high);
+                    c.ClearRenderTargetView(into, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 0f));
+                    using (var list = new DeviceContext(device))
+                    {
+                        Light(list, step, pixel);
+                        using (CommandList commands = list.FinishCommandList(false))
+                            c.ExecuteCommandList(commands, false);
+                    }
+
+                    Vector3[] listed = Read(device, target, wide, high);
+                    int other = Enumerable.Range(0, listed.Length).Count(k => listed[k] != straight[k]);
+                    if (other == 0)
+                        continue;
+                    _failed = true;
+                    _say("      one in " + (int)PerfPage.LightPixels.Values[step] + " OUT OF A LIST: " + other + " PIXELS ARE NOT WHAT THEY ARE DRAWN STRAIGHT");
+                }
+
+                // Held up to a camera that turns a third of a pixel a frame: what is off at a pixel must not jump about from frame to frame.
+                if (sway > 0)
+                {
+                    int steps = PerfPage.LightPixels.Last;
+                    var had = new float[steps + 1][];
+                    var sum = new double[steps + 1];
+                    var jumps = new long[steps + 1];
+                    var plain = new double[steps + 1];
+                    float[] hadShown = null;
+                    double own = 0.0;
+                    for (int n = 0; n < sway; n++)
+                    {
+                        Look(n * 0.33 * 2.0 * tanX / wide);
+                        float[] now0 = null;
+                        for (int step = 0; step <= steps; step++)
+                        {
+                            Shade(step, pixel, 1);
+                            Vector3[] got = Read(device, target, wide, high);
+                            var now = new float[wide * high];
+                            for (int k = 0; k < now.Length; k++)
+                                now[k] = (float)Tone(Lum((Vector3D)got[k]) * shown);
+                            if (step == 0)
+                            {
+                                now0 = now;
+                                for (int k = 0; k < now.Length && hadShown != null; k++)
+                                    own += (now[k] - hadShown[k]) * (now[k] - hadShown[k]);
+                                hadShown = now;
+                                continue;
+                            }
+
+                            var gap = new float[wide * high];
+                            for (int k = 0; k < now.Length; k++)
+                                gap[k] = now[k] - now0[k];
+                            for (int k = 0; k < now.Length && had[step] != null; k++)
+                            {
+                                double d = gap[k] - had[step][k];
+                                sum[step] += d * d;
+                                jumps[step] += Math.Abs(d) > 4.0 ? 1 : 0;
+                            }
+
+                            had[step] = gap;
+                        }
+                    }
+
+                    double count = (double)lit * Math.Max(sway - 1, 1);
+                    for (int step = 1; step <= steps; step++)
+                        _say("      one in " + (int)PerfPage.LightPixels.Values[step] + ", the camera turning a third of a pixel a frame: what is off changes by " + F(Math.Sqrt(sum[step] / count), "0.000") + " steps from frame to frame (the full picture itself by " + F(Math.Sqrt(own / count), "0.00") + "), by more than 4 at " + F(100.0 * jumps[step] / count, "0.0000") + "% of the pixels");
+                }
+
+                frame?.Dispose();
+            }
+            finally
+            {
+                c.ClearState();
+                for (int k = owned.Count - 1; k >= 0; k--)
+                    owned[k].Dispose();
+            }
+        }
+    }
+}
