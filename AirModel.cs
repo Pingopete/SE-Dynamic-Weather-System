@@ -127,7 +127,7 @@ namespace WeatherSurfaces
         public static float TryLevel = 0f;                          // radians: how far round waves even out the warmth of the air above where the planet turns the air little (TryWave: how fast they go)
         public static float TryRound = 0f;                          // m/s: air that meets high ground goes round it in a wind much weaker than this and over it in a stronger one (cold and still it can not climb): so the lift on slopes comes with the wind of lows and not from every steady breeze
         public static float TrySteadyWarms = 0f;                    // K a crossing that steady rain over the whole of a place would warm the air above
-        public static bool Trying => TryGust > 0f || TryRise > 0f || TryClimb > 0f || TryLid > 0f || TryStorms > 0f || TryEven > 0f || TryCools > 0f;
+        public static bool Trying => TryGust > 0f || TryRise > 0f || TryClimb > 0f || TryLid > 0f || TryStorms > 0f || TryEven > 0f || TryCools > 0f || TryGlide > 0f || TryGlideSinks > 0f || TryHeld > 0f || TryFine > 0f || TryLineCools > 0f;
     }
 
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it. (They come in by Take: AirControls.cs.)</summary>
