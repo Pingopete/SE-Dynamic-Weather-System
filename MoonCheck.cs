@@ -416,6 +416,7 @@ namespace WeatherSurfaces
                 Moons("tried again after five seconds", moon);
                 Sky.TestFault = 0f;
 
+                Rest(what == "rest-off", night, moon);
                 MoonShadow.Release();
                 Judge(!MoonShadow.Holds, "let go of on unloading: the maps are no longer held");
                 Moons("(held once more)", moon);

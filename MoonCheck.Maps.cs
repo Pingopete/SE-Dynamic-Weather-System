@@ -68,14 +68,15 @@ namespace WeatherSurfaces
 
             private static object Of(object on, string name) { return on.GetType().GetField(name, All).GetValue(on); }
 
-            /// <summary>`near`: how many of the first maps the game's mirror picture keeps in use whatever is looked at; `late`: how many frames the counts take to come back.</summary>
-            public GameMaps(Device device, Vector3D camera, double low, Func<Vector3D, double> hill, int near, int late)
+            /// <summary>`near`: how many of the first maps the game's mirror picture keeps in use whatever is looked at; `late`: how many frames the counts take to come back; `more`: other solid things, three corners to a triangle, from the camera.</summary>
+            public GameMaps(Device device, Vector3D camera, double low, Func<Vector3D, double> hill, int near, int late, Vector3[] more = null)
             {
                 _device = device;
                 _c = device.ImmediateContext;
                 _near = near;
                 _late = late;
                 _from = camera;
+                List<string> before = _said;
                 _said = new List<string>();
                 foreach (string name in new[] { "0Harmony", "VRage.Library", "VRage", "VRage.Render", "VRage.Render11", "VRage.Game" })
                     Assembly.Load(name);
@@ -85,6 +86,7 @@ namespace WeatherSurfaces
                 Open(out _harmony, out _quiet);
                 if (_said.Any(line => line.Contains("FAULT")))
                     throw new InvalidOperationException("the game's shadow maps were not found as expected: " + string.Join("; ", _said));
+                _said = before ?? _said;
 
                 Said = OwnersMaps();
                 _known = ((uint[])Of(Of(_cascades, "m_cascadeStats"), PixelField()));
@@ -142,6 +144,12 @@ namespace WeatherSurfaces
                     }
                 }
 
+                if (more != null)
+                {
+                    index.AddRange(Enumerable.Range(at.Length, more.Length));
+                    at = at.Concat(more).ToArray();
+                }
+
                 _many = index.Count;
                 _vertices = Buffer.Create(device, BindFlags.VertexBuffer, at);
                 _indices = Buffer.Create(device, BindFlags.IndexBuffer, index.ToArray());
@@ -190,6 +198,7 @@ namespace WeatherSurfaces
                         _c.OutputMerger.SetDepthStencilState(_depth);
                         _c.Rasterizer.State = _raster;
                         _c.Rasterizer.SetViewport(0, 0, Side, Side);
+                        _c.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                         _c.InputAssembler.InputLayout = _layout;
                         _c.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(_vertices, 12, 0));
                         _c.InputAssembler.SetIndexBuffer(_indices, Format.R32_UInt, 0);

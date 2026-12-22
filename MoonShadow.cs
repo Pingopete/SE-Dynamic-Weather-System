@@ -185,6 +185,7 @@ namespace WeatherSurfaces
         private static bool _holds;                 // what Way and Marked go by, set once a frame by Step
         private static Vector3 _goes;               // the way the moon's light goes (the game keeps the sun's direction as the way its light goes)
         private static bool _blind;                 // the maps, or some of them, say nothing of the sun
+        private static object _laying;              // the game's shadow maps, while they are laid out
         private static bool _afresh;                // every map is to take up the way it is drawn by in this frame
         private static Asked _ground;               // what was asked when the maps were last the moon's: the planet and the sun of it
         private static Vector3 _handed;             // what WayRef hands out a reference to
@@ -283,12 +284,14 @@ namespace WeatherSurfaces
 
         internal static uint Marked(uint valid)
         {
+            valid = RestingMaps.Marks(_laying, valid, _afresh);
             return _blind ? valid & ~SunsMark : valid | SunsMark;
         }
 
         // On the drawing thread, as the game is about to lay out its shadow maps for this frame.
         private static void BeforeMaps(object __instance)
         {
+            _laying = __instance;
             try
             {
                 Step(_enabled != null && _enabled(__instance));

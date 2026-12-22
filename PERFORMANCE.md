@@ -235,6 +235,20 @@ single duration in milliseconds for a named timing.
   To investigate flashing cloud, record 20 seconds of each: looking straight up
   with the mouse still, the same while turning slowly, looking at the sun through
   near cloud or rain, and the same views with Time speed 0.
+- **shadow_maps** reports the game's six sun shadow maps in each frame.
+  `good_by_game` is the game's own mark (bit 4 is the map from 900 m, bit 5
+  the one from 4.9 km), `good` the mark handed on after RestingMaps.cs,
+  `age_4` and `age_5` the frames since those two were drawn, `drawn_again`
+  how often a resting map was asked for again. A mark by the game that drops
+  on frames 3 and 7 or 5 of `turn_of_8` while the ages go on growing is the
+  fault that makes the sky flash: `good` must stay steady meanwhile.
+- **shadow_use** gives the pixels that use each of the six maps, as the game
+  counts them. The game leaves out a map with fewer than ten.
+- **flash** and **flash_whole** exist only in `/ws perf flash` recordings: the
+  light of the finished sky picture, before exposure and bloom, for each of
+  16 x 9 parts, by rows from the top left, times 1000, in the frame it was
+  drawn. `tools/flash-report.py <recording>` names the parts that go back and
+  forth and the recorded values that do so in the same frames.
 - **planner**, **visits**, **tiles** and **levels** describe tree traversal and
   far map scheduling. **node_limit** reports creation of the last node in the
   budget. A full tile list ends traversal without a timeout. **cut** reports the first successful cutoff check. Compare those

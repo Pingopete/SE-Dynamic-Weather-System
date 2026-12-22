@@ -3,6 +3,8 @@
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\moon-check.ps1 [-What break]
 #         break: the maps are left with the moon on purpose; the check must then fail.
+#         near: the shade of a roof in the air behind it, as our rain, cloud and air ask the game's maps for it (VolumeSun), against the truth. On the processor, about a minute.
+#         rest-off: the far shadow maps the game leaves out are left as the game has them (RestingMaps.cs); the check must then fail.
 #         draw:<folder>: pictures of a made-up scene (MoonCheck.Draw.cs), as bare bytes, on the processor; draw:<folder>;card: on the graphics card, and timed there.
 # The last line is MOON CHECK PASSED or MOON CHECK FAILED.
 param(
