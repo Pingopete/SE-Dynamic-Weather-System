@@ -422,7 +422,7 @@ Targets PSDomes(Drawn i)
 // How far round an anvil the cirrus thins out, in the anvil's own widths. (The map has one height for all the ice over a place. By the mean of the two an anvil under cirrus was drawn
 // up to half a kilometre higher in its middle, and more at its rim, than its tower reaches. The air that rose in the storm sinks round it, so there the sky does clear. When the tower
 // is gone the cirrus closes over what is left: a leftover anvil in a hole of its own looked more than ever like a cloud by itself.)
-#define AnvilRing 1.3
+#define AnvilRing 1.12
 
 struct DrawnSwell
 {
@@ -482,12 +482,13 @@ AnvilSums PSAnvils(DrawnSwell i)
     // (A sheet of nearly one depth, thicker toward its middle, and round the tower a flare like a trumpet's: steep on the tower's side and flat further out. With an underside as round as a lens it lay on the tower
     // like a cloud of its own.)
     float sheet = nestH.x * (0.025 + (1.0 - 0.6 * old) * (0.055 * smoothstep(0.0, 0.4, in1) + 0.075 * in1 * in1 * in1)), out2 = saturate(1.0 - far / (2.4 * core));
-    float deep = sheet + min(0.2 * nestH.x, core) * standing * out2 * out2;
+    // (The flare and the clear sky round it go together as its tower lets go of it: a flare that the cirrus had closed over hung from it as a wedge of haze.)
+    float fed = 1.0 - smoothstep(0.3, 0.8, old), deep = sheet + min(0.2 * nestH.x, core) * standing * fed * out2 * out2;
     float amount = i.b.x * (3.2 * (1.0 - 0.8 * old) * in1 * sqrt(in1) + 0.8 * stem) * smoothstep(0.0, 0.12, in1);
     // (Its ice streams out from the tower while that stands, and goes down the wind when it is gone: streaming out from nothing it looked like iron filings round a magnet.)
     float3 blows = normalize(off / (far + 0.5 * core) * standing + 0.9 * i.c.xyz);
     AnvilSums o;
-    o.sum = float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, saturate(4.0 * i.b.x) * (1.0 - smoothstep(0.3, 0.8, old)) * (1.0 - smoothstep(1.0, AnvilRing, out1)));
+    o.sum = float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, saturate(4.0 * i.b.x) * fed * (1.0 - smoothstep(1.0, AnvilRing, out1)));
     // (How near the tower, for the veil: by it the ice is solid. An old anvil is fibres and gaps all over.)
     o.flow = float4(amount * dot(blows, passE1.xyz), amount * dot(blows, passN1.xyz), amount, amount * saturate(stem + 0.5 * (1.0 - 0.8 * old) * in1));
     return o;

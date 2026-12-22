@@ -142,7 +142,7 @@ namespace WeatherSurfaces
             float along = Vector3.Dot(off, cap.Along), far = off.Length(), across = (float)Math.Sqrt(Math.Max(far * far - along * along, 0f)), core = Math.Max(cap.Core, 1f), wide = Math.Max(cap.Radius, 1f);
             float down = Sat(along / (wide * cap.Stretch)), x = along / (along > 0f ? cap.Stretch : 0.7f), y = across / (1f + 0.5f * down), in1 = Sat(1f - (float)Math.Sqrt(x * x + y * y) / wide);
             float flare = Sat(1f - far / (2.4f * core));
-            return Depth * (0.025f + (1f - 0.6f * cap.Old) * (0.055f * Ease(0f, 0.4f, in1) + 0.075f * in1 * in1 * in1)) + Math.Min(0.2f * Depth, core) * Sat(5.35f * cap.Core / wide) * flare * flare;
+            return Depth * (0.025f + (1f - 0.6f * cap.Old) * (0.055f * Ease(0f, 0.4f, in1) + 0.075f * in1 * in1 * in1)) + Math.Min(0.2f * Depth, core) * Sat(5.35f * cap.Core / wide) * (1f - Ease(0.3f, 0.8f, cap.Old)) * flare * flare;
         }
 
         // How far the wind up there has taken an anvil from over its tower's foot, in lives at the shear's speed: it takes it at nothing until 0.85 of the life, for until then it hangs on its tower, at the whole of the shear from 1.2, and between those at a speed that rises smoothly (the integral of Ease).
