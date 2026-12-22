@@ -131,6 +131,8 @@ namespace WeatherSurfaces
             double budgetTime = 0;
             var daily = new List<double>();     // thunder heard at 0-10 day by day
             double lowCount = 0;
+            // (day by day, how much of the sky low cloud, high cloud and grey sheet hide at each place of the coarse map: place.py asks how much of that the place alone tells)
+            var dayMean = new float[3 * Globe.CN]; int dayLooks = 0, dayAt = 0; var dayFile = File.Create(Path.Combine(into, "days.f32"));
             for (int n = 1; n <= steps; n++)
             {
                 air.Tally = n % 2 == 0 ? tally : null;
@@ -143,6 +145,13 @@ namespace WeatherSurfaces
                 using (ConditionsView view = map.SatTold())
                 {
                     Condition[] told = view.New.Cells;
+                    if ((int)(n * air.Dt / day) != dayAt)
+                    {
+                        for (int i = 0; i < dayMean.Length; i++) dayMean[i] /= Math.Max(dayLooks, 1) * 16f;
+                        var bytes = new byte[dayMean.Length * 4]; Buffer.BlockCopy(dayMean, 0, bytes, 0, bytes.Length); dayFile.Write(bytes, 0, bytes.Length); Array.Clear(dayMean, 0, dayMean.Length); dayLooks = 0; dayAt = (int)(n * air.Dt / day);
+                    }
+                    dayLooks++;
+                    for (int i = 0; i < Globe.N; i++) { int ci = (i / Globe.W >> 2) * Globe.CW + (i % Globe.W >> 2); dayMean[ci] += told[i].Low; dayMean[Globe.CN + ci] += told[i].High; dayMean[2 * Globe.CN + ci] += told[i].Low > 0.5f && told[i].Layered > 0.5f || told[i].Low > 0.875f ? 1f : 0f; }
                     if (looks % 3 == 0) SatFields(air, told, places, count, sunNow);
                     field.Make(view, air.Clock);
                     rule.Find(field, Vector3.Up, reach, set);
@@ -182,6 +191,7 @@ namespace WeatherSurfaces
                 }
             }
 
+            dayFile.Dispose();
             var csv = new StringBuilder("run,place,what,value\n");
             var text = new StringBuilder();
             string F(double v) => double.IsNaN(v) ? "-" : Math.Abs(v) >= 100 ? v.ToString("0", c) : Math.Abs(v) >= 10 ? v.ToString("0.0", c) : v.ToString("0.00", c);

@@ -12,7 +12,6 @@ namespace WeatherSurfaces
     // Trials: each 0 or 1 as said is the model as it is. Only in the plain form of the sums (Plain).
     internal static partial class AirRules
     {
-        public static float TryPlain = 0f;          // 1: the plain form of the sums, which alone has the trials in it
         public static float TryDampLow = 0f;        // share of the low wind itself, with what flows across the belts, in what carries the water (0: the air mass's wind, as warmth)
         public static float TryRelease = 0f;        // K of warmth the pressure at the ground feels for rain over the whole of a place
         public static float TryReleaseLasts = 0f;   // crossings that the warmth of rain lasts in the air (0: it is gone with the rain), while the low wind carries it on
@@ -141,6 +140,7 @@ namespace WeatherSurfaces
                     }
             air.Measure();
             air.Begin((ulong)plan.Number("seed", 5f), 0.0);
+            if (plan.Number("seed", 5f) != 5f) map._seed ^= (ulong)plan.Number("seed", 5f) * 0x9E3779B97F4A7C15UL;      // (as in Satellite: each weather its own cells)
             air.Pace(true, 0f);
             for (int n = (int)Math.Ceiling(plan.Number("runin", 12f) * air.Crossing / air.Dt); n > 0; n--) map.Followed(1, 1);
             air.Pace(false, 0f);
