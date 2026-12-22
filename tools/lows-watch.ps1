@@ -1,0 +1,235 @@
+# Every low from birth to death and the weather in its own frame (LowsWatch.cs), run as tools\heat-budget.ps1 runs its own: lows-watch.ps1 -Out <folder> -Runs "name: key=value, ...; ..." [-Seeds 5,6,7] [-Maps 1].
+param(
+    [string]$Out = "",
+    [string]$Runs = "",
+    [string]$File = "",
+    [string]$Sweep = "",
+    [string]$From = "",
+    [switch]$Table,
+    [string]$Real = "",
+    [string]$Spires = "",
+    [string]$TakeUp = "",
+    [string]$Views = "a disc",
+    [double]$Days = 21,
+    [double]$Hours = 6,
+    [int]$Every = 10,
+    [int]$Atonce = 3,
+    [int]$Threads = 1,
+    [int]$Seed = 5,
+    [string]$Seeds = "",
+    [double]$Lon = 0,
+    [int]$Frames = 12,
+    [double]$Gap = 10,
+    [int]$Side = 680, [int]$Maps = 0,
+    [switch]$Again,
+    [string]$Set = "",              # (with -Real: name=value pairs of test fields, as Sky.TestBig=2)
+    [double]$Radii = 6.61,          # (with -Real: how far from the planet's middle the disc is seen from. From 6.61 the real drawing lays all but the widest cloud out evenly; from about 2.2 it draws the storms one by one.)
+    [double]$Off = 0,               # (with -Real: how far from a place it is seen from, metres; 0: by its size, 5 to 16 km)
+    [string]$OwnerFile = "",
+    [string]$Yardstick = "",
+    [string]$Ground = "",
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
+    [string]$One = ""               # (a run's folder, with its settings.txt in it: this process is that run)
+)
+
+$ErrorActionPreference = "Stop"
+$inv = [Globalization.CultureInfo]::InvariantCulture
+$night = Join-Path $PSScriptRoot "..\.."
+if (-not $Ground) { $Ground = Join-Path $night "scratch\model\ground\EarthLike.ground" }
+if (-not $OwnerFile) { $OwnerFile = Join-Path $night "..\Weather Surfaces\docs-research\refactor\globe\settings-owner-22dec.txt" }
+if (-not $Yardstick) { $Yardstick = Join-Path $night "..\Weather Surfaces\docs-research\refactor\globe\earth-yardstick.csv" }
+
+# ---- the plugin, without the game --------------------------------------------------------------------------------------
+function Open-Plugin {
+    # (No pop-up from Windows if this process dies, and the game's assemblies found by compiled code and not by a script block: see storm-check.ps1.)
+    Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
+    [WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
+    Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Reflection; using System.Collections.Generic;
+public static class WsTestResolver {
+    public static string Bin; static readonly Dictionary<string, Assembly> Cache = new Dictionary<string, Assembly>();
+    public static void Install() { AppDomain.CurrentDomain.AssemblyResolve += (s, e) => {
+        string name = new AssemblyName(e.Name).Name; Assembly a;
+        lock (Cache) {
+        if (Cache.TryGetValue(name, out a)) return a;
+        Cache[name] = null;
+        string p = Path.Combine(Bin, name + ".dll");
+        if (File.Exists(p)) { a = Assembly.LoadFrom(p); Cache[name] = a; }
+        return a; } }; }
+}
+"@
+    [WsTestResolver]::Bin = $GameBin
+    [WsTestResolver]::Install()
+    foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "VRage.Math") { [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "$name.dll")) | Out-Null }
+    Add-Type -AssemblyName System.Drawing
+    $script:plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
+    $script:all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
+    $script:sky = $plugin.GetType("WeatherSurfaces.Sky")
+    $script:map = $plugin.GetType("WeatherSurfaces.WeatherMap")
+    $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path)
+    if ($env:WS_RADIUS) { $sky.GetField("TestRadius", $all).SetValue($null, [single]$env:WS_RADIUS) }      # (another size of planet, metres)
+    # (Shaders are read from this copy's own store, and what has to be built is put there and nowhere else.)
+    $plugin.GetType("WeatherSurfaces.ShaderBin").GetField("_folder", $all).SetValue($null, [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot "..\obj\test-shaders")).FullName)
+}
+function Use-Settings([string]$file) {
+    $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
+    foreach ($line in Get-Content $file) {
+        $at = $line.IndexOf("=")
+        if ($at -gt 0 -and $line -cmatch "^AirRules\.(\w+)=(.*)$") { $f = $plugin.GetType("WeatherSurfaces.AirRules").GetField($Matches[1], $all); if (-not $f) { throw "there is nothing called $line" }; $f.SetValue($null, [single]::Parse($Matches[2], $inv)); continue }
+        if ($at -gt 0 -and -not $line.StartsWith("#")) { $apply.Invoke($null, @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())) | Out-Null }
+    }
+}
+
+# ---- one run -------------------------------------------------------------------------------------------------------------
+if ($One) {
+    (Get-Process -Id $PID).PriorityClass = "Idle"
+    Open-Plugin
+    Use-Settings (Join-Path $One "settings.txt")
+    $asked = "into=$One;name=$(Split-Path $One -Leaf);days=$($Days.ToString($inv));hours=$($Hours.ToString($inv));every=5;threads=$Threads;seed=$Seed;lon=$($Lon.ToString($inv));frames=$Frames;gap=$($Gap.ToString($inv));side=$Side;maps=$Maps"
+    Write-Output ([string]$map.GetMethod("LowsWatch", $all).Invoke($null, @([string]$asked)))
+    Write-Output "RUN DONE"
+    exit 0
+}
+
+# ---- thin pillars that stand by themselves --------------------------------------------------------------------------------
+if ($Spires) {
+    $Spires = (Resolve-Path $Spires).Path
+    (Get-Process -Id $PID).PriorityClass = "BelowNormal"
+    Open-Plugin
+    Use-Settings (Join-Path $Spires "settings.txt")
+    Write-Output ([string]$map.GetMethod("SatelliteSpires", $all).Invoke($null, @([string]"folder=$Spires")))
+    exit 0
+}
+
+# ---- a kept weather gone on with -----------------------------------------------------------------------------------------
+if ($TakeUp) {
+    (Get-Process -Id $PID).PriorityClass = "BelowNormal"
+    $TakeUp = (Resolve-Path $TakeUp).Path
+    Open-Plugin
+    Use-Settings (Join-Path (Split-Path $TakeUp) "settings.txt")
+    Write-Output ([string]$map.GetMethod("SatelliteTakenUp", $all).Invoke($null, @([string]"state=$TakeUp;hours=$($Hours.ToString($inv))")))
+    exit 0
+}
+
+# ---- the real drawing of a kept moment ------------------------------------------------------------------------------------
+if ($Real) {
+    $Real = (Resolve-Path $Real).Path
+    $card = $env:WS_CARD -eq "held"         # (card.ps1 holds the card's turn, and is the one place that knows whether the card may be used at all)
+    (Get-Process -Id $PID).PriorityClass = "BelowNormal"
+    Open-Plugin
+    Use-Settings (Join-Path $Real "settings.txt")
+    $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
+    $apply.Invoke($null, @("cloudScale", "2")) | Out-Null       # (from far it is the fine detail that counts)
+    $apply.Invoke($null, @("cloudFrames", "1")) | Out-Null
+    foreach ($pair in @("TestTrue=1", "TestScreen=1", "TestBig=$(if ($card) { 3 } else { 1 })", "TestHardware=$(if ($card) { 1 } else { 0 })") + @($Set -split "," | Where-Object { $_ } | ForEach-Object { $_ -replace "^Sky\.", "" })) {
+        $n, $v = $pair.Trim().Split("="); $f = $sky.GetField($n, $all)
+        if (-not $f) { throw "there is nothing called Sky.$n" }
+        $f.SetValue($null, [Convert]::ChangeType($v, $f.FieldType, $inv))
+    }
+    $plugin.GetType("WeatherSurfaces.Tour").GetField("Rounds", $all).SetValue($null, [int]24)
+    $places = @{}
+    if (Test-Path (Join-Path $Real "places.txt")) { foreach ($line in Get-Content (Join-Path $Real "places.txt")) { $w = $line -split " "; $places["$($w[0]) $($w[1])"] = $line } }
+    Write-Output $(if ($card) { "(drawn on the graphics card)" } else { "(drawn by the processor)" })
+    foreach ($view in ($Views -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        $which, $what = $view -split " +"
+        if (-not $what) { $what = $which; $which = "a" }
+        $near = if ($what -eq "disc" -and $Radii -ne 6.61) { "-from$($Radii.ToString($inv))" } else { "" }
+        $path = Join-Path $Real "real-$which-$what$near.png"
+        $asked = "state=$(Join-Path $Real "$which.weather");what=$what;path=$path;from=$($Radii.ToString($inv));lon=$(($Lon + $(if ($which -eq 'b') { 180 } else { 0 })).ToString($inv))"
+        if ($what -ne "disc") {
+            $line = $places["$which $what"]
+            if (-not $line) { Write-Output "${view}: there is no such place in places.txt"; continue }
+            $w = $line -split " "; $of = @{}; for ($k = 4; $k -lt $w.Count - 1; $k++) { if ($w[$k] -match "^[a-z]" -and -not $of.ContainsKey($w[$k])) { $of[$w[$k]] = $w[$k + 1] } }
+            $middle = [double]::Parse($of["base"], $inv) + 0.45 * [double]::Parse($of["height"], $inv)
+            $away = if ($Off -gt 0) { $Off } else { [Math]::Min([Math]::Max(1.6 * [double]::Parse($of["height"], $inv) + 2.2 * [double]::Parse($of["half-width"], $inv), 5000), 16000) }
+            $asked += ";way=$($w[2]) $($w[3]);height=$($middle.ToString($inv));lean=$($w[-3]),$($w[-2]),$($w[-1]);off=$($away.ToString($inv))"
+            Write-Output $line
+        }
+        $began = Get-Date
+        $said = [string]$map.GetMethod("SatelliteReal", $all).Invoke($null, @([string]$asked))
+        Write-Output ("{0}: {1} ({2:0} s)" -f $view, (($said -split "`n" | Where-Object { $_ -match "^ok|^failed|^the cheap" }) -join "; "), ((Get-Date) - $began).TotalSeconds)
+    }
+    exit 0
+}
+
+# ---- many runs -------------------------------------------------------------------------------------------------------------
+if (-not $Out) { throw "Give -Out, the folder for the runs." }
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+$short = @{ moisture = "globalMoisture"; rain = "modelRain"; wind = "globalWind"; heat = "globalWarmth"; high = "modelHigh"; dust = "modelDust"; spin = "globalSpin"; rising = "modelRising"; instability = "modelInstability"; lid = "modelLid"
+    lows = "globalLows"; lowsize = "globalLowSize"; lowstrength = "globalLowStrength"; size = "globalCloudSize"; life = "globalCloudLife"; depth = "globalWeatherDepth" }
+$lines = @()
+if ($File) { $lines += Get-Content $File }
+if ($Runs) { $lines += $Runs -split ";" }
+if ($Sweep) {
+    $begin = if ($From) { $From } else { "ones" }
+    $lines += $(if ($From) { "${From}: $From" } else { "ones" })
+    foreach ($s in ($Sweep -split ";" | Where-Object { $_.Trim() })) {
+        $n, $v = $s.Trim() -split "="
+        foreach ($at in ($v -split ",")) { $lines += "$(if ($From) { "$From-" })$($n.Trim())-$($at.Trim()): $(if ($From) { "$From, " })$($n.Trim())=$($at.Trim())" }
+    }
+}
+$wanted = New-Object Collections.Generic.List[string]
+$seedOf = @{}
+$many = @(if ($Seeds) { $Seeds -split "," | ForEach-Object { [int]$_ } } else { $Seed })
+foreach ($line in $lines) {
+    $line = ($line -replace "#.*$", "").Trim()
+    if (-not $line) { continue }
+    $name, $what = $line -split ":", 2
+    $name = $name.Trim() -replace "[^\w.\-]", "_"
+    $text = @("# $line")
+    foreach ($pair in ("$what" -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        if ($pair -eq "owner") { $text += Get-Content $OwnerFile; continue }
+        $k, $v = $pair -split "\s*=\s*"
+        $key = if ($short.ContainsKey($k)) { $short[$k] } elseif ($k -cmatch "^(model[A-Z]|wx[A-Z]|weather[A-Z]|global[A-Z]|AirRules\.)") { $k } else { throw "there is no setting called '$k' (in '$line')" }
+        [void][double]::Parse($v, $inv)
+        $text += "$key=$v"
+    }
+    foreach ($number in $many) {
+    $into = Join-Path $Out $(if ($number -eq $many[0]) { $name } else { "$name.s$number" })
+    $seedOf[$into] = $number
+    if ((Test-Path (Join-Path $into "numbers.csv")) -and -not $Again) { Write-Output "$(Split-Path $into -Leaf): is there already"; continue }
+    if ($wanted -contains $into) { throw "two runs are called $name" }
+    New-Item -ItemType Directory -Force $into | Out-Null
+    Remove-Item (Join-Path $into "numbers.csv") -ErrorAction SilentlyContinue
+    [IO.File]::WriteAllLines((Join-Path $into "settings.txt"), [string[]]$text)
+    $wanted.Add($into)
+    }
+}
+
+$failed = 0
+if (-not $Table -and $wanted.Count) {
+    # (While the owner plays, no more than a watcher would let run anyway.)
+    $plays = Get-Process Legacy, SpaceEngineers -ErrorAction SilentlyContinue
+    if ($plays -and $Atonce -gt 4) { Write-Output "the game is running: 4 at a time"; $Atonce = 4 }
+    $began = Get-Date
+    $going = @{}
+    # (The plugin as it is now, for all of these runs: whoever builds meanwhile changes nothing under them. It is kept with them, so that they can be made again.)
+    $used = Join-Path $Out ("plugin-" + $began.ToString("MMdd-HHmmss") + ".dll")
+    Copy-Item $PluginDll $used
+    foreach ($into in $wanted) { Add-Content (Join-Path $into "settings.txt") "# run with $(Split-Path $used -Leaf), days $Days, hours $Hours, seed $($seedOf[$into])" }
+    $queue = New-Object Collections.Generic.Queue[string] (, [string[]]$wanted.ToArray())
+    while ($queue.Count -or $going.Count) {
+        while ($queue.Count -and $going.Count -lt $Atonce) {
+            $into = $queue.Dequeue()
+            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -One `"$into`" -Days $($Days.ToString($inv)) -Hours $($Hours.ToString($inv)) -Every $Every -Threads $Threads -Seed $($seedOf[$into]) -Lon $($Lon.ToString($inv)) -Frames $Frames -Gap $($Gap.ToString($inv)) -Side $Side -Maps $Maps -Ground `"$Ground`" -PluginDll `"$used`" -GameBin `"$GameBin`""
+            $p = Start-Process powershell.exe $words -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $into "log.txt") -RedirectStandardError (Join-Path $into "errors.txt")
+            [void]$p.Handle
+            $going[$into] = @{ P = $p; At = Get-Date }
+        }
+        Start-Sleep -Milliseconds 500
+        foreach ($into in @($going.Keys)) {
+            $p = $going[$into].P
+            $minutes = ((Get-Date) - $going[$into].At).TotalMinutes
+            if (-not $p.HasExited -and $minutes -gt 60) { & taskkill.exe /PID $p.Id /T /F | Out-Null; $p.WaitForExit(5000) | Out-Null }
+            if (-not $p.HasExited) { continue }
+            $going.Remove($into)
+            if (Test-Path (Join-Path $into "numbers.csv")) { Write-Output ("{0}: done in {1:0.0} minutes" -f (Split-Path $into -Leaf), $minutes); Remove-Item (Join-Path $into "errors.txt") -ErrorAction SilentlyContinue }
+            else { $failed++; Write-Output ("{0}: FAILED after {1:0.0} minutes: {2}" -f (Split-Path $into -Leaf), $minutes, ((Get-Content (Join-Path $into "errors.txt") -ErrorAction SilentlyContinue | Select-Object -First 4) -join " ")) }
+        }
+    }
+    Write-Output ("{0} runs in {1:0.0} minutes, {2} at a time" -f $wanted.Count, ((Get-Date) - $began).TotalMinutes, $Atonce)
+}
+
+if ($failed) { exit 1 }

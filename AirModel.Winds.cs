@@ -282,6 +282,7 @@ namespace WeatherSurfaces
                     by -= low.At * Vector3.Dot(by, low.At); go += (by - go) * AirRules.TryLowSteer * low.Moist;
                 }
                 go *= 1f / (float)Math.Sqrt(1f + go.LengthSquared() / (14f * 14f));
+                if (AirRules.TryStalls > 0f) go *= 1f - AirRules.TryStalls * (1f - low.Moist) * (1f - (float)Math.Exp(-used * used));
                 float lat = Vector3.Dot(low.At, Sun.Axis); Vector3 poleward = Sun.Axis * Math.Sign(lat); poleward -= low.At * Vector3.Dot(poleward, low.At);
                 go += poleward * (AirRules.LowDrift * low.Grown * BeltShare * (1f - Ease(0.7f, 0.9f, Math.Abs(lat))));
                 low.At = Vector3.Normalize(low.At + go * (Dt / R));
