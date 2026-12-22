@@ -6229,6 +6229,25 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestFlash     how bright a flash of lightning is, three kilometres ahead and to the right, in the measured pictures TestFlashAt and the one after, and again half as bright three pictures on (0: none).
         //   TestWallBars  over 0: the wall (TestWall) is a railing of bars so many metres apart, each a tenth of that thick, and open between them.
         public static float TestFlash = 0f, TestFlashAt = 8f, TestWallBars = 0f;
+        //   TestHash      1: a line for every measured picture with a number made of every bit of its light, as it is before it is brought down to 255 steps (with TestGain or TestScreen: as four floats a
+        //                 pixel). Two builds that say the same numbers have drawn the same pictures to the last bit.
+        public static float TestHash = 0f;
+
+        private static ulong Hashed(byte* from, int pitch, int bytes, int rows)
+        {
+            ulong sum = 14695981039346656037UL;
+            for (int y = 0; y < rows; y++)
+            {
+                ulong* row = (ulong*)(from + (long)y * pitch);
+                for (int n = 0; n < bytes / 8; n++)
+                {
+                    sum = (sum ^ row[n]) * 1099511628211UL;
+                    sum ^= sum >> 29;
+                }
+            }
+
+            return sum;
+        }
 
         private static void TestFlashNow(int shot, ref Constants data)
         {
@@ -7747,6 +7766,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
                         fixed (byte* pixels = pix)
                         {
+                        if (TestHash > 0.5f)
+                            _flickerLines.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "\n  light {0} {1:x16}", shot, Hashed((byte*)box.DataPointer, box.RowPitch, wide * (floaty ? 16 : 4), tall));
                         if (floaty && TestRaw > 0.5f && shot == shots - 1)
                             RawLight(path, (byte*)box.DataPointer, box.RowPitch, wide, tall, wallDepths);
                         if (grid != null)
