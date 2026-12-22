@@ -146,17 +146,17 @@ namespace WeatherSurfaces
             Card = FrameTest.Older | FrameTest.Newer,
         };
 
-        // ---- how many grids have light and rain shelter of their own. Value: that many.
+        // ---- how many grids have light of their own (RainStops.Rank, LightLattice.Shown.cs). Value: that many. Rain shelter stays with all six.
         internal static readonly Control Grids = new Control("perfGrids", nameof(WeatherState.PerfGrids), () => WeatherState.PerfGrids, v => WeatherState.PerfGrids = v)
         {
-            On = false,
+            On = true,
             Section = Reach,
             Label = "Grids with own light",
             Names = new[] { "6 grids", "5 grids", "4 grids", "3 grids", "2 grids" },
             Values = new[] { 6f, 5f, 4f, 3f, 2f },
-            Hint = "How many ships and bases near you have soft light and rain shelter of their own. The nearest come first. Lost at the left: ships further off get neither.",
+            Hint = "How many ships and bases have soft light of their own: the one you are in first, then the nearest and largest. Lost at the left: the others are lit as if they stood in the open, so their rooms and undersides are too bright. Rain shelter stays with all of them.",
             Quality = new[] { 0, 0, 1, 2, 3, 4 },
-            Card = FrameTest.Setup | FrameTest.Older | FrameTest.Newer | FrameTest.Lighting,
+            Card = FrameTest.Setup | FrameTest.Lighting,
             CatchUpMs = FrameTest.CatchUp,
         };
 

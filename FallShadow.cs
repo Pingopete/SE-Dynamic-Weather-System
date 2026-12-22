@@ -61,6 +61,7 @@ namespace WeatherSurfaces
             public uint[] Paths;                   // directional visibility in local cells, null until RainPaths finishes
             public int[] Occupied;                 // immutable cell addresses for the opt-in projection
             public bool Mobile, Surveying, Guard;
+            public bool Beyond;                    // not among the so many that have light of their own (PerfPage.Grids; RainStops.Rank)
             public Vector3 CoverMin, CoverMax;
             public Vector3 Velocity;
             public Vector3 Slowly;                  // a slow mean of that while something falls: how it stood to what a fall has left on it
