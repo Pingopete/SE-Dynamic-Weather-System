@@ -144,7 +144,7 @@ float4 PSFlashGrid(float4 at : SV_Position) : SV_Target
             using (ShaderBin.Built built = ShaderBin.Compile(Text, "PSFlashGrid", "ps_5_0"))
                 _shader = new PixelShader(device, built.Bytecode);
             var shape = new Texture2DDescription { Width = Wide, Height = Tall, ArraySize = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.RenderTarget };
-            _parts = new Texture2D(device, shape);
+            _parts = GpuMemory.Made(new Texture2D(device, shape), "FlashGrid.parts");
             _target = new RenderTargetView(device, _parts);
             shape.Usage = ResourceUsage.Staging;
             shape.BindFlags = BindFlags.None;

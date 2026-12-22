@@ -444,7 +444,7 @@ namespace WeatherSurfaces
                 for (int part = 1; part <= 4; part++)
                     using (ShaderBin.Built built = ShaderBin.Compile(TextOf(part), "main", "cs_5_0"))
                         Parts[part] = new ComputeShader(device, built.Bytecode);
-                _groups = new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.DrawIndirectArguments | ResourceOptionFlags.BufferAllowRawViews, 0));
+                _groups = GpuMemory.Made(new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.DrawIndirectArguments | ResourceOptionFlags.BufferAllowRawViews, 0)), "LightFew.groups");
                 _groupsTo = RawTo(_groups, 4);
                 _count = Room(4);
                 _countView = RawView(_count, 4);
@@ -467,7 +467,7 @@ namespace WeatherSurfaces
             _listTo = RawTo(_list, most);
         }
 
-        private static Buffer Room(int words) => new Buffer(_device, new BufferDescription(words * 4, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0));
+        private static Buffer Room(int words) => GpuMemory.Made(new Buffer(_device, new BufferDescription(words * 4, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0)), "LightFew.Room");
 
         private static ShaderResourceView RawView(Buffer of, int words) => new ShaderResourceView(_device, of, new ShaderResourceViewDescription
         {
@@ -483,7 +483,7 @@ namespace WeatherSurfaces
 
         private static void Make(int wide, int high, Format format, out Texture2D picture, out ShaderResourceView view, out UnorderedAccessView to)
         {
-            picture = new Texture2D(_device, new Texture2DDescription { Width = wide, Height = high, ArraySize = 1, MipLevels = 1, Format = format, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess });
+            picture = GpuMemory.Made(new Texture2D(_device, new Texture2DDescription { Width = wide, Height = high, ArraySize = 1, MipLevels = 1, Format = format, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess }), "LightFew.Make");
             view = new ShaderResourceView(_device, picture);
             to = new UnorderedAccessView(_device, picture);
         }
