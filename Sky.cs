@@ -4360,6 +4360,29 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static RenderTargetView _probeTarget, _skyLightTarget;
         private static ShaderResourceView _probeView, _skyLightView;
         private static int _probeTurn;
+        private static Vector3D _probeCamera;           // where the camera was, which way the sun stood and what the weather's clock said when the sky's light was last worked out
+        private static Vector3 _probeSun;
+        private static double _probeClock;
+        private static bool _probeFlashed;              // it was worked out while there was lightning
+
+        /// <summary>
+        /// Whether the sky's light for the world is worked out anew in this frame: one frame in four, or in eight, sixteen or thirty-two ("Sky light updates" of the PERFORMANCE page,
+        /// PerfPage.CloudShadow). Then still in the next of those one in four if the camera has gone two hundred metres since, the sun a quarter of a degree, or the weather ten of its seconds, and at once after a flash.
+        /// </summary>
+        private static bool SkyLightDue(Vector3D camera, Vector3 sun)
+        {
+            if (++_probeTurn % 4 != 0)
+                return false;
+            double clock = CloudMaps.DrawnClock;
+            int longer = (int)PerfPage.Value(PerfPage.CloudShadow);
+            if (longer > 1 && _skyLightReady && !_probeFlashed && _probeTurn % (4 * longer) != 0 && Vector3D.DistanceSquared(camera, _probeCamera) < 40000.0
+                && Vector3.DistanceSquared(sun, _probeSun) < 1.9e-5f && Math.Abs(clock - _probeClock) < 10.0)
+                return false;
+            _probeCamera = camera;
+            _probeSun = sun;
+            _probeClock = clock;
+            return true;
+        }
 
         // Rain and cloud at the camera come back through three staging textures.
         private static PixelShader _hereShader, _rainMapShader, _rainMostShader;
@@ -5873,7 +5896,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 bool bare = Planets.Now.Bare != null;
                 _bodiesOwn = bare && _bodiesIn > 0;
                 bool nightly = _recData.Night.Star.W > 0.5f;
-                if (WeatherState.OwnAir && (WeatherState.SkyLight > 0.00001f && _skyReaches > 0f || BodiesWanted || nightly) && (++_probeTurn % 4 == 0 || WeatherSurfaces.Lightning.Active) && !(_skyLightReady && Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f))
+                if (WeatherState.OwnAir && (WeatherState.SkyLight > 0.00001f && _skyReaches > 0f || BodiesWanted || nightly) && (SkyLightDue(camera, sun) || WeatherSurfaces.Lightning.Active) && !(_skyLightReady && Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f))
                 {
                     if (_probe == null)
                     {
@@ -5936,6 +5959,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                     _skyLightReady = true;
                     SkyLightMade++;
+                    _probeFlashed = WeatherSurfaces.Lightning.Active;
                 }
 
                 GpuTime.Close(_context, "the sky's light for the world (most frames none: it is worked out one frame in four)");

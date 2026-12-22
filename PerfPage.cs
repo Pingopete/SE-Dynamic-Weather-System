@@ -46,17 +46,18 @@ namespace WeatherSurfaces
             Card = FrameTest.OurSky,
         };
 
-        // ---- cloud shadow on the world, and the sky's light for the world. Value: how many times as long between two of each as at full (the shadow then: every frame; the sky's light: one frame in four).
+        // ---- the sky's light for the world. Value: how many times as long between two as at full, one frame in four (Sky.cs, SkyLightDue). (Cloud shadow on the ground is not in it, though the setting is named for both: it is
+        // laid on the game's own picture of the sunlight, which is new in every frame; what could be kept of it is worth under a tenth of a millisecond.)
         internal static readonly Control CloudShadow = new Control("perfCloudShadow", nameof(WeatherState.PerfCloudShadow), () => WeatherState.PerfCloudShadow, v => WeatherState.PerfCloudShadow = v)
         {
-            On = false,
+            On = true,
             Section = Often,
-            Label = "Cloud shadow, sky light",
+            Label = "Sky light updates",
             Names = new[] { "full rate", "half rate", "a quarter", "an eighth" },
             Values = new[] { 1f, 2f, 4f, 8f },
-            Hint = "How often cloud shadow on the ground and the sky's light on the world are worked out. Lost at the left: both follow the drifting cloud in small steps. A lightning flash is always shown at once.",
+            Hint = "How often the light that the whole sky gives the world is worked out: from about 15 times a second down to twice. A flash, a sunset or a jump is followed at once. Lost at the left: the light follows drifting cloud in small steps.",
             Quality = new[] { 0, 1, 2, 2, 3, 3 },
-            Card = FrameTest.Shadow | FrameTest.OurSky,
+            Card = FrameTest.OurSky,
         };
 
         // ---- cloud refresh: the far map's photographs, which are most of what the cloud costs while anything moves. Value: how many times as long each is kept (CloudDrawMapPlan.cs, Longer; CloudDraw.Govern).
