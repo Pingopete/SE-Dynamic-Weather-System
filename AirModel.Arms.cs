@@ -8,7 +8,7 @@ namespace WeatherSurfaces
     {
         // How far a place is in the hands of a low (0 to 1), whether it lies on one of its arms or between two (-1 to 1.4), and how far it is in its eye; how the air there differs from the air round it;
         // and how much steady rain there is round about.
-        private readonly float[] _armOf = new float[N], _arm = new float[N], _eye = new float[N], _own = new float[N], _shield = new float[N], _armMean = new float[N];
+        private readonly float[] _armOf = new float[N], _arm = new float[N], _eye = new float[N], _own = new float[N], _shield = new float[N], _armMean = new float[N], _armC = new float[CN];
 
         /// <summary>
         /// The arms of the lows. The wind itself winds warm and cold, wet and dry air up into arms, but in the middle of a low they are soon narrower than a cell of the map and gone, and what is
@@ -25,10 +25,11 @@ namespace WeatherSurfaces
             Array.Clear(_armOf, 0, N); Array.Clear(_arm, 0, N); Array.Clear(_eye, 0, N); Array.Clear(_armMean, 0, N);
 
             // What the air itself has of arms, bands and lumps, against the country round it.
-            Array.Copy(Steady, _shield, N); Smooth(_shield, W, H, Cos, 0.6f * room, 2);
+            // (What is evened out over kilometres is done on the coarse map: it is some thirty times as quick.)
+            Mean(Steady, _armC); Smooth(_armC, CW, CH, CCos, 0.45f * room, 2); Spread(_armC, _shield);
             for (int i = 0; i < N; i++) _own[i] = AirRules.OwnFull * Math.Min(TopFull[i], 1.3f) + AirRules.OwnRain * Steady[i] + AirRules.OwnRises * Math.Min(Rises[i], 1.5f);
             Smooth(_own, W, H, Cos, Math.Max(0.12f * room, 0.8f * Step), 1);       // (the ground stands in it, cell by cell)
-            Array.Copy(_own, _scratch, N); Smooth(_scratch, W, H, Cos, 0.7f * room, 2);
+            Mean(_own, _armC); Smooth(_armC, CW, CH, CCos, 0.55f * room, 2); Spread(_armC, _scratch);
             for (int i = 0; i < N; i++) { float own = _own[i] - _scratch[i]; _own[i] = AirRules.OwnMost * own / (float)Math.Sqrt(1f + own * own); }
             if (arms <= 0f || LowCount == 0) return;
 
@@ -59,12 +60,15 @@ namespace WeatherSurfaces
                 for (int n = 0; n < count; n++)
                 {
                     ref ArmsOf a = ref of[n];
-                    float reach = most * a.Size, lat = (float)Math.Asin(MathHelper.Clamp(a.At.Y, -1f, 1f));
+                    float reach = most * a.Size, lat = (float)Math.Asin(MathHelper.Clamp(a.At.Y, -1f, 1f)), lon = (float)Math.Atan2(a.At.Z, a.At.X);
+                    float span = Math.Abs(lat) + reach >= 1.5f ? (float)Math.PI : (float)Math.Asin(Math.Min(Math.Sin(reach) / Math.Cos(lat), 1.0));       // (as in Push)
+                    int mid = (int)((lon / (2f * Math.PI) + 0.5f) * W), half = Math.Min((int)(span / (2f * Math.PI) * W) + 2, W / 2);
                     for (int y = cy * 4; y < cy * 4 + 4; y++)
                     {
                         if (Math.Abs(Lat[y] - lat) > reach) continue;
-                        for (int x = 0; x < W; x++)
+                        for (int dx = -half; dx < half; dx++)
                         {
+                            int x = (mid + dx) & (W - 1);
                             float wx = Cos[y] * CosLon[x], wy = Sin[y], wz = Cos[y] * SinLon[x], r2 = Math.Max(2f - 2f * (wx * a.At.X + wy * a.At.Y + wz * a.At.Z), 0f) / (a.Size * a.Size);
                             if (r2 >= most * most) continue;
                             float of1 = Ease(0f, 0.6f, 1f - r2 / (most * most)) * a.Strong; if (of1 < 0.002f) continue;
