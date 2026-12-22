@@ -774,7 +774,7 @@ namespace WeatherSurfaces
                         continue;
                     int few = (int)PerfPage.LightPixels.Values[step];
                     Save(name + "-off", off);
-                    _say("      one in " + few + ": " + F(ms, "0.000") + " ms, " + F(fullMs - ms, "0.000") + " less (asking first " + F(firsts[step], "0.000") + ", looking " + F(looks[step] - firsts[step], "0.000") + ", asking after all " + F(asks[step] - looks[step], "0.000") + ", lighting " + F(ms - asks[step], "0.000") + "); " + F(100.0 * asked / lit, "0.0") + "% of the surfaces were asked after all" + (asked > wide * high / 8 ? " (TOO MANY: in the game every pixel asks for itself)" : "") + "; off by more than 1 step "
+                    _say("      one in " + few + ": " + F(ms, "0.000") + " ms, " + F(fullMs - ms, "0.000") + " less (asking first " + F(firsts[step], "0.000") + ", looking " + F(looks[step] - firsts[step], "0.000") + ", asking after all " + F(asks[step] - looks[step], "0.000") + ", lighting " + F(ms - asks[step], "0.000") + "); " + F(100.0 * asked / lit, "0.0") + "% of the surfaces were asked after all" + (asked > wide * high / LightFew.OneIn ? " (TOO MANY: in the game every pixel asks for itself)" : "") + "; off by more than 1 step "
                         + F(100.0 * over1 / lit, "0.00") + "%, more than 4 " + F(100.0 * over4 / lit, "0.000") + "%, more than 16 " + F(100.0 * over16 / lit, "0.0000") + "% (" + over16 + " pixels), at the most " + F(worst, "0.0"));
                 }
 
@@ -804,7 +804,7 @@ namespace WeatherSurfaces
                     noWork = true;
                     int gone = Until(true, 12);
                     int many = LightFew.AskedAfterAll(c);
-                    bool tooMany = many > wide * high / 8;
+                    bool tooMany = many > wide * high / LightFew.OneIn;
                     _failed |= tooMany != gone > 0;
                     string said = "      in the game: " + F(100.0 * many / (wide * high), "0.0") + "% of the picture would have to ask after all, " + (tooMany ? "too many; " : "few enough; ")
                         + (gone > 0 ? "every pixel asks for itself from frame " + (gone + 1) + " on" : "it stays so");
@@ -841,7 +841,7 @@ namespace WeatherSurfaces
                     Vector3[] listed = Read(device, target, wide, high);
                     int other = Enumerable.Range(0, listed.Length).Count(k => listed[k] != straight[k]);
                     // (Where more would have to ask than there is room for, which of them get it is any order the card works in; the game does not stay there.)
-                    if (other == 0 || LightFew.AskedAfterAll(c) > wide * high / 8)
+                    if (other == 0 || LightFew.AskedAfterAll(c) > wide * high / LightFew.OneIn)
                         continue;
                     _failed = true;
                     _say("      one in " + (int)PerfPage.LightPixels.Values[step] + " OUT OF A LIST: " + other + " PIXELS ARE NOT WHAT THEY ARE DRAWN STRAIGHT");

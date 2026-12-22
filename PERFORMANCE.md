@@ -298,7 +298,7 @@ one go on the joined build, all of the cloud and rain drawing at its lowest
 saves 0.95 ms of 4.64 under a rain deck and 0.38 of 3.09 before a front.
 
 The lower steps keep pictures on the card. At 3840 x 2160, counted from the
-code: air and haze 177 MB, bounce and sky light at a quarter 29, wetness 66,
+code: air and haze 177 MB, bounce and sky light at a quarter 27, wetness 66,
 rain in the air 11, so about 290 MB with all of them down. They are let go
 within half a minute of going back to full quality, but for the rain's 11.
 At full quality it is 3.5 MB more than before. Where the card's memory is

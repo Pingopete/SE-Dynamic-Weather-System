@@ -22,7 +22,7 @@ namespace WeatherSurfaces
     /// Reading the lattices is the dear part of what this plugin adds to the game's lighting. Just before that lighting this asks them for one
     /// pixel in each square of four. Then it looks at each of the others: where the two beside it lie on its own surface, face as it does and say
     /// nearly the same, it will go by them; where not (edges, railings, grooves, the rim of a shadow) it is put on a list, and those are asked as well (Shaders\LightFew.hlsl).
-    /// Grass and leaves, of which no two pixels lie on one surface, go by what grows or lies beside them about as far off. If the list still comes to more than one pixel in eight (Crowded), asking so
+    /// Grass and leaves, of which no two pixels lie on one surface, go by what grows or lies beside them about as far off. If the list still comes to more than one pixel in ten (Crowded), asking so
     /// would take longer than every pixel asking by itself: then every pixel does, and once in two seconds it is looked whether that is still so.
     /// The lighting only fetches the answers. Everything else of it, the textures, the sun and its shadows, stays at full size.
     ///
@@ -535,14 +535,15 @@ namespace WeatherSurfaces
             _high = down;
             Make(across / 2, down / 2, Format.R32G32_UInt, out _few, out _fewView, out _fewTo);
             Make((wide + 7) / 8, (high + 7) / 8 * 2, Format.R32G32B32A32_UInt, out _ways, out _waysView, out _waysTo);
-            // (Room for one pixel in eight to be asked after all. Of plain ground and blocks it is one in fifty to one in ten; where it is more, every pixel asks for itself in less time.)
-            _room = across * down / 8;
+            // (Room for one pixel in ten to be asked after all. Of plain ground and blocks it is one in fifty to one in ten; where it is more, every pixel asks for itself in less time.)
+            _room = across * down / OneIn;
             _own = Room(_room * 2);
             _ownView = RawView(_own, _room * 2);
             _ownTo = RawTo(_own, _room * 2);
         }
 
         private static int _room;
+        internal const int OneIn = 10;
 
         private static Buffer Room(int words) => GpuMemory.Made(new Buffer(_device, new BufferDescription(words * 4, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0)), "LightFew.list");
 
