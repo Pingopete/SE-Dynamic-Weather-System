@@ -26,7 +26,7 @@ namespace WeatherSurfaces
         private static readonly bool EightWide = Eight();
 
         /// <summary>The quick form runs.</summary>
-        public static bool Wide => EightWide && !Plain;
+        public static bool Wide => EightWide && !Plain && AirRules.TryPlain == 0f;
 
         private static bool Eight()
         {

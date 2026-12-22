@@ -21,6 +21,7 @@ namespace WeatherSurfaces
             _watch.Restart(); _at = 0;
             Clock += Dt; Steps++; SinceKept++; Looked = false;
             Vector3 sun = Sun.At(Clock);
+            if (Spent != null) { Hours(sun); Array.Copy(Damp, _dampWas, N); Array.Copy(HighDamp, _highWas, CN); Array.Clear(_heapsUp, 0, CN); }
 
             Pressure(); Mark(0);
             Push(); Mark(1);
@@ -36,8 +37,9 @@ namespace WeatherSurfaces
             if (Wide) Bands(cy => CarryWide(cy * 4, cy * 4 + 4));
             else Bands(cy =>
             {
+                if (AirRules.TryDampLow > 0f) DampLow(back, cy);
                 Carry.Cubic(WarmKept, Warm, _fromX, _fromY, cy * 4, cy * 4 + 4);
-                Carry.Cubic(DampKept, Damp, _fromX, _fromY, cy * 4, cy * 4 + 4);
+                if (AirRules.TryDampLow <= 0f) Carry.Cubic(DampKept, Damp, _fromX, _fromY, cy * 4, cy * 4 + 4);
                 Carry.Cubic(ChillKept, Chill, _fromX, _fromY, cy * 4, cy * 4 + 4);
                 for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++)
                 {
@@ -46,7 +48,9 @@ namespace WeatherSurfaces
                     Damp[i] = q < 0.05f ? 0.05f : q; Chill[i] = c < 0f ? 0f : c;
                 }
             }); Mark(5);
+            if (Spent != null) for (int i = 0; i < N; i++) Spend(0, i, Damp[i] - _dampWas[i]);
             CarryHigh(); Mark(6);
+            if (Spent != null) for (int i = 0; i < CN; i++) SpentHigh[0][i] += HighDamp[i] - _highWas[i];
             SunOnAir(sun);
             Spread(HighDamp, HighDampF); Spread(HighWarm, HighWarmF); Spread(SunLag, SunLagF); Mark(7);
 
@@ -127,8 +131,8 @@ namespace WeatherSurfaces
                     for (int x = 0; x < W; x++)
                     {
                         int i = x + y * W, ci = cy * CW + (x >> 2);
-                        float t = warmA[i], q = dampA[i], ch = chillA[i], heats = airHeats[i], water = airWater[i];
-                        water += (1f - water) * 0.6f * soilA[i];
+                        float thins = AirRules.TryThins > 0f ? Thins[i] : 1f, t = warmA[i], q = dampA[i] * thins, ch = chillA[i], heats = airHeats[i], water = airWater[i];
+                        water += (1f - water) * AirRules.TrySoil * soilA[i];
 
                         // ---- the ground and the sun
                         // The sun on the ground stands against the slope's own upright, so that the side that faces it warms first in the morning and the other lies in shade; only while the sun is over the
@@ -164,7 +168,7 @@ namespace WeatherSurfaces
                         float climbs = slope > 0f ? slope : 0f;
                         float broad = 1f - (1f - 0.8f * lift) * (1f - 0.9f * front) * (1f - 0.25f * climbs);
                         if (slope < 0f) sink -= 0.5f * slope; sink += AirRules.ColdSinks * cold * (1f - before);
-                        float arid = aridA[i]; broad *= 1f - 0.7f * arid; if (sink < 0.8f * arid) sink = 0.8f * arid;
+                        float arid = aridA[i] * AirRules.TryArid; broad *= 1f - 0.7f * arid; if (sink < 0.8f * arid) sink = 0.8f * arid;
 
                         // ---- how high the air is stirred
                         float reach = 0.06f + 0.40f * Root(intoAir) * (1f - 0.35f * water) + (under > 0f ? 0.12f * under : 0.03f * under) + 0.08f * broad - 0.10f * sink;
@@ -187,7 +191,7 @@ namespace WeatherSurfaces
                         float act = rises * 1.4f; if (act > 1f) act = 1f;                    // (by day the base is where air off the warm ground condenses; at night what is left lies by the air's own fullness)
                         float rb = ra + (rs - ra) * act, baseOver = rb < 1f ? scale * (1f - rb) : 0f;
                         float thin = (mixed * perD - 0.2f) * 4f; thin = thin < 0f ? 0f : thin > 1f ? 1f : thin;
-                        float top = ra + (0.5f - 0.3f * thin * (1f - high1)) * mixed * perScale * (ra < 1f ? 1f : 0f) + 0.22f * broad - 0.18f * sink - AirRules.AridDries * arid;
+                        float top = ra + AirRules.TryHighTells * (high1 - 0.45f) + (0.5f - 0.3f * thin * (1f - high1)) * mixed * perScale * (ra < 1f ? 1f : 0f) + 0.22f * broad - 0.18f * sink - AirRules.AridDries * arid;
                         float cover = (top - AirRules.CloudFrom) * perFull; cover = cover <= 0f ? 0f : cover >= 1f ? 1f : cover * cover * (3f - 2f * cover);
                         // Heaps want air that rises: without it only air that is nearly full holds cloud.
                         float sheet = (top - AirRules.SheetFrom) * AirRules.SheetBy; sheet = sheet < 0f ? 0f : sheet > 1f ? 1f : sheet;
@@ -242,22 +246,30 @@ namespace WeatherSurfaces
 
                         // ---- what that does to the air
                         // (What the air loses and how it is cooled go by where the showers pour, not by all the ground where a little of their rain is seen.)
-                        float falls = (1.1f * steady + 3.2f * pours * (0.5f + 0.5f * deep) + 0.12f * drizzle) * By.Rain;     // (a heap that rains under its lid rains half as hard as a tower)
+                        float falls = (1.1f * steady + 3.2f * pours * (0.5f + 0.5f * deep) + 0.12f * drizzle) * By.Rain * AirRules.TryRainDries;     // (a heap that rains under its lid rains half as hard as a tower)
                         // Heaps carry water up out of the low air; broad lift carries it up too, but what flows in below is as wet as what left.
                         float heaps = ra * 0.5f * rises * cover * (0.3f + breaks) * per, upward = heaps + ra * 4f * broad * broad * per;
                         CLift[ci] += upward * 0.0625f; CRain[ci] += (steady + 1.5f * pours) * 0.0625f; CShow[ci] += pours * deep * 0.0625f;
                         float lost = (q * (falls + (top > 1f ? 1.5f * (top - 1f) : 0f)) + q * (1f - 0.7f * high1) * AirRules.Dries * (0.25f + intoAir + 0.8f * sink + (colder[i] > AirRules.HighLandFrom ? AirRules.HighLandDries * (colder[i] - AirRules.HighLandFrom) : 0f))) * per + heaps * full * 0.5f;
                         float can = full * holds, give = water * (0.4f + 0.1f * blow) * (AirRules.GivesDark + AirRules.GivesSun * heat) * gives; if (give > 1f) give = 1f;
                         float dq = (can > q ? (can - q) * give : 0f) - (q > full ? (q - full) * dews : 0f) - lost; if (q + dq < 0.05f) dq = 0.05f - q;
+                        if (Spent != null && moves)
+                        {
+                            float stirred = q * (1f - 0.7f * high1) * AirRules.Dries * per;
+                            Spend(1, i, can > q ? (can - q) * give : 0f); Spend(2, i, q > full ? -(q - full) * dews : 0f); Spend(3, i, -q * 1.1f * steady * By.Rain * per); Spend(4, i, -q * 3.2f * pours * (0.5f + 0.5f * deep) * By.Rain * per); Spend(5, i, -q * 0.12f * drizzle * By.Rain * per);
+                            Spend(6, i, top > 1f ? -q * 1.5f * (top - 1f) * per : 0f); Spend(7, i, -stirred * 0.25f); Spend(8, i, -stirred * intoAir); Spend(9, i, -stirred * 0.8f * sink); Spend(10, i, colder[i] > AirRules.HighLandFrom ? -stirred * AirRules.HighLandDries * (colder[i] - AirRules.HighLandFrom) : 0f); Spend(11, i, -heaps * full * 0.5f);
+                            _heapsUp[ci] += heaps * 0.0625f;
+                        }
                         float dt2 = (climate - t) * takes * (0.6f + 0.6f * heats);
                         float wet3 = pours * 3f; if (wet3 > 1f) wet3 = 1f;
                         float dch = (wet3 * By.Rain * 9f * (0.35f + 0.65f * (1f - (rs > 1f ? 1f : rs))) - ch) * chillGone; if (ch + dch < 0f) dch = -ch;
 
-                        q += dq; t += dt2; ch += dch;
+                        if (AirRules.TryConvWets != 0f) { float runs = conv0[i]; runs = runs > 6f ? 6f : runs < -6f ? -6f : runs; dq += q * runs * AirRules.TryConvWets * per; }
+                        q += dq; t += dt2; ch += dch; if (thins != 1f) { q /= thins; dq /= thins; }
                         if (keep) { warmKept[i] = t; dampKept[i] = q; chillKept[i] = ch; warmSince[i] = 0f; dampSince[i] = 0f; chillSince[i] = 0f; }
                         else { warmSince[i] += dt2; dampSince[i] += dq; chillSince[i] += dch; }
                         warmA[i] = t; dampA[i] = q; chillA[i] = ch;
-                        float soil = soilA[i]; soil += (Sat(falls) * 3f - soil * (0.25f + 0.8f * heat)) * per; soilA[i] = soil > 1f ? 1f : soil < 0f ? 0f : soil;
+                        float soil = soilA[i]; soil += (Sat(falls / AirRules.TryRainDries) * 3f - soil * (0.25f + 0.8f * heat) * AirRules.TrySoilDries) * per; soilA[i] = soil > 1f ? 1f : soil < 0f ? 0f : soil;
                     }
                 }
         }
@@ -300,7 +312,12 @@ namespace WeatherSurfaces
                     float s = 0f; int j = x * 4 + y * 4 * W;
                     for (int r = 0; r < 4; r++, j += W) s += Conv[j] + Conv[j + 1] + Conv[j + 2] + Conv[j + 3];
                     float h = HighDamp[i], sinking = Math.Max(-s * 0.0625f, 0f);
-                    h += CLift[i] * 4f * (1.15f - h) - (h - 0.25f) * per * AirRules.HighDries - 1.2f * CRain[i] * Math.Max(h - 0.3f, 0f) * per - sinking / (1f + sinking) * (h - 0.1f) * per * 0.8f;
+                    if (Spent != null)
+                    {
+                        SpentHigh[1][i] += _heapsUp[i] * 4f * (1.15f - h); SpentHigh[2][i] += (CLift[i] - _heapsUp[i]) * 4f * (1.15f - h); SpentHigh[3][i] -= (h - 0.25f) * per * AirRules.HighDries;
+                        SpentHigh[4][i] -= 1.2f * CRain[i] * Math.Max(h - 0.3f, 0f) * per; SpentHigh[5][i] -= sinking / (1f + sinking) * (h - 0.1f) * per * 0.8f;
+                    }
+                    h += CLift[i] * 4f * (1.15f - h) - (h - 0.25f) * per * AirRules.HighDries - 1.2f * AirRules.TryRainDries * CRain[i] * Math.Max(h - 0.3f, 0f) * per - sinking / (1f + sinking) * (h - 0.1f) * per * 0.8f;
                     HighDamp[i] = MathHelper.Clamp(h, 0f, 1.2f);
                     // Air that sinks is pressed together and warms: a lid over the belts of high pressure. Air that is lifted cools.
                     float lifting = Math.Max(s * 0.0625f, 0f);
