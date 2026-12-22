@@ -1116,6 +1116,7 @@ Three PSThree(float4 at : SV_Position) { Three o; o.a = at.x / 64.0; o.b = 0.6; 
                             before = whole;
                         }
                         Say("  " + name + " " + step.Name.PadRight(8) + way.Name + ", the worst of " + frames.Length + " frames: " + said + "; from one frame to the next " + N(flicker / (frames.Length - 1), "0.00") + "% changes by over a tenth, and " + N(flickerFull / (frames.Length - 1), "0.00") + "% when worked out whole");
+                        Judge(worst < 0.6, name + " " + step.Name + " " + way.Name + ": no more than 0.6 % of the blocks wetter or drier than worked out whole in any frame (" + N(worst, "0.00") + "%)");
                         }
                         stand(new Vector3D(0, view.Z, 0));
                         look(view.X, view.Y);

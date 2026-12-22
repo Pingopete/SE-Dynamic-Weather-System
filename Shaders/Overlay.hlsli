@@ -869,7 +869,13 @@ uint WS_HadWet(float2 at, float3 camRel, float3 geomN, out float open, out float
             float now = dot(float4(camRel, 1.0), float4(frame_.Environment.view_projection_matrix._m03_m13_m23_m33));
             float stands = exp2((far >> 2) / 16383.0 * 20.0 - 4.0) + now - was.z, behind = WS_KeptFar(was.z) - 4.0 * apart;
             float3 there = WS_KeptPlace(camRel * (stands / max(now, 1e-3)));
-            found = stands > 0.0625 && there.z > 0.0625 && all(there.xy >= 0.0) && all(there.xy < 1.0) && WS_KeptBefore(there.xy, behind) && WS_KeptBefore(at / frame_.Screen.resolution, behind) ? 2u : 0u;
+            // (That is where it was, if it is flat to the view and all goes slowly. Past a post at a hundred metres a second the two looks can meet two different things, and ground just come out from
+            // behind the first was left as if it were hidden still. So what is found there is followed once more, and must be as far off as it would be if it stood on this line now.)
+            float held = WS_KeptWet.Load(int3((int2)(there.xy * frame_.Screen.resolution), 0)).y;
+            stands = exp2(held * 20.0 - 4.0) + now - was.z;
+            there = WS_KeptPlace(camRel * (stands / max(now, 1e-3)));
+            held = WS_KeptWet.Load(int3((int2)(there.xy * frame_.Screen.resolution), 0)).y;
+            found = stands > 0.0625 && there.z > 0.0625 && all(there.xy >= 0.0) && all(there.xy < 1.0) && abs(held - WS_KeptFar(there.z)) < 0.004 && WS_KeptBefore(there.xy, behind) && WS_KeptBefore(at / frame_.Screen.resolution, behind) ? 2u : 0u;
         }
     }
     return found;
