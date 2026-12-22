@@ -40,7 +40,7 @@ namespace WeatherSurfaces
             {
                 Spacing[k] = SpacingShare[k] * depth * sizeBy;
                 Life[k] = LifeStock[k] * (float)Math.Sqrt(depth / StockDepth) * lifeBy;
-                _rides[k] = 1.5f * LifeStock[k] * (float)Math.Sqrt(depth / StockDepth);
+                _rides[k] = AirRules.CellRides * LifeStock[k] * (float)Math.Sqrt(depth / StockDepth);
                 _patches[k] = (int)Math.Min(4.0 * Math.PI * radius * (double)radius / ((double)Spacing[k] * Spacing[k]), 1.9e9);
             }
 
@@ -339,7 +339,7 @@ namespace WeatherSurfaces
 
         // A cell's whole way is worked out anew from the wind of the moment, so what the wind changes by moves a cell by as much as it is seconds from the middle of its life. With clouds that live
         // three times as long they slid 30 to 50 m/s off the wind that should have carried them. So those seconds are bounded, softly, by what they come to with the ordinary life: a cloud that lives
-        // long goes with the wind through the middle of its life, slower toward its beginning and its end, and slides no more than one that lives the ordinary time.
+        // long goes with the wind through the middle of its life, slower toward its beginning and its end, and slides little more than one that lives the ordinary time.
         private float Rides(float seconds, int kind)
         {
             float part = seconds / _rides[kind];

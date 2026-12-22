@@ -573,7 +573,7 @@ public static class WsSettingsCheck
             must["modelLowsSize"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.885f, 1.1f, 1.2418f, 0.5f, 0.2435f, 1.5f, 2.0285f, 0.6f, 0.4425f, 2f, 2.7582f, 3f, 3f, 99f, 3f, -3f, 0f };
             must["modelLowsStrength"] = new[] { 1f, 1f, 0f, 0f, 0.9f, 0.8996f, 1.1f, 1.2418f, 0.5f, 0.3397f, 1.5f, 2.0285f, 0.6f, 0.5134f, 2f, 2.7582f, 3f, 3f, 99f, 3f, -3f, 0f };
             must["wxCellSize"] = new[] { 1f, 1f, 0f, 0.25f, 0.9f, 0.8678f, 1.1f, 1.4056f, 0.5f, 0.25f, 1.5f, 2.7254f, 0.6f, 0.3592f, 2f, 3f, 3f, 3f, 99f, 3f, -3f, 0.25f };
-            must["wxCellLife"] = new[] { 1f, 1f, 0f, 0.1f, 0.9f, 0.9097f, 1.1f, 1.3121f, 0.5f, 0.4058f, 1.5f, 2.3275f, 0.6f, 0.5621f, 2f, 3.2694f, 3f, 4f, 99f, 4f, -3f, 0.1f };
+            must["wxCellLife"] = new[] { 1f, 1f, 0f, 0.1f, 0.9f, 0.9097f, 1.1f, 1.4865f, 0.5f, 0.4058f, 1.5f, 3.0695f, 0.6f, 0.5621f, 2f, 4f, 3f, 4f, 99f, 4f, -3f, 0.1f };
             float[] pairs;
             if (!must.TryGetValue(was, out pairs)) { Fault(was + ": its meaning has changed, and this check does not know what its values must come to"); continue; }
             for (int n = 0; n < pairs.Length; n += 2)

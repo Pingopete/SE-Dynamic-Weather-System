@@ -719,7 +719,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Cloud size", 0.25f, 3f, 2, () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, null,
                 "How far apart heaps and storms stand, and so how big they are.\nLowest: half as big, many small ones. 3: over half as big again, fewer.");
             AddSlider(ref y, "Cloud life", 0.1f, 4f, 2, () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, null,
-                "How long each cloud lives.\nLowest: a third as long, the sky changes fast. 4: two and a half times as long.");
+                "How long each cloud lives.\nLowest: a third as long, the sky changes fast. 4: nearly twice as long.");
             Marked(SliderMarks.CellLife, nameof(WeatherState.WxCellLife));
 
             AddSubtitle(ref y, "Lows, the great storms");
