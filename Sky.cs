@@ -7748,6 +7748,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
                         fixed (byte* pixels = pix)
                         {
+                        if (TestHash > 0.5f)
+                            _flickerLines.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "\n  light {0} {1:x16}", shot, Hashed((byte*)box.DataPointer, box.RowPitch, wide * (floaty ? 16 : 4), tall));
+                        if (TestHash > 1.5f)
+                            HashAll(device, shot, _flickerLines);
                         if (floaty && TestRaw > 0.5f && shot == shots - 1)
                             RawLight(path, (byte*)box.DataPointer, box.RowPitch, wide, tall, wallDepths);
                         if (grid != null)
@@ -9215,19 +9219,31 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
         // ---- The air grid ----
         //
-        // Three pictures with depth (the air's light, how much shows through it, lightning's light on it), all of them
+        // Two pictures with depth (the air's light, how much shows through it), and a third for lightning's light on it while it is wanted,
         // worked out afresh every frame from the camera outwards. Each draw writes one slice of each grid and also
         // a one-slice texture for the next draw to read without binding a grid as both input and output.
-        private static readonly Texture3D[] AirBox = new Texture3D[3];
-        private static readonly ShaderResourceView[] AirBoxView = new ShaderResourceView[3];
-        private static RenderTargetView[][] _airSheet;      // [sheet][0..2 owned grid views, 3..5 borrowed flat views]
+        // (Until 22 December lightning's was there in all weathers, and one more for the grid that is worked out over several frames: 56 MB each at the finest. AirFlashRoom.
+        // One number in four of the other two is empty. With the six in use kept in two pictures of four and two numbers, 28 MB less a grid, the picture was the same to the last
+        // bit, but working the grid out took 0.06 ms longer at 3840 x 2160, measured in turns: not kept.)
+        private static readonly Texture3D[] AirBox = new Texture3D[2];
+        private static readonly ShaderResourceView[] AirBoxView = new ShaderResourceView[2];
+        private static RenderTargetView[][] _airSheet;      // [sheet][0, 1 owned grid views, 3, 4 borrowed flat views; 2 and 5 lightning's, lent while there is a flash: AirSheets]
         // (The grid worked out over several frames, PerfPage.Air: the one being made, while the other is read. Made when first asked for.)
-        private static readonly Texture3D[] AirNext = new Texture3D[3];
-        private static readonly ShaderResourceView[] AirNextView = new ShaderResourceView[3];
+        private static readonly Texture3D[] AirNext = new Texture3D[2];
+        private static readonly ShaderResourceView[] AirNextView = new ShaderResourceView[2];
         private static RenderTargetView[][] _airNextSheet;
-        private static readonly Texture3D[][] AirFlat = { new Texture3D[3], new Texture3D[3] };
-        private static readonly RenderTargetView[][] AirFlatTarget = { new RenderTargetView[3], new RenderTargetView[3] };
-        private static readonly ShaderResourceView[][] AirFlatView = { new ShaderResourceView[3], new ShaderResourceView[3] };
+        private static readonly Texture3D[][] AirFlat = { new Texture3D[2], new Texture3D[2] };
+        private static readonly RenderTargetView[][] AirFlatTarget = { new RenderTargetView[2], new RenderTargetView[2] };
+        private static readonly ShaderResourceView[][] AirFlatView = { new ShaderResourceView[2], new ShaderResourceView[2] };
+        // (Lightning's light on the air. The grid that is worked out over several frames never has any: while a flash is lit all of the air is worked out at once, AirWork.)
+        private const double AirFlashKept = 120.0;      // seconds without a thunderstorm in reach before it is let go of
+        private static Texture3D _airFlashBox;
+        private static ShaderResourceView _airFlashView;
+        private static RenderTargetView[] _airFlashSheet;
+        private static readonly Texture3D[] AirFlashFlat = new Texture3D[2];
+        private static readonly RenderTargetView[] AirFlashFlatTarget = new RenderTargetView[2];
+        private static readonly ShaderResourceView[] AirFlashFlatView = new ShaderResourceView[2];
+        private static long _airFlashAsked, _airFlashFailed;
         private static PixelShader _airFillShader;
         private static int _airWide, _airTall, _airDeep;
         public static string AirStatus = "off";
@@ -9253,28 +9269,96 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             _airMade = _airIdle = 0;
             if (_airNextSheet != null)
                 foreach (RenderTargetView[] sheet in _airNextSheet)
-                    for (int n = 0; n < 3; n++)
+                    for (int n = 0; n < 2; n++)
                         sheet?[n]?.Dispose();
             _airNextSheet = null;
-            for (int n = 0; n < 3; n++)
+            for (int n = 0; n < 2; n++)
             {
                 Dispose(ref AirNextView[n]);
                 Dispose(ref AirNext[n]);
             }
         }
 
+        private static void AirFlashRelease()
+        {
+            _airFlashed = false;
+            if (_airFlashSheet != null)
+                foreach (RenderTargetView sheet in _airFlashSheet)
+                    sheet?.Dispose();
+            _airFlashSheet = null;
+            Dispose(ref _airFlashView);
+            Dispose(ref _airFlashBox);
+            for (int f = 0; f < 2; f++)
+            {
+                Dispose(ref AirFlashFlatView[f]);
+                Dispose(ref AirFlashFlatTarget[f]);
+                Dispose(ref AirFlashFlat[f]);
+            }
+        }
+
+        // The picture for lightning's light: made when a thunderstorm comes into reach (Lightning.Near; at the latest with the flash itself), and let go of a while after
+        // the last one has gone. False: it is wanted and the card would not give it. The air then goes without lightning's light on it for as long, and it is asked for again every ten
+        // seconds: made in play as it is, an error in the making would otherwise stop the whole grid.
+        private static bool AirFlashRoom(Device device, bool wanted)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (!wanted)
+            {
+                if (_airFlashBox != null && !_airFlashed && (now - _airFlashAsked) / (double)System.Diagnostics.Stopwatch.Frequency > AirFlashKept)
+                    AirFlashRelease();
+                return true;
+            }
+
+            _airFlashAsked = now;
+            if (_airFlashBox != null)
+                return true;
+            if (_airFlashFailed != 0 && (now - _airFlashFailed) / (double)System.Diagnostics.Stopwatch.Frequency < 10.0)
+                return false;
+            long step = PerfTrace.On ? Perf.Now() : 0;
+            try
+            {
+                _airFlashBox = AirPicture(device, _airWide, _airTall, _airDeep, "Sky.AirFlash");
+                _airFlashView = new ShaderResourceView(device, _airFlashBox);
+                _airFlashSheet = new RenderTargetView[_airDeep];
+                for (int k = 0; k < _airDeep; k++)
+                    _airFlashSheet[k] = AirInto(device, _airFlashBox, k);
+                for (int f = 0; f < 2; f++)
+                {
+                    AirFlashFlat[f] = AirPicture(device, _airWide, _airTall, 1, "Sky.AirFlat[]");
+                    AirFlashFlatTarget[f] = new RenderTargetView(device, AirFlashFlat[f]);
+                    AirFlashFlatView[f] = new ShaderResourceView(device, AirFlashFlat[f]);
+                }
+            }
+            catch (Exception ex)
+            {
+                AirFlashRelease();
+                if (_airFlashFailed == 0)
+                    Plugin.Log("No room on the graphics card for lightning's light on the air (" + ex.Message + "): the air goes without it, and it is asked for again every ten seconds.");
+                _airFlashFailed = now;
+                return false;
+            }
+
+            _airFlashFailed = 0;
+            PerfTrace.Leg(ref step, "air: room for lightning");
+            return true;
+        }
+
+        // The grid's pictures, for whoever reads it (AirRead, at t30 to t32). Lightning's only while there is some in it: nothing bound reads nought.
+        private static ShaderResourceView AirSee(int n) => n < 2 ? AirBoxView[n] : _airFlashed ? _airFlashView : null;
+
         private static void AirRelease()
         {
             _airFilled = false;
             _airTurns = 0;
             AirNextRelease();
+            AirFlashRelease();
             if (_airSheet != null)
                 foreach (RenderTargetView[] sheet in _airSheet)
                     if (sheet != null)
-                        for (int n = 0; n < 3; n++)
+                        for (int n = 0; n < 2; n++)
                             sheet[n]?.Dispose();
             _airSheet = null;
-            for (int n = 0; n < 3; n++)
+            for (int n = 0; n < 2; n++)
             {
                 Dispose(ref AirBoxView[n]);
                 Dispose(ref AirBox[n]);
@@ -9319,13 +9403,11 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 {
                     AirRelease();
                     _airSheet = AirMake(device, wide, tall, deep, AirBox, AirBoxView);
-                    for (int n = 0; n < 3; n++)
+                    for (int n = 0; n < 2; n++)
                     {
-                        var flat = AirBox[n].Description;
-                        flat.Depth = 1;
                         for (int f = 0; f < 2; f++)
                         {
-                            AirFlat[f][n] = GpuMemory.Made(new Texture3D(device, flat), "Sky.AirFlat[]");
+                            AirFlat[f][n] = AirPicture(device, wide, tall, 1, "Sky.AirFlat[]");
                             AirFlatTarget[f][n] = new RenderTargetView(device, AirFlat[f][n]);
                             AirFlatView[f][n] = new ShaderResourceView(device, AirFlat[f][n]);
                         }
@@ -9338,6 +9420,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _airTall = tall;
                     _airDeep = deep;
                 }
+
+                bool flash = WeatherSurfaces.Lightning.Active || data.FlashAt0.W + data.FlashAt1.W > 0f;      // (the one is set anew on this thread while the other is a frame's own: either)
+                flash &= AirFlashRoom(device, flash || WeatherSurfaces.Lightning.Near);
 
                 context.OutputMerger.SetBlendState(null);
                 context.Rasterizer.SetViewport(0, 0, wide, tall);
@@ -9354,7 +9439,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 context.PixelShader.Set(_airFillShader);
                 bool rests = _airFilled && FrameTest.Skips(FrameTest.Air);        // (the frame test: the grid as it was last worked out is read)
-                bool other = rests ? _airOver > 1 : AirWork(device, context, ref data, wide, tall, deep);
+                bool other = rests ? _airOver > 1 : AirWork(device, context, ref data, wide, tall, deep, flash);
 
                 for (int n = 0; n < 3; n++)
                     context.PixelShader.SetShaderResource(33 + n, null);
@@ -9373,7 +9458,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
                 context.UpdateSubresource(ref data, _constants);
                 for (int n = 0; n < 3; n++)
-                    context.PixelShader.SetShaderResource(30 + n, AirBoxView[n]);
+                    context.PixelShader.SetShaderResource(30 + n, AirSee(n));
                 if (ShelterFeed.MenuOpen())
                     AirStatus = wide + " by " + tall + " by " + deep + " sheets, " + (_airOver > 1 ? "worked out over " + _airOver + " frames" : "all of it each frame");
             }
@@ -9389,34 +9474,36 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             }
         }
 
-        // One grid's three pictures, and its sheets to draw into (the last three places of each are lent the flat ones: AirRun).
+        private static Texture3D AirPicture(Device device, int wide, int tall, int deep, string name) => GpuMemory.Made(new Texture3D(device, new Texture3DDescription
+        {
+            Width = wide,
+            Height = tall,
+            Depth = deep,
+            MipLevels = 1,
+            Format = Format.R16G16B16A16_Float,
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+        }), name);
+
+        private static RenderTargetView AirInto(Device device, Texture3D box, int sheet) => new RenderTargetView(device, box, new RenderTargetViewDescription
+        {
+            Format = Format.R16G16B16A16_Float,
+            Dimension = RenderTargetViewDimension.Texture3D,
+            Texture3D = new RenderTargetViewDescription.Texture3DResource { MipSlice = 0, FirstDepthSlice = sheet, DepthSliceCount = 1 },
+        });
+
+        // One grid's two pictures, and its sheets to draw into (their last three places are lent the flat ones: AirRun).
         private static RenderTargetView[][] AirMake(Device device, int wide, int tall, int deep, Texture3D[] box, ShaderResourceView[] see)
         {
             var sheets = new RenderTargetView[deep][];
             for (int k = 0; k < deep; k++)
                 sheets[k] = new RenderTargetView[6];
-            for (int n = 0; n < 3; n++)
+            for (int n = 0; n < 2; n++)
             {
-                box[n] = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
-                {
-                    Width = wide,
-                    Height = tall,
-                    Depth = deep,
-                    MipLevels = 1,
-                    Format = Format.R16G16B16A16_Float,
-                    Usage = ResourceUsage.Default,
-                    BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-                }), "Sky.AirBox[]");
+                box[n] = AirPicture(device, wide, tall, deep, "Sky.AirBox[]");
                 see[n] = new ShaderResourceView(device, box[n]);
                 for (int k = 0; k < deep; k++)
-                {
-                    sheets[k][n] = new RenderTargetView(device, box[n], new RenderTargetViewDescription
-                    {
-                        Format = Format.R16G16B16A16_Float,
-                        Dimension = RenderTargetViewDimension.Texture3D,
-                        Texture3D = new RenderTargetViewDescription.Texture3DResource { MipSlice = 0, FirstDepthSlice = k, DepthSliceCount = 1 },
-                    });
-                }
+                    sheets[k][n] = AirInto(device, box[n], k);
             }
 
             return sheets;
@@ -9428,7 +9515,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// the camera will look when it is read, by how it has been turning, and a little wider than the view. Where the view has all the same turned out of the one there is or is not in the one to come, after a jump, and
         /// while there is lightning, all of it is worked out at once. True: the grid is another camera's.
         /// </summary>
-        private static bool AirWork(Device device, DeviceContext context, ref Constants data, int wide, int tall, int deep)
+        private static bool AirWork(Device device, DeviceContext context, ref Constants data, int wide, int tall, int deep, bool flash)
         {
             var now = new AirCamera
             {
@@ -9440,7 +9527,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             if (cut)
                 _airTurns = 0;
             AirWas[_airTurns++ % AirWas.Length] = now;
-            bool flash = WeatherSurfaces.Lightning.Active;
             if (over <= 1 && _airNextSheet != null && ++_airIdle > 1800)
                 AirNextRelease();       // (its memory is let go of half a minute after it was last wanted)
             // (The next one is made for where the view was going when it was begun. A view that stopped or turned back meanwhile is not in it. It was read all the same, for one frame, and the sky at the
@@ -9458,7 +9544,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     while (!AirHolds(ref now, ref seen) && (frames -= 0.5f) >= 0f);
                 }
 
-                AirSheets(context, ref data, seen, _airSheet, 0, deep, deep);
+                AirSheets(context, ref data, seen, _airSheet, 0, deep, deep, flash);
                 _airSeen = seen;
                 _airFlashed = flash;
                 _airMade = 0;
@@ -9471,7 +9557,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             {
                 _airNextSheet = AirMake(device, wide, tall, deep, AirNext, AirNextView);
                 for (int k = 0; k < deep; k++)
-                    for (int n = 0; n < 3; n++)
+                    for (int n = 0; n < 2; n++)
                         _airNextSheet[k][3 + n] = _airSheet[k][3 + n];
                 context.PixelShader.Set(_airFillShader);
             }
@@ -9485,7 +9571,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             then.LensY = now.LensY;
             if (!AirHolds(ref then, ref _airSeen) && AirHolds(ref then, ref _airNext) && AirHolds(ref now, ref _airNext))
                 until = deep;
-            AirSheets(context, ref data, _airNext, _airNextSheet, Math.Max(_airMade, 0), until, deep);
+            AirSheets(context, ref data, _airNext, _airNextSheet, Math.Max(_airMade, 0), until, deep, false);
             _airMade = until;
             _airOver = over;
             if (until >= deep)
@@ -9493,7 +9579,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _airMade = 0;
                 _airSeen = _airNext;
                 RenderTargetView[][] sheets = _airSheet; _airSheet = _airNextSheet; _airNextSheet = sheets;
-                for (int n = 0; n < 3; n++)
+                for (int n = 0; n < 2; n++)
                 {
                     Texture3D box = AirBox[n]; AirBox[n] = AirNext[n]; AirNext[n] = box;
                     ShaderResourceView see = AirBoxView[n]; AirBoxView[n] = AirNextView[n]; AirNextView[n] = see;
@@ -9504,7 +9590,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         }
 
         // Sheets of the grid worked out one after the other, each from the one in front of it, for a camera that looks `seen`'s way from where this frame's stands.
-        private static void AirSheets(DeviceContext context, ref Constants data, AirCamera seen, RenderTargetView[][] sheets, int from, int until, int deep)
+        private static void AirSheets(DeviceContext context, ref Constants data, AirCamera seen, RenderTargetView[][] sheets, int from, int until, int deep, bool flash)
         {
             Constants fill = data;
             fill.Right = new Vector4(seen.Right, data.Right.W);
@@ -9520,10 +9606,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // The previous inputs become this draw's targets. Release them before switching.
                 for (int n = 0; n < 3; n++)
                     context.PixelShader.SetShaderResource(33 + n, null);
+                // (No flash: nothing is drawn of its light, and nothing read.)
+                sheets[k][2] = flash ? _airFlashSheet[k] : null;
+                sheets[k][5] = flash && k < deep - 1 ? AirFlashFlatTarget[k & 1] : null;
                 context.OutputMerger.SetRenderTargets((DepthStencilView)null, sheets[k]);
                 if (k > 0)
                     for (int n = 0; n < 3; n++)
-                        context.PixelShader.SetShaderResource(33 + n, AirFlatView[(k - 1) & 1][n]);
+                        context.PixelShader.SetShaderResource(33 + n, n < 2 ? AirFlatView[(k - 1) & 1][n] : flash ? AirFlashFlatView[(k - 1) & 1] : null);
                 context.Draw(3, 0);
             }
         }

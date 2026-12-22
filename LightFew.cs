@@ -533,7 +533,7 @@ namespace WeatherSurfaces
                 for (int part = 1; part <= 4; part++)
                     using (ShaderBin.Built built = ShaderBin.Compile(TextOf(part), "main", "cs_5_0"))
                         Parts[part] = new ComputeShader(device, built.Bytecode);
-                _groups = new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.DrawIndirectArguments | ResourceOptionFlags.BufferAllowRawViews, 0));
+                _groups = GpuMemory.Made(new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.DrawIndirectArguments | ResourceOptionFlags.BufferAllowRawViews, 0)), "LightFew.groups");
                 _groupsTo = RawTo(_groups, 4);
                 _count = Room(4);
                 _countView = RawView(_count, 4);

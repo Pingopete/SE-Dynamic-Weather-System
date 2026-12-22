@@ -804,7 +804,7 @@ namespace WeatherSurfaces
                 card.SetShaderResource(15, _rainMapView);
                 card.SetShaderResource(22, _rainMostView);
                 for (int n = 0; n < 3; n++)
-                    card.SetShaderResource(30 + n, AirBoxView[n]);
+                    card.SetShaderResource(30 + n, AirSee(n));
                 if (lines != null)
                 {
                     card.SetShaderResource(5, lines[0]);

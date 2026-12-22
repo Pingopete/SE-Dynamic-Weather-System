@@ -574,6 +574,7 @@ namespace WeatherSurfaces
         public static void Step(Device device, float seconds, float level, float frost)
         {
             _draw = false;
+            RestPictures(seconds);
             try
             {
                 GrowIce(Math.Min(seconds, 0.25f));
@@ -1844,6 +1845,9 @@ float4 PSBake(VOut i) : SV_Target
                 if (Math.Abs(projection.M11) < 1e-4f || Math.Abs(projection.M22) < 1e-4f)
                     return;
 
+                if (!MakePictures(device))
+                    return;
+
                 DropSim.Set set = DropSim.Visor;
                 float focus = _coarse ? MathHelper.Clamp(WeatherState.VisorFocus, 0f, 5f) : 0f;
                 var data = new Constants
@@ -1865,7 +1869,7 @@ float4 PSBake(VOut i) : SV_Target
                         WearSpan, MathHelper.Clamp(WeatherState.VisorFringe, 0f, 3f)),
                     Fall = new Vector4(_easedFall.LengthSquared() > 1e-6f ? Vector3.Normalize(_easedFall) : Vector3.Zero, MathHelper.Clamp(WeatherState.RainLee, 0f, 1f)),
                     Look = new Vector4(1f / set.Resolution, set.Period / set.Resolution, WeatherState.RainVisorBend, _mist),
-                    More = new Vector4(_frost, set.OnlyAxis, _coarse ? 1f : 0f, _dirtView != null ? 1f : 0f),
+                    More = new Vector4(_frost, set.SliceOf(set.OnlyAxis), _coarse ? 1f : 0f, _dirtView != null ? 1f : 0f),
                 };
 
                 // On a context of the plugin's own, played back with "restore state afterwards", so
@@ -1910,7 +1914,7 @@ float4 PSBake(VOut i) : SV_Target
                 _context.PixelShader.SetSampler(1, _wrapped);
                 _context.PixelShader.SetSampler(2, _mirrored);
 
-                // The first time: draw the visor's wear into its picture, and its coarser copies.
+                // When its picture is new: draw the visor's wear into its picture, and its coarser copies.
                 if (!_wearMade)
                 {
                     _context.PixelShader.Set(_psBake);
@@ -2004,7 +2008,8 @@ float4 PSBake(VOut i) : SV_Target
         }
 
         // The game's colour buffer has changed (first use, or a new resolution): take a view to draw
-        // into it and make a copy of the same size to read the world from.
+        // into it. The visor's own pictures of the old size are let go of; the new ones wait for a
+        // visor to be drawn (MakePictures).
         private static bool Adopt(Device device, ShaderResourceView world)
         {
             long step = PerfTrace.On ? Perf.Now() : 0;
@@ -2045,9 +2050,125 @@ float4 PSBake(VOut i) : SV_Target
 
             _sceneDescription = description;
             _sceneFormat = format;
+            ReleasePictures();
+            _sceneKey = world.NativePointer;
+            if (!_rehearsed)
+            {
+                // (Once, when the game's picture is first taken up, which is where they were always made: the first visor of a session then finds the way of making them already walked. It is
+                // some milliseconds of processor time the first time ever, and a tenth of one after that.)
+                _rehearsed = true;
+                if (!MakePictures(device))
+                    Faults.Clear(Faults.VisorGlass);        // (a card with no room for them now is no fault yet: there may be no visor for hours)
+                ReleasePictures();
+                ReleaseWear();
+            }
+
+            PerfTrace.Leg(ref step, "visor: change target");
+            return true;
+        }
+
+        // ---- the visor's own pictures: on the card only while there is a visor to draw ----
+        //
+        // The copies of the picture, the blurred ones and the visor's wear are 133 MB at 3840 x 2160. Sky and
+        // visor share the view into the game's picture (Adopt), and for that they used to be made with it, visor
+        // or no visor. Now they are made in the frame that first draws a visor, all at once, so that it is whole
+        // from that frame on, and are let go of when none has been drawn for a while (RestPictures).
+        // (The card itself gains little: what is never drawn into takes nothing there, and what is let go of stays with the driver. GpuMemory.)
+        // Nothing in them is older than the frame but the wear, and that is drawn anew.
+        // A card that has no room for them costs the visor alone, and it is tried again (Faults): made in play as they are now, an
+        // error in the making would otherwise put out the sky, which is drawn from the same place (WorldFinished).
+
+        private const float PicturesKept = 120f;        // seconds without a visor, as the maps of its water (DropSim.RestMaps): the helmet opened and closed again finds them there
+        private static float _unseen;
+        private static bool _rehearsed;
+
+        private static bool MakePictures(Device device)
+        {
+            if (_copy != null && _wearTexture != null)
+                return true;
+            if (Faults.Holds(Faults.VisorGlass))
+                return false;
+            long step = PerfTrace.On ? Perf.Now() : 0;
+            try
+            {
+                if (_wearTexture == null)
+                    MakeWear(device);
+                Faults.Trip(Faults.VisorGlass);
+                if (_copy == null)
+                    MakeCopies(device);
+            }
+            catch (Exception ex)
+            {
+                // (All or none of them: half of them would be taken for the whole by the next frame.)
+                ReleasePictures();
+                ReleaseWear();
+                Plugin.Log("The visor's pictures could not be made: " + ex.Message + " " + Faults.Stop(Faults.VisorGlass, ex));
+                return false;
+            }
+
+            PerfTrace.Leg(ref step, "visor: allocate scene buffers");
+            return true;
+        }
+
+        private static void ReleasePictures()
+        {
             Dispose(ref _copyView);
             Dispose(ref _copy);
             ReleasePanes();
+        }
+
+        private static void ReleaseWear()
+        {
+            Dispose(ref _wearTarget);
+            Dispose(ref _wearView);
+            Dispose(ref _wearTexture);
+            _wearMade = false;
+        }
+
+        // Once a frame, before anything is drawn. A pause does not count (`seconds` is then 0).
+        private static void RestPictures(float seconds)
+        {
+            if (_shown || _copy == null && _wearTexture == null)
+            {
+                _unseen = 0f;
+                return;
+            }
+
+            _unseen += Math.Max(seconds, 0f);
+            if (_unseen < PicturesKept)
+                return;
+            _unseen = 0f;
+            ReleasePictures();
+            ReleaseWear();
+        }
+
+        // The visor's wear: scratches and worn specks. The frame that makes it draws it (WorldFinished).
+        private static void MakeWear(Device device)
+        {
+            _wearTexture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
+            {
+                Width = WearSide,
+                Height = WearSide,
+                ArraySize = 1,
+                MipLevels = 0,
+                Format = Format.R8G8B8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
+                OptionFlags = ResourceOptionFlags.GenerateMipMaps,
+            }), "Visor.wearTexture");
+            _wearView = new ShaderResourceView(device, _wearTexture);
+            var wearTop = new RenderTargetViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = RenderTargetViewDimension.Texture2D };
+            wearTop.Texture2D.MipSlice = 0;
+            _wearTarget = new RenderTargetView(device, _wearTexture, wearTop);
+            _wearMade = false;
+        }
+
+        // The copy of the picture to read the world from, and the others of its size.
+        private static void MakeCopies(Device device)
+        {
+            Texture2DDescription description = _sceneDescription;
+            Format format = _sceneFormat;
             description.Usage = ResourceUsage.Default;
             description.CpuAccessFlags = CpuAccessFlags.None;
             var readDescription = new ShaderResourceViewDescription { Format = format, Dimension = ShaderResourceViewDimension.Texture2D };
@@ -2097,10 +2218,6 @@ float4 PSBake(VOut i) : SV_Target
             _light = new[] { new Pane(device, _width / 2, _height / 2, format), new Pane(device, _width / 2, _height / 2, format) };
             _far = new[] { new Pane(device, _width / 4, _height / 4, format), new Pane(device, _width / 4, _height / 4, format) };
             _diff = new[] { new Pane(device, _width / 4, _height / 4, Format.R16G16B16A16_Float), new Pane(device, _width / 4, _height / 4, Format.R16G16B16A16_Float) };
-
-            _sceneKey = world.NativePointer;
-            PerfTrace.Leg(ref step, "visor: allocate scene buffers");
-            return true;
         }
 
         private static void Create(Device device)
@@ -2179,24 +2296,6 @@ float4 PSBake(VOut i) : SV_Target
             }), "Visor.snowTexture");
             _snowView = new ShaderResourceView(device, _snowTexture);
 
-            _wearTexture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
-            {
-                Width = WearSide,
-                Height = WearSide,
-                ArraySize = 1,
-                MipLevels = 0,
-                Format = Format.R8G8B8A8_UNorm,
-                SampleDescription = new SampleDescription(1, 0),
-                Usage = ResourceUsage.Default,
-                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
-                OptionFlags = ResourceOptionFlags.GenerateMipMaps,
-            }), "Visor.wearTexture");
-            _wearView = new ShaderResourceView(device, _wearTexture);
-            var wearTop = new RenderTargetViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = RenderTargetViewDimension.Texture2D };
-            wearTop.Texture2D.MipSlice = 0;
-            _wearTarget = new RenderTargetView(device, _wearTexture, wearTop);
-            _wearMade = false;
-
             _wrapped = new SamplerState(device, new SamplerStateDescription
             {
                 Filter = Filter.MinMagMipLinear,
@@ -2231,8 +2330,7 @@ float4 PSBake(VOut i) : SV_Target
         private static void Release()
         {
             Dispose(ref _target);
-            Dispose(ref _copyView);
-            Dispose(ref _copy);
+            ReleasePictures();
             Dispose(ref _scene);
             _sceneKey = IntPtr.Zero;
             Dispose(ref _vs);
@@ -2243,11 +2341,8 @@ float4 PSBake(VOut i) : SV_Target
             Dispose(ref _psDiff);
             Dispose(ref _psFinal);
             Dispose(ref _blurConstants);
-            ReleasePanes();
-            Dispose(ref _wearTarget);
-            Dispose(ref _wearView);
-            Dispose(ref _wearTexture);
-            _wearMade = false;
+            ReleaseWear();
+            _unseen = 0f;
             Dispose(ref _constants);
             Dispose(ref _blend);
             Dispose(ref _raster);

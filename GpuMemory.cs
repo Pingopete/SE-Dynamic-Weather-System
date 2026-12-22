@@ -24,6 +24,9 @@ namespace WeatherSurfaces
     ///   - What the plugin itself has made on the card: every texture and buffer it keeps goes through Made at the place it
     ///     is made, with a name; its size comes from its description. Nothing needs to be said when one is freed: it is
     ///     dropped from the count once it is disposed (or collected).
+    ///     It is not what the card truly holds (measured 22 December on the owner's, by Windows' own figure for a process that draws nothing else):
+    ///     what was made and never drawn into takes nothing, and what has been drawn into and is let go of stays with the driver, which gives it
+    ///     to the next picture of the same kind and to nothing else (not to block textures). Only what is never used is really saved.
     ///
     /// Why: on 17 December the owner's card (16 GB) was nearly full and busy just before a hang, and in the long hangs the
     /// drawing thread was busy while the process grew by gigabytes, which fits video memory being pushed out to system memory.

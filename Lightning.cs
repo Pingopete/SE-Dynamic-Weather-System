@@ -70,6 +70,9 @@ namespace WeatherSurfaces
         /// <summary>True while a flash is lit: the picture of the sky's light is then worked out every frame.</summary>
         public static volatile bool Active;
 
+        /// <summary>True while a storm that can make lightning is in reach: what its light needs on the card is got ready then, not at the first flash (Sky.AirFlashRoom).</summary>
+        public static volatile bool Near;
+
         private static double Seconds(long from, long to)
         {
             return (to - from) / (double)System.Diagnostics.Stopwatch.Frequency;
@@ -142,6 +145,8 @@ namespace WeatherSurfaces
                 _last = now;
 
                 float setting = Resolved.Now.Lightning;
+                if (setting <= 0.001f || CloudCells.Now == null)
+                    Near = false;
                 // None at a moon or planet without air. (Flashes are looked for round the camera, thirty kilometres or so each
                 // way: from there that would be a patch of another planet, straight below and far off.) What was lit or still
                 // rolling when the camera came to it is let go with everything else.
@@ -182,6 +187,8 @@ namespace WeatherSurfaces
                     else
                         all += Spots[i].Often;
                 }
+
+                Near = all > 0f;
 
                 // How often: one storm at its fiercest flashes every few seconds; a weak one, now and then.
                 // (The places found are a sample of the storm, so their strengths together stand for how much of it there is.)
@@ -637,7 +644,7 @@ namespace WeatherSurfaces
             lock (Sync)
                 Flashes.Clear();
             Spots.Clear();
-            Active = false;
+            Active = Near = false;
         }
     }
 }

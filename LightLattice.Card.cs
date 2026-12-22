@@ -130,20 +130,20 @@ namespace WeatherSurfaces
             for (int part = 1; part <= 6; part++)
                 using (ShaderBin.Built built = ShaderBin.Compile(TextOf(part), "main", "cs_5_0"))
                     Parts[part] = new ComputeShader(device, built.Bytecode);
-            _numbers = new Buffer(device, new BufferDescription(Vectors * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
-            _run = new Buffer(device, new BufferDescription(64, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
-            _discs = new Buffer(device, new BufferDescription(Discs.Length * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _numbers = GpuMemory.Made(new Buffer(device, new BufferDescription(Vectors * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "LightLattice.numbers");
+            _run = GpuMemory.Made(new Buffer(device, new BufferDescription(64, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "LightLattice.run");
+            _discs = GpuMemory.Made(new Buffer(device, new BufferDescription(Discs.Length * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "LightLattice.discs");
             Array.Clear(Discs, 0, Discs.Length);
             _context.UpdateSubresource(Discs, _discs);
-            _sky = new Buffer(device, new BufferDescription(SkyList * 16, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16));
-            _skyNumbers = new Buffer(device, new BufferDescription(SkyList * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _sky = GpuMemory.Made(new Buffer(device, new BufferDescription(SkyList * 16, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16)), "LightLattice.sky");
+            _skyNumbers = GpuMemory.Made(new Buffer(device, new BufferDescription(SkyList * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "LightLattice.skyNumbers");
             _skyView = new ShaderResourceView(device, _sky);
             _skyTo = new UnorderedAccessView(device, _sky);
         }
 
         private static void Make(Field made)
         {
-            made.Points = new Buffer(_device, new BufferDescription(made.Count * Words * 4, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0));
+            made.Points = GpuMemory.Made(new Buffer(_device, new BufferDescription(made.Count * Words * 4, ResourceUsage.Default, BindFlags.ShaderResource | BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferAllowRawViews, 0)), "LightLattice.Points");
             made.PointsView = new ShaderResourceView(_device, made.Points, new ShaderResourceViewDescription
             {
                 Format = Format.R32_Typeless, Dimension = SharpDX.Direct3D.ShaderResourceViewDimension.ExtendedBuffer,
@@ -229,10 +229,10 @@ namespace WeatherSurfaces
 
         private static Texture3D Picture(int x, int y, int z, Format format, bool into = true)
         {
-            return new Texture3D(_device, new Texture3DDescription
+            return GpuMemory.Made(new Texture3D(_device, new Texture3DDescription
             {
                 Width = x, Height = y, Depth = z, MipLevels = 1, Format = format, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | (into ? BindFlags.UnorderedAccess : BindFlags.None),
-            });
+            }), "LightLattice.Picture");
         }
 
         private static void SendBlocks(Told told)
