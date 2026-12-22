@@ -636,6 +636,12 @@ namespace WeatherSurfaces
             {
                 AddSlider(ref y, "Ground snow brightness", 0.6f, 8f, 2, () => WeatherState.SnowBright, v => WeatherState.SnowBright = v, 8f, null,
                     "How bright snow on the ground is. 1: the game's own. ~2.2: white.");
+                AddSlider(ref y, "Light in laid snow (x)", 0f, 2f, 2, () => WeatherState.SnowLightOurs, v => WeatherState.SnowLightOurs = v, 0f, null,
+                    "How much light sinks into the snow that storms lay, and glows out again: soft shade on small shapes, blue in hollows, brighter towards a low sun. 0: off. 1: as in real snow.");
+                AddSlider(ref y, "Light in planet snow (x)", 0f, 2f, 2, () => WeatherState.SnowLightPlanet, v => WeatherState.SnowLightPlanet = v, 0f, null,
+                    "The same for the snow that is part of the planet's own ground. Ice is left as it is.");
+                AddSlider(ref y, "Snow sparkle (x)", 0f, 2f, 2, () => WeatherState.SnowLightSparkle, v => WeatherState.SnowLightSparkle = v, 0f, null,
+                    "Tiny glints from crystals on both kinds of snow, close by, in direct sun or moonlight. Less on thawing or wet snow. 0: off.");
             }
 
             // (A material's own rows that the table lays out: Materials.cs, MaterialRows.cs.)

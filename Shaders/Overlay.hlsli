@@ -114,6 +114,7 @@ cbuffer WS_Extra : register(b12)
     float4 ws_high;             // how the record writes heights, as parts of the way from the lowest ground of the planet to the highest: x = the radius where that begins, metres from the planet's middle, y = how much of the way a metre is, z = how many times the height goes into it that an edge of lying snow is spread over, w = how much of the way that height is
     float4 ws_flat;             // x = the radius that the game flattens far ground towards (WS_HighAt); w = 1 when there is a record of the ground of the planet given above
     float4 ws_slopes;           // how steep ground can be that snow lies on (x, y) and dust (z, w): the cosine of the slope at which none does any more, and what brings the cosine from there to 1 where all of it does
+    float4 ws_snowLight;        // light in lying snow (SnowLight.hlsli): x = how much of it in the snow we lay, y = in the planet's own, z = sparkle; w = 1 while any of the three is asked for, and only then is what is snow marked for the lighting
 };
 
 // Bit 4 enables projected shelter. The low bits select optional comparisons.
@@ -1776,6 +1777,20 @@ float2 WS_SnowFace(float3 camRel)
     return float2(1.03 - 0.08 * packed, 0.26);
 }
 
+// What of a pixel is snow, for the lighting (SnowLight.hlsli): in the one number of the game's picture of surfaces that nothing reads without several samples to a pixel (where it is
+// 1, or 0 for what is cut out by a mask). Four bits each: the lower, one more than how much snow of ours lies here, 0 to 14; the upper, how much of the planet's own snow is to be
+// seen, 0 to 15, or, on anything but the ground, 15 for a character. Only while the lighting is asked for it: else the number is left as the game has it, to the bit.
+static float wsLaidSnow = 0.0;
+
+void WS_MarkSnow(inout MaterialOutputInterface output, float own, float planets, bool terrain)
+{
+#ifndef MS_SAMPLE_COUNT
+    [branch]
+    if (ws_snowLight.w > 0.5 && max(own, planets) > 0.02)
+        output.coverage = 1 + (uint)(saturate(own) * 14.0 + 0.5) + 16 * (terrain ? (uint)(saturate(planets * (1.0 - own)) * 15.0 + 0.5) : WS_SKINNED ? 15 : 0);
+#endif
+}
+
 void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal, bool terrain)
 {
     // Nothing built up anywhere, or a hologram / projection (those carry a negative dither value).
@@ -1969,6 +1984,8 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             float layerGloss;
             float opacity = WS_Layer(camRel, n, lies, loose, wet, shelter, crevice, snowFace, layerColor, layerGloss);
 
+            wsLaidSnow = opacity * (1.0 - WS_DustShare(lies));
+
             output.base_color = lerp(output.base_color, layerColor, opacity);
             output.metalness = lerp(output.metalness, 0.0, opacity);
             output.gloss = lerp(output.gloss, layerGloss, opacity);
@@ -2139,6 +2156,14 @@ void WS_ApplyOverlay(PixelInterface pixel, inout MaterialOutputInterface output,
 {
     [branch] if (WS_TEST_OBJECTS) return;
     WS_Apply(pixel, output, geomNormal, false);
+    WS_MarkSnow(output, wsLaidSnow, 0.0, false);
+}
+
+// (Called after that one. `snow`: how much of the ground here is of a material that is snow, as the plugin has marked them, SnowGround.cs. Not by its colour, which ice and pale rock
+// have as well.)
+void WS_MarkGround(inout MaterialOutputInterface output, float snow)
+{
+    WS_MarkSnow(output, wsLaidSnow, snow, true);
 }
 
 void WS_ApplyTerrain(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal)
@@ -2190,6 +2215,10 @@ void WS_ApplyOverlay(PixelInterface pixel, inout MaterialOutputInterface output,
 }
 
 void WS_ApplyTerrain(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal)
+{
+}
+
+void WS_MarkGround(inout MaterialOutputInterface output, float snow)
 {
 }
 

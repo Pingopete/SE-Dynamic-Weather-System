@@ -55,6 +55,8 @@ namespace WeatherSurfaces
         private static int _wide, _high, _idle;
         private static bool _failed, _sought, _told;
         [ThreadStatic] private static int _with;        // which of the two shaders here the list the game is now setting its lighting down in is ready for (what it reads is bound), and one more; 0: neither
+        [ThreadStatic] private static bool _snow;       // and whether it is to be the one of the two that has the light in lying snow as well (SnowLight.hlsli), which is another shader, so that nobody pays for it who has not asked for it
+        private const int Snow = 2;
         private const int Fetches = 0, Asks = 1;        // the one that fetches the answers, the one that asks for itself
         private static FieldInfo _surfaces;
         private static PropertyInfo _numbers;
@@ -77,6 +79,7 @@ namespace WeatherSurfaces
         internal static void BeforeLighting(object list)
         {
             _with = 0;
+            _snow = false;
             bool all = LightLattice.FewTold == 0 || Few == 0;
             if (!all)
                 _idle = 0;
@@ -126,6 +129,7 @@ namespace WeatherSurfaces
                 }
 
                 all = all || !Work(device, game, depth, faces, frame, wide, high);
+                _snow = SnowGround.Wanted && LightingReady(device, (all ? Asks : Fetches) + Snow) && ShelterFeed.BindNumbers(game);
                 if (all)
                     LightLattice.BindLean(game.PixelShader, FrameTest.Skips(FrameTest.LatticeRead));
                 _with = 1 + (all ? Asks : Fetches);
@@ -139,8 +143,8 @@ namespace WeatherSurfaces
 
         // ---- the lighting's own shaders -------------------------------------------------------------------------------------
 
-        private static readonly Task<byte[]>[] Making = new Task<byte[]>[2];
-        private static readonly PixelShader[] Lighting = new PixelShader[2];
+        private static readonly Task<byte[]>[] Making = new Task<byte[]>[4];
+        private static readonly PixelShader[] Lighting = new PixelShader[4];
         private static Device _lightingOf;
         private static FieldInfo _gamesId;
         private static MethodInfo _gamesShader;
@@ -186,9 +190,10 @@ namespace WeatherSurfaces
         // The game has set everything it lights the world with, and draws next. Whichever thread it does that on.
         private static void BeforeDraw(object list)
         {
-            int with = _with - 1;
+            int with = _with - 1 + (_snow ? Snow : 0);
+            bool ready = _with > 0;
             _with = 0;
-            if (with < 0)
+            if (!ready)
                 return;
             try
             {
@@ -280,10 +285,12 @@ namespace WeatherSurfaces
         }
 
         /// <summary>The game's lighting shader as this plugin patches it (ShaderOverride.PatchPostBase), all in one text, with the answers fetched instead of the lattices read (0), or with
-        /// the lattices asked first of all (1).</summary>
+        /// the lattices asked first of all (1); and two more (2, 3) with the light in lying snow.</summary>
         internal static string LightingText(string vanilla, int which)
         {
             string at = Path.Combine(vanilla, ShaderOverride.LightingShader);
+            bool snow = which >= Snow;
+            which %= Snow;
             string surface = ShaderOverride.PatchPostBase(File.ReadAllText(Path.Combine(vanilla, ShaderOverride.PostBaseRelativePath)), ShaderOverride.CanMarkTerrain(vanilla)).Replace("\r\n", "\n");
             string main = File.ReadAllText(at).Replace("\r\n", "\n");
             surface = Once(surface, "wsLattice = LLAsk(position, normal, reflect(-view, normal));", which == Fetches ? "wsLattice = WS_FewAsk(normal);" : "wsLattice = wsLean;");
@@ -296,6 +303,16 @@ namespace WeatherSurfaces
             else
                 // (Before the first word of the shader: what it finds is kept, WS_AskSky takes it from there.)
                 main = Once(main, "\n#if !defined(MS_SAMPLE_COUNT) || defined(PIXEL_FREQ_PASS)\n\tSurfaceInterface input = read_gbuffer(vertex.position.xy);", "\n\tWS_LeanAsk((uint2)vertex.position.xy);\n#if !defined(MS_SAMPLE_COUNT) || defined(PIXEL_FREQ_PASS)\n\tSurfaceInterface input = read_gbuffer(vertex.position.xy);");
+            if (snow)
+            {
+                // (The light from all round is kept as it is worked out; and the finished light, before the game's fog, goes through ours.)
+                surface = Once(surface, "return albedo * all * WS_SnowBoost(albedo);", "wsRound = albedo * all * WS_SnowBoost(albedo);\n    return wsRound;");
+                surface = Once(surface, "float3 WS_AmbientDiffuse(", "static float3 wsRound = 0.0;\nfloat3 WS_AmbientDiffuse(");
+                const string shadows = "Texture2D<float> ShadowsMainView : register(MERGE(t, SHADOW_SLOT));", ends = "output = Fog(shaded, input.depth);";
+                main = Once(main, shadows, shadows + "\n#define WS_SNOW_NUMBERS c" + ShelterFeed.SnowLightIndex / 4 + "\n" + ShaderText.Get("SnowLight.hlsli"));
+                main = Once(main, ends, "output = Fog(WS_SnowLit(shaded, input, shadow, lightAO, indirectAO, (int2)vertex.position.xy, WS_SURFACE_KIND), input.depth);");
+            }
+
             using (var includes = new Includes(vanilla, surface))
             {
                 string whole = ShaderBytecode.Preprocess(main, null, includes, out string errors, at);
@@ -359,6 +376,8 @@ namespace WeatherSurfaces
             string vanilla = ShadersOfTheGame();
             LightingInto(into, vanilla, Asks);
             LightingInto(into, vanilla, Fetches);
+            LightingInto(into, vanilla, Asks + Snow);
+            LightingInto(into, vanilla, Fetches + Snow);
         }
 
         // ---- what is asked each frame ---------------------------------------------------------------------------------------

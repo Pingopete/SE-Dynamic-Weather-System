@@ -59,6 +59,7 @@ WetMade PSWet(WetSeen i)
     made.gloss = 0.3;
     made.ao = 1.0;
     made.emissive = 0.0;
+    made.coverage = 1u;
 #if STUB_KIND == 3
     WS_ApplyTerrain(pixel, made, i.n);
 #else

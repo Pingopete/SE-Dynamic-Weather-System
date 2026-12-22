@@ -105,7 +105,7 @@ void StubBegin()
 
 struct MaterialVertexPayload { float3 normal; float3 positionw; };
 struct PixelInterface { float3 screen_position; float2 custom_alpha; MaterialVertexPayload custom; };
-struct MaterialOutputInterface { float3 base_color; float3 normal; float gloss; float metalness; float ao; float emissive; };
+struct MaterialOutputInterface { float3 base_color; float3 normal; float gloss; float metalness; float ao; float emissive; uint coverage; };
 
 float2 screen_to_uv(float2 at)
 {
@@ -275,6 +275,7 @@ StubKept PSSolid(float4 at : SV_Position)
     made.gloss = rest.x;
     made.ao = rest.y;
     made.emissive = rest.z;
+    made.coverage = 1u;
 
 #if STUB_KIND == 3
     WS_ApplyTerrain(pixel, made, place.xyz);
@@ -288,6 +289,49 @@ StubKept PSSolid(float4 at : SV_Position)
     kept.c = float4(made.ao, made.emissive, place.w, fine.w);
     return kept;
 }
+
+#ifdef STUB_GAME
+
+// For tools\snow-light-check.ps1 (OverlayCheck.Snow.cs): the overlay on the surfaces of Shaders\SnowStub.hlsl, handed on as the game keeps them (GBufferWrite.hlsli), for the game's own
+// lighting shader to light. STUB_GAME is the kind of surface there: 1 a block, 3 ground that our snow lies on, 4 the planet's own ground.
+struct StubGame { float4 a : SV_Target0, b : SV_Target1, c : SV_Target2; };
+
+StubGame PSGame(float4 at : SV_Position)
+{
+    StubBegin();
+    int3 here = int3((int2)at.xy, 0);
+    float4 place = StubPlace.Load(here), fine = StubFine.Load(here), look = StubLook.Load(here), rest = StubRest.Load(here);
+    if (abs(fine.w - STUB_GAME) > 0.5)
+        discard;
+
+    PixelInterface pixel;
+    pixel.screen_position = float3(at.xy, 1.0 / place.w);
+    pixel.custom_alpha = 0.0;
+    pixel.custom.normal = place.xyz;
+    pixel.custom.positionw = StubRay(screen_to_uv(at.xy)) * place.w;
+    MaterialOutputInterface made;
+    made.base_color = look.rgb;
+    made.metalness = look.a;
+    made.normal = fine.xyz;
+    made.gloss = rest.x;
+    made.ao = rest.y;
+    made.emissive = 0.0;
+    made.coverage = 1u;
+#if STUB_KIND == 3
+    WS_ApplyTerrain(pixel, made, place.xyz);
+    WS_MarkGround(made, rest.w);
+#else
+    WS_ApplyOverlay(pixel, made, place.xyz);
+#endif
+    float3 n = normalize(made.normal), v = float3(dot(n, stub_right.xyz), dot(n, stub_above.xyz), -dot(n, stub_ahead.xyz));
+    StubGame kept;
+    kept.a = float4(made.base_color, 0.0);
+    kept.b = float4(v.xy / sqrt(v.z * 8.0 + 8.0) + 0.5, made.ao, STUB_KIND == 3 ? 1.0 : 0.0);
+    kept.c = float4(made.metalness, made.gloss, made.emissive, made.coverage / 255.0);
+    return kept;
+}
+
+#endif
 
 #if STUB_KIND == 3 && defined(STUB_PLANET)
 
@@ -347,6 +391,7 @@ float4 PSBall(float4 at : SV_Position) : SV_Target
     made.gloss = 0.2;
     made.ao = 1.0;
     made.emissive = 0.0;
+    made.coverage = 1u;
     WS_ApplyTerrain(pixel, made, n);
 
     float light = 0.12 + 0.95 * saturate(dot(normalize(made.normal), stub_sun.xyz)) * smoothstep(-0.05, 0.15, dot(way, stub_sun.xyz));

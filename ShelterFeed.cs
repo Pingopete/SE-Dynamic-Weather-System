@@ -82,7 +82,7 @@ namespace WeatherSurfaces
         internal const int Land2Index = WetIndex + 8;        // the far square, after the two vectors of wet settings: its place, east, north, then its cells
         private const int LandVectors = 3 + SquareSide * SquareSide / 4 + 2 + 3 + SquareSide * SquareSide / 4;     // (and two more after the cells of the first: how far off wet ground shines, and how much of it stands in puddles)
         internal const int WetIndex = LandIndex + 12 + SquareSide * SquareSide;
-        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors + 1 + GroundRecord.FillVectors;
+        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors + 1 + GroundRecord.FillVectors + 1;
         private const int AirIndex = RainIndex + 4;
         private const int MotionIndex = AirIndex + 4;
         private const int MotionMIndex = MotionIndex + MotionVectors * 4;
@@ -101,6 +101,7 @@ namespace WeatherSurfaces
         internal const int LiesIndex = LookIndex + 16;
         internal const int NearIndex = LiesIndex + 4;
         internal const int HighIndex = NearIndex + (GroundRecord.FillVectors - 3) * 4, FlatIndex = HighIndex + 4, SlopesIndex = FlatIndex + 4;      // (written by GroundRecord.Fill with the rest)
+        internal const int SnowLightIndex = SlopesIndex + 4;         // light in lying snow: SnowGround.Fill
         private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
         internal const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
@@ -120,7 +121,7 @@ namespace WeatherSurfaces
             At("ws_landAt", LandIndex), At("ws_landEast", LandIndex + 4), At("ws_landNorth", LandIndex + 8), At("ws_land", LandIndex + 12), At("ws_wet", WetIndex), At("ws_wet2", WetIndex + 4),
             At("ws_landAt2", Land2Index), At("ws_landEast2", Land2Index + 4), At("ws_landNorth2", Land2Index + 8), At("ws_land2", Land2Index + 12),
             At("ws_wetOn", WetOnIndex), At("ws_snowOn", SnowOnIndex), At("ws_dustOn", DustOnIndex), At("ws_loose", LooseIndex), At("ws_look", LookIndex), At("ws_lies", LiesIndex),
-            At("ws_near", NearIndex), At("ws_nearWay", NearIndex + 4), At("ws_nearAt", NearIndex + 8), At("ws_high", HighIndex), At("ws_flat", FlatIndex), At("ws_slopes", SlopesIndex),
+            At("ws_near", NearIndex), At("ws_nearWay", NearIndex + 4), At("ws_nearAt", NearIndex + 8), At("ws_high", HighIndex), At("ws_flat", FlatIndex), At("ws_slopes", SlopesIndex), At("ws_snowLight", SnowLightIndex),
         };
 
         private static KeyValuePair<string, int> At(string name, int index)
@@ -973,6 +974,7 @@ namespace WeatherSurfaces
             f[LiesIndex + 3] = 0f;      // (a shader built from a text before the record had heights would take them for dust: to it there is no record)
             GroundRecord.Fill(f + NearIndex, camera - planetCentre);
             f[FlatIndex + 3] = lies ? 1f : 0f;
+            SnowGround.Fill(f + SnowLightIndex, use);
 
             for (int i = 0; i < lamps; i++)
             {
@@ -1201,6 +1203,15 @@ namespace WeatherSurfaces
             {
                 Perf.RenderSpent(bindStarted);
             }
+        }
+
+        /// <summary>The plugin's numbers for the game's lighting, which reads a few of them for lying snow (SnowLight.hlsli).</summary>
+        internal static bool BindNumbers(DeviceContext context)
+        {
+            Buffer constants = _constants;
+            if (constants != null)
+                context.PixelShader.SetConstantBuffer(ConstantSlot, constants);
+            return constants != null;
         }
 
         private static void BindNow(DeviceContext context)

@@ -17,6 +17,7 @@ namespace WeatherSurfaces
             ok &= Check(sb, "closed box: inside and walls sealed, outside open", ClosedBox());
             ok &= Check(sb, "box with one wall block missing: nothing inside stays sealed", OpenBox());
             ok &= Check(sb, "sliced flood gives the same map as an unsliced one", SlicedMatchesWhole());
+            ok &= Check(sb, "ground: the planet's snow is told by its name, and ice, salt and pale rock are not taken for it", SnowByName());
             ok &= Check(sb, "position-to-cell rows land on the right cell", RowsHitRightCell());
             ok &= Check(sb, "build-up: the side facing the flow fills, then drains after turning away", TurningObject());
             ok &= Check(sb, "build-up: still air fills only the top; wind adds the windward side", FlowDirections());
@@ -116,6 +117,19 @@ namespace WeatherSurfaces
             if (At(data, new Vector3I(5, 5, 5)) != 0)
                 return "room corner is still sealed";
             return null;
+        }
+
+        private static string SnowByName()
+        {
+            foreach (string snow in new[] { "Snow", "AlienSnow" })
+                if (GroundWords.SnowShare(snow, "Snow") != 1f)
+                    return snow + " is not told";
+            foreach (string other in new[] { "Ice", "Ice_01", "Ice_02", "Ice_03", "IceEuropa2", "AlienIce", "AlienIce_03", "TritonIce", "Rocks_grass", "Stone", "Sand_02", "Woods_grass", "MoonSoil", "Salt" })
+                if (GroundWords.SnowShare(other, "Ice") != 0f || GroundWords.SnowShare(other, "Snow") != 0f)
+                    return other + " is taken for snow";
+            // (Another maker's, whose name says nothing: by its label. And snow with rock in it is part snow.)
+            float mixed = GroundWords.SnowShare("SnowRock", "Rock");
+            return GroundWords.SnowShare("Xq17", "Snow") == 1f && GroundWords.SnowShare("Xq17", "Stone") == 0f && mixed > 0f && mixed < 1f ? null : "a name that says nothing, or two things, is not judged as it should be (" + mixed + ")";
         }
 
         private static string SlicedMatchesWhole()
