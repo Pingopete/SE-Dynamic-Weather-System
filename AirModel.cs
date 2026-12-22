@@ -42,9 +42,9 @@ namespace WeatherSurfaces
         public static float ArmGoes = 0.35f, ArmLumps = 0.6f;       // how fast the arms go round, against the low's own wind; and for how many of its turns a lump in them lasts
         public static float ArmRagged = 1.7f, ArmSharp = 1f;        // how far the lumps push an arm to and fro, radians; and how narrow the arms are against the gaps
         public static float ArmSecond = 0.6f;                       // how strong the second arm of a front's low is against the leading one
-        public static float OwnFull = 6f, OwnRain = 0.8f, OwnRises = 0.35f, OwnMost = 1.2f;       // what makes an arm or a lump of the air itself, and the most it counts
+        public static float OwnFull = 6f, OwnRain = 0.8f, OwnRises = 0.35f, OwnMost = 1.2f, OwnYields = 0.6f;       // what makes an arm or a lump of the air itself, the most it counts, and how much of it gives way under the arms of a low
         public static float ShieldHolds = 0.95f;                    // how far steady rain, and what lies round it, keeps the sky closed
-        public static float GapFrom = 4.2f, GapOpens = 6f, ArmFills = 5f;                        // how far the sky opens between two arms and fills on one (on the scale where a share is as far from nothing as from all)
+        public static float GapFrom = 4.2f, GapOpens = 6f, ArmFills = 5f, ArmFinds = 0.05f;                        // how far the sky opens between two arms and fills on one (on the scale where a share is as far from nothing as from all); and how much of that filling even an almost clear sky gets
         public static float HighOpens = 0.92f, HighThins = 0.7f;    // and the high sheet between two arms; and how much of it is left out where it is quite full: solid from rim to rim it was a lid of its own over everything
         public static float FloorDeep = 0.11f, FloorWet = 0.15f, CrestDeep = 0.13f, CrestDeck = 0.22f;     // depths: the floor of a full sky, more where steady rain falls, more on an arm, and more there where the layered cloud is deep
         // the air above

@@ -733,7 +733,7 @@ namespace WeatherSurfaces
                 "Stronger lows drive faster winds and can favour storms along fronts, even over cold terrain.");
             Marked(SliderMarks.LowsStrength);
             AddSlider(ref y, "Spiral arms (x)", 0f, 2f, 2, () => WeatherState.ModelArms, v => WeatherState.ModelArms = v, 1f, null,
-                "Winds the cloud of each low into arms that trail the way it turns, with gaps between them and a clearer middle. The rain stays under closed cloud. 0: no arms.");
+                "Winds the cloud of each low into arms that trail the way it turns, with gaps between them and a clearer middle. The rain stays under closed cloud. Over 1: plainer arms, but shorter spells of overcast. 0: no arms.");
             AddSlider(ref y, "Broken tops (x)", 0f, 2f, 2, () => WeatherState.ModelBreaks, v => WeatherState.ModelBreaks = v, 1f, null,
                 "Breaks the top and sides of overcast into towers, turrets and steps, in lows and everywhere else. The underside stays whole. 0: one smooth slab.");
 

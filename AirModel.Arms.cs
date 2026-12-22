@@ -7,8 +7,8 @@ namespace WeatherSurfaces
     internal sealed unsafe partial class AirModel
     {
         // How far a place is in the hands of a low (0 to 1), whether it lies on one of its arms or between two (-1 to 1.4), and how far it is in its eye; how the air there differs from the air round it;
-        // and how much steady rain there is round about.
-        private readonly float[] _armOf = new float[N], _arm = new float[N], _eye = new float[N], _own = new float[N], _shield = new float[N], _armMean = new float[N], _armC = new float[CN];
+        // how much steady rain there is round about; and how far a place is under the arms told here, and no longer under what the air itself makes there.
+        private readonly float[] _armOf = new float[N], _arm = new float[N], _eye = new float[N], _own = new float[N], _shield = new float[N], _armMean = new float[N], _armHas = new float[N], _armC = new float[CN];
 
         /// <summary>
         /// The arms of the lows. The wind itself winds warm and cold, wet and dry air up into arms, but in the middle of a low they are soon narrower than a cell of the map and gone, and what is
@@ -22,7 +22,7 @@ namespace WeatherSurfaces
         private void Arms()
         {
             float arms = MathHelper.Clamp(By.Arms, 0f, 2f), room = Depth / R;
-            Array.Clear(_armOf, 0, N); Array.Clear(_arm, 0, N); Array.Clear(_eye, 0, N); Array.Clear(_armMean, 0, N);
+            Array.Clear(_armOf, 0, N); Array.Clear(_arm, 0, N); Array.Clear(_eye, 0, N); Array.Clear(_armMean, 0, N); Array.Clear(_armHas, 0, N);
 
             // What the air itself has of arms, bands and lumps, against the country round it.
             // (What is evened out over kilometres is done on the coarse map: it is some thirty times as quick.)
@@ -38,7 +38,8 @@ namespace WeatherSurfaces
             {
                 ref Low low = ref Lows[n];
                 float size = low.Size * Sizes, grown = Ease(0f, 1f, low.Grown), blows = low.Want * grown * By.LowsStrength;
-                float strong = Ease(4f, 11f, blows) * Ease(1.8f, 3.2f, size / Step) * Math.Min(arms, 1f);
+                // (One that is born strong, with the lows' strength turned up, has none yet either: they came at a stroke.)
+                float strong = Ease(4f, 11f, blows) * Ease(0f, 0.15f, low.Turns) * Ease(1.8f, 3.2f, size / Step) * Math.Min(arms, 1f);
                 if (strong <= 0f) continue;
                 ref ArmsOf a = ref of[count++];
                 a.At = low.At; Axes(low.At, out a.East, out a.North); a.Size = size; a.Strong = strong; a.Turns = low.Turns; a.Dir = -low.Way;
@@ -90,12 +91,12 @@ namespace WeatherSurfaces
                             float band = level * (float)Math.Exp(AirRules.ArmSharp * (float)Math.Cos(phase + 0.35f * (float)Math.Sin(phase))) - 1f, leads = 0.5f + 0.5f * (float)Math.Cos(turnAt);
                             band *= band > 0f ? (a.Second + (1f - a.Second) * leads) * (1f + 0.9f * lumps) : 1.15f - 0.35f * leads;
                             // (The air of a young one is wound up into arms by itself in the middle, and better: there these come only as those get too narrow for the map.)
-                            band *= Ease(0.45f, 1.1f, rho) * more * (1f - a.Young * (1f - Ease(1f, 2f, rho)));
-                            float eye = a.Eye * (1f - Ease(0.75f * a.EyeWide, 1.25f * a.EyeWide, rho)), off = (rho - 0.85f) / 0.3f, wall = a.Eye * (float)Math.Exp(-off * off);
+                            float has = Ease(0.45f, 1.1f, rho) * (1f - a.Young * (1f - Ease(1f, 2f, rho))); band *= has * more;
+                            float eye = a.Eye * (1f - Ease(0.75f * a.EyeWide, 1.25f * a.EyeWide, rho)), off = (rho - 0.85f) / 0.3f, wall = a.Eye > 0f ? a.Eye * (float)Math.Exp(-off * off) : 0f;
                             band += (0.6f + 1.6f * lumps - band) * wall;
 
                             int i = x + y * W;
-                            _arm[i] += of1 * of1 * band; _armMean[i] += of1; _armOf[i] = Math.Max(_armOf[i], of1); _eye[i] = Math.Max(_eye[i], eye * Math.Min(of1 * 2f, 1f));
+                            _arm[i] += of1 * of1 * band; _armMean[i] += of1; _armOf[i] = Math.Max(_armOf[i], of1); _armHas[i] = Math.Max(_armHas[i], of1 * has); _eye[i] = Math.Max(_eye[i], eye * Math.Min(of1 * 2f, 1f));
                         }
                     }
                 }
@@ -129,17 +130,22 @@ namespace WeatherSurfaces
         /// </summary>
         private void Broken(int i, ref Condition c, float sheet, float deck)
         {
-            float D = Depth, of = _armOf[i], arm = MathHelper.Clamp(_arm[i] * of + _own[i], -1f, 1.4f), breaks = MathHelper.Clamp(By.Breaks, 0f, 2f), eye = _eye[i];
+            // (Under the arms the air's own lumps count for less: at their full size, two or three kilometres wide and as strong as an arm, they closed the gaps and cut the arms, and no spiral was left of it.
+            // With the owner's control over 1 the arms have the say altogether.)
+            float over = MathHelper.Clamp(By.Arms - 1f, 0f, 1f), yields = AirRules.OwnYields * (1f + (1f / Math.Max(AirRules.OwnYields, 1e-3f) - 1f) * over);
+            float D = Depth, of = _armOf[i], arm = MathHelper.Clamp(_arm[i] * of + _own[i] * (1f - yields * _armHas[i]), -1f, 1.4f), breaks = MathHelper.Clamp(By.Breaks, 0f, 2f), eye = _eye[i];
             float shield = Math.Max(Sat(2.5f * c.Steady), Ease(0.06f, 0.30f, _shield[i]));
             if (of > 0f)
             {
                 float keep = of * (1f - AirRules.ShieldHolds * shield), low = MathHelper.Clamp(c.Low, 1e-4f, 0.9985f);
                 float full = (float)Math.Log(low / (1f - low));
-                if (arm < 0f) { full += (Math.Min(full, AirRules.GapFrom) - full) * Math.Min(-3f * arm, 1f) * keep; full += AirRules.GapOpens * keep * arm; }
-                else full += AirRules.ArmFills * keep * arm * (0.05f + 0.95f * Ease(0.15f, 0.6f, c.Low));
+                if (arm < 0f) { full += (Math.Min(full, AirRules.GapFrom) - full) * Math.Min(-3f * arm, 1f) * keep; full += AirRules.GapOpens * (1f + 0.5f * over) * keep * arm; }
+                else full += AirRules.ArmFills * (1f + over) * keep * arm * (AirRules.ArmFinds + 0.25f * over + (1f - AirRules.ArmFinds - 0.25f * over) * Ease(0.15f, 0.6f, c.Low));
                 low = 1f / (1f + (float)Math.Exp(-full));
                 // (Dry air does not fill.)
                 if (low > c.Low) low = Math.Max(c.Low, Math.Min(low, 1f - 0.5f * Ease(0.45f, 0.6f, c.Dry)));
+                // (Where a gap has opened nothing is left for drizzle to fall from.)
+                c.Drizzle *= 1f - Sat(20f * (c.Low - low)) * (1f - Ease(0.8f, 0.9f, low));
                 c.Low = c.Low <= 1e-4f ? c.Low : low * (1f - 0.95f * eye);
                 c.Steady *= 1f - eye; c.Drizzle *= 1f - eye;
                 c.High *= (1f - AirRules.HighThins * of * (1f - 0.3f * shield) * Ease(0.4f, 1f, c.High) * (1f - 0.6f * Sat(arm))) * (1f - AirRules.HighOpens * of * (1f - Ease(-0.6f, 0.35f, arm))) * (1f - 0.9f * eye);
