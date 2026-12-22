@@ -4905,6 +4905,19 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         }
 
         /// <summary>
+        /// How many metres one unit of the rain's kept distance stands for (scaled.z), from this height. The walk of the rain holds that distance to 60,000 units, for the half-size numbers it is kept in. The planet's own
+        /// unit (PlanetFactors.RainUnit) is made for a camera in the weather, which on a 60 km planet sees no rain further off than some 50 km. From high up all of it is further than 60 km and was taken to be at 60: kilometres in
+        /// FRONT of the cloud it falls from, and so it was laid over the top of that cloud (RainFrontWeight), by more or less as each ray had looked deeper or less deep into the cloud: dark dots, or a grey smudge, on
+        /// everything that rains. So the unit grows with the furthest rain there is to be seen: past the planet's rim, as far again behind it as the layer it falls in goes on. Up to some 9 km over the low ground it is
+        /// the planet's own, and not a bit of the picture changes.
+        /// </summary>
+        internal static float RainUnit(float own, Vector3 middle, float low, float layer)
+        {
+            double far = Math.Sqrt(Math.Max((double)middle.LengthSquared() - (double)low * low, 0.0)) + Math.Sqrt(Math.Max(layer, 0f) * (2.0 * low + Math.Max(layer, 0f)));
+            return (float)Math.Max(own, far / 60000.0);
+        }
+
+        /// <summary>
         /// Puts a set of the shaders' constants together: the one place it is done, for the game's drawing, for cloud
         /// shadow in the game's sunlight and for a picture drawn outside the game. `use` is every setting's value as used
         /// (Resolved: already held to its range, so nothing is held to a range again here); `frame` is everything else;
@@ -4964,7 +4977,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 WasAt = new Vector4(frame.WasAt, 0f),
                 // (The lengths that go with the size of the planet, and in the last with how deep its weather is: all worked out in
                 // PlanetFactors, and all as they always were on a 60 km planet.)
-                Scaled = new Vector4(use.Planet.CapsReach, use.Planet.RainGrows, use.Planet.RainUnit, use.Planet.RidgeReach),
+                Scaled = new Vector4(use.Planet.CapsReach, use.Planet.RainGrows, RainUnit(use.Planet.RainUnit, frame.Middle, frame.LowRadius, frame.LiftSpan + use.DryLift), use.Planet.RidgeReach),
                 Scaled2 = new Vector4(use.Planet.HazeBlocks, use.Planet.RidgeAllowance, use.Planet.GroundLightAt, use.Planet.ShaftReach),
                 MapFine = new Vector4(2 - use.Planet.MapFiner, 4 - use.Planet.MapFiner, 1 << use.Planet.MapFiner, Math.Max(1 - use.Planet.MapFiner, 0)),
                 Scaled3 = new Vector4(use.Planet.LightLooks, use.Planet.RainHeights, 1f / use.Planet.RainHeights, use.Planet.StepAsTaken ? 1f : 0f),
