@@ -200,11 +200,15 @@ if (-not $Table -and $wanted.Count) {
     if ($plays -and $Atonce -gt 4) { Write-Output "the game is running: 4 at a time"; $Atonce = 4 }
     $began = Get-Date
     $going = @{}
+    # (The plugin as it is now, for all of these runs: whoever builds meanwhile changes nothing under them. It is kept with them, so that they can be made again.)
+    $used = Join-Path $Out ("plugin-" + $began.ToString("MMdd-HHmmss") + ".dll")
+    Copy-Item $PluginDll $used
+    foreach ($into in $wanted) { Add-Content (Join-Path $into "settings.txt") "# run with $(Split-Path $used -Leaf), days $Days, hours $Hours, seed $($seedOf[$into])" }
     $queue = New-Object Collections.Generic.Queue[string] (, [string[]]$wanted.ToArray())
     while ($queue.Count -or $going.Count) {
         while ($queue.Count -and $going.Count -lt $Atonce) {
             $into = $queue.Dequeue()
-            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -One `"$into`" -Days $($Days.ToString($inv)) -Hours $($Hours.ToString($inv)) -Every $Every -Threads $Threads -Seed $($seedOf[$into]) -Lon $($Lon.ToString($inv)) -Frames $Frames -Gap $($Gap.ToString($inv)) -Side $Side -Ground `"$Ground`" -PluginDll `"$((Resolve-Path $PluginDll).Path)`" -GameBin `"$GameBin`""
+            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -One `"$into`" -Days $($Days.ToString($inv)) -Hours $($Hours.ToString($inv)) -Every $Every -Threads $Threads -Seed $($seedOf[$into]) -Lon $($Lon.ToString($inv)) -Frames $Frames -Gap $($Gap.ToString($inv)) -Side $Side -Ground `"$Ground`" -PluginDll `"$used`" -GameBin `"$GameBin`""
             $p = Start-Process powershell.exe $words -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $into "log.txt") -RedirectStandardError (Join-Path $into "errors.txt")
             [void]$p.Handle
             $going[$into] = @{ P = $p; At = Get-Date }
