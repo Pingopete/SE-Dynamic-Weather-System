@@ -109,6 +109,29 @@ namespace WeatherSurfaces
             public readonly List<float> CapWide = new List<float>();        // of each anvil: how wide it is, the mean of its length and its breadth, in radii of the planet
             public double Dry, Wet, Flash;                                  // of the medium and large cells: how many are without rain, with a shower, with lightning
 
+            // How often thunder is heard: for each degree of latitude (both sides together) how many places were asked, and how many had a storm within hearing (KindLimit.Hearing).
+            private const int Listening = 6000;
+            private readonly double[] _asked = new double[90], _heard = new double[90];
+            private readonly bool[] _hears = new bool[Listening];
+
+            public void Listen(CellSet set, float reach)
+            {
+                Array.Clear(_hears, 0, Listening);
+                for (int kind = 1; kind < 3; kind++)
+                    for (int k = 0; k < set.Count[kind]; k++)
+                        if (set.Cells[kind][k].Charge > 0.03f && set.Cells[kind][k].Radius >= 9f)
+                            for (int n = 0; n < Listening; n++)
+                                _hears[n] |= (SatSpells.Spot(n, Listening) - set.Cells[kind][k].Way).LengthSquared() < reach * reach;
+                for (int n = 0; n < Listening; n++)
+                {
+                    int degree = Math.Min((int)Math.Abs(Math.Asin(SatSpells.Spot(n, Listening).Y) * 180.0 / Math.PI), 89);
+                    _asked[degree]++;
+                    _heard[degree] += _hears[n] ? 1.0 : 0.0;
+                }
+            }
+
+            public double Hears(int from, int to) => 100.0 * _heard.Skip(from).Take(to - from).Sum() / Math.Max(_asked.Skip(from).Take(to - from).Sum(), 1.0);
+
             public SatCount()
             {
                 for (int n = 0; n < SatScopes; n++)
@@ -481,10 +504,16 @@ namespace WeatherSurfaces
             {
                 for (int n = 0; n < Places; n++)
                 {
-                    double up = 1.0 - (2.0 * n + 1.0) / Places, round = n * 2.39996323, flat = Math.Sqrt(1.0 - up * up);
-                    _ways[n] = new Vector3((float)(flat * Math.Cos(round)), (float)up, (float)(flat * Math.Sin(round)));
+                    _ways[n] = Spot(n, Places);
                     _cells[n] = SatPlaces.Cell(_ways[n]);
                 }
+            }
+
+            // Place n of so many spread evenly over the planet.
+            public static Vector3 Spot(int n, int of)
+            {
+                double up = 1.0 - (2.0 * n + 1.0) / of, round = n * 2.39996323, flat = Math.Sqrt(1.0 - up * up);
+                return new Vector3((float)(flat * Math.Cos(round)), (float)up, (float)(flat * Math.Sin(round)));
             }
 
             // (Rain falls out of the middle of a cell: seven tenths of its width. Thunder is heard two weather depths off: KindLimit.Hearing.)
@@ -567,7 +596,7 @@ namespace WeatherSurfaces
         private static CellRule SatRule(ConditionsView view)
         {
             Resolved use = Resolved.Now;
-            return new CellRule(view.LowGround, view.Depth, (uint)(view.Seed ^ (view.Seed >> 32)), MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), MathHelper.Clamp(use.WxCellLife, 0.1f, 10f)).Raining(use.ModelRain);
+            return new CellRule(view.LowGround, view.Depth, (uint)(view.Seed ^ (view.Seed >> 32)), MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), MathHelper.Clamp(use.WxCellLife, 0.1f, 10f)).Raining(use.ModelRain).Storming(CellRule.StormsOf(use.ModelInstability));
         }
 
         // How far off cells are asked for, metres: so far that it is the whole planet and nothing fades toward the end of the reach. With the cloud size or the weather depth far down there are millions of the small ones,
@@ -647,6 +676,7 @@ namespace WeatherSurfaces
                     field.Make(view, air.Clock);
                     rule.Find(field, Vector3.Up, everywhere, set);
                     SatCellsOf(air, told, set, places, count, scale, sunNow);
+                    count.Listen(set, KindLimit.Hearing * air.Depth / air.Land.Radius);
                 }
             }
 
@@ -659,6 +689,7 @@ namespace WeatherSurfaces
 
             // Every step from here on: how long the cells last and how they go, and the pictures.
             var cells = new SatFollow();
+            var flashing = new SatFollow();
             var anvils = new SatFollow();
             var spells = new SatSpells();
             var frame = new SatelliteView(foot, 0.62f * side);
@@ -705,6 +736,8 @@ namespace WeatherSurfaces
                             SatTrack track = cells.Look(key, cell.Way, air.Clock, air.Dt, wind * (air.Dt / map._radius));
                             track.Size = Math.Max(track.Size, 2f * cell.Radius);
                             track.Best = Math.Max(track.Best, one.Anvil && one.Tower ? 3 : one.Tower ? 2 : one.Grown ? 1 : 0);
+                            if (one.Storm)
+                                flashing.Look(key, cell.Way, air.Clock, air.Dt, Vector3.Zero);
                             if (kind == 0)
                                 continue;
                             int belt = Math.Min((int)(Math.Abs(Math.Asin(MathHelper.Clamp(cell.Way.Y, -1f, 1f))) * 12.0 / Math.PI), SatBelts / 2 - 1);
@@ -836,6 +869,11 @@ namespace WeatherSurfaces
             Put("planet", "towers go radii in a life", cells.All.Values.Where(one => one.Best >= 2 && one.First > cells.From && one.Last < cells.To).Select(one => one.Path).DefaultIfEmpty(double.NaN).Average());
             Put("planet", "towers go widths in a life", cells.All.Values.Where(one => one.Best >= 2 && one.First > cells.From && one.Last < cells.To).Select(one => one.Path * map._radius / Math.Max(one.Size, 1f)).DefaultIfEmpty(double.NaN).Average());
             Put("planet", "anvils last min", anvils.Life(one => true) / 60.0);
+            Put("planet", "lightning lasts min", flashing.Life(one => true) / 60.0);
+            double[] flashed = flashing.All.Values.Where(one => one.First > flashing.From && one.Last < flashing.To).Select(one => one.Seen / 60.0).OrderBy(v => v).ToArray();
+            Put("planet", "lightning lasts min 1 in 10", flashed.Length < 4 ? double.NaN : flashed[(int)(0.9 * (flashed.Length - 1))]);
+            // (Of the moments of the weeks, at places in so many degrees of latitude: in how many a storm with lightning stands within hearing.)
+            Put("planet", "thunder heard at 0-10 %", count.Hears(0, 10)); Put("planet", "thunder heard at 25-35 %", count.Hears(25, 35)); Put("planet", "thunder heard at 50-60 %", count.Hears(50, 60));
             double[] over = cells.All.Values.Where(one => one.Best >= 1).Select(one => one.Jump * map._radius).OrderBy(v => v).ToArray();
             Put("planet", "cells off the wind m/s 1 in 20", over.Length == 0 ? double.NaN : over[(int)(0.95 * (over.Length - 1))]);
             Put("planet", "cells off the wind m/s most", over.Length == 0 ? double.NaN : over[over.Length - 1]);
@@ -968,6 +1006,10 @@ namespace WeatherSurfaces
             Put("E62", P("in one go: thunder min"));
             Put("E63", P("in one go: steady rain min") * 60.0 / day);
             Put("E64", P("in one go: overcast min") * 60.0 / day);
+            Put("E65", P("thunder heard at 0-10 %") / 100.0);
+            Put("E66", P("thunder heard at 25-35 %") / 100.0);
+            Put("E67", P("thunder heard at 50-60 %") / 100.0);
+            Put("E68", P("lightning lasts min"));
             return "no,value\n" + string.Concat(all1.Select(one => one.Key + "," + (double.IsNaN(one.Value) ? "" : one.Value.ToString("0.####", CultureInfo.InvariantCulture)) + "\n"));
         }
 

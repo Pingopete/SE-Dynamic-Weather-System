@@ -115,7 +115,7 @@ namespace WeatherSurfaces
             float D = Depth, tall = D / 5700f, scale = AirRules.Scale * tall, perScale = 1f / scale, perD = 1f / D, heatBy = By.Heat, day = DayShare * AirRules.HourWarms * heatBy, per = dt / Crossing;
             float grow = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.07 * Sun.Day : 1200.0)) : 0f, sinks = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.06 * Sun.Day : 1200.0)) : 0f;
             float takes = per / AirRules.AirTakes, gives = per / AirRules.GivesOff, chillGone = dt / (2400f * (float)Math.Sqrt(tall)), dews = Math.Min(per * 16f, 0.5f), holds = Holds, swing = AirRules.Swing * heatBy, perFull = 1f / (AirRules.CloudFull - AirRules.CloudFrom);
-            float perLid = By.LidHigh, lidWarms = By.LidWarms, keeps = AirRules.StormsKeep * Math.Min(By.Rising, 1f), perComes = 1f / AirRules.ComesBy, raisesBy = Math.Min(By.Instability, 1f);
+            float perLid = By.LidHigh, lidWarms = By.LidWarms, keeps = AirRules.StormsKeep * Math.Min(By.Rising, 1f), perComes = 1f / AirRules.ComesBy, raisesBy = Math.Min(By.Instability, 1f), byBreaks = By.Breaks, storms = By.Storms;
             const float room = 0.86f;
             fixed (float* warmA = Warm, dampA = Damp, chillA = Chill, warmKept = WarmKept, dampKept = DampKept, chillKept = ChillKept, warmSince = WarmSince, dampSince = DampSince, chillSince = ChillSince, heatA = Heat, mixedA = Mixed, shadeA = Shade, soilA = Soil)
             fixed (float* water0 = Land.Water, airWater = AirWater, airHeats = AirHeats, answers = Answers, colder = Colder, richer = Richer, clime = Clime, mass = Mass, crags = Crags, aridA = Arid, riseE = RiseE, riseN = RiseN)
@@ -200,7 +200,7 @@ namespace WeatherSurfaces
                         // ---- what low air is worth, lifted, against the air above it
                         // (At night only the lowest of it cools with the ground: NightKept. The control Lid on heaps is so much warmer or colder air above.)
                         float over1 = (warms < 0f ? warms * (1f - AirRules.NightKept) : warms) - ch;
-                        float worth = (t + over1 + (2.5f + AirRules.FrontFeeds * line) * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid - lidWarms, feeds = AirRules.DryEats + AirRules.DampFeeds * high1, breaks = worth > 0f && feeds > 0f ? worth * feeds * By.Instability / AirRules.BreaksBy : 0f;     // (dry air up there eats what rises through it)
+                        float worth = (t + over1 + (2.5f + AirRules.FrontFeeds * line) * q * richer[i]) - (highWarm[i] + 2.125f * Full(highWarm[i])) - AirRules.AridLid * arid - lidWarms, feeds = AirRules.DryEats + AirRules.DampFeeds * high1, breaks = worth > 0f && feeds > 0f ? worth * feeds * byBreaks / AirRules.BreaksBy : 0f;     // (dry air up there eats what rises through it)
                         breaks = breaks / Root(1f + breaks * breaks * (1f / 2.25f));       // (never over 1.5, and the hottest side of a planet is not all the same)
                         // (Where what is through the lid goes on by itself, air goes on rising with no sun to stir it.)
                         float goes = CellRule.GoesOn(breaks) * keeps; if (rises < goes) rises = goes;
@@ -225,7 +225,7 @@ namespace WeatherSurfaces
                             deep = thick < rains ? 1f - thick / rains : 0f;
                             showers = CellShare(0.42f * cover * virga, rainsFrom + Seen, thick, u, strong);
                             pours = CellShare(0.42f * cover * virga, rains, thick, u, strong);
-                            thunder = CellShare(0.11f * cover * virga, Thunders(thick), thick, u, strong) * CellRule.GoesOn(breaks);     // (no lightning where nothing goes on rising by itself: the cells' own rule)
+                            thunder = CellShare(0.11f * cover * virga, Thunders(thick), thick, u, strong) * CellRule.GoesOn(breaks) * storms;     // (no lightning where nothing goes on rising by itself: the cells' own rule)
                         }
                         float drizzle = cover * Sat((top - AirRules.DrizzleFrom) * 6f) * (1f - steady) * Sat((mixed - 0.6f * baseOver) * perD * 16f) * (1f - Sat(pours * 6f));
 

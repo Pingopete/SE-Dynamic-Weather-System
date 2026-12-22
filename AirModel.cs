@@ -67,9 +67,14 @@ namespace WeatherSurfaces
         public static float StormsKeep = 0.7f;                      // rising air that is left where the air goes on by itself (CellRule.GoesOn), when no sun stirs it: storms go on into the night
         public static float StirsLag = 0.8f, StirsDeep = 3.3f;      // how much of the rising air over sunny ground goes by how high the air is stirred by now (1/StirsDeep of the depth for all of it): so heaps are strongest some hours after noon
         public static float CellRides = 1f;                         // ordinary lives: how far from the middle of its life a cell's way with the wind is reckoned at the most (CellRule.Rides)
+        // few storms (CellRule.Few.cs)
+        public static float StormsFew = 0.4f;                       // of the cells that could go through the lid and flash, how many do, with Thunderstorms at 1 (at 3: all of them)
+        public static float StormsElse = 0.2f;                      // the share of the instability above the lid that the others get: they stay heaps, some with a shower
+        public static float StormsMore = 0.25f;                     // how much more the low air is worth for each 1 of Thunderstorms over 1
+        public static float FlashFrom = 0.5f, FlashTo = 0.68f;      // share of a storm's life at which its lightning begins to go, and is gone: its rain has choked what rose into it
         // anvils
         public static float AnvilFrom = 0.55f;                      // share of the room under the top of the weather from which a tower through its lid begins to spread
-        public static float AnvilSpreads = 1.1f, AnvilStretch = 4f; // half-widths of its tower that it grows by while that stands, and how much longer it gets down the wind for each of its lean
+        public static float AnvilBegins = 1.2f, AnvilSpreads = 0.6f, AnvilStretch = 4f; // half-widths of its tower that it begins with, and that it grows by while that stands; and how much longer it gets down the wind for each of its lean
         // rain
         public static float SteadyFrom = 0.21f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
         public static float DrizzleFrom = 0.9f;                     // fullness at the top of the stirred air where a sheet begins to drizzle

@@ -8,6 +8,11 @@ namespace WeatherSurfaces
         public float LidWarms => Lid < 1f ? 3f * (Lid - 1f) : 1.5f * (Lid - 1f);
         public float LidHigh => Lid < 1f ? 1f + 0.15f * (1f - Lid) : 1f / (1f + 0.25f * (Lid - 1f));
 
+        // Thunderstorms: how many of the cells that could become a storm do (Storms, CellRule.StormsOf), and, less, how much the low air is worth over the air above (Breaks). (It was the second alone, times the control: at a half
+        // there were four fifths of the storms and at 3 twice as many, for that worth has a ceiling.)
+        public float Storms => CellRule.StormsOf(Instability);
+        public float Breaks => Instability < 1f ? Instability * (2f - Instability) : 1f + AirRules.StormsMore * (Instability - 1f);
+
         /// <summary>
         /// Takes the controls as the owner has them now. True if any of them is another than it was: the model has to be measured
         /// again then. Nothing of it is in the weather's saved state: the controls are the owner's and not the world's, so a

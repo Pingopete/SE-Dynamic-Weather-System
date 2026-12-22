@@ -422,7 +422,7 @@ namespace WeatherSurfaces
             float sum = medium = 0f;
             for (int k = 0; k < 3; k++)
             {
-                float wide = Math.Min(Wide(Held(Climb(Math.Max(at.Rising, Still) * Middling[k], lid, room, at.Unstable), Tallest[k] * 0.45f * Spacing[k])), 0.45f * Spacing[k]) / Spacing[k], part = 3.1416f * 0.42f * wide * wide;
+                float wide = Math.Min(Wide(Held(Climb(Math.Max(at.Rising, Still) * Middling[k], lid, room, Goes(at.Unstable, Storms)), Tallest[k] * 0.45f * Spacing[k])), 0.45f * Spacing[k]) / Spacing[k], part = 3.1416f * 0.42f * wide * wide;
                 sum += part;
                 if (k == 1)
                     medium = part;
@@ -435,7 +435,7 @@ namespace WeatherSurfaces
         public void Even(ref Condition at, int kind, out float thick, out float high)
         {
             float lid = Math.Max(at.Lid - at.Base, 0.02f * Depth), room = Math.Max(at.Top - at.Base, lid), all = Natural(ref at, lid, room, out _);
-            high = Held(Climb(Math.Max(at.Rising, Still) * Middling[kind], lid, room, at.Unstable), Tallest[kind] * 0.45f * Spacing[kind]);
+            high = Held(Climb(Math.Max(at.Rising, Still) * Middling[kind], lid, room, Goes(at.Unstable, Storms)), Tallest[kind] * 0.45f * Spacing[kind]);
             float wide = Math.Min(Wide(high), 0.45f * Spacing[kind]) / Spacing[kind];
             thick = 3.1416f * 0.42f * wide * wide / Math.Max(all, 0.01f) * -(float)Math.Log(1f - Math.Min(Sat(at.Low), 0.985f));
             high *= 0.75f;      // (taken over a cell's life and the roundness of its top)
@@ -484,7 +484,7 @@ namespace WeatherSurfaces
             strength *= Mixed(0.5f, 1f, keep);
             cell.Strength = strength * Ends(cell.Age);
             // (No cell gets much higher than its patch lets it be wide: a narrow stream of rising air is mixed away into the air round it before it gets far.)
-            float widest = 0.45f * Spacing[kind], height = Held(Climb(strength, lid, room, at.Unstable), Tallest[kind] * widest);
+            float storm = Storm(cell.Draw), widest = 0.45f * Spacing[kind], height = Held(Climb(strength, lid, room, Goes(at.Unstable, storm)), Tallest[kind] * widest);
             float radius = Math.Min(Wide(height), widest) * swollen, spread = radius;
             float own = height;         // (how high its own air gets it, before a sheet it stands in raises it)
             if (isLarge)
@@ -540,7 +540,7 @@ namespace WeatherSurfaces
             float up = own * grows * Mixed(0.4f, 1f, keep);
             float rainsFrom = RainsFrom(at.Dry);
             cell.Rain = Ease(rainsFrom, rainsFrom + RainsOver, up / Depth) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
-            cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * GoesOn(at.Unstable);
+            cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * GoesOn(at.Unstable) * storm * Flashes(cell.Age);
             cell.Charge *= cell.Charge;
             // (A large cell's anvil, and the one its patch's last cell left, go by the greatest height the tower gets to in its life: CellRule.Anvil.cs, after this.)
             cell.Lean = CloudLean(Conditions.Along(cell.Way, at.ShearE, at.ShearN), strength, own / Depth);

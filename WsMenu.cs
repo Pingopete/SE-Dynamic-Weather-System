@@ -713,7 +713,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Heaps and showers (x)", 0f, 3f, 2, () => WeatherState.ModelRising, v => WeatherState.ModelRising = v, 1f, null,
                 "How strongly the air rises over warm ground.\n0: flat sheets and hardly a shower. 3: more and larger showers, all day. For lightning use Thunderstorms.");
             AddSlider(ref y, "Thunderstorms (x)", 0f, 3f, 2, () => WeatherState.ModelInstability, v => WeatherState.ModelInstability = v, 1f, null,
-                "How many showers grow on into thunderstorms with an anvil. The other clouds stay much as they are.\n0: none at all. 3: about twice as many.");
+                "How many of the tall heaps become thunderstorms with an anvil: a few each day in hot, wet country. The other clouds stay as they are.\n0: none at all. 3: many, about four times as many.");
             AddSlider(ref y, "Lid on heaps (x)", 0f, 3f, 2, () => WeatherState.ModelLid, v => WeatherState.ModelLid = v, 1f, null,
                 "Warm air above that heaps must break through.\n0: weak, more showers and thunderstorms. 3: strong, heaps stay small and fewer break through. Storms come at night with any of them.");
             AddSlider(ref y, "Cloud size", 0.25f, 3f, 2, () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, null,
