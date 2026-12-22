@@ -971,15 +971,14 @@ namespace WeatherSurfaces
             return "no,value\n" + string.Concat(all1.Select(one => one.Key + "," + (double.IsNaN(one.Value) ? "" : one.Value.ToString("0.####", CultureInfo.InvariantCulture)) + "\n"));
         }
 
-        // The global settings that are not 1.
+        // The global settings that are not 1, as the sliders stand (what those with a curve come to in the model is less: SettingCurve).
         private static string SatSettings()
         {
-            Resolved use = Resolved.Now;
             var all = new List<string>();
             void One(string what, float value) { if (Math.Abs(value - 1f) > 1e-4f) all.Add(what + " " + value.ToString("0.##", CultureInfo.InvariantCulture)); }
-            One("moisture", use.ModelMoisture); One("rain", use.ModelRain); One("wind", use.ModelWind); One("warmth", use.ModelHeat); One("high cloud", use.ModelHigh); One("dust", use.ModelDust); One("spin", use.ModelSpin);
-            One("heaps", use.ModelRising); One("thunderstorms", use.ModelInstability); One("lid", use.ModelLid); One("lows", use.ModelLowsLikely); One("low size", use.ModelLowsSize); One("low strength", use.ModelLowsStrength);
-            One("cloud size", use.WxCellSize); One("cloud life", use.WxCellLife); One("weather depth", use.WeatherDepth);
+            One("moisture", WeatherState.ModelMoisture); One("rain", WeatherState.ModelRain); One("wind", WeatherState.ModelWind); One("warmth", WeatherState.ModelHeat); One("high cloud", WeatherState.ModelHigh); One("dust", WeatherState.ModelDust); One("spin", WeatherState.ModelSpin);
+            One("heaps", WeatherState.ModelRising); One("thunderstorms", WeatherState.ModelInstability); One("lid", WeatherState.ModelLid); One("lows", WeatherState.ModelLowsLikely); One("low size", WeatherState.ModelLowsSize); One("low strength", WeatherState.ModelLowsStrength);
+            One("cloud size", WeatherState.WxCellSize); One("cloud life", WeatherState.WxCellLife); One("weather depth", WeatherState.WeatherDepth);
             return all.Count == 0 ? "all at 1" : string.Join(", ", all);
         }
 
