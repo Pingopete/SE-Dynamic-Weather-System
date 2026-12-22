@@ -41,7 +41,7 @@ public static class CloudSheetCheck {
         string sky=(string)a.GetType("WeatherSurfaces.CloudMaps",true).GetProperty("Text",flags).GetValue(null,null);
         string walk=(string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NewText",flags).GetValue(null,null);
         string rim=Regex.Match(walk,@"float rimDistance = [^\n]+\s+float rim = [^\n]+;").Value;
-        string direct=Regex.Match(walk,@"float soft = 0\.9 [^\n]+\s+float sunlight = [^\n]+\s+sunlight \*= sunShows [^\n]+;").Value;
+        string direct=Regex.Match(walk,@"float soft = 0\.9 [\s\S]*?\bsunlight \*= sunShows [^\n]+;").Value;
         string soften=Regex.Match(walk,@"if \(icy\)\s+sunlight \*= 0\.8;").Value;
         string floor=Part(sky,"Floors PSFloor(");
         floor=floor.Substring(floor.IndexOf("float amount = -log("));
@@ -61,7 +61,7 @@ SamplerState Smooth : register(s3);
 static const float4 nestG=float4(60000,0,0,0), nestH=float4(5700,0,0,0), passY=0, passX=0;
 static float4 passEye=0;
 struct Weather {float High, HighBase, HighDeep;};
-struct Result {float4 high, what;};
+struct Result {float4 high, flow, what;};
 struct Cell {float4 d;};
 static const float4 passE1=float4(1,0,0,0),passN1=float4(0,1,0,0);
 struct AnvilSums{float4 sum;float4 flow;};

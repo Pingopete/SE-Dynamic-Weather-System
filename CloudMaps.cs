@@ -787,7 +787,7 @@ namespace WeatherSurfaces
         // Render thread only. SetTargets consumes the array at the call.
         private static readonly RenderTargetView[] SingleTarget = new RenderTargetView[1];
         private static readonly RenderTargetView[] DomeTargets = new RenderTargetView[SliceLayers];
-        private static readonly RenderTargetView[] FloorTargets = new RenderTargetView[FloorLayers + 1];
+        private static readonly RenderTargetView[] FloorTargets = new RenderTargetView[FloorLayers + 2];
 
         private static void Into(DeviceContext context, int texels, RenderTargetView target)
         {
@@ -923,13 +923,13 @@ namespace WeatherSurfaces
                 // What comes from the conditions, with the high sheet's own share; and on top of that the anvils.
                 Array.Copy(_floor.Targets, level * FloorLayers, FloorTargets, 0, FloorLayers);
                 FloorTargets[FloorLayers] = _highSum.Targets[0];
+                FloorTargets[FloorLayers + 1] = _highSum.Targets[1];     // (nothing yet: the shader writes it so)
                 Into(context, FloorTexels, FloorTargets);
                 context.OutputMerger.SetBlendState(null);
                 context.PixelShader.SetShaderResource(62, _swell.View);
                 context.PixelShader.SetShaderResource(64, _evenView);
                 Full(context, _psFloor);
                 context.PixelShader.SetShaderResource(62, null);
-                context.ClearRenderTargetView(_highSum.Targets[1], new RawColor4(0f, 0f, 0f, 0f));
                 Into(context, FloorTexels, _highSum.Targets);
                 context.OutputMerger.SetBlendState(_add);
                 Squared(context, _vsSwells, _psAnvils, 58, _shown.Anvils, _shown.AnvilCount);
