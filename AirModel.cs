@@ -56,7 +56,7 @@ namespace WeatherSurfaces
         public static float DryEats = -0.5f, DampFeeds = 2.4f;      // an instability under upper air of a fullness h counts so much: DryEats + DampFeeds x h, none under 0 (dry air up there eats what rises through it)
         public static float BreaksBy = 12f;                         // K that low air is worth over the air above for an instability of 1
         public static float SheetFrom = 0.69f, SheetBy = 7f;        // fullness from which cloud holds with nothing rising into it, and how fast it comes to hold all of it
-        public static float HeapsOpen = 0.8f, HeapsOpenBy = 1f;     // share of the sky that opens between heaps where the sun stirs the air well and the air above holds no water (three tenths of that where it is full, as what the stirring dries goes by it too), and how fast it comes to that
+        public static float HeapsOpen = 0.8f, HeapsOpenBy = 0.7f;    // share of the sky that opens between heaps where the sun stirs the air well and the air above holds no water (three tenths of that where it is full, as what the stirring dries goes by it too), and how fast it comes to that
         public static float AridDries = 0.24f;                      // how much less full the air over a desert is at the top of the stirred layer, besides what its sinking takes
         public static float AridLid = 20f;                          // K: how much warmer the air over a desert lies than its neighbours' (it sinks there): taken from what low air is worth
         public static float FogNight = 0.5f;                        // how much fuller the air gets that lies on wet ground through a still, clear night
