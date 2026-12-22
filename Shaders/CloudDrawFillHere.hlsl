@@ -16,12 +16,11 @@ void CSOneFillHere(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= (uint2)oneMany.xy))
         return;
-    if (ToldF.Load(int3(id.xy, 0)).a > 0.5)
-        return;
-
     uint into = OneInto();
     if (oneTile.w > 0.5)
     {
+        if (ToldF.Load(int3(id.xy, 0)).a > 0.5)
+            return;
         // (The second lot is walked, or there was none: filled now, once.)
         float2 at = (id.xy / (float)into + 0.5) / oneMany.zw;
         OneToA[id.xy] = OneA.SampleLevel(Smooth, at, 0);
@@ -42,6 +41,8 @@ void CSOneFillHere(uint3 id : SV_DispatchThreadID)
     if (over.y == 0)
         cut |= OneCuts.Load(int3(square - int2(0, 1), 0));
     if (cut == 0)
+        return;
+    if (ToldF.Load(int3(id.xy, 0)).a > 0.5)     // (asked last: most squares are not cut, and what says so is a small picture)
         return;
 
     // Where on their lines the four rays round about met cloud, or came close to it: the first such place of any.
