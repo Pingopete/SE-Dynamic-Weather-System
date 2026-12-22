@@ -508,7 +508,7 @@ float LayerSlope(float3 way, float altitude)
     return dot(toEye, way) * rsqrt(max(dot(toEye, toEye), 1.0));
 }
 
-struct Floors { float4 a : SV_Target0; float4 b : SV_Target1; float4 c : SV_Target2; float4 d : SV_Target3; float4 high : SV_Target4; };
+struct Floors { float4 a : SV_Target0; float4 b : SV_Target1; float4 c : SV_Target2; float4 d : SV_Target3; float4 high : SV_Target4; float4 flow : SV_Target5; };
 
 Floors PSFloor(float4 at : SV_Position)
 {
@@ -585,6 +585,8 @@ Floors PSFloor(float4 at : SV_Position)
     // Cirrus belongs to the air column, even when the eye is level with it.
     // HighPart integrates the path through the sheet, including grazing rays.
     o.high = float4(amount, amount * air.HighBase * 0.001, amount * air.HighDeep * 0.001, 0.0);
+    // (Drawn, not cleared: a clear between these passes left out blocks of it, and there the anvils of the level before stood as square white cloud.)
+    o.flow = 0.0;
     return o;
 }
 
