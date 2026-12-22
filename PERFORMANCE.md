@@ -404,6 +404,8 @@ is `perf\memory-test-<time>.txt`. A new array takes the old one's place only
 when it is the same and lies on the card, and the old one is let go only after
 three seconds in which that stays so. An error, `/ws memory stop`, leaving
 the world, a hot reload or a stopped recording before that puts the old one back.
+Only the drawing thread ever exchanges or frees one: if it does not answer an
+unload within a second, it does so when it comes round, after the unload.
 
 **Game texture memory** on the PERFORMANCE page lowers what the game may
 fill with single textures by 1 or 2 GB, live and both ways (GameTextures.cs).
