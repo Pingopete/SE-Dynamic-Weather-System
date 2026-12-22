@@ -733,7 +733,7 @@ namespace WeatherSurfaces
                     float off = (sun - field.SunThen).Length();
                     if (!field.Begun)
                         field.SunThen = sun;
-                    if (off < 0.0035f || !field.Begun || field.Asks.Exists(a => a.Again && a.Size == field.Many))
+                    if (off < 0.0035f || !field.Begun || field.Asks.Exists(a => a.Again && !a.Keeps && a.Size == field.Many))
                         continue;
                     field.SunThen = sun;
                     bool far = off > 0.05f;
