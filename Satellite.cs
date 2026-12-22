@@ -113,6 +113,8 @@ namespace WeatherSurfaces
             private const int Listening = 6000;
             private readonly double[] _asked = new double[90], _heard = new double[90];
             private readonly bool[] _hears = new bool[Listening];
+            private readonly double[] _often = new double[Listening];     // looks at which it was heard at each place
+            private int _listened;
 
             public void Listen(CellSet set, float reach)
             {
@@ -127,7 +129,17 @@ namespace WeatherSurfaces
                     int degree = Math.Min((int)Math.Abs(Math.Asin(SatSpells.Spot(n, Listening).Y) * 180.0 / Math.PI), 89);
                     _asked[degree]++;
                     _heard[degree] += _hears[n] ? 1.0 : 0.0;
+                    _often[n] += _hears[n] ? 1.0 : 0.0;
                 }
+
+                _listened++;
+            }
+
+            // Of the places in so many degrees of latitude, the share of the time that the one in `of` where it thunders most has thunder: how it is for somebody who happens to live there.
+            public double Loudest(int from, int to, double of)
+            {
+                double[] there = Enumerable.Range(0, Listening).Where(n => { double lat = Math.Abs(Math.Asin(SatSpells.Spot(n, Listening).Y) * 180.0 / Math.PI); return lat >= from && lat < to; }).Select(n => _often[n]).OrderBy(v => v).ToArray();
+                return there.Length == 0 ? double.NaN : 100.0 * there[(int)((1.0 - 1.0 / of) * (there.Length - 1))] / Math.Max(_listened, 1);
             }
 
             public double Hears(int from, int to) => 100.0 * _heard.Skip(from).Take(to - from).Sum() / Math.Max(_asked.Skip(from).Take(to - from).Sum(), 1.0);
@@ -874,6 +886,8 @@ namespace WeatherSurfaces
             Put("planet", "lightning lasts min 1 in 10", flashed.Length < 4 ? double.NaN : flashed[(int)(0.9 * (flashed.Length - 1))]);
             // (Of the moments of the weeks, at places in so many degrees of latitude: in how many a storm with lightning stands within hearing.)
             Put("planet", "thunder heard at 0-10 %", count.Hears(0, 10)); Put("planet", "thunder heard at 25-35 %", count.Hears(25, 35)); Put("planet", "thunder heard at 50-60 %", count.Hears(50, 60));
+            Put("planet", "thunder heard at 10-25 %", count.Hears(10, 25)); Put("planet", "thunder heard at 35-50 %", count.Hears(35, 50)); Put("planet", "thunder heard at 0-10 %, loudest place in 10", count.Loudest(0, 10, 10.0)); Put("planet", "thunder heard at 10-25 %, loudest place in 10", count.Loudest(10, 25, 10.0));
+            Put("planet", "thunder heard at 0-10 %, middling place", count.Loudest(0, 10, 2.0));
             double[] over = cells.All.Values.Where(one => one.Best >= 1).Select(one => one.Jump * map._radius).OrderBy(v => v).ToArray();
             Put("planet", "cells off the wind m/s 1 in 20", over.Length == 0 ? double.NaN : over[(int)(0.95 * (over.Length - 1))]);
             Put("planet", "cells off the wind m/s most", over.Length == 0 ? double.NaN : over[over.Length - 1]);
