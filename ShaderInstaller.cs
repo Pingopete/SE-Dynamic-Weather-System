@@ -67,6 +67,7 @@ namespace WeatherSurfaces
         {
             if (_loaded != null)
                 ReloadRecord.Leave("shaders loaded", _loaded);
+            ShaderList.Flush();     // (the game's shader requests of this session, for the build that prepares them ahead)
         }
 
         /// <summary>On load, before the folder is looked at: takes up what the copy before left. (It belongs to the game as it runs, not to a world.)</summary>

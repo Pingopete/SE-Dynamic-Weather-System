@@ -98,6 +98,7 @@ namespace WeatherSurfaces
                 Plugin.Log("Bloom input guard selected for both game prefilters.");
             }
 
+            ShaderList.Tick();
             if (!_serving || Stopwatch.GetTimestamp() < Interlocked.Read(ref _serveUntil))
                 return;
 
@@ -167,6 +168,9 @@ namespace WeatherSurfaces
             catch
             {
             }
+
+            // What the game asks for, as it reaches its compiler, for the list the shaders are built ahead from (ShaderList.cs).
+            ShaderList.Note(filepath, macros, __args[2]);
 
             var bloom = _bloom;
             if (bloom != null && ShaderInstaller.Active)
