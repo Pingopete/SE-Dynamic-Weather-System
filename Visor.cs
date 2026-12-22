@@ -1868,7 +1868,7 @@ float4 PSBake(VOut i) : SV_Target
                         WearSpan, MathHelper.Clamp(WeatherState.VisorFringe, 0f, 3f)),
                     Fall = new Vector4(_easedFall.LengthSquared() > 1e-6f ? Vector3.Normalize(_easedFall) : Vector3.Zero, MathHelper.Clamp(WeatherState.RainLee, 0f, 1f)),
                     Look = new Vector4(1f / set.Resolution, set.Period / set.Resolution, WeatherState.RainVisorBend, _mist),
-                    More = new Vector4(_frost, set.OnlyAxis, _coarse ? 1f : 0f, _dirtView != null ? 1f : 0f),
+                    More = new Vector4(_frost, set.SliceOf(set.OnlyAxis), _coarse ? 1f : 0f, _dirtView != null ? 1f : 0f),
                 };
 
                 // On a context of the plugin's own, played back with "restore state afterwards", so

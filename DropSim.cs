@@ -249,6 +249,11 @@ namespace WeatherSurfaces
 
             public int MapCount => Levels * 3;
 
+            // The maps' places in the picture they are kept in. The visor's water has a map along one axis alone, and its picture that one slice: the two others were made with it
+            // (16 MB each) and never drawn into or read.
+            public int SliceCount => OnlyAxis < 0 ? MapCount : Levels;
+            public int SliceOf(int map) => OnlyAxis < 0 ? map : map % 3 == OnlyAxis ? map / 3 : -1;
+
             public Set(string name, float period, float reach, int resolution, int hashSide, int levels, int onlyAxis, Faults.Part fault)
             {
                 Fault = fault;
@@ -1975,7 +1980,7 @@ float4 PSRub(DropOut i) : SV_Target
             {
                 Width = _set.Resolution,
                 Height = _set.Resolution,
-                ArraySize = _set.MapCount,
+                ArraySize = _set.SliceCount,
                 MipLevels = 1,
                 Format = Format.R8G8B8A8_UNorm,
                 SampleDescription = new SampleDescription(1, 0),
@@ -1986,14 +1991,21 @@ float4 PSRub(DropOut i) : SV_Target
             _set.Targets = new RenderTargetView[_set.MapCount];
             for (int i = 0; i < _set.MapCount; i++)
             {
+                int place = _set.SliceOf(i);
+                if (place < 0)
+                    continue;       // (no such map: nothing is ever drawn in it)
                 var slice = new RenderTargetViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = RenderTargetViewDimension.Texture2DArray };
                 slice.Texture2DArray.MipSlice = 0;
-                slice.Texture2DArray.FirstArraySlice = i;
+                slice.Texture2DArray.FirstArraySlice = place;
                 slice.Texture2DArray.ArraySize = 1;
                 _set.Targets[i] = new RenderTargetView(device, _set.Maps, slice);
             }
 
-            _set.View = new ShaderResourceView(device, _set.Maps);
+            // (Said in full: of a picture with one slice Direct3D would by itself make a view that is no array, and the shaders read an array.)
+            var see = new ShaderResourceViewDescription { Format = Format.R8G8B8A8_UNorm, Dimension = ShaderResourceViewDimension.Texture2DArray };
+            see.Texture2DArray.MipLevels = 1;
+            see.Texture2DArray.ArraySize = _set.SliceCount;
+            _set.View = new ShaderResourceView(device, _set.Maps, see);
             _set.Grid = 0;
             _set.Clear();
         }
@@ -2121,7 +2133,7 @@ float4 PSRub(DropOut i) : SV_Target
             set.IdleSeconds += seconds;
             if (set.IdleSeconds < 120f) return;
 
-            long size = (long)set.Resolution * set.Resolution * set.MapCount * 4;
+            long size = (long)set.Resolution * set.Resolution * set.SliceCount * 4;
             ReleaseMaps(set);
             if (PerfTrace.On) PerfTrace.Put("water_freed", set.Name, size);
         }
