@@ -642,6 +642,10 @@ namespace WeatherSurfaces
             AirModel air = map._air;
             air.Threads = threads;
             air.Begin((ulong)plan.Number("seed", 5f), 0.0);
+            // (The cells draw their lots from the planet's own number, not from the model's: with that alone changed, every "weather" had its storms at the same places at the same moments, and three of them were hardly more than one.
+            // Weather 5 keeps the number it had, so that it can still be held against the runs made before 22 December, 9:20.)
+            if (plan.Number("seed", 5f) != 5f)
+                map._seed ^= (ulong)plan.Number("seed", 5f) * 0x9E3779B97F4A7C15UL;
 
             // It settles in long steps, and then has an hour of ordinary ones.
             air.Pace(true, 0f);
