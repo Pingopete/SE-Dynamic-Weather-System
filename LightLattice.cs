@@ -27,7 +27,7 @@ namespace WeatherSurfaces
     /// </summary>
     internal static partial class LightLattice
     {
-        private const int Grids = 7, Land = 6, Fields = Grids * 2, Words = 43, SkyList = 128;
+        private const int Grids = 7, Land = 6, Fields = Grids * 2, Words = 46, SkyList = 200;
         private const int PointsEach = 140000;          // the most points in one lattice
         private const int PointsInAll = 1200000;        // and in all of them: some 200 megabytes
         private const int Rays = 64;                    // lines from a point in one go
@@ -51,6 +51,7 @@ namespace WeatherSurfaces
             public float SkyBright = 1f;                // what the sky's picture is multiplied by
             public float ShadeDepth = 1f;               // how much of the shade the lattices find is shown (1 all of it, 0 the open sky everywhere)
             public float Amount = 1f, Floor, Strength = 1f, MirrorWater = 0.44f, MirrorDull = 0.05f;
+            public float Bounce = 1f, BounceColour = 1f;        // how strong the light off ground and walls is, and how strong its colours (each 1 as worked out)
             public float Seconds = 1f / 60f;
             public int Budget = 14336;                  // points asked in a frame, of Rays lines each
             public float WaitMs;                        // and of those, how much of the card's time a frame may go to work that could wait, ms (LightLattice.Pace.cs); nought: as much as the points allow

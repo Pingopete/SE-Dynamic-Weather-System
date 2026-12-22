@@ -149,6 +149,8 @@ namespace WeatherSurfaces
             told.Ground = LightLand.Gives();
             told.Floor = WeatherState.LatticeFloor * Math.Max(WeatherState.SunGives.X, Math.Max(WeatherState.SunGives.Y, WeatherState.SunGives.Z));
             told.Strength = WeatherState.LatticeStrength;
+            told.Bounce = Resolved.Now.BounceLight;
+            told.BounceColour = Resolved.Now.BounceColour;
             // (What the two sliders of the mirrors came to when they were multiplied by "Sky light on the world" as it is built in.)
             told.MirrorWater = WeatherState.SkyMirror * 0.0198f;
             told.MirrorDull = WeatherState.SkyMirrorDull * 0.0198f;

@@ -75,6 +75,7 @@ namespace WeatherSurfaces
             public double Slide;                    // drawSlide: 1 = the change where a piece slides a pixel on the ball (0.25 to 4); 0 taken as 1
             public double Fixed;                    // drawFixed in metres (0: by itself)
             public float FlatFrom;                  // start of the whole-cell fade baked into each photograph, metres
+            public int LitBy;                       // a number for the settings the light in cloud goes by, which is in each photograph too (CloudDraw.LitBy)
             public bool Cut;                        // the cut is in force (the near rays draw what is nearer than S3); false: the map draws all
         }
 
@@ -139,6 +140,7 @@ namespace WeatherSurfaces
             public double Taken;                // when (the drawing's clock, for cross-fades)
             public double Weather;              // same instant on the weather clock, for displacement
             public float FlatFrom;
+            public int LitBy;
             public Vector3D Ck;                 // the camera then, from the planet's middle
             public Vector3D Wind;               // its own wind, m/s
             public Vector3D Sun;                // the sun then
@@ -833,7 +835,8 @@ namespace WeatherSurfaces
             double wrong = (1.5 * age + 0.4 * h * across / t) / (_w * t) + 0.5 * s.SunDegrees;
             // A change of the flat-cloud slider needs new photographs even from a stationary camera in orbit.
             // Keep the old ones until their replacement is ready, with the usual budget and cross-fade.
-            if (s.FlatFrom != _v.FlatFrom) wrong = Math.Max(wrong, 8.0);
+            // The same where the light in cloud has been set otherwise: the near cloud has it at once.
+            if (s.FlatFrom != _v.FlatFrom || s.LitBy != _v.LitBy) wrong = Math.Max(wrong, 8.0);
             if (dirs)
             {
                 // A border reserved ahead buys no space in a reversal. Measure the
@@ -1143,6 +1146,7 @@ namespace WeatherSurfaces
             Shot old = c.Node.Shot;
             var s = new Shot { Key = c.Key, Node = c.Node, TileAt = tile, Taken = _v.Time, Ck = _v.Camera, Sun = _v.Sun, Seen = _frame, Born = _frame };
             s.FlatFrom = _v.FlatFrom;
+            s.LitBy = _v.LitBy;
             s.Weather = _weather;
             if (_v.Air != null && _v.Air.Weather)
             {
@@ -1776,6 +1780,11 @@ namespace WeatherSurfaces
             still._v.FlatFrom = numeric.X;
             Must(still.Judge(shot, leaf, false, 90000, out _) > Wanted,
                 "turning distance flattening back on refreshes old photographs");
+            var paler = new MapPlan { _v = orbit, _rp = still._rp, _w = still._w };
+            var asLit = new Shot { Ck = orbit.Camera, Sun = orbit.Sun, G = 100, FlatFrom = orbit.FlatFrom };
+            paler._v.LitBy = 1;
+            Must(still.Judge(shot, leaf, false, 90000, out _) > Wanted && paler.Judge(asLit, leaf, false, 90000, out double lit) > Wanted && lit == 1.0,
+                "changing how cloud is lit schedules a replacement and keeps the old image until then");
 
             Must(Sky.WeatherPixelStep(1920, 1080) == 2 && Sky.WeatherPixelStep(2560, 1440) == 2 &&
                 Sky.WeatherPixelStep(3840, 2160) == 3 && Sky.WeatherPixelStep(3841, 2161) == 3 &&

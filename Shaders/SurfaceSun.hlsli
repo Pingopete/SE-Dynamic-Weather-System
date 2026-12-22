@@ -10,8 +10,8 @@ cbuffer WS_SurfaceLight : register(b13)
     float4 wsGives;       // white in full sun, cloud brightness
     float4 wsVolUp, wsVolEast, wsVolNorth;
     float4 wsWeather;     // radius at slab floor, fade depth, log scale, cloud picture available
-    float4 wsGrey;        // cloud desaturation, brightness under cloud, air brightness, dusk length
-    float4 wsFlashAt[2], wsFlashHue[2];
+    float4 wsGrey;        // cloud desaturation, brightness under cloud, air brightness, how strong light off the ground is, less 1 (Bounce light)
+    float4 wsFlashAt[2], wsFlashHue[2];     // (w of the colours: how strong the colours of soft light are, less 1 (Shade colour), and how dark corners are, less 1 (Corner shade))
 };
 Texture2D<float4> WS_CloudLets : register(t121);
 Texture2DArray<float4> WS_SunTable : register(t120);
@@ -126,7 +126,7 @@ bool WS_LocalSky(float3 position, float kind, out float3 up, out float3 sky, out
         sky = under;
     }
     sky *= wsGives.rgb * wsGrey.z;
-    groundLight *= wsGives.rgb * wsGrey.z;
+    groundLight *= wsGives.rgb * wsGrey.z * max(1.0 + wsGrey.w, 0.0);
     return true;
 }
 

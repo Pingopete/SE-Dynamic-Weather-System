@@ -559,6 +559,18 @@ namespace WeatherSurfaces
             Number("starBright", nameof(WeatherState.StarBright), () => WeatherState.StarBright, v => WeatherState.StarBright = v, 1f, 0f, 20f).Slider(MenuPage.Lighting, "Starlight (x)", 0f, 5f, 2);
             Number("starBlue", nameof(WeatherState.StarBlue), () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, 0f, 1f).Slider(MenuPage.Lighting, "Starlight blue", 0f, 1f, 2);
             Number("moonBright", nameof(WeatherState.MoonBright), () => WeatherState.MoonBright, v => WeatherState.MoonBright = v, 1f, 0f, 20f).Slider(MenuPage.Lighting, "Moonlight (x)", 0f, 5f, 2);
+
+            // Light in cloud, bounce light, shade and haze: the finer rows of the LIGHTING page. All 1 as built in, and the picture is then what it was without them.
+            Number("cloudScatter", nameof(WeatherState.CloudScatter), () => WeatherState.CloudScatter, v => WeatherState.CloudScatter = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Light scattered in cloud (x)", 0f, 3f, 2).In("x");
+            Number("cloudScatterDepth", nameof(WeatherState.CloudScatterDepth), () => WeatherState.CloudScatterDepth, v => WeatherState.CloudScatterDepth = v, 1f, 0.1f, 8f).Slider(MenuPage.Lighting, "Scattering depth (x)", 0.25f, 4f, 2).In("x");
+            Number("cloudGlow", nameof(WeatherState.CloudGlow), () => WeatherState.CloudGlow, v => WeatherState.CloudGlow = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Cloud glow towards sun (x)", 0f, 3f, 2).In("x");
+            Number("cloudCreases", nameof(WeatherState.CloudCreases), () => WeatherState.CloudCreases, v => WeatherState.CloudCreases = v, 1f, 0f, 2f).Slider(MenuPage.Lighting, "Shade in creases (x)", 0f, 2f, 2).In("x");
+            Number("cloudNight", nameof(WeatherState.CloudNight), () => WeatherState.CloudNight, v => WeatherState.CloudNight = v, 1f, 0f, 5f).Slider(MenuPage.Lighting, "Cloud at night (x)", 0f, 4f, 2).In("x");
+            Number("bounceLight", nameof(WeatherState.BounceLight), () => WeatherState.BounceLight, v => WeatherState.BounceLight = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Bounce light (x)", 0f, 4f, 2).In("x");
+            Number("bounceColour", nameof(WeatherState.BounceColour), () => WeatherState.BounceColour, v => WeatherState.BounceColour = v, 1f, 0f, 3f).Slider(MenuPage.Lighting, "Bounce colour (x)", 0f, 3f, 2).In("x");
+            Number("shadeColour", nameof(WeatherState.ShadeColour), () => WeatherState.ShadeColour, v => WeatherState.ShadeColour = v, 1f, 0f, 3f).Slider(MenuPage.Lighting, "Shade colour (x)", 0f, 2f, 2).In("x");
+            Number("cornerShade", nameof(WeatherState.CornerShade), () => WeatherState.CornerShade, v => WeatherState.CornerShade = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Corner shade (x)", 0f, 3f, 2).In("x");
+            Number("hazeGlow", nameof(WeatherState.HazeGlow), () => WeatherState.HazeGlow, v => WeatherState.HazeGlow = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Haze glow towards sun (x)", 0f, 3f, 2).In("x");
             Number("cloudAmbientColour", nameof(WeatherState.CloudAmbientColour), () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 0.6444f, 0f, 4f);
             Number("stepNear", nameof(WeatherState.StepNear), () => WeatherState.StepNear, v => WeatherState.StepNear = v, 20f, 20f, 500f).Slider(MenuPage.Performance, "Near step (m)", 20f, 300f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess);
             Number("stepFar", nameof(WeatherState.StepFar), () => WeatherState.StepFar, v => WeatherState.StepFar = v, 3000f, 20f, 5000f).Slider(MenuPage.Performance, "Far step (m)", 50f, 3000f, 0).In("m");

@@ -182,7 +182,7 @@ namespace WeatherSurfaces
                         now.Cloud = new Vector4(use.CloudSkyLight, use.CloudSkyColour, use.CloudGroundLight, 1.2f);
                         now.Grey = new Vector4(use.GreyUnderCloud, use.BrightUnderCloud, 2f, copy.Dusk);
                         // (The sky's fill on cloud, CloudSkyFill.hlsl: how strong where the sun's light is kept off, and whether each place's view of the sky is looked for.)
-                        now.Fill = new Vector4(use.SkyFillCloud, TestFillOld > 0.5f ? 0f : TestFillNear > 0.5f || !use.SkyFillLooks ? 2f : 1f, TestNightOnCloud >= 0f ? TestNightOnCloud : NightOnCloud, TestSunOnCloud > 0f ? TestSunOnCloud : SunOnCloud);
+                        now.Fill = new Vector4(use.SkyFillCloud, TestFillOld > 0.5f ? 0f : TestFillNear > 0.5f || !use.SkyFillLooks ? 2f : 1f, TestNightOnCloud >= 0f ? TestNightOnCloud : NightOnCloud * use.CloudNight, TestSunOnCloud > 0f ? TestSunOnCloud : SunOnCloud);
                         now.Night = NightSet(use, ref data, copy, (float)inAir);
                         LightStatus = "in use" + (_recStep >= 0 ? ", being made anew (" + Math.Min(_recStep, RecRounds + 2) + " of " + (RecRounds + 2) + ")" : string.Empty);
                     }
@@ -516,6 +516,10 @@ namespace WeatherSurfaces
             public Vector4 FlashAt0, FlashAt1, FlashHue0, FlashHue1;
         }
 
+        // (For LightCheck.Draw.cs.)
+        internal static Type SurfaceLightKind => typeof(SurfaceLight);
+        internal const int SurfaceLightSlot = 13;
+
         private static Buffer _surfaceLight;
         private static Vector3 _sunBeforeAir;
         private static long _sunBeforeTicks;
@@ -553,7 +557,7 @@ namespace WeatherSurfaces
                 VolNorth = new Vector4(_volNorth, cover ? 1f : 0f),
                 Weather = new Vector4(centre.W + CloudMaps.SlabLow, 0.3f * CellRule.StockDepth * CloudMaps.Big,
                     _volSpread, Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f ? -1f : cover ? 1f : 0f),
-                Grey = new Vector4(_recData.Grey.X, _recData.Grey.Y, use.AirBright * _skyReaches, _recData.Grey.W),
+                Grey = new Vector4(_recData.Grey.X, _recData.Grey.Y, use.AirBright * _skyReaches, use.BounceLight - 1f),
             };
             // The frame test (FrameTest.cs): the shaders' own ways of saying there is no light by place.
             if (FrameTest.Skips(FrameTest.SunByPlace))
@@ -566,6 +570,9 @@ namespace WeatherSurfaces
                     out data.FlashAt1, out _, out data.FlashHue1);
                 LightDiscs.SurfaceFlashes(ref data.FlashAt0, ref data.FlashAt1);
             }
+            // (Two free places: of these the lighting reads only a flash's colour.)
+            data.FlashHue0.W = use.ShadeColour - 1f;
+            data.FlashHue1.W = use.CornerShade - 1f;
             if (_surfaceLight == null)
                 _surfaceLight = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLight)), ResourceUsage.Default,
                     BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight");

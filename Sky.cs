@@ -60,7 +60,7 @@ cbuffer Sky : register(b0)
     float4 back;
     float4 more;        // x = depth of the slab in metres, y = steps, z = unused, w = metres the lumps are carried per m/s of wind (z = the length of a step of the walk right by the camera, metres)
     float4 weatherLook; // x = ground wind view (1 speed, 2 lift), y = solar glare, z = snow glints
-    float4 tuneB;       // silver lining intensity, inverse squared angular scale, fractional growth of local blowing snow, unused
+    float4 tuneB;       // silver lining intensity, inverse squared angular scale, fractional growth of local blowing snow, how strong light off the ground is, less 1 (Bounce light: PSGather)
     float4 tuneC;       // x = swirl, y = light on the underside, z = 1 if the air is ours to draw (the game's is hidden), w = 1 if the game's shadow maps are to hand
     float4 tuneD;       // x = how hard the edge is, y = frame number, z = 1 if there is a kept picture to build on, w = share of the new picture taken each frame
     float4 shift;       // xy = this frame's nudge of the lines of sight, as a share of the screen; zw = one cell of the small picture, as a share of the screen
@@ -151,7 +151,7 @@ cbuffer Sky : register(b0)
     float4 roomsLit;    // x = how many grids have a map in roomRow and roomBox, for the game's lighting (PSGather); y = how much of what we draw of the planet's sky is held back, seen from far off, while the game's own air and cloud come in by as much (FarPlanets.cs): 0 none; z = how strong the sun is on the world (Sun on the world); w = how far the sun's beam under cloud goes by paper 7's rule (LightLattice.Flat)
     float4 dusty;       // dust in the air (DustAir.hlsl, DustAir.cs): x = how much of it is drawn (0 = none, and nothing of it is worked out), y = how deep the sheets blowing along the ground are, metres, z = how high the haze goes, metres, w = how far off the sheets are drawn, metres
     float4 dusty2;      // rgb = the colour dust sends light on in, times how bright it is set, w = how thick the sheets are (a scale)
-    float4 localWeather; // close shadow range and cloud interior depth
+    float4 localWeather; // close shadow range and cloud interior depth; z, w = how much light is scattered on inside cloud and how deep, each less 1 (CloudSkyFill.hlsl)
     float4 ridgeFlow;    // local snow range, centre lift in plume half-heights, unused, visible plume count
     float4 dusty3;      // x = the radius of the planet's low ground, metres, which the weather's heights are over
     // The air grid's own camera, where the grid is not of this frame's (airGrid.y 2: Sky.AirRun, the row Air and haze of the PERFORMANCE page).
@@ -495,7 +495,8 @@ void AirColours(float towards, float blueWay, float greyWay, float thin, out flo
 float HazeWay(float towards)
 {
     float way = 0.4224 / pow(max(1.5776 - 1.52 * towards, 0.002), 1.5);
-    return lerp(min(way, 12.0), way / sqrt(1.0 + way * way / 144.0), airOver.w);
+    way = lerp(min(way, 12.0), way / sqrt(1.0 + way * way / 144.0), airOver.w);
+    return way + max(way - 1.0, 0.0) * hazy.z;      // (Haze glow towards sun, less 1: only where it is over the even share)
 }
 
 // What a stretch of air lets through of what is seen behind it, colour by colour, made more even. The stock Earth-like
@@ -3358,6 +3359,9 @@ float4 PSGather(VOut i) : SV_Target
 
     float3 facing = ProbeWay(float2(i.uv.x, i.pos.y / 4.0));
     float3 sum = 0.0;
+    // (What lies under the horizon is the ground: its light as strong as Bounce light has it.)
+    float3 toMiddle = normalize(planet.xyz + float3(0.0, 1e-6, 0.0));
+    float dips = tuneB.w != 0.0 ? sqrt(max(1.0 - min(tuneF.y * tuneF.y / max(dot(planet.xyz, planet.xyz), 1.0), 1.0), 0.0)) : 2.0;
     [loop] for (int y = 0; y < 64; y++)
     {
         float lat = (0.5 - (y + 0.5) / 64.0) * 3.1415927;
@@ -3366,6 +3370,8 @@ float4 PSGather(VOut i) : SV_Target
         {
             float3 way = ProbeWay(float2((x + 0.5) / 128.0, (y + 0.5) / 64.0));
             float4 seen = ProbeSky.Load(int3(x, y, 0));
+            [flatten] if (dot(way, toMiddle) > dips)
+                seen.rgb *= max(1.0 + tuneB.w, 0.0);
             sum += seen.rgb * (max(dot(facing, way), 0.0) * patch * (seen.a * falls3.z + (recStar.w > 0.5 ? 0.0 : 1.0 - seen.a)));      // (the planets' and moons' own light is in the eighth row where the record is in use)
         }
     }
@@ -4941,13 +4947,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Back = new Vector4(frame.Back, 0f),
                 // (The places the old weather's cloud had in these are left at 0, here and below: no shader reads them.)
                 More = new Vector4(0f, instead?.Steps ?? use.SkySteps, instead?.StepNear ?? use.StepNear, 0f),
-                TuneB = new Vector4(use.SilverLining, 1f / (use.SilverSpread * use.SilverSpread), 0.01f * use.SnowDriftGrowth, 0f),
+                TuneB = new Vector4(use.SilverLining, 1f / (use.SilverSpread * use.SilverSpread), 0.01f * use.SnowDriftGrowth, use.BounceLight - 1f),
                 TuneC = new Vector4(0f, 0f, use.OwnAir ? 1f : 0f, frame.Mapped ? 1f : 0f),
                 SunGives = new Vector4(frame.SunGives, frame.LiftSpan + use.DryLift),
                 // (An average radius under the low ground is not handed over here, as less than nothing, but in FarOff below: it is dealt with in another way.)
                 Rise = new Vector4(frame.LiftSpan, use.DryLift, Math.Max(frame.AverageUp, 0f), WeatherMap.UpdraftSpan),
                 Eyes = _eyes,
-                Hazy = new Vector4(use.AirMistPatchy, instead != null && TestScene >= 0.5f ? 1f : 0f, 0f, 0f),
+                Hazy = new Vector4(use.AirMistPatchy, instead != null && TestScene >= 0.5f ? 1f : 0f, use.HazeGlow - 1f, 0f),
                 Tall = new Vector4(0f, use.PrecipDensity, SlantNow(use), 0f),
                 Lasts = new Vector4(0f, Materials.Rain.CurtainSharp(use), Materials.Rain.CurtainRipple(use), Materials.Rain.CurtainDetail(use)),
                 Gusty = frame.Gusty,
@@ -4965,7 +4971,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 RoomsLit = new Vector4(frame.RoomsLit, FarPlanets.Held, Math.Max(WeatherState.SunOnWorld, 0f), LightLattice.Flat),
                 Rooms = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Fills), instead?.AirStepsFar ?? use.AirStepsFar, 0f, frame.CloudShown ? 1f : 0f),
                 Falls4 = new Vector4(instead?.StreakBend ?? use.RainStreakBend, frame.NearLamps, 0f, frame.DriftStep),
-                Airy = new Vector4(use.AirHorizon, use.AirMistHeight, 0f, 0f),
+                Airy = new Vector4(use.AirHorizon, use.AirMistHeight, use.CloudGlow - 1f, use.CloudCreases - 1f),
                 TuneG = new Vector4(use.AirBright, use.AirMist, instead?.StepGrows ?? StepGrows(use), WorldRatio(use, frame.LowRadius)),
                 TuneD = new Vector4(0f, frame.FrameNumber, frame.Kept ? 1f : 0f, frame.KeepShare),
                 TuneE = new Vector4(use.CloudGroundShadow, use.CloudRays, use.CloudHaze, use.CloudSunset),
@@ -4992,7 +4998,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 return data;
 
             data.WeatherLook = new Vector4(WeatherState.WindMap, use.SunGlare, use.SnowSparkle, 0f);
-            data.LocalWeather = new Vector4(use.LocalShadowRange, use.CloudInterior, 0f, 0f);
+            data.LocalWeather = new Vector4(use.LocalShadowRange, use.CloudInterior, use.CloudScatter - 1f, use.CloudScatterDepth - 1f);
             data.SunHere = new Vector4(use.SunBrightness, use.SunSpread, use.SunRays, localAir);
             data.Trust = new Vector4(0f, 0f, frame.TrustSnow, 0f);
             // (Always: something solid has its own picture of the cloud only where it cuts the cloud short. It was a switch while

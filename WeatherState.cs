@@ -341,6 +341,11 @@ namespace WeatherSurfaces
         public static float MoonBright = 1f;            // the light of planets and moons at night, times the plugin's own measure of it
         // The sky's fill on cloud (CloudSkyFill.hlsl): the sky's light in the parts of the cloud the sun's light is kept off, shaded sides, hollows and creases.
         public static float SkyFillCloud = 1f;          // how strong it is there (0 = none, 1 = as it falls; what is over 1 goes evenly into hollows and creases too); sunlit crowns are not changed
+        // Light in cloud: how much of it is scattered on inside, and how deep it goes before it fails (CloudSkyFill.hlsl); how much brighter thin cloud is towards the sun; how dark
+        // creases are; and how bright cloud is at night. Each 1 as built in, as those that follow.
+        public static float CloudScatter = 1f, CloudScatterDepth = 1f, CloudGlow = 1f, CloudCreases = 1f, CloudNight = 1f;
+        // Light off ground and walls and how strong its colours are; the colours of all soft light on the world; the shade in corners in the open; haze towards the sun.
+        public static float BounceLight = 1f, BounceColour = 1f, ShadeColour = 1f, CornerShade = 1f, HazeGlow = 1f;
         public static bool SkyFillLooks = true;         // found by short looks toward the sky (dearer, more shape); off: by how deep a place is in the cloud (cheaper)
 
         public static float CloudAmbientColour = 0.6444f;    // how much of their colour the light of the sky and of the ground give the cloud (0 white, 1 as they are)

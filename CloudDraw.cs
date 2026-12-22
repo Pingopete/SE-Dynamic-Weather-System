@@ -46,6 +46,16 @@ namespace WeatherSurfaces
         // (Private to Sky: it hands Sky's own Constants to the near rays.)
         private static class CloudDraw
         {
+            // A number for how cloud is lit: the settings whose work is in a photograph of the map. Where one is moved, the photographs are taken again by and by, as the budget allows.
+            private static int LitBy(Resolved use)
+            {
+                int n = WeatherState.SkyFillLooks ? 1 : 0;
+                foreach (float one in new[] { use.CloudScatter, use.CloudScatterDepth, use.CloudGlow, use.CloudCreases, use.CloudNight, use.SilverLining, use.SilverSpread,
+                    use.CloudSkyLight, use.CloudSkyColour, use.CloudGroundLight, use.SkyFillCloud, use.WxCloudBright })
+                    n = unchecked(n * 31 + one.GetHashCode());
+                return n;
+            }
+
             /// <summary>The views of drawShow, in the menu's order.</summary>
             public static readonly string[] ShowNames = { "Off: the cloud", "Near rays blue, map orange", "Cloud both have (test)", "Far cloud alone (test)", "Map off", "No new photographs" };
 
@@ -441,7 +451,7 @@ namespace WeatherSurfaces
                         TanX = f.TanX, TanY = f.TanY, Width = f.Width, Height = f.Height, Low = f.Low, Depth = f.Depth,
                         Time = _clock, WeatherTime = CloudMaps.DrawnClock, Rate = f.Rate, Jumped = f.Jumped,
                         CameraWind = f.Wind, Moving = f.Velocity - f.Wind, Slide = WeatherState.DrawSlide, Fixed = WeatherState.DrawFixed * 1000.0, Cut = true,
-                        FlatFrom = CloudMaps.FlatFrom,
+                        FlatFrom = CloudMaps.FlatFrom, LitBy = LitBy(Resolved.Now),
                     };
                     // One snapshot for the batch. Only freshly drawn tiles sample a wind.
                     using (ConditionsView air = Conditions.Take())

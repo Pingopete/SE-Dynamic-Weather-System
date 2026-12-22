@@ -698,7 +698,8 @@ namespace WeatherSurfaces
                 field.Unlit = false;
                 field.LitFirst = field.First;
                 field.LitZ = field.Z;
-                Tell(f, new Asked { Low = field.First, Size = field.Many }, field, 0, 0, 0);
+                var job = new Job { Field = f, LagX = _bounce.X, LagY = _bounce.Y };
+                _context.UpdateSubresource(ref job, _run);
                 _context.ComputeShader.SetShaderResource(0, field.PointsView);
                 _context.Dispatch((field.Many.X + 7) / 8, (field.Many.Y + 7) / 8, (field.Many.Z + 3) / 4);
             }

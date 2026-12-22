@@ -34,13 +34,44 @@ static const float FillLevel = 2.6;
 
 // How much of the sky's light gets through so much cloud: some straight, and the rest thrown about inside, which fails slowly (CloudSkyPart, the rule
 // fitted to light followed through cloud ray by ray). `tau` is what light loses on the way.
-float FillThrough(float tau) { return 0.45 * exp(-tau) + 0.55 * CloudSkyPart(tau); }
+//
+// HOW MUCH LIGHT IS SCATTERED ON INSIDE CLOUD (LIGHTING page: "Light scattered in cloud", "Scattering depth"; localWeather.z and .w, each less 1, so that nought is as built in).
+// Light comes to a place in cloud straight, which fails by halves and halves again, and thrown on by the cloud itself, once, twice, many times, which fails slowly: that is what
+// lights a cloud's shaded side, its underside and its inside. The first slider says how much there is of the second kind; the other how thick cloud must be before it has failed so far.
+// A face that light falls on squarely keeps its brightness whatever is set, by the light that is thrown on there making room for the light that comes straight, or the other way round: so neither
+// is one more setting for how bright cloud is. The same rule holds for the sun's light (ScatterSun), and for the sky's, the stars', the moons' and the ground's (FillThrough, ScatterFar).
+bool ScatterSet() { return localWeather.z != 0.0 || localWeather.w != 0.0; }
+float ScatterMany() { return max(1.0 + localWeather.z, 0.0); }
+float ScatterIn(float thick) { return thick / max(1.0 + localWeather.w, 0.05); }
+
+// The sun's light at a place with so much cloud before the sun, in the walk's own measure. (The silver lining, `rim`, is left as it is.)
+float ScatterSun(float between, float phase, float soft, float rim)
+{
+    float in1 = ScatterIn(between), much = ScatterMany(), straight = 0.5 * phase, full = 1.162 * soft;
+    float thrown = (0.5 * exp(-0.35 * in1) + 0.25 * exp(-0.12 * in1) + 0.08 * exp(-0.04 * in1)) * 1.4 * soft;
+    float keeps = lerp(1.0, (straight + full) / (straight + much * full), exp(-0.5 * in1));
+    return ((exp(-between) * straight + much * thrown) * keeps + exp(-between) * 0.5 * rim) / 1.66;
+}
+
+float FillThrough(float tau)
+{
+    [branch] if (ScatterSet())
+        return (0.45 * exp(-tau) + 0.55 * ScatterMany() * CloudSkyPart(ScatterIn(tau))) / (0.45 + 0.55 * ScatterMany());
+    return 0.45 * exp(-tau) + 0.55 * CloudSkyPart(tau);
+}
 
 // Scattered light from the other side of a sample must also travel back through the cloud.
 // Counting the whole opposite column at full strength cancelled the loss at the centre
 // of thick clouds. Use the same diffuse transmission as the nearby looks on this return.
 float FillReturn(float depth) { return 0.5 + 0.2 * depth * CloudSkyPart(depth); }
 float FillFar(float depth, float bounce) { return bounce / (bounce + 0.2 * depth); }
+
+// What is left of the sky's light under a whole column of cloud, `was` as built in: where that column is thick, all that is left has been thrown on.
+float ScatterFar(float was, float depth, float bounce)
+{
+    float straight = 0.45 * exp(-depth);
+    return was * (straight + 0.55 * ScatterMany() * FillFar(ScatterIn(depth), bounce)) / ((0.45 + 0.55 * ScatterMany()) * (straight + 0.55 * FillFar(depth, bounce)));
+}
 
 // Transport the map's east to the sample along the sphere. The map covers only
 // its forward hemisphere, so the denominator stays at least one. Using the sun
@@ -90,6 +121,9 @@ float SkyFill(float3 p, float3 rel, float t, bool inVolume, float shape, float b
             far = known > 0.5 ? max(far, 0.0) : 0.0;
         }
 
+        // (With the scattering set otherwise: the cloud beyond the two looks lets the light through by the same depth.)
+        [branch] if (ScatterSet())
+            far = ScatterIn(far);
         seen += FillThrough(tau * takes) * FillFar(0.3 * far, bounce);
     }
 
@@ -124,6 +158,8 @@ float SkyFillShade(float3 p, float3 rel, float t, bool icy, bool inVolume, float
     float sunKept, float open, inout float groundSeen, inout float belowFar)
 {
     float column = shape * 1.2 * FillFar(0.3 * above, FillReturn(below));
+    [branch] if (ScatterSet())
+        column = ScatterFar(column, 0.3 * above, FillReturn(below));
     float sky = column, sunny = smoothstep(FillSunny.x, FillSunny.y, beam);
     [branch] if (recFill.y > 1.5 && !icy)
         sky = column * FillLevelNear * FillThrough(0.008 * ground.w * d * max(deep, 0.0));
