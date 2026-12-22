@@ -5,8 +5,10 @@
 // cut into squares as wide as the cloud, dark at night, had asked for. So neither has any now. The flash is put on here, on the finished cloud of the pixel, by where each part of it stands and
 // how much of it is seen, whoever drew it.
 #include "CloudDrawFlashBox.hlsl"
+#include "CloudDrawFlashMean.hlsl"
 
 Texture3D<float> FlashBox : register(t106);
+Texture3D<float2> FlashMean : register(t107);
 
 // The light of the flashes on cloud at p (from the camera): FlashLit (Sky.cs) with the cloud in the way read from the box.
 float3 StruckLit(float3 p)
@@ -99,32 +101,14 @@ bool StruckComesBy(float3 dir)
     return by;
 }
 
-// The cloud's own light at a pixel, near and far together, times how much it hides; as far as it is the same cloud as at `t` metres and not another behind it or before it.
-float4 StruckShows(float2 pos, float t)
-{
-    float2 at = ((pos + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
-    float4 near = OneA.SampleLevel(Smooth, at, 0), place = OneB.SampleLevel(Smooth, at, 0), far = 0.0;
-    float reached = place.y + place.w;
-    [branch] if (cutUse.z > 0.5)
-    {
-        int3 px = int3(clamp(pos, 0.0, oneSize.xy - 1.0), 0);
-        float past = 1.0 - near.a;
-        far = FarLight.Load(px) * past;
-        reached += FarDistance.Load(px).y * 1000.0 * past;
-    }
-    float4 both = near + far;
-    float same = saturate(2.0 - 10.0 * abs(reached / max(both.a, 1e-4) - t) / t);
-    return all(isfinite(both)) && isfinite(reached) ? both * same : 0.0;
-}
-
 // The shape of the cloud under the flash, about 1: a hollow has less light than what is round about it, whatever the light is. The walk knows how open each place of the cloud is and its own light
-// has that in it; here it is had back from that light, held against the light of the same cloud a little way off on all sides.
+// has that in it; here it is had back from that light, held against the light of the cloud round about that is as far off (CloudDrawFlashShape.hlsl). (Held against four places a few pixels off it drew
+// a dark line beside every outline.)
 float StruckShape(float2 pos, float3 own, float hides, float t)
 {
-    float2 wide = oneSize.y * float2(0.012, 0.005);
-    float4 round = StruckShows(pos + wide.xy, t) + StruckShows(pos - wide.xy, t) + StruckShows(pos + float2(wide.y, -wide.x), t) + StruckShows(pos + float2(-wide.y, wide.x), t);
-    // (Its own light counts besides, so that where nothing round about is the same cloud there is no shape to be had, and no step where the last of it ends.)
-    float here = dot(own, OneWeigh) / max(hides, 1e-4), there = (dot(round.rgb, OneWeigh) + 0.5 * here) / (round.a + 0.5);
+    float2 round = FlashMean.SampleLevel(Smooth, float3(pos * oneSize.zw, FlashMeanDeep(t) / FlashMeanMany.z), 0);
+    // (Its own light counts besides, so that where little round about is as far off there is little shape to be had, and no step where the last of it ends.)
+    float here = dot(own, OneWeigh) / max(hides, 1e-4), there = (round.x + 0.1 * here) / (round.y + 0.1);
     return there > 0.0 && isfinite(here) ? clamp(here / there, 0.4, 1.5) : 1.0;
 }
 

@@ -74,6 +74,7 @@ namespace WeatherSurfaces
             into.Add(new[] { RainPartText, "PSOneRainCarry", "ps_5_0" });
             into.Add(new[] { StruckText, "PSDraw", "ps_5_0" });
             into.Add(new[] { FlashText, "CSFlash", "cs_5_0" });
+            into.Add(new[] { FlashShapeText, "CSFlashShape", "cs_5_0" });
         }
 
         // ---- in the game's frame, and in the offline pictures --------------------------------------------------------
@@ -1129,6 +1130,14 @@ namespace WeatherSurfaces
                 _y = (float)(y - Math.Floor(y / Widest) * Widest);
             }
 
+            /// <summary>In a frame with a flash, before the lay: the shape of the cloud under it (CloudDrawFlashShape.hlsl), from the rays' own pictures and the map's (null: there is none).</summary>
+            public void Struck(DeviceContext c, Buffer draw, ShaderResourceView farLight, ShaderResourceView farDistance)
+            {
+                if (!_struck) return;
+                Level last = _levels[_use - 1];
+                _flash.Shape(c, _numbers, draw, last.See[0], last.See[1], farLight, farDistance);
+            }
+
             /// <summary>What Draw reads besides what the sky's drawing always reads; and lets go of it again.</summary>
             public void Show(DeviceContext c, bool on)
             {
@@ -1137,7 +1146,7 @@ namespace WeatherSurfaces
                 for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, on ? _rainSee[3 + n] : null);
                 c.PixelShader.SetConstantBuffer(7, on ? _numbers : null);
                 if (_struck)
-                    c.PixelShader.SetShaderResource(FlashBox.Slot, on ? _flash.See : null);
+                    _flash.Show(c, on);
             }
         }
     }
