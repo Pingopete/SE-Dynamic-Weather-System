@@ -41,6 +41,7 @@ namespace WeatherSurfaces
             if (!test.Canopy)
             {
                 FallShadow.Release();
+                RainDirections.Release();
                 return;
             }
 
@@ -58,6 +59,11 @@ namespace WeatherSurfaces
             var paths = new RainPaths(MapSize);
             paths.Step(state.Blocks, 0, long.MaxValue);
             state.Grids[0].Paths = paths.Ready;
+            var filled = new System.Collections.Generic.List<int>();
+            for (int n = 0; n < map.Length; n++)
+                if ((cells[2 * n] | cells[2 * n + 1]) != 0)
+                    filled.Add(n);
+            state.Grids[0].Occupied = filled.ToArray();
             Vector3D rock = Vector3D.Transform((Vector3D)RockOver, _base);
             for (int way = 0; way < FallShadow.Ways; way++)
             {
@@ -77,6 +83,7 @@ namespace WeatherSurfaces
             }
 
             FallShadow.Send(_device, _context, state);
+            RainDirections.Bake(_device, state, state.Count);
         }
     }
 }

@@ -124,20 +124,20 @@ namespace WeatherSurfaces
 
         // ======== WET ======== (Overlay.hlsli, FallLeft, RainDirections, ShelterFeed.cs, Scene.cs)
 
-        // ---- wetness and rain shelter on blocks. Value: worked out for one pixel in so many.
+        // ---- wetness and rain shelter on blocks (WetKept.cs). Value: worked out anew every so many frames, square by square in turn; in between taken over from where the same place was in the last picture.
         internal static readonly Control WetPixels = new Control("perfWetPixels", nameof(WeatherState.PerfWetPixels), () => WeatherState.PerfWetPixels, v => WeatherState.PerfWetPixels = v)
         {
-            On = false,
-            Section = Fewer,
+            On = true,
+            Section = Often,
             Label = "Wetness and rain shelter",
-            Names = new[] { "all pixels", "half", "a quarter" },
+            Names = new[] { "every frame", "every 2nd", "every 4th" },
             Values = new[] { 1f, 2f, 4f },
-            Hint = "How many pixels of blocks work out for themselves how wet they are and what keeps the rain off. Lost at the left: the edge of a dry patch blurs a little. A doubtful pixel stays dry.",
-            Quality = new[] { 0, 0, 0, 1, 1, 2 },
+            Hint = "How often it is worked out where rain lands on blocks and where their puddles are. In between, each spot keeps what it had. Lost at the left: the edges of wet and dry patches are a little less exact as you move, and a roof that comes or goes shows a moment later.",
+            Quality = new[] { 0, 1, 1, 2, 2, 2 },
             Card = FrameTest.Older | FrameTest.Newer,
         };
 
-        // ---- detailed wetness distance. Value: how far from the camera, metres (0: no limit).
+        // ---- detailed wetness distance. Value: how far from the camera, metres (0: no limit). Left out: tried on 22 December 2026, 50 m saved 0.04 ms of 1.25 (tools\wet-check.ps1), as nearly all that is wet in view is nearer.
         internal static readonly Control WetFar = new Control("perfWetFar", nameof(WeatherState.PerfWetFar), () => WeatherState.PerfWetFar, v => WeatherState.PerfWetFar = v)
         {
             On = false,
@@ -150,21 +150,21 @@ namespace WeatherSurfaces
             Card = FrameTest.Older | FrameTest.Newer,
         };
 
-        // ---- how many grids have light and rain shelter of their own. Value: that many.
+        // ---- how many grids have light of their own (RainStops.Rank, LightLattice.Shown.cs). Value: that many. Rain shelter stays with all six.
         internal static readonly Control Grids = new Control("perfGrids", nameof(WeatherState.PerfGrids), () => WeatherState.PerfGrids, v => WeatherState.PerfGrids = v)
         {
-            On = false,
+            On = true,
             Section = Reach,
             Label = "Grids with own light",
             Names = new[] { "6 grids", "5 grids", "4 grids", "3 grids", "2 grids" },
             Values = new[] { 6f, 5f, 4f, 3f, 2f },
-            Hint = "How many ships and bases near you have soft light and rain shelter of their own. The nearest come first. Lost at the left: ships further off get neither.",
+            Hint = "How many ships and bases have soft light of their own: the one you are in first, then the nearest and largest. Lost at the left: the others are lit as if they stood in the open, so their rooms and undersides are too bright. Rain shelter stays with all of them.",
             Quality = new[] { 0, 0, 1, 2, 3, 4 },
-            Card = FrameTest.Setup | FrameTest.Older | FrameTest.Newer | FrameTest.Lighting,
+            Card = FrameTest.Setup | FrameTest.Lighting,
             CatchUpMs = FrameTest.CatchUp,
         };
 
         // ======== the list ======== (in the order the page has them, each section's rows together)
-        internal static readonly Control[] All = { Rain, Air, CloudShadow, Bounce, CloudRefresh, LightPixels, WetPixels, CloudCoarse, WetFar, Grids };
+        internal static readonly Control[] All = { Rain, Air, CloudShadow, Bounce, WetPixels, CloudRefresh, LightPixels, CloudCoarse, WetFar, Grids };
     }
 }

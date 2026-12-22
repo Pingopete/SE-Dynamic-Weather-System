@@ -106,6 +106,7 @@ namespace WeatherSurfaces
             Relight(!taken);
             GpuTime.Close(_context, "light by lattices: lit by the sky of now");
 
+            TellReaders(told);
             stage.SetShaderResource(BlocksSlot, null);
             stage.SetShaderResource(LandSlot, null);
             stage.SetConstantBuffer(NumbersSlot, null);
@@ -254,6 +255,7 @@ namespace WeatherSurfaces
         private static void Lay(Told told)
         {
             Array.Clear(Numbers, 0, Numbers.Length);
+            _showFrame++;
             Numbers[1] = new Vector4(told.Sun, 0f);
             Numbers[2] = new Vector4(told.Up, told.Horizon);
             Numbers[3] = new Vector4(told.Beam, told.ShadeDepth);
@@ -281,7 +283,7 @@ namespace WeatherSurfaces
                     double first = field.Off - own.Size * 0.5;
                     Numbers[FromAt + f] = new Vector4((float)(field.First.X * (double)field.Step + first), (float)(field.First.Y * (double)field.Step + first), (float)(field.First.Z * (double)field.Step + first), field.Step);
                     Numbers[ManyAt + f] = new Vector4(field.Many.X, field.Many.Y, field.Many.Z, field.Goes || n == Land ? 8f : 2f);
-                    Numbers[PlaceAt + f] = new Vector4(0f, 0f, field.Z, field.Ready * field.Ready * (3f - 2f * field.Ready));
+                    Numbers[PlaceAt + f] = new Vector4(0f, 0f, field.Z, field.Ready * field.Ready * (3f - 2f * field.Ready) * Shown(told, n));
                     Numbers[WrapAt + f] = new Vector4(Wrapped(field.First.X, field.Many.X), Wrapped(field.First.Y, field.Many.Y), Wrapped(field.First.Z, field.Many.Z), 0f);
                 }
             }
@@ -291,12 +293,12 @@ namespace WeatherSurfaces
             int count = 0;
             for (int l = 0; l < 2; l++)
                 for (int n = 0; n < Grids; n++)
-                    if (Now[n] != null && Now[n].Rests && Now[n].Of[l] != null && Now[n].Of[l].Ready > 0f)
+                    if (Now[n] != null && Now[n].Rests && Now[n].Of[l] != null && Now[n].Of[l].Ready > 0f && Shown(told, n) > 0f)
                         order[count++] = (uint)(n * 2 + l);
             int rests = count;
             for (int n = 0; n < Grids; n++)
                 for (int l = 0; l < 2; l++)
-                    if (Now[n] != null && !Now[n].Rests && Now[n].Of[l] != null && Now[n].Of[l].Ready > 0f)
+                    if (Now[n] != null && !Now[n].Rests && Now[n].Of[l] != null && Now[n].Of[l].Ready > 0f && Shown(told, n) > 0f)
                         order[count++] = (uint)(n * 2 + l) + 256u;
             // (What spares the shader going through the list where it has nothing to find: how many of them rest, in the fifteenth place, which is no lattice's; and
             // how far from the camera the farthest corner of any of them lies, with a little over so that rounding never leaves a surface out that is in one.)

@@ -493,6 +493,10 @@ namespace WeatherSurfaces
                     Square(f + ShelterFeed.Land2Index, view, test, 2100f, 20000f);
                 }
 
+                // (What stands over things is asked of the maps of the fall, as in the game: Over has them made.)
+                if (test.Canopy)
+                    f[ShelterFeed.LandIndex] = RainDirections.Selector;
+
                 // A lamp on the deck before the room's window, for the glints in the drops.
                 var lamp = (Vector3)(Vector3D.Transform(new Vector3D(-0.5, 1.4, -0.4), _base) - view.Camera);
                 float* l = f + ShelterFeed.LightsIndex;
@@ -849,7 +853,11 @@ namespace WeatherSurfaces
             _context.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, _extraBuffer);
             _context.PixelShader.SetShaderResource(ShelterFeed.TextureSlot, test.Canopy ? _mapUnder : _map);
             if (test.Canopy)
+            {
                 FallShadow.Bind(_context.PixelShader);
+                RainDirections.BindMaps(_context.PixelShader);
+                RainDirections.BindSeen(_context.PixelShader);
+            }
             _context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, overlay.NoHeights ? _recordWas : _record);
             ShaderResourceView water = DropSim.View;
             if (water != null)
@@ -1409,7 +1417,8 @@ namespace WeatherSurfaces
                             View view = Views[n];
                             Give(_frameBuffer, MakeFrameConstants(test, view));
                             float[] constants = MakeConstants(test, view);
-                            if (materialTest) constants[ShelterFeed.LandIndex] = 0;
+                            int maps = test.Canopy ? RainDirections.Selector : 0;
+                            if (materialTest) constants[ShelterFeed.LandIndex] = maps;
                             Give(_extraBuffer, constants);
                             Draw(one_, test, view);
                             if (materialTest)
@@ -1418,14 +1427,14 @@ namespace WeatherSurfaces
                                 for (int mode = 1; mode < seenMode.Length; mode++)
                                 {
                                     if (seenMode[mode]) continue;
-                                    constants[ShelterFeed.LandIndex] = mode;
+                                    constants[ShelterFeed.LandIndex] = maps | mode;
                                     Give(_extraBuffer, constants);
                                     Draw(one_, test, view);
                                     var bypass = new Difference();
                                     bypass.Add(one_.Out, full, view.Name, true);
                                     seenMode[mode] = bypass.Pixels > 0;
                                 }
-                                constants[ShelterFeed.LandIndex] = 0;
+                                constants[ShelterFeed.LandIndex] = maps;
                                 Give(_extraBuffer, constants);
                                 Draw(one_, test, view);
                                 var restored = new Difference();

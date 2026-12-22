@@ -302,7 +302,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 if (markTerrain)
                 {
                     patched += MarkFoliage;
-                    patched += RainPixelOutput;
+                    patched += WetKept.Output;
                 }
                 string patchedTerrain = PatchTerrain(File.ReadAllText(terrainPath), markTerrain, out patchError);
                 if (patchedTerrain == null)
