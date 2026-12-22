@@ -2051,6 +2051,16 @@ float4 PSBake(VOut i) : SV_Target
             _sceneFormat = format;
             ReleasePictures();
             _sceneKey = world.NativePointer;
+            if (!_rehearsed)
+            {
+                // (Once, when the game's picture is first taken up, which is where they were always made: the first visor of a session then finds the way of making them already walked. It is
+                // some milliseconds of processor time the first time ever, and a tenth of one after that.)
+                _rehearsed = true;
+                MakePictures(device);
+                ReleasePictures();
+                ReleaseWear();
+            }
+
             PerfTrace.Leg(ref step, "visor: change target");
             return true;
         }
@@ -2065,6 +2075,7 @@ float4 PSBake(VOut i) : SV_Target
 
         private const float PicturesKept = 120f;        // seconds without a visor, as the maps of its water (DropSim.RestMaps): the helmet opened and closed again finds them there
         private static float _unseen;
+        private static bool _rehearsed;
 
         private static void MakePictures(Device device)
         {
