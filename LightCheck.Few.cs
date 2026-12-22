@@ -312,11 +312,20 @@ namespace WeatherSurfaces
             _say("== bounce and sky light for every pixel, for half and for a quarter (" + FewWide + " x " + FewHigh + ")");
             Directory.CreateDirectory(folder);
             byte[] code = ShaderOverride.LightingAsPatched(vanilla, Path.Combine(folder, "staging"));
-            byte[] fetching;
-            using (ShaderBin.Built built = ShaderBin.Compile(LightFew.LightingText(vanilla), "__pixel_shader", "ps_5_0"))
+            byte[] fetching, asking;
+            using (ShaderBin.Built built = ShaderBin.Compile(LightFew.LightingText(vanilla, 0), "__pixel_shader", "ps_5_0"))
                 fetching = built.Bytecode.Data;
+            using (ShaderBin.Built built = ShaderBin.Compile(LightFew.LightingText(vanilla, 1), "__pixel_shader", "ps_5_0"))
+                asking = built.Bytecode.Data;
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WS_LIGHT_DUMP")))
+                foreach (int which in new[] { 0, 1 })
+                    File.WriteAllText(Path.Combine(folder, "lighting-" + (which == 0 ? "few" : "lean") + ".hlsl"), LightFew.LightingText(vanilla, which));
             using (var reader = new SharpDX.D3DCompiler.ShaderReflection(fetching))
                 _say("   the lighting shader that fetches: " + reader.Description.InstructionCount + " instructions, " + reader.Description.TempRegisterCount + " registers");
+            using (var reader = new SharpDX.D3DCompiler.ShaderReflection(asking))
+                _say("   the one that asks first of all: " + reader.Description.InstructionCount + " instructions, " + reader.Description.TempRegisterCount + " registers");
+            using (var reader = new SharpDX.D3DCompiler.ShaderReflection(code))
+                _say("   the game's own, as patched: " + reader.Description.InstructionCount + " instructions, " + reader.Description.TempRegisterCount + " registers");
             string only = Environment.GetEnvironmentVariable("WS_LIGHT_VIEW");
             int times = int.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_TIMES") ?? "30"), sway = int.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_SWAY") ?? "0");
             GroundRelief = 0.8;
@@ -368,7 +377,7 @@ namespace WeatherSurfaces
                         // (Under way: its lattices go along with it, and what they say is multiplied into what the rest says.)
                         Ship.Velocity = view.Name.Contains("under way") ? new Vector3(0f, 0f, 12f) : Vector3.Zero;
                         if (only == null || view.Name.Contains(only))
-                            FewOne(device, code, fetching, view, pictured, folder, times, sway);
+                            FewOne(device, code, fetching, asking, view, pictured, folder, times, sway);
                     }
                 }
             }
@@ -382,7 +391,38 @@ namespace WeatherSurfaces
             }
         }
 
-        private static void FewOne(Device device, byte[] code, byte[] fetching, View view, Pictured p, string folder, int times, int sway)
+        // Constants and a table of sunlight as Sky.BindWorldSun hands them over, made up: a planet of sixty kilometres under the camera, its sky worked out for each place.
+        private static Buffer World(Device device, out ShaderResourceView table)
+        {
+            const int across = 64, up = 32;
+            var v = new Vector4[13 + 4];
+            v[0] = new Vector4(1234.5f, -60010.25f, 321.75f, 59000f);
+            v[1] = new Vector4((Vector3)Sun, 8000f);
+            v[2] = new Vector4(across, up, 12f, 7.5f);
+            v[3] = new Vector4(0f, 12f, 1f, -60000f);
+            v[4] = new Vector4(3f, 2.9f, 2.7f, 1f);
+            v[5] = new Vector4(1f, 1f, 1f, 1f);
+            v[9] = new Vector4(60000f, 1000f, 0f, 0f);
+            v[11] = new Vector4(40f, 90f, -30f, 0.4f);
+            v[13] = new Vector4(0.7f, 0.8f, 1f, 0f);
+            v[10] = new Vector4(0f, 1f, 1f, 0.1f);
+            using (var texture = new Texture2D(device, new Texture2DDescription { Width = across, Height = up, ArraySize = 4, MipLevels = 1, Format = Format.R32G32B32A32_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource }))
+            {
+                for (int s = 0; s < 4; s++)
+                {
+                    var cells = new Vector4[across * up];
+                    for (int k = 0; k < cells.Length; k++)
+                        cells[k] = new Vector4(0.2f + 0.7f * (k % across) / across, 0.3f + 0.5f * (k / across) / up, 0.5f + 0.1f * s, 1f);
+                    device.ImmediateContext.UpdateSubresource(cells, texture, s, across * 16);
+                }
+
+                table = new ShaderResourceView(device, texture);
+            }
+
+            return Buffer.Create(device, v, new BufferDescription(17 * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+        }
+
+        private static void FewOne(Device device, byte[] code, byte[] fetching, byte[] asking, View view, Pictured p, string folder, int times, int sway)
         {
             const double near = 0.05;
             const int wide = FewWide, high = FewHigh;
@@ -415,7 +455,7 @@ namespace WeatherSurfaces
                 VertexShader whole;
                 using (ShaderBin.Built built = ShaderBin.Compile("struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; }; V main(uint i : SV_VertexID) { V v; v.uv = float2((i << 1) & 2, i & 2); v.p = float4(v.uv * float2(2, -2) + float2(-1, 1), 0, 1); return v; }", "main", "vs_5_0"))
                     whole = Own(new VertexShader(device, built.Bytecode));
-                PixelShader pixel = Own(new PixelShader(device, code)), fetches = Own(new PixelShader(device, fetching));
+                PixelShader pixel = Own(new PixelShader(device, code)), fetches = Own(new PixelShader(device, fetching)), lean = Own(new PixelShader(device, asking));
                 string wasCode = Environment.GetEnvironmentVariable("WS_LIGHT_WAS_CODE");
                 PixelShader was = string.IsNullOrEmpty(wasCode) ? null : Own(new PixelShader(device, File.ReadAllBytes(wasCode)));
                 SamplerState smooth = Own(new SamplerState(device, new SamplerStateDescription { Filter = Filter.MinMagMipLinear, AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp, MaximumLod = float.MaxValue }));
@@ -439,6 +479,7 @@ namespace WeatherSurfaces
                 }
 
                 bool noLattice = false, noDraw = false;
+                Buffer world = null;
                 void Light(DeviceContext to, int step, PixelShader with)
                 {
                     to.Rasterizer.SetViewport(0, 0, wide, high);
@@ -451,6 +492,9 @@ namespace WeatherSurfaces
                     foreach (KeyValuePair<int, ShaderResourceView> one in pictures)
                         to.PixelShader.SetShaderResource(one.Key, one.Value);
                     LightLattice.Bind(to.PixelShader, noLattice);
+                    LightLattice.BindLean(to.PixelShader, noLattice);
+                    to.PixelShader.SetConstantBuffer(13, world);
+                    to.PixelShader.SetSampler(13, smooth);
                     LightFew.Work(device, to, pictures[0], pictures[2], frame, wide, high);
                     to.OutputMerger.SetRenderTargets(into);
                     if (!noDraw)
@@ -471,6 +515,19 @@ namespace WeatherSurfaces
                 Look(0.0);
                 int lit = p.Depth.Count(d => d > 0f);
                 string title = SkyNames[view.Weather] + ", " + view.Name;
+                string dump = Environment.GetEnvironmentVariable("WS_LIGHT_DUMP");
+                if (!string.IsNullOrEmpty(dump))
+                {
+                    WeatherState.PerfLightPixels = 0;
+                    LightLattice.Run(device, Tell(view.At));
+                    Light(c, 0, pixel);
+                    Dump(device, Path.Combine(dump, (SkyNames[view.Weather] + "-" + view.Name + (Environment.GetEnvironmentVariable("WS_LIGHT_GRASS") == "1" ? "-grass" : "")).Replace(" ", "-")));
+                    c.ClearState();
+                    _say("   " + title + ": written down");
+                    frame?.Dispose();
+                    return;
+                }
+
                 if (was != null)
                 {
                     Shade(0, was, 3);
@@ -485,14 +542,71 @@ namespace WeatherSurfaces
                     _failed |= differ != 0;
                 }
 
+                // The first step's own shader against the game's as patched, on the same lattices: not a bit may differ. And once more as over a planet, where the sky is worked out for each
+                // place on terrain and plants, and a surface there asks from where the sum over the planet's middle puts it.
+                void Alike(string how)
+                {
+                    WeatherState.PerfLightPixels = 0;
+                    LightLattice.Run(device, Tell(view.At));
+                    Vector3[] Of(PixelShader with)
+                    {
+                        Light(c, 0, with);
+                        c.ClearState();
+                        return Read(device, target, wide, high);
+                    }
+
+                    // (On the same lattices: between two frames their light may still move by a hair.)
+                    Vector3[] own = Of(pixel), ours = Of(lean), again = Of(pixel);
+                    int moved = Enumerable.Range(0, own.Length).Count(k => own[k] != again[k]);
+                    if (moved != 0)
+                        _say("   " + title + how + ": the game's own shader twice over differs in " + moved + " pixels");
+                    int differ = 0;
+                    float most = 0f;
+                    for (int k = 0; k < own.Length; k++)
+                        if (own[k] != ours[k])
+                        {
+                            differ++;
+                            most = Math.Max(most, Vector3.Abs(own[k] - ours[k]).Max() / Math.Max(own[k].Max(), 1e-6f));
+                        }
+
+                    _failed |= differ != 0;
+                    // (And what it costs so: the longest way through either shader is not the same with the sky by the camera and by place.)
+                    double Took(PixelShader with) => Enumerable.Range(0, 2).Min(k => Timed(device, times, () => Light(c, 0, with), () => c.ClearState()));
+                    if (world != null)
+                        how += " (" + F(Took(pixel), "0.000") + " ms, asked first " + F(Took(lean), "0.000") + ")";
+                    _say("   " + title + how + ": asked first of all, against the game's own shader: " + (differ == 0 ? "the same to the last bit" : differ + " PIXELS DIFFER, by up to " + F(100.0 * most, "0.00") + "%"));
+                }
+
+                Alike("");
+                noLattice = true;
+                Alike(", with no lattices to read");
+                noLattice = false;
+                {
+                    ShaderResourceView level = pictures[2];
+                    var kinds = new uint[wide * high];
+                    for (int k = 0; k < kinds.Length; k++)
+                        kinds[k] = p.Normal[k] & 0x3fffffff | (uint)((k % wide / 48 + k / wide / 48) % 4) << 30;
+                    pictures[2] = Still(kinds, wide, high, Format.R10G10B10A2_UNorm, 4);
+                    world = World(device, out ShaderResourceView table);
+                    pictures[120] = table;
+                    Alike(", as over a planet");
+                    pictures.Remove(120);
+                    pictures[2] = level;
+                    world.Dispose();
+                    world = null;
+                    table.Resource.Dispose();
+                    table.Dispose();
+                }
+
                 // (Others may be at work on the card: the steps take turns, and of each the quickest of the middles is taken.)
                 int steps0 = PerfPage.LightPixels.Last;
                 double[] best = Enumerable.Repeat(1e9, steps0 + 1).ToArray(), asks = (double[])best.Clone(), firsts = (double[])best.Clone(), looks = (double[])best.Clone();
-                double none = 1e9;
+                double none = 1e9, noneLean = 1e9, game = 1e9;
                 for (int round = 0; round < 8 && times > 2; round++)
                 {
                     for (int step = 0; step <= steps0; step++)
-                        best[step] = Math.Min(best[step], Shade(step, pixel, times));
+                        best[step] = Math.Min(best[step], Shade(step, lean, times));
+                    game = Math.Min(game, Shade(0, pixel, times));
                     noDraw = true;
                     for (int step = 1; step <= steps0; step++)
                     {
@@ -507,6 +621,7 @@ namespace WeatherSurfaces
                     noDraw = false;
                     noLattice = true;
                     none = Math.Min(none, Shade(0, pixel, times));
+                    noneLean = Math.Min(noneLean, Shade(0, lean, times));
                     noLattice = false;
                 }
 
@@ -533,7 +648,7 @@ namespace WeatherSurfaces
                             }
 
                         shown = 0.18 / Math.Exp(log / Math.Max(many, 1));
-                        _say("   " + title + ": every pixel " + F(ms, "0.000") + " ms (" + F(100.0 * lit / (wide * high), "0") + "% of the picture is surfaces); with no lattices to read " + F(none, "0.000") + " ms");
+                        _say("   " + title + ": every pixel " + F(ms, "0.000") + " ms, by the game's own shader " + F(game, "0.000") + ", " + F(game - ms, "0.000") + " less (" + F(100.0 * lit / (wide * high), "0") + "% of the picture is surfaces); with no lattices to read " + F(noneLean, "0.000") + ", by the game's own " + F(none, "0.000") + "; " + F(LightLattice.OpenBytes / 1048576.0, "0.0") + " MB for the open parts");
                     }
 
                     var bytes = new byte[3 * wide * high];
@@ -708,7 +823,7 @@ namespace WeatherSurfaces
                     _failed |= !held || still;
                     _say("      its pictures: " + (held && !still ? "given back 600 frames after the first step is set again" : "HELD " + held + ", STILL HELD " + still));
                     var watch = System.Diagnostics.Stopwatch.StartNew();
-                    while (!LightFew.LightingReady(device) && watch.ElapsedMilliseconds < 60000)
+                    while (!(LightFew.LightingReady(device, 0) & LightFew.LightingReady(device, 1)) && watch.ElapsedMilliseconds < 60000)
                         Thread.Sleep(1);
                     _say("      its shader, kept from before, is ready " + watch.ElapsedMilliseconds + " ms after it is first asked for");
                 }

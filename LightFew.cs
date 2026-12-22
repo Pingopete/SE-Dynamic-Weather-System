@@ -26,10 +26,14 @@ namespace WeatherSurfaces
     ///
     /// For that the lighting has a shader of its own here: the game's text as this plugin patches it, with the reading of the lattices taken out and the fetching put in
     /// (Shaders\SurfaceFew.hlsli). It is put in the place of the game's in the moment before the game draws with it. Left in one shader with the reading, the fetching saved a third to a half
-    /// as much: a shader is given room for the most it may ever need, and the whole of it ran as slowly as the reading had it run. So the game's own shader has nothing of this in
-    /// it, and at the first step nothing here runs, but that this shader is made ready once in the background: the picture and its cost are what they were.
+    /// as much: a shader is given room for the most it may ever need, and the whole of it ran as slowly as the reading had it run.
     ///
-    /// If anything it needs is missing, or not ready yet, or fails, the game's shader is left in its place and every pixel asks for itself.
+    /// At the first step, where every pixel asks, the lighting has a shader of its own as well: the same text and the same picture to the last bit, with the lattices asked first of all and
+    /// by a quicker reading (Shaders\SurfaceLean.hlsli, LightLean.hlsli). It takes two thirds of the time. Working all of it out beforehand and fetching it was tried too: that saved less, for
+    /// what must not lose a bit is seven whole numbers a pixel, 232 MB. This keeps nothing but the open parts of the lattices' cubes, a few MB (LightLattice.OpenBytes).
+    ///
+    /// If anything these need is missing, or not ready yet, or fails, or the game lights the world with another of its shaders (no shadows, several samples to a pixel), the game's own is left
+    /// in its place, as this plugin patches it, and every pixel asks for itself in the old way. That one has nothing of all this in it.
     /// </summary>
     internal static class LightFew
     {
@@ -47,7 +51,8 @@ namespace WeatherSurfaces
         private static UnorderedAccessView _fewTo, _aloneTo, _listTo, _countTo, _groupsTo;
         private static int _wide, _high, _idle;
         private static bool _failed, _sought, _told;
-        [ThreadStatic] private static bool _answered;   // this frame's answers are bound in the list the game is now setting its lighting down in
+        [ThreadStatic] private static int _with;        // which of the two shaders here the list the game is now setting its lighting down in is ready for (what it reads is bound), and one more; 0: neither
+        private const int Fetches = 0, Asks = 1;        // the one that fetches the answers, the one that asks for itself
         private static FieldInfo _surfaces;
         private static PropertyInfo _numbers;
         private static readonly object Gate = new object();
@@ -75,24 +80,25 @@ namespace WeatherSurfaces
         /// <summary>Before the game lights the world, on whichever thread it sets its lighting down, into that list. The lattices are bound there already.</summary>
         internal static void BeforeLighting(object list)
         {
-            if (LightLattice.FewTold == 0 || Few == 0)
-            {
-                _answered = false;
-                if (_few != null && ++_idle > KeptFrames)
-                    lock (Gate)
-                        LetPictures();
-                Prepare();
-                return;
-            }
-
-            _idle = 0;
-            _answered = false;
-            if (_failed || !LightLattice.Handed || !Patched() || FrameTest.Skips(FrameTest.LatticeRead))
+            _with = 0;
+            bool all = LightLattice.FewTold == 0 || Few == 0;
+            if (!all)
+                _idle = 0;
+            else if (_few != null && ++_idle > KeptFrames)
+                lock (Gate)
+                    LetPictures();
+            if (_failed || !Patched())
                 return;
             try
             {
-                DeviceContext game = SunShadow.ContextOf(list);
-                if (game == null)
+                Device device = ShelterFeed.CurrentDevice();
+                DeviceContext game = list == null ? null : SunShadow.ContextOf(list);
+                if (game == null || device == null)
+                    return;
+                // (Both are made ready off to the side, one after the other, the first step's first.)
+                bool asks = LightingReady(device, Asks), fetches = asks && LightLattice.Handed && LightingReady(device, Fetches);
+                all |= !fetches || FrameTest.Skips(FrameTest.LatticeRead);
+                if (all && !asks)
                     return;
                 if (!_sought)
                 {
@@ -102,16 +108,14 @@ namespace WeatherSurfaces
                     _numbers = common == null ? null : AccessTools.Property(common, "FrameConstants");
                 }
 
-                if (!LightingReady(ShelterFeed.CurrentDevice()))
-                    return;
                 object main = _surfaces?.GetValue(null);
                 var faces = SunShadow.Read(SunShadow.Read(main, "GBuffer1"), "Srv") as ShaderResourceView;
                 var frame = SunShadow.Read(_numbers?.GetValue(null), "Buffer") as Buffer;
                 ShaderResourceView depth = ShelterFeed.SceneDepth();
-                if (faces == null || frame == null || depth == null)
+                if (faces == null || !all && (frame == null || depth == null))
                 {
                     if (!_told)
-                        Plugin.Log("Bounce and sky light for fewer pixels: the game's pictures of surfaces were not found (" + (faces == null ? "faces " : "") + (frame == null ? "numbers " : "") + (depth == null ? "depth" : "") + "); every pixel works it out until they are.");
+                        Plugin.Log("Bounce and sky light by shaders of our own: the game's pictures of surfaces were not found (" + (faces == null ? "faces " : "") + (frame == null ? "numbers " : "") + (depth == null ? "depth" : "") + "); the game lights the world with its own shader until they are.");
                     _told = true;
                     return;
                 }
@@ -125,37 +129,24 @@ namespace WeatherSurfaces
                     high = picture.Description.Height;
                 }
 
-                Work(ShelterFeed.CurrentDevice(), game, depth, faces, frame, wide, high);
-                _answered = true;
+                if (all)
+                    LightLattice.BindLean(game.PixelShader, FrameTest.Skips(FrameTest.LatticeRead));
+                else
+                    Work(device, game, depth, faces, frame, wide, high);
+                _with = 1 + (all ? Asks : Fetches);
             }
             catch (Exception ex)
             {
                 _failed = true;
-                Plugin.Log("Bounce and sky light for fewer pixels stopped; every pixel works it out: " + ex);
+                Plugin.Log("Bounce and sky light by shaders of our own stopped; the game lights the world with its own: " + ex);
             }
         }
 
-        // The lighting's own shader made ready beforehand, off to the side and once, so that the row works as soon as it is moved (it takes the best part of a second, and
-        // `/ws perf levels` would else measure the full picture for most of the row's first hold).
-        private static void Prepare()
-        {
-            if (_lighting != null || _failed || !LightLattice.Handed || !Patched())
-                return;
-            try
-            {
-                LightingReady(ShelterFeed.CurrentDevice());
-            }
-            catch (Exception ex)
-            {
-                _failed = true;
-                Plugin.Log("Bounce and sky light for fewer pixels cannot be had: " + ex);
-            }
-        }
+        // ---- the lighting's own shaders -------------------------------------------------------------------------------------
 
-        // ---- the lighting's own shader --------------------------------------------------------------------------------------
-
-        private static Task<byte[]> _making;
-        private static PixelShader _lighting;
+        private static readonly Task<byte[]>[] Making = new Task<byte[]>[2];
+        private static readonly PixelShader[] Lighting = new PixelShader[2];
+        private static Device _lightingOf;
         private static FieldInfo _gamesId;
         private static MethodInfo _gamesShader;
 
@@ -176,7 +167,7 @@ namespace WeatherSurfaces
             catch (Exception ex)
             {
                 _failed = true;
-                Plugin.Log("Bounce and sky light for fewer pixels cannot be had: " + ex.Message);
+                Plugin.Log("Bounce and sky light by shaders of our own cannot be had: " + ex.Message);
             }
         }
 
@@ -187,7 +178,7 @@ namespace WeatherSurfaces
             if (at < 0)
             {
                 _failed = true;
-                Plugin.Log("Bounce and sky light for fewer pixels cannot be had: the game's lighting is not drawn as expected.");
+                Plugin.Log("Bounce and sky light by shaders of our own cannot be had: the game's lighting is not drawn as expected.");
                 return list;
             }
 
@@ -200,12 +191,13 @@ namespace WeatherSurfaces
         // The game has set everything it lights the world with, and draws next. Whichever thread it does that on.
         private static void BeforeDraw(object list)
         {
-            if (!_answered)
+            int with = _with - 1;
+            _with = 0;
+            if (with < 0)
                 return;
-            _answered = false;
             try
             {
-                // (Only for the shader ours is made from: the game has another for when shadows are switched off.)
+                // (Only for the shader ours are made from: the game has another for when shadows are switched off.)
                 DeviceContext game = SunShadow.ContextOf(list);
                 var its = _gamesShader.Invoke(null, new[] { _gamesId.GetValue(null) }) as PixelShader;
                 using (PixelShader now = game.PixelShader.Get())
@@ -213,13 +205,13 @@ namespace WeatherSurfaces
                         return;
                 // (Not while the drawing thread lets go of it: the world would be lit by no shader at all.)
                 lock (Gate)
-                    if (_lighting != null)
-                        game.PixelShader.Set(_lighting);
+                    if (Lighting[with] != null)
+                        game.PixelShader.Set(Lighting[with]);
             }
             catch (Exception ex)
             {
                 _failed = true;
-                Plugin.Log("Bounce and sky light for fewer pixels stopped; every pixel works it out: " + ex);
+                Plugin.Log("Bounce and sky light by shaders of our own stopped; the game lights the world with its own: " + ex);
             }
         }
 
@@ -241,19 +233,27 @@ namespace WeatherSurfaces
         private static string _patchedOf;
         private static bool _patched;
 
-        // Made off to the side (Prepare). Until it is there the light is worked out for every pixel.
-        internal static bool LightingReady(Device device)
+        // Made off to the side. (It takes the best part of a second. The one that fetches is made too as soon as the other is there, though nobody may want it: the row works as soon as it is
+        // moved, and `/ws perf levels` does not measure the full picture for most of the row's first hold.)
+        internal static bool LightingReady(Device device, int which)
         {
-            if (_lighting != null)
-                return true;
             if (device == null)
                 return false;
-            if (_making == null)
-                _making = Task.Run(() =>
+            if (!ReferenceEquals(device, _lightingOf))
+            {
+                LetLighting();
+                _lightingOf = device;
+            }
+
+            if (Lighting[which] != null)
+                return true;
+            if (Making[which] == null)
+                Making[which] = Task.Run(() =>
                 {
                     var wanted = new List<string[]>();
-                    Shaders(wanted);
-                    LightingInto(wanted, ShadersOfTheGame());
+                    if (which == Fetches)
+                        Shaders(wanted);
+                    LightingInto(wanted, ShadersOfTheGame(), which);
                     string failed = ShaderBin.CompileEach(wanted);
                     if (failed != null)
                         throw new InvalidOperationException(failed);
@@ -262,10 +262,10 @@ namespace WeatherSurfaces
                     using (ShaderBin.Built built = ShaderBin.Compile(last[0], last[1], last[2]))
                         return built.Bytecode.Data;
                 });
-            if (!_making.IsCompleted)
+            if (!Making[which].IsCompleted)
                 return false;
             lock (Gate)
-                _lighting = new PixelShader(device, _making.GetAwaiter().GetResult());
+                Lighting[which] = new PixelShader(device, Making[which].GetAwaiter().GetResult());
             return true;
         }
 
@@ -276,26 +276,34 @@ namespace WeatherSurfaces
             return File.Exists(Path.Combine(beside, ShaderOverride.LightingShader)) ? Path.GetFullPath(beside) : Path.Combine(VRage.FileSystem.MyFileSystem.ShadersBasePath, "Shaders");
         }
 
-        // The two shaders the game's lighting is drawn with here, last ours; and a corner shader to go with it, for the card to meet the two together.
-        private static void LightingInto(List<string[]> into, string vanilla)
+        // A corner shader and, last, one of ours that the game's lighting is drawn with: for the card to meet the two together.
+        private static void LightingInto(List<string[]> into, string vanilla, int which)
         {
-            string text = LightingText(vanilla);
+            string text = LightingText(vanilla, which);
             into.Add(new[] { text, "WS_FewCorners", "vs_5_0" });
             into.Add(new[] { text, "__pixel_shader", "ps_5_0" });
         }
 
-        /// <summary>The game's lighting shader as this plugin patches it (ShaderOverride.PatchPostBase), all in one text, with the answers fetched instead of the lattices read.</summary>
-        internal static string LightingText(string vanilla)
+        /// <summary>The game's lighting shader as this plugin patches it (ShaderOverride.PatchPostBase), all in one text, with the answers fetched instead of the lattices read (0), or with
+        /// the lattices asked first of all (1).</summary>
+        internal static string LightingText(string vanilla, int which)
         {
             string at = Path.Combine(vanilla, ShaderOverride.LightingShader);
             string surface = ShaderOverride.PatchPostBase(File.ReadAllText(Path.Combine(vanilla, ShaderOverride.PostBaseRelativePath)), ShaderOverride.CanMarkTerrain(vanilla)).Replace("\r\n", "\n");
-            surface = Once(surface, "wsLattice = LLAsk(position, normal, reflect(-view, normal));", "wsLattice = WS_FewAsk(normal);");
-            surface = Once(surface, "void WS_AskSky(float3 position,", Fetching() + "void WS_AskSky(float3 position,");
-            surface = Once(surface, "AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position, input.V, input.ao, WS_SURFACE_KIND)",
-                "AmbientDiffuse(albedo, normal, farFactor) (wsPixel = (int2)vertex.position.xy, WS_AmbientDiffuse(albedo, normal, farFactor, input.position, input.V, input.ao, WS_SURFACE_KIND))");
+            string main = File.ReadAllText(at).Replace("\r\n", "\n");
+            surface = Once(surface, "wsLattice = LLAsk(position, normal, reflect(-view, normal));", which == Fetches ? "wsLattice = WS_FewAsk(normal);" : "wsLattice = wsLean;");
+            surface = Once(surface, "StructuredBuffer<float4> LLSky : register(t118);", "cbuffer LLSkyNow : register(b11) { float4 LLSky[LL_LIST]; };");
+            // (What the reading stands on, LightRead.hlsli, is in the lighting's text already.)
+            surface = Once(surface, "void WS_AskSky(float3 position,", ShaderText.Get(which == Fetches ? "SurfaceFew.hlsli" : "SurfaceLean.hlsli") + "\nvoid WS_AskSky(float3 position,");
+            if (which == Fetches)
+                surface = Once(surface, "AmbientDiffuse(albedo, normal, farFactor) WS_AmbientDiffuse(albedo, normal, farFactor, input.position, input.V, input.ao, WS_SURFACE_KIND)",
+                    "AmbientDiffuse(albedo, normal, farFactor) (wsPixel = (int2)vertex.position.xy, WS_AmbientDiffuse(albedo, normal, farFactor, input.position, input.V, input.ao, WS_SURFACE_KIND))");
+            else
+                // (Before the first word of the shader: what it finds is kept, WS_AskSky takes it from there.)
+                main = Once(main, "\n#if !defined(MS_SAMPLE_COUNT) || defined(PIXEL_FREQ_PASS)\n\tSurfaceInterface input = read_gbuffer(vertex.position.xy);", "\n\tWS_LeanAsk((uint2)vertex.position.xy);\n#if !defined(MS_SAMPLE_COUNT) || defined(PIXEL_FREQ_PASS)\n\tSurfaceInterface input = read_gbuffer(vertex.position.xy);");
             using (var includes = new Includes(vanilla, surface))
             {
-                string whole = ShaderBytecode.Preprocess(File.ReadAllText(at), null, includes, out string errors, at);
+                string whole = ShaderBytecode.Preprocess(main, null, includes, out string errors, at);
                 if (string.IsNullOrEmpty(whole))
                     throw new InvalidOperationException("the game's lighting shader could not be read: " + errors);
                 // (Without the marks that say which file a line came from: the text is what the shader is kept under, and must not hang on where the game lies.)
@@ -306,9 +314,6 @@ namespace WeatherSurfaces
                 return said.Append("PostprocessVertex WS_FewCorners(uint i : SV_VertexID) { PostprocessVertex v; v.uv = float2((i << 1) & 2, i & 2); v.position = float4(v.uv * float2(2, -2) + float2(-1, 1), 0, 1); return v; }\n").ToString();
             }
         }
-
-        // (LightFew.hlsli and what fetches the answers. What they stand on, LightRead.hlsli, is in the lighting's text already.)
-        private static string Fetching() => ShaderText.Get("SurfaceFew.hlsli") + "\n";
 
         private static string Once(string text, string what, string by)
         {
@@ -354,7 +359,12 @@ namespace WeatherSurfaces
         }
 
         /// <summary>For the build, which has every shader ready before the game asks for it (ShaderBin.WarmAll). Nothing where the game's shaders are not to be found.</summary>
-        internal static void LightingShaders(List<string[]> into) => LightingInto(into, ShadersOfTheGame());
+        internal static void LightingShaders(List<string[]> into)
+        {
+            string vanilla = ShadersOfTheGame();
+            LightingInto(into, vanilla, Asks);
+            LightingInto(into, vanilla, Fetches);
+        }
 
         // ---- what is asked each frame ---------------------------------------------------------------------------------------
 
@@ -369,6 +379,7 @@ namespace WeatherSurfaces
                 Ready(device, wide, high);
                 CommonShaderStage stage = _context.ComputeShader;
                 LightLattice.Bind(stage);
+                LightLattice.BindLean(stage);
                 stage.SetConstantBuffer(0, frame);
                 stage.SetSampler(2, _smooth);
                 stage.SetShaderResource(0, depth);
@@ -390,6 +401,7 @@ namespace WeatherSurfaces
                     GpuTime.Close(game, "light by lattices: read for one pixel in so many");
                 }
 
+                LightLattice.BindLean(game.PixelShader);
                 game.PixelShader.SetShaderResource(FewSlot, _fewView);
                 game.PixelShader.SetShaderResource(AloneSlot, _aloneView);
             }
@@ -535,9 +547,18 @@ namespace WeatherSurfaces
             lock (Gate)
             {
                 Let();
-                try { _lighting?.Dispose(); } catch { }
-                _lighting = null;
+                LetLighting();
             }
+        }
+
+        private static void LetLighting()
+        {
+            lock (Gate)
+                for (int n = 0; n < Lighting.Length; n++)
+                {
+                    try { Lighting[n]?.Dispose(); } catch { }
+                    Lighting[n] = null;
+                }
         }
     }
 }

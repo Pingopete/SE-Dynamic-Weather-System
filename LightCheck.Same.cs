@@ -48,6 +48,8 @@ namespace WeatherSurfaces
                 return Regex.Replace(text, @"LLSky\[([^\]]*)\]", "TSky(" + who + ", $1)");
             }
 
+            // (WS_LIGHT_LEAN = 1: this plugin's own quicker reading, LightLean.hlsli, in the place of the reading of now. What it asks of the open parts is not counted.)
+            string our = Environment.GetEnvironmentVariable("WS_LIGHT_LEAN") == "1" ? "Lean" : "";
             string now = ShaderText.Whole("SamplerState LinearSampler : register(s2);\n#include \"LightRead.hlsli\"\n");
             // (And why the lines to the points are or are not spared, for each lattice read the long way: counted beside the reading, which is left as it is.)
             const string spared = "    bool plain = (flag & 12) == 12 && level == 0;";
@@ -55,6 +57,8 @@ namespace WeatherSurfaces
                 throw new InvalidOperationException("the reading no longer has the line the check counts at");
             now = now.Replace("    if (any(where != u) ||", "    uint said = flag;\n    if (any(where != u) ||").Replace(spared, spared
                 + "\n    tWhy += 1u << (any(where != u) ? 0 : flag != said ? 4 : (said & 4) == 0 ? 8 : (said & 8) == 0 ? 12 : level != 0 ? 16 : 20);");
+            if (our != "")
+                now += ShaderText.Get("LightLean.hlsli");
             // (The pictures are declared in the text itself: the counted readings are promised before it and written out after it.)
             return "static uint tN[16];\nstatic uint tWhy;\nfloat3 TLit(int who, int4 c);\nfloat3 TLitS(int who, float3 at, int lod);\nuint TClear(int who, int4 c);\nuint4 TBlocks(int who, int4 c);\nuint4 TLand(int who, int4 c);\nfloat4 TSky(int who, uint k);\n"
                 + Counted(now, 0) + "\n" + Counted(File.ReadAllText(was), 8) + "\n"
@@ -65,7 +69,7 @@ namespace WeatherSurfaces
                 + "[numthreads(64, 1, 1)] void main(uint3 i : SV_DispatchThreadID)\n{\n    uint n, w; Places.GetDimensions(n, w); if (i.x * 3 >= n) return;\n"
                 + "    for (uint k = 0; k < 16; k++) tN[k] = 0;\n    tWhy = 0;\n"
                 + "    float3 p = Places[i.x * 3].xyz, f = Places[i.x * 3 + 1].xyz, r = Places[i.x * 3 + 2].xyz;\n"
-                + "    LLLight a = LLAsk(p, f, r);\n    LWLight b = LWAsk(p, f, r);\n"
+                + "    LLLight a = LLAsk" + our + "(p, f, r);\n    LWLight b = LWAsk(p, f, r);\n"
                 + "    Says[i.x * 6] = float4(a.falls, a.room); Says[i.x * 6 + 1] = float4(a.mirrored, a.open); Says[i.x * 6 + 2] = float4(a.unobstructed, 0.0);\n"
                 + "    Says[i.x * 6 + 3] = float4(b.falls, b.room); Says[i.x * 6 + 4] = float4(b.mirrored, b.open); Says[i.x * 6 + 5] = float4(b.unobstructed, 0.0);\n"
                 + "    Tally[i.x * 4] = uint4(tN[0], tN[1], tN[2], tN[3]); Tally[i.x * 4 + 1] = uint4(tN[4], tN[5], tWhy, 0);\n"
@@ -200,6 +204,7 @@ namespace WeatherSurfaces
             using (var smooth = new SamplerState(device, new SamplerStateDescription { Filter = Filter.MinMagMipLinear, AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp, MaximumLod = float.MaxValue }))
             {
                 LightLattice.Bind(c.ComputeShader);
+                LightLattice.BindLean(c.ComputeShader);
                 c.ComputeShader.SetSampler(2, smooth);
                 c.ComputeShader.SetShaderResource(0, givenView);
                 c.ComputeShader.SetUnorderedAccessView(0, saidTo);

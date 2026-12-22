@@ -60,7 +60,9 @@ namespace WeatherSurfaces
             else
                 throw new InvalidOperationException("the reading as it was is not found (WS_LIGHT_OLD or WS_LIGHT_WAS)");
 
-            return ShaderText.Whole("SamplerState LinearSampler : register(s2);\n#include \"LightRead.hlsli\"\n") + "\n" + text + "\n"
+            // (WS_LIGHT_LEAN = 1: this plugin's own quicker reading, LightLean.hlsli, in the place of the reading of now.)
+            string our = Environment.GetEnvironmentVariable("WS_LIGHT_LEAN") == "1" ? "Lean" : "";
+            return ShaderText.Whole("SamplerState LinearSampler : register(s2);\n#include \"" + (our != "" ? "LightRead.hlsli\"\n#include \"LightLean.hlsli" : "LightRead.hlsli") + "\"\n") + "\n" + text + "\n"
                 + "cbuffer XAsk : register(b0) { uint4 xAsk; };\nRWStructuredBuffer<uint4> XSays : register(u0);\nStructuredBuffer<float4> XPlaces : register(t0);\n"
                 + "uint XHash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }\n"
                 + "float XUnit(inout uint s) { s = XHash(s + 0x9e3779b9u); return (s >> 8) * (1.0 / 16777216.0); }\n"
@@ -81,7 +83,7 @@ namespace WeatherSurfaces
                 + "        if (kind == 4) nn = float3(0.0, 1.0, 0.0);\n        if (kind == 5) nn = float3(-1.0, 0.0, 0.0);\n"
                 + "        uint level = LLLevelAt(g, (p - llLow[g].xyz) / llSize[g].x);\n"
                 + "        if (kind >= 8) level = LLLevelOf(g, p, LLAbout(g, p, 3.0 * llSize[g].x));\n        level = level < 2 ? level : 3;\n"
-                + "        float3 a, ar, b, br;\n        bool ga = LLField(f, p, nn, rr, level, a, ar), gb = " + to + "Field(f, p, nn, rr, b, br);\n"
+                + "        float3 a, ar, b, br;\n        bool ga = LLField" + our + "(f, p, nn, rr, level, a, ar), gb = " + to + "Field(f, p, nn, rr, b, br);\n"
                 + "        if (ga != gb || any(asuint(a) != asuint(b)) || any(asuint(ar) != asuint(br)))\n        {\n            differ++;\n"
                 + "            float3 d = max(abs(a - b), abs(ar - br)) / max(max(abs(b), abs(br)), 1e-12);\n            most = max(most, max(d.x, max(d.y, d.z)));\n        }\n    }\n"
                 + "    uint flag = LLClear.Load(int4(LLRing(f, clamp(c, 0, n - 2)) + int3(0, 0, (int)(llPlace[f].z + 0.5)), 0));\n"
@@ -89,7 +91,7 @@ namespace WeatherSurfaces
                 + "[numthreads(64, 1, 1)] void mainAsk(uint3 i : SV_DispatchThreadID)\n{\n"
                 + "    uint n, w; XPlaces.GetDimensions(n, w); if (i.x * 3 >= n) return;\n"
                 + "    float3 p = XPlaces[i.x * 3].xyz, f = XPlaces[i.x * 3 + 1].xyz, r = XPlaces[i.x * 3 + 2].xyz;\n"
-                + "    LLLight a = LLAsk(p, f, r);\n    " + to + "Light b = " + to + "Ask(p, f, r);\n"
+                + "    LLLight a = LLAsk" + our + "(p, f, r);\n    " + to + "Light b = " + to + "Ask(p, f, r);\n"
                 + "    bool same = !any(asuint(a.unobstructed) != asuint(b.unobstructed)) && !any(asuint(a.falls) != asuint(b.falls)) && !any(asuint(a.mirrored) != asuint(b.mirrored))\n"
                 + "        && asuint(a.open) == asuint(b.open) && asuint(a.room) == asuint(b.room);\n"
                 + "    float3 d = max(abs(a.falls - b.falls) / max(abs(b.falls), 1e-12), abs(a.mirrored - b.mirrored) / max(abs(b.mirrored), 1e-12));\n"
@@ -97,7 +99,7 @@ namespace WeatherSurfaces
                 // (Each reading by itself, for what it costs.)
                 + "[numthreads(64, 1, 1)] void mainNow(uint3 i : SV_DispatchThreadID)\n{\n"
                 + "    uint n, w; XPlaces.GetDimensions(n, w); if (i.x * 3 >= n) return;\n"
-                + "    LLLight a = LLAsk(XPlaces[i.x * 3].xyz, XPlaces[i.x * 3 + 1].xyz, XPlaces[i.x * 3 + 2].xyz);\n"
+                + "    LLLight a = LLAsk" + our + "(XPlaces[i.x * 3].xyz, XPlaces[i.x * 3 + 1].xyz, XPlaces[i.x * 3 + 2].xyz);\n"
                 + "    XSays[i.x] = uint4(asuint(a.falls.x + a.falls.y + a.falls.z), asuint(a.mirrored.x + a.mirrored.y + a.mirrored.z), asuint(a.open), asuint(a.room));\n}\n"
                 + "[numthreads(64, 1, 1)] void mainWas(uint3 i : SV_DispatchThreadID)\n{\n"
                 + "    uint n, w; XPlaces.GetDimensions(n, w); if (i.x * 3 >= n) return;\n"
@@ -179,6 +181,7 @@ namespace WeatherSurfaces
                     using (var saidTo = new UnorderedAccessView(device, said))
                     {
                         LightLattice.Bind(c.ComputeShader);
+                        LightLattice.BindLean(c.ComputeShader);
                         c.ComputeShader.SetSampler(2, smooth);
                         c.ComputeShader.SetConstantBuffer(0, asks);
                         c.ComputeShader.SetUnorderedAccessView(0, saidTo);
@@ -234,6 +237,7 @@ namespace WeatherSurfaces
                 using (var saidTo = new UnorderedAccessView(device, said))
                 {
                     LightLattice.Bind(c.ComputeShader);
+                    LightLattice.BindLean(c.ComputeShader);
                     c.ComputeShader.SetSampler(2, smooth);
                     c.ComputeShader.SetShaderResource(0, placesView);
                     c.ComputeShader.SetUnorderedAccessView(0, saidTo);
@@ -674,6 +678,7 @@ namespace WeatherSurfaces
                 double Go(ComputeShader which, int times) => Timed(device, times, () =>
                 {
                     LightLattice.Bind(c.ComputeShader);
+                    LightLattice.BindLean(c.ComputeShader);
                     c.ComputeShader.SetSampler(2, smooth);
                     c.ComputeShader.SetShaderResource(0, placesView);
                     c.ComputeShader.SetUnorderedAccessView(0, saidTo);

@@ -125,7 +125,7 @@ namespace WeatherSurfaces
             Names = new[] { "all pixels", "half", "a quarter" },
             Values = new[] { 1f, 2f, 4f },
             Hint = "How many pixels work out the soft light on surfaces for themselves. The others take it from the pixels beside them. Edges, railings and grooves always work it out. Lost at the left: soft light is a trace smoother on fine bumps.",
-            Quality = new[] { 0, 1, 2, 2, 2, 2 },     // (hardly to be seen even held side by side, so it comes early: tools\light-check.ps1 -What few)
+            Quality = new[] { 0, 0, 0, 2, 2, 2 },     // (since all pixels ask by the quicker way, LightLean.hlsli, half of them asking saves a tenth of a millisecond: not worth a coarser picture early on)
             Card = FrameTest.Lighting,
         };
 

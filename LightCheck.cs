@@ -657,6 +657,10 @@ namespace WeatherSurfaces
                     Often(device);
                 if (what.Contains("few"))
                     FewPixels(device, hardware, vanilla, folder);
+                if (what.Contains("links"))
+                    Links(device);
+                if (what.Contains("lean"))
+                    Leaned(device, vanilla, folder);
                 if (what.Contains("pictures"))
                     Pictures(device, vanilla, folder);
                 LightLattice.Release();
