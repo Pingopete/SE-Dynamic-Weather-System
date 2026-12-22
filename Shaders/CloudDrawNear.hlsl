@@ -738,7 +738,8 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
         {
             // (The share is of the air on the whole line, as the rays know it. In front of something solid there is less of it.)
             float2 ball = Meets(dir, ground.x);
-            float3 whole = AirLight.SampleLevel(Smooth, float3(uv, (max(sqrt(saturate((min(ball.y >= ball.x && ball.x > 0.0 ? ball.x : 1e9, airs.y) - begin) / span)) * airGrid.z, 1.0) - 0.5) / airGrid.z), 0).rgb;
+            float end = min(ball.y >= ball.x && ball.x > 0.0 ? ball.x : 1e9, airs.y);
+            float3 whole = AirLight.SampleLevel(Smooth, float3(AirPlace(uv, end), (max(sqrt(saturate((end - begin) / span)) * airGrid.z, 1.0) - 0.5) / airGrid.z), 0).rgb;
             share = saturate(share * dot(whole, OneWeigh) / max(dot(light, OneWeigh), 1e-9));
         }
 

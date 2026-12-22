@@ -123,7 +123,7 @@ cbuffer Sky : register(b0)
     float4 cells;       // the cells that towers grow from (see CellTry): x = how many of them round the planet, y = how far apart they are, metres, z = how wide a tower is as a share of that, w = how readily small ones gather round a large one (0: none)
     float4 cells2;      // x = how much they differ in size (0 all alike), y = how much high ground favours them, z = how far the wind carries one in its life (a scale), w = how far a tower leans with the wind
     float4 cellFill;    // (only while the table of them is worked out) x = 1 for the large ones, 3 for the small
-    float4 airGrid;     // the air grid (see AirGrid): x = which of its sheets is being worked out (only while it is being filled), y = 1 if there is one to read (0: the air is walked on every line, as before), z = how many sheets it has; and, nothing to do with the air grid (it is a place that was free), w = 1: for finding a fault, the cloud base and the rain are not moved by the game's flattening of far ground (see `flat` in Cloud)
+    float4 airGrid;     // the air grid (see AirGrid): x = which of its sheets is being worked out (only while it is being filled), y = 1 if there is one to read (2: made for another camera than this frame's, airRight; 0: the air is walked on every line, as before), z = how many sheets it has; and, nothing to do with the air grid (it is a place that was free), w = 1: for finding a fault, the cloud base and the rain are not moved by the game's flattening of far ground (see `flat` in Cloud)
     float4 testWalk;    // for trying the walk outside the game (all 0 in the game): x = the shortest a short step of the walk that finds the cloud's face may be, metres; y = if over 0, a short step is this share of how far off the face is; z = and no longer than this, metres; w = 1: the walk hands back, in place of its picture, how much work each line of sight took (see `tally`)
     float4 span;        // the map of where cloud can be (see PSSpan): x = 1 the walk strides over clear air above the cloud by it (2: it does not, and counts where it would have been wrong to: for checking), y = how wide one place of it is, metres, z = how many smaller copies it has; w = 1: the cloud's outline is smoothed as it is laid over the world (see Outlined); 2: the outline of thin cloud, and of cloud in front of other cloud, as well
     float4 mend;        // x = 1: where the kept picture joins up this frame's small picture, each cell is taken to be where its line of sight really went this frame, not at the cell's middle (see PSKeep); y = 1: with the camera still, what is kept is not pulled in to this frame's answers; z = how much firmer the cloud's smoothed outline is drawn (0: as it comes; see Outlined), w = how much of the smoothing of the outline is taken (1: all of it; over 1, wider as well)
@@ -154,6 +154,11 @@ cbuffer Sky : register(b0)
     float4 localWeather; // close shadow range and cloud interior depth
     float4 ridgeFlow;    // local snow range, centre lift in plume half-heights, unused, visible plume count
     float4 dusty3;      // x = the radius of the planet's low ground, metres, which the weather's heights are over
+    // The air grid's own camera, where the grid is not of this frame's (airGrid.y 2: Sky.AirRun, the row Air and haze of the PERFORMANCE page).
+    float4 airRight;    // xyz = its direction to the right, w = how far to the side its view reaches, for each metre ahead
+    float4 airUp;       // xyz = up, w = how far up it reaches
+    float4 airBack;     // xyz = back
+    float4 airFrom;     // xyz = where it stood, from where the camera is now, metres
 };
 
 Texture2D<float4> Map : register(t0);
@@ -1620,11 +1625,24 @@ void AirPiece(float3 dir, float t0, float t1, float at, out float3 given, out fl
     givenFlash = struck * (1.0 - passes) / max(stops, 1e-9);
 }
 
-// What the grid has for a place on the screen, `u` of the way along its line's air (as the sheets are spaced: 0 to 1).
-void AirRead(float2 uv, float u, out float3 light, out float3 shows, out float3 flash)
+// Where in the grid a place `far` along the line through `uv` stands. The grid is made for the camera as it is, and that is `uv` itself; or, worked out
+// less often, for where it stood and which way it looked some frames ago, and then the place is looked for as it was seen from there. (Not nearer
+// than thirty metres: there is no air to speak of before that, and what the camera has gone since would turn the line about.)
+float2 AirPlace(float2 uv, float far)
+{
+    [branch] if (airGrid.y < 1.5)
+        return uv;
+    float3 inView = float3((uv.x * 2.0 - 1.0) * lens.x, (1.0 - uv.y * 2.0) * lens.y, -1.0);
+    float3 p = normalize(right.xyz * inView.x + up.xyz * inView.y + back.xyz * inView.z) * max(far, 30.0) - airFrom.xyz;
+    float ahead = -dot(p, airBack.xyz);
+    return ahead > 0.1 ? float2(dot(p, airRight.xyz) / airRight.w, -dot(p, airUp.xyz) / airUp.w) / ahead * 0.5 + 0.5 : uv;
+}
+
+// What the grid has for a place on the screen, `u` of the way along its line's air (as the sheets are spaced: 0 to 1), `far` metres off.
+void AirRead(float2 uv, float u, float far, out float3 light, out float3 shows, out float3 flash)
 {
     float f = u * airGrid.z, first = saturate(f);
-    float3 at = float3(uv, (max(f, 1.0) - 0.5) / airGrid.z);
+    float3 at = float3(AirPlace(uv, far), (max(f, 1.0) - 0.5) / airGrid.z);
     light = AirLight.SampleLevel(Smooth, at, 0).rgb * first;
     shows = Evened(lerp(1.0, AirShows.SampleLevel(Smooth, at, 0).rgb, first));
     flash = AirFlash.SampleLevel(Smooth, at, 0).rgb * first;
@@ -1639,7 +1657,7 @@ void AirTo(float2 uv, float begin, float span, float far, out float3 light, out 
     shows = 1.0;
     flash = 0.0;
     if (span > 1.0 && far > begin)
-        AirRead(uv, sqrt(saturate((far - begin) / span)), light, shows, flash);
+        AirRead(uv, sqrt(saturate((far - begin) / span)), far, light, shows, flash);
 }
 
 // How much of what is `far` along a line shows through the air in front of it, colour by colour, from the grid.
@@ -4302,7 +4320,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
         {
-            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, WeatherLook, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill, Scaled, MapFine, Scaled2, Scaled3, HereUp, FarOff, AirStops, AirTakes, AirOver, AirAlbedo, AirGives, AirMore, AirDust, AirMist, AirGlow, AirFar, RoomsLit, Dusty, Dusty2, LocalWeather, RidgeFlow, Dusty3;
+            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, WeatherLook, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill, Scaled, MapFine, Scaled2, Scaled3, HereUp, FarOff, AirStops, AirTakes, AirOver, AirAlbedo, AirGives, AirMore, AirDust, AirMist, AirGlow, AirFar, RoomsLit, Dusty, Dusty2, LocalWeather, RidgeFlow, Dusty3, AirRight, AirUp, AirBack, AirFrom;
         }
 
         private const int PuffSide = 128;
@@ -7341,7 +7359,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             if (shot == 0)
                                 _flickerLines.Clear();      // (each picture says its own)
                             if (flicker && TestFlickerSays > 0.5f)
-                                _flickerLines.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "\n  shot {0}: saw near {1:0} map {2:0} began inside {4:0} lots {5:0} bad {6:0} ride {7:0.0} corner {8:0.0} {9:0.0}; {3}", shot, TestSawNear, TestSawMap, CloudDraw.Said, TestSawInside, TestSawBatches, TestSawBad, _nearRays?.Distance ?? 0f, _nearRays?.GridX ?? 0f, _nearRays?.GridY ?? 0f);
+                                _flickerLines.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "\n  shot {0}: saw near {1:0} map {2:0} began inside {4:0} lots {5:0} bad {6:0} ride {7:0.0} corner {8:0.0} {9:0.0} air sheets {10}; {3}", shot, TestSawNear, TestSawMap, CloudDraw.Said, TestSawInside, TestSawBatches, TestSawBad, _nearRays?.Distance ?? 0f, _nearRays?.GridX ?? 0f, _nearRays?.GridY ?? 0f, AirDone);
                             CloudDraw.Timing = false;
                             if (flicker)
                                 parts?.Mark("the map laid");
@@ -8986,6 +9004,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static readonly Texture3D[] AirBox = new Texture3D[3];
         private static readonly ShaderResourceView[] AirBoxView = new ShaderResourceView[3];
         private static RenderTargetView[][] _airSheet;      // [sheet][0..2 owned grid views, 3..5 borrowed flat views]
+        // (The grid worked out over several frames, PerfPage.Air: the one being made, while the other is read. Made when first asked for.)
+        private static readonly Texture3D[] AirNext = new Texture3D[3];
+        private static readonly ShaderResourceView[] AirNextView = new ShaderResourceView[3];
+        private static RenderTargetView[][] _airNextSheet;
         private static readonly Texture3D[][] AirFlat = { new Texture3D[3], new Texture3D[3] };
         private static readonly RenderTargetView[][] AirFlatTarget = { new RenderTargetView[3], new RenderTargetView[3] };
         private static readonly ShaderResourceView[][] AirFlatView = { new ShaderResourceView[3], new ShaderResourceView[3] };
@@ -8996,9 +9018,39 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
         private static bool _airFilled;     // the grid holds a whole frame's air
 
+        // The camera a grid is made for.
+        private struct AirCamera
+        {
+            public Vector3 Right, Up, Back, Middle;     // (Middle: the planet's, from there)
+            public float LensX, LensY;
+        }
+
+        private static AirCamera _airSeen, _airNext;    // the grid's that is read, and that being made
+        private static int _airMade, _airOver, _airIdle, _airTurns;    // sheets of the next one done; over how many frames; frames since it was last wanted
+        private static bool _airFlashed;                // the grid has a flash in it
+        internal static int AirDone;                    // sheets worked out in the last frame that did any
+        private static readonly AirCamera[] AirWas = new AirCamera[6];      // the last frames' cameras, the newest at _airTurns - 1
+
+        private static void AirNextRelease()
+        {
+            _airMade = _airIdle = 0;
+            if (_airNextSheet != null)
+                foreach (RenderTargetView[] sheet in _airNextSheet)
+                    for (int n = 0; n < 3; n++)
+                        sheet?[n]?.Dispose();
+            _airNextSheet = null;
+            for (int n = 0; n < 3; n++)
+            {
+                Dispose(ref AirNextView[n]);
+                Dispose(ref AirNext[n]);
+            }
+        }
+
         private static void AirRelease()
         {
             _airFilled = false;
+            _airTurns = 0;
+            AirNextRelease();
             if (_airSheet != null)
                 foreach (RenderTargetView[] sheet in _airSheet)
                     if (sheet != null)
@@ -9048,32 +9100,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 if (AirBox[0] == null || wide != _airWide || tall != _airTall || deep != _airDeep)
                 {
                     AirRelease();
-                    _airSheet = new RenderTargetView[deep][];
-                    for (int k = 0; k < deep; k++)
-                        _airSheet[k] = new RenderTargetView[6];
+                    _airSheet = AirMake(device, wide, tall, deep, AirBox, AirBoxView);
                     for (int n = 0; n < 3; n++)
                     {
-                        AirBox[n] = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
-                        {
-                            Width = wide,
-                            Height = tall,
-                            Depth = deep,
-                            MipLevels = 1,
-                            Format = Format.R16G16B16A16_Float,
-                            Usage = ResourceUsage.Default,
-                            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-                        }), "Sky.AirBox[]");
-                        AirBoxView[n] = new ShaderResourceView(device, AirBox[n]);
-                        for (int k = 0; k < deep; k++)
-                        {
-                            _airSheet[k][n] = new RenderTargetView(device, AirBox[n], new RenderTargetViewDescription
-                            {
-                                Format = Format.R16G16B16A16_Float,
-                                Dimension = RenderTargetViewDimension.Texture3D,
-                                Texture3D = new RenderTargetViewDescription.Texture3DResource { MipSlice = 0, FirstDepthSlice = k, DepthSliceCount = 1 },
-                            });
-                        }
-
                         var flat = AirBox[n].Description;
                         flat.Depth = 1;
                         for (int f = 0; f < 2; f++)
@@ -9105,22 +9134,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     context.PixelShader.SetShaderResource(8, maps);
                 }
 
-                Constants fill = data;
                 context.PixelShader.Set(_airFillShader);
                 bool rests = _airFilled && FrameTest.Skips(FrameTest.Air);        // (the frame test: the grid as it was last worked out is read)
-                for (int k = 0; k < deep && !rests; k++)
-                {
-                    fill.AirCells = new Vector4(k, 0f, deep, data.AirCells.W);
-                    context.UpdateSubresource(ref fill, _constants);
-                    // The previous inputs become this draw's targets. Release them before switching.
-                    for (int n = 0; n < 3; n++)
-                        context.PixelShader.SetShaderResource(33 + n, null);
-                    context.OutputMerger.SetRenderTargets((DepthStencilView)null, _airSheet[k]);
-                    if (k > 0)
-                        for (int n = 0; n < 3; n++)
-                            context.PixelShader.SetShaderResource(33 + n, AirFlatView[(k - 1) & 1][n]);
-                    context.Draw(3, 0);
-                }
+                bool other = rests ? _airOver > 1 : AirWork(device, context, ref data, wide, tall, deep);
 
                 for (int n = 0; n < 3; n++)
                     context.PixelShader.SetShaderResource(33 + n, null);
@@ -9129,12 +9145,19 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 context.PixelShader.SetConstantBuffer(4, null);
 
                 _airFilled = true;
-                data.AirCells = new Vector4(0f, 1f, deep, data.AirCells.W);
+                data.AirCells = new Vector4(0f, other ? 2f : 1f, deep, data.AirCells.W);
+                if (other)
+                {
+                    data.AirRight = new Vector4(_airSeen.Right, _airSeen.LensX);
+                    data.AirUp = new Vector4(_airSeen.Up, _airSeen.LensY);
+                    data.AirBack = new Vector4(_airSeen.Back, 0f);
+                    data.AirFrom = new Vector4(new Vector3(data.Planet.X, data.Planet.Y, data.Planet.Z) - _airSeen.Middle, 0f);
+                }
                 context.UpdateSubresource(ref data, _constants);
                 for (int n = 0; n < 3; n++)
                     context.PixelShader.SetShaderResource(30 + n, AirBoxView[n]);
                 if (ShelterFeed.MenuOpen())
-                    AirStatus = wide + " by " + tall + " by " + deep + " sheets, all of it each frame";
+                    AirStatus = wide + " by " + tall + " by " + deep + " sheets, " + (_airOver > 1 ? "worked out over " + _airOver + " frames" : "all of it each frame");
             }
             catch (Exception ex)
             {
@@ -9146,6 +9169,187 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 data.AirCells = new Vector4(0f, 0f, 0f, data.AirCells.W);
                 context.UpdateSubresource(ref data, _constants);
             }
+        }
+
+        // One grid's three pictures, and its sheets to draw into (the last three places of each are lent the flat ones: AirRun).
+        private static RenderTargetView[][] AirMake(Device device, int wide, int tall, int deep, Texture3D[] box, ShaderResourceView[] see)
+        {
+            var sheets = new RenderTargetView[deep][];
+            for (int k = 0; k < deep; k++)
+                sheets[k] = new RenderTargetView[6];
+            for (int n = 0; n < 3; n++)
+            {
+                box[n] = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
+                {
+                    Width = wide,
+                    Height = tall,
+                    Depth = deep,
+                    MipLevels = 1,
+                    Format = Format.R16G16B16A16_Float,
+                    Usage = ResourceUsage.Default,
+                    BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+                }), "Sky.AirBox[]");
+                see[n] = new ShaderResourceView(device, box[n]);
+                for (int k = 0; k < deep; k++)
+                {
+                    sheets[k][n] = new RenderTargetView(device, box[n], new RenderTargetViewDescription
+                    {
+                        Format = Format.R16G16B16A16_Float,
+                        Dimension = RenderTargetViewDimension.Texture3D,
+                        Texture3D = new RenderTargetViewDescription.Texture3DResource { MipSlice = 0, FirstDepthSlice = k, DepthSliceCount = 1 },
+                    });
+                }
+            }
+
+            return sheets;
+        }
+
+        /// <summary>
+        /// This frame's work on the air grid. All of it, for this frame's camera; or, with "Air and haze" of the PERFORMANCE page below its top, so many of its sheets that it is done
+        /// over two, three or four frames, in a second grid, while the last whole one is read where its own camera saw each place (AirPlace). Every frame so has the same work. The next one is made for the way
+        /// the camera will look when it is read, by how it has been turning, and a little wider than the view. Where the view has all the same turned out of the one there is, after a jump, and
+        /// while there is lightning, all of it is worked out at once. True: the grid is another camera's.
+        /// </summary>
+        private static bool AirWork(Device device, DeviceContext context, ref Constants data, int wide, int tall, int deep)
+        {
+            var now = new AirCamera
+            {
+                Right = new Vector3(data.Right.X, data.Right.Y, data.Right.Z), Up = new Vector3(data.Up.X, data.Up.Y, data.Up.Z), Back = new Vector3(data.Back.X, data.Back.Y, data.Back.Z),
+                Middle = new Vector3(data.Planet.X, data.Planet.Y, data.Planet.Z), LensX = data.Lens.X, LensY = data.Lens.Y,
+            };
+            int over = (int)PerfPage.Value(PerfPage.Air);
+            bool cut = _airTurns > 0 && AirCut(ref now);
+            if (cut)
+                _airTurns = 0;
+            AirWas[_airTurns++ % AirWas.Length] = now;
+            bool flash = WeatherSurfaces.Lightning.Active;
+            if (over <= 1 && _airNextSheet != null && ++_airIdle > 1800)
+                AirNextRelease();       // (its memory is let go of half a minute after it was last wanted)
+            if (over <= 1 || !_airFilled || cut || flash || _airFlashed || !AirHolds(ref now, ref _airSeen))
+            {
+                // (Because the view has turned out of it, and with more turning to come: made for where that will be half way to the next one being done, or each of them would hold for one frame.)
+                AirCamera seen = now;
+                if (over > 1 && !cut && !flash)
+                {
+                    float frames = 0.5f * over;
+                    do
+                        seen = AirAhead(ref now, frames);
+                    while (!AirHolds(ref now, ref seen) && (frames -= 0.5f) >= 0f);
+                }
+
+                AirSheets(context, ref data, seen, _airSheet, 0, deep, deep);
+                _airSeen = seen;
+                _airFlashed = flash;
+                _airMade = 0;
+                _airOver = over > 1 && !cut && !flash ? over : 1;
+                return _airOver > 1;
+            }
+
+            _airIdle = 0;
+            if (_airNextSheet == null)
+            {
+                _airNextSheet = AirMake(device, wide, tall, deep, AirNext, AirNextView);
+                for (int k = 0; k < deep; k++)
+                    for (int n = 0; n < 3; n++)
+                        _airNextSheet[k][3 + n] = _airSheet[k][3 + n];
+                context.PixelShader.Set(_airFillShader);
+            }
+
+            if (_airMade <= 0)
+                _airNext = AirAhead(ref now, 1.5f * (over - 1));
+            int until = Math.Min(deep, Math.Max(_airMade, 0) + (deep + over - 1) / over);
+            // (In a quick turn, where the grid that is read will not have the next frame's view in it any more, what is left of this one is done now: less than all of it then.)
+            AirCamera then = AirAhead(ref now, 1f);
+            then.LensX = now.LensX;
+            then.LensY = now.LensY;
+            if (!AirHolds(ref then, ref _airSeen) && AirHolds(ref then, ref _airNext))
+                until = deep;
+            AirSheets(context, ref data, _airNext, _airNextSheet, Math.Max(_airMade, 0), until, deep);
+            _airMade = until;
+            _airOver = over;
+            if (until >= deep)
+            {
+                _airMade = 0;
+                _airSeen = _airNext;
+                RenderTargetView[][] sheets = _airSheet; _airSheet = _airNextSheet; _airNextSheet = sheets;
+                for (int n = 0; n < 3; n++)
+                {
+                    Texture3D box = AirBox[n]; AirBox[n] = AirNext[n]; AirNext[n] = box;
+                    ShaderResourceView see = AirBoxView[n]; AirBoxView[n] = AirNextView[n]; AirNextView[n] = see;
+                }
+            }
+
+            return true;
+        }
+
+        // Sheets of the grid worked out one after the other, each from the one in front of it, for a camera that looks `seen`'s way from where this frame's stands.
+        private static void AirSheets(DeviceContext context, ref Constants data, AirCamera seen, RenderTargetView[][] sheets, int from, int until, int deep)
+        {
+            Constants fill = data;
+            fill.Right = new Vector4(seen.Right, data.Right.W);
+            fill.Up = new Vector4(seen.Up, data.Up.W);
+            fill.Back = new Vector4(seen.Back, data.Back.W);
+            fill.Lens.X = seen.LensX;
+            fill.Lens.Y = seen.LensY;
+            AirDone = until - from;
+            for (int k = from; k < until; k++)
+            {
+                fill.AirCells = new Vector4(k, 0f, deep, data.AirCells.W);
+                context.UpdateSubresource(ref fill, _constants);
+                // The previous inputs become this draw's targets. Release them before switching.
+                for (int n = 0; n < 3; n++)
+                    context.PixelShader.SetShaderResource(33 + n, null);
+                context.OutputMerger.SetRenderTargets((DepthStencilView)null, sheets[k]);
+                if (k > 0)
+                    for (int n = 0; n < 3; n++)
+                        context.PixelShader.SetShaderResource(33 + n, AirFlatView[(k - 1) & 1][n]);
+                context.Draw(3, 0);
+            }
+        }
+
+        // Whether the picture before this one was of another place or another view: turned by more than ten degrees at once, or gone much further than in the frame before.
+        private static bool AirCut(ref AirCamera now)
+        {
+            AirCamera was = AirWas[(_airTurns - 1) % AirWas.Length];
+            float went = Vector3.Distance(now.Middle, was.Middle), before = _airTurns > 1 ? Vector3.Distance(was.Middle, AirWas[(_airTurns - 2) % AirWas.Length].Middle) : 0f;
+            return Vector3.Dot(now.Back, was.Back) < 0.985f || Vector3.Dot(now.Up, was.Up) < 0.985f || went > 20f + 3f * before;
+        }
+
+        // Whether a grid has the whole view in it, but for three hundredths of its width at a side.
+        private static bool AirHolds(ref AirCamera now, ref AirCamera grid)
+        {
+            for (int corner = 0; corner < 4; corner++)
+            {
+                Vector3 line = now.Right * ((corner & 1) == 0 ? now.LensX : -now.LensX) + now.Up * ((corner & 2) == 0 ? now.LensY : -now.LensY) - now.Back;
+                float ahead = -Vector3.Dot(line, grid.Back);
+                if (ahead < 0.1f || Math.Abs(Vector3.Dot(line, grid.Right)) > 1.06f * grid.LensX * ahead || Math.Abs(Vector3.Dot(line, grid.Up)) > 1.06f * grid.LensY * ahead)
+                    return false;
+            }
+
+            return true;
+        }
+
+        // The camera so many frames on, if it goes on turning as it has over the last few, and a twentieth wider than it is.
+        private static AirCamera AirAhead(ref AirCamera now, float frames)
+        {
+            AirCamera ahead = now;
+            ahead.LensX *= 1.05f;
+            ahead.LensY *= 1.05f;
+            int back = Math.Min(_airTurns, AirWas.Length) - 1;
+            if (back < 1)
+                return ahead;
+            AirCamera was = AirWas[(_airTurns - 1 - back) % AirWas.Length];
+            // (The turn between the two, as an axis and an angle: from how each of the three directions went. Small, so their cross products add up to twice the sine times the axis.)
+            Vector3 turned = (Vector3.Cross(was.Right, now.Right) + Vector3.Cross(was.Up, now.Up) + Vector3.Cross(was.Back, now.Back)) * 0.5f;
+            float sine = turned.Length();
+            if (sine < 1e-6f)
+                return ahead;
+            float angle = Math.Min((float)Math.Asin(Math.Min(sine, 1f)) / back * frames, 0.35f);
+            Vector3 axis = turned / sine;
+            ahead.Right = TurnedAbout(now.Right, axis, angle);
+            ahead.Up = TurnedAbout(now.Up, axis, angle);
+            ahead.Back = TurnedAbout(now.Back, axis, angle);
+            return ahead;
         }
 
         private static void Target(Device device, int wide, int tall, Format format, out Texture2D picture, out RenderTargetView target, out ShaderResourceView view)

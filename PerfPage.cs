@@ -33,15 +33,15 @@ namespace WeatherSurfaces
             NearFarOnly = true,
         };
 
-        // ---- air and haze: the air grid. Value: worked out every so many frames.
+        // ---- air and haze: the air grid. Value: worked out over so many frames, a share of it in each (Sky.cs, AirWork).
         internal static readonly Control Air = new Control("perfAir", nameof(WeatherState.PerfAir), () => WeatherState.PerfAir, v => WeatherState.PerfAir = v)
         {
-            On = false,
+            On = true,
             Section = Often,
             Label = "Air and haze",
             Names = new[] { "every frame", "every 2nd", "every 3rd", "every 4th" },
             Values = new[] { 1f, 2f, 3f, 4f },
-            Hint = "How often haze and light shafts are worked out. In between, the last ones move with the camera. Lost at the left: shafts follow moving ships and quick turns a little late.",
+            Hint = "Over how many frames haze and light shafts are worked out. The last ones are seen from where the camera is now, and a sudden turn or a flash is worked out at once. Lost at the left: shafts beside moving ships come up to a tenth of a second late. Takes 180 MB of the card's memory.",
             Quality = new[] { 0, 1, 1, 2, 3, 3 },
             Card = FrameTest.OurSky,
         };
