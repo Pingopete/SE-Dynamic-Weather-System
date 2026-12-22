@@ -10,7 +10,7 @@ namespace WeatherSurfaces
     internal static unsafe partial class Sky
     {
         // Moving pictures as the game makes them (tools\near-far-flight-check.ps1). All off as they stand.
-        //   TestFlight        over 0: the camera goes by one of the flights below (1 to 6) in place of TestMove, TestSide and TestPan, for TestFlicker frames. The game moves the camera sixty times a second and the
+        //   TestFlight        over 0: the camera goes by one of the flights below (1 to 7) in place of TestMove, TestSide and TestPan, for TestFlicker frames. The game moves the camera sixty times a second and the
         //                     card draws at a pace of its own (VRage.Render: MyUpdateData.GetRenderFrame gives the newest update there is, the same one twice if no new one has come): so from one picture to the
         //                     next the camera goes no step, or one, or two, and the time between two pictures is not even either. Here too, by a fixed rule, the same in every run.
         //   TestFlightPace    pictures a second, on the average.  TestFlightRough  how uneven the time between two of them is (0.2: a fifth of it either way).
@@ -51,6 +51,9 @@ namespace WeatherSurfaces
                     break;
                 case 6:
                     ahead = 100.0;
+                    break;
+                case 7:     // straight up at a kilometre a second: past 9 km the unit the rain's distance is kept in (Sky.RainUnit) is another in every picture
+                    up = 1000.0;
                     break;
             }
         }

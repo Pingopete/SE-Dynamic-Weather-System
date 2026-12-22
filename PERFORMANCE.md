@@ -269,23 +269,37 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 
 | Row | Steps | ms saved at each step | What is lost |
 | --- | --- | --- | --- |
-| Bounce and sky light | half, a quarter | 0.4 to 1.0, 0.5 to 1.25 | a trace of grain on fine bumps, seen only enlarged |
+| Bounce and sky light | a quarter | 0.13 to 0.50 | a trace of grain on fine bumps, seen only enlarged |
 | Bounce light updates | every 2nd, 4th, 8th | 0.20, 0.30, 0.35; in the game 0.28, 0.41, 0.48 (e) | the light follows a changing sky up to 8 frames late |
 | Rain in the air | every 2nd, 3rd, 4th | 0.4, 0.5, 0.6 in heavy rain or snow; nothing without | a little grain, and rain just uncovered is coarser for a moment |
 | Air and haze | every 2nd, 3rd, 4th | 0.6, 0.8, 0.95 (e) | shafts beside moving ships come up to 0.1 s late |
-| Wetness and rain shelter | every 2nd, 4th | 0.22, 0.34 (0.28 on the move) | thin lines along wet edges while moving |
+| Wetness and rain shelter | every 2nd, 4th | 0.30, 0.45 (0.37 on the move) | thin lines along wet edges while moving |
 | Sky light updates | half rate, a quarter, an eighth | 0.14, 0.21, 0.25 (e) | the light follows drifting cloud in small steps |
 | Far cloud refresh | half rate, a quarter | 0.35, 0.5 in flight (e); nothing standing still | far cloud changes in slightly larger steps |
-| Grids with own light | 4, 3, 2 grids | 0.17, 0.30, 0.42; a third of that with bounce and sky light at a quarter | ships left out are lit as if in the open: rooms too bright |
+| Grids with own light | 4, 3, 2 grids | 0.11, 0.19, 0.28; a third of that with bounce and sky light at a quarter | ships left out are lit as if in the open: rooms too bright |
 | Cloud coarseness | coarse | 0.2 to 0.4 | small steps at the rims of cloud, most against a bright sky |
 
 "Quality against speed" goes by the last column, the least visible first:
-the first three rows' first steps at "high", all but the last two rows at
+what is only refreshed less often comes first ("high", "good"), soft light
+for a quarter of the pixels from "medium" on, all but the last two rows at
 their lowest at "low", and those two only at "fastest". The savings do not
 quite add up: where fewer pixels read the light, fewer grids in it save less.
 
+At full quality the same picture has become cheaper as well. All pixels now
+ask for the soft light by a quicker way, the same to the last bit: 0.38 to
+0.90 ms less (`tools/light-check.ps1 -What few,lean -Hardware`). That is why
+"half" is no step of that row any more: it saved 0.01 to 0.3 ms.
+
+For the owner's view at the base in heavy rain that comes to about 15.0 ms
+at "full" (from 15.8), 14.4 at "high", 13.2 at "good", 12.4 at "medium",
+12.0 at "low" and 11.6 at "fastest". These are sums of the table and not a
+measurement of a frame: `/ws perf levels` there is the judge. Measured in
+one go on the joined build, all of the cloud and rain drawing at its lowest
+saves 0.95 ms of 4.64 under a rain deck and 0.38 of 3.09 before a front.
+
 The frame test says at the head of its table, and in the chat when it is
-not full quality, how the page stood. Compare only tests with the same.
+not full quality, how the page stood. A `/ws perf flash` recording says it in
+its first `mark` row. Compare only recordings with the same.
 
 ## Watching for a slow state
 
@@ -420,9 +434,14 @@ draws blocks, with the real overlay and the real maps of the fall. Without
 quality, standing still and on the move. With `-Time -Hardware` it gives
 the card's time for each step and for each part left out, and with
 `-Only light` the bounce light read by the number of grids with light of
-their own. It costs 1.19 ms at full quality and 0.84 at the lowest step
-(0.91 while walking and turning), of which 0.24 is the drawing itself
-(22 December 2026, 3840 x 2160). About half of what the lowest step saves
+their own. It costs 1.34 ms at full quality and 0.89 at the lowest step
+(0.97 while walking and turning), of which 0.25 is the drawing itself
+(22 December 2026, 3840 x 2160). About 0.15 of the 1.34 is the step along
+the floor that keeps ribs and shut rooms dry in a gale; kept wetness spares
+most of that too. `WS_WET_GALE=2.6` in the environment has the check blow
+such a gale, and "the shelter changes" turns the rain to come from another
+side between two frames: after the row's own number of frames nothing of the
+old may be left. About half of what the lowest step saves
 is on blocks that other blocks are drawn over afterwards; where the game
 draws few of those it saves nearer 0.16. In the one frame after a jump it
 costs 0.09 more than full quality.
