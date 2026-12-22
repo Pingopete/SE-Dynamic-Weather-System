@@ -439,7 +439,8 @@ namespace WeatherSurfaces
                 Vector2D ends = DrawContract.Ends(f.Ahead, new Vector3D(_k.CutWent.X, _k.CutWent.Y, _k.CutWent.Z), _k.CutWent.W, -f.CameraFromMiddle, _k.CutBall.W, _k.CutMore.X,
                     _k.CutMore.Y, WeatherState.DrawSlide, WeatherState.DrawFixed * 1000.0, _mapOn);
                 string change = ends.X > 0 ? string.Format(inv, "change straight ahead at {0:0.0} to {1:0.0} km", 0.001 / ends.X, 0.001 / ends.Y) : "near rays draw all of it";
-                return string.Format(inv, "New drawing: near rays {4:0} work, squares cut at {5:0.0} steps; {0}; {1}; map {6:0} work of {3:0}; lid {2:0}", map, change, lid, mapWork, _nearWork, NearTolerance * NearEase, _mapWork);
+                return string.Format(inv, "New drawing: near rays {4:0} work, squares cut at {5:0.0} steps; {0}; {1}; map {6:0} work of {3:0}; lid {2:0}; squares ride at {7:0.0} m, corner at {8:0.00}, {9:0.00}", map, change, lid, mapWork, _nearWork, NearTolerance * NearEase, _mapWork,
+                    _nearRays?.Distance ?? 0f, _nearRays?.GridX ?? 0f, _nearRays?.GridY ?? 0f);
             }
 
             // What does not belong to either part: b8, the cut's lattice and its shader, at this window's size.

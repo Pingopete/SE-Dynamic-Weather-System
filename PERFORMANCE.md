@@ -213,6 +213,28 @@ single duration in milliseconds for a named timing.
   capacity with no loss. A ray hitting its sample limit is a different event.
   Older recordings omit these counters. Inspect discarded requests while
   looking directly up and again a fraction of a degree off vertical.
+- **near_grid** reports, for each frame, what the near rays' sample grid follows:
+  `ride_m` is the distance of the cloud it rides with (the median first cloud of
+  the widest rays, read a few frames late), `corner_x` and `corner_y` where its
+  first corner stands in pixels (0 to 16), `tolerance` how many display steps a
+  square may differ by before it is cut, `ease` the work governor's factor on
+  that (1 when there is room) and `moved_m` the camera step
+  as the drifting cloud sees it. With a steady view
+  the corner should creep. A corner that leaps between frames, or `ride_m` near
+  1 while standing in cloud, mist or fog, means the grid is riding with the
+  wrong thing. `tolerance` above the Detail setting's (24 at Detail 1) means the
+  governor is coarsening the near cloud.
+- **ray_faults** shares the delayed source frame of **rays**. `began_inside`
+  counts near rays that were started part way along their line and found
+  themselves inside cloud there (they bring back the dark inside in place of the
+  lit face) and `inside_m` their mean depth. `game_shaded` counts near rays whose cloud lost
+  its sunlight to the game's own shadow maps. Looking up from open ground at
+  cloud overhead it should be 0: nothing solid stands between that cloud and the
+  sun. `not_numbers` counts near rays whose answer was not a finite number; the
+  final lay shows the game's untouched picture wherever one reaches.
+  To investigate flashing cloud, record 20 seconds of each: looking straight up
+  with the mouse still, the same while turning slowly, looking at the sun through
+  near cloud or rain, and the same views with Time speed 0.
 - **planner**, **visits**, **tiles** and **levels** describe tree traversal and
   far map scheduling. **node_limit** reports creation of the last node in the
   budget. A full tile list ends traversal without a timeout. **cut** reports the first successful cutoff check. Compare those

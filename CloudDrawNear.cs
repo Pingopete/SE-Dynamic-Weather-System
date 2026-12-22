@@ -28,12 +28,19 @@ namespace WeatherSurfaces
         /// <summary>For the checks: how far off what was foretold may be before a square is cut, in steps of 255 (0: what the setting Detail says, NearTolerance); how wide a square may be at the cloud, metres; whether the squares go along with the cloud.</summary>
         public static float TestNearTol = 0f, TestNearGrain = 400f, TestNearRide = 1f;
 
+        /// <summary>For the checks: pixels a frame the squares' corners are moved over a picture that stands still, as a turn about the line of sight moves the picture under them
+        /// (looking straight up, any turn of the view is one), which the squares cannot go along with: they can only be shifted, not turned (NearRays.Ride).</summary>
+        public static float TestNearJog = 0f;
+
         /// <summary>For the checks: the most looks a line may have (the plan's cap, 160); for proof R1, so many made-up lines of the map's kind at the head of the first lot, each
         /// TestNearDummyLong metres long and lying level from the camera; TestNearTimes over 0: each walk of a lot is timed on the card, done so many times over (keeps the card's clock up); TestNearDummyLot 1: the made-up lines go at the head of the last lot instead.</summary>
         public static float TestNearLooks = 160f, TestNearDummy = 0f, TestNearDummyLong = 100000f, TestNearTimes = 0f, TestNearDummyLot = 0f;
 
         /// <summary>For the checks: 2 (the game) = the near rays go in one lot, by what was wanted a frame ago, with a second only if much is wanted besides; 1 = never a second, 3 = always; 4 = in one lot for each spacing, each waiting for the last.</summary>
         public static float TestNearLots = 2f;
+
+        /// <summary>(Offline, Sky.TestFlickerSays: of the frame the card last told of, how many near rays began inside cloud, and how many lots were walked.)</summary>
+        internal static double TestSawInside, TestSawBatches, TestSawBad;
 
         // ---- the shaders' text ----------------------------------------------------------------------------------------
 
@@ -177,7 +184,7 @@ namespace WeatherSurfaces
             private readonly UnorderedAccessView _sumsTo, _shotsTo;
             private readonly ComputeShader _dummy;
             private readonly List<double>[] _lotMs = { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
-            private readonly long[] _counted = new long[21];
+            private readonly long[] _counted = new long[26];
             private int _countedRuns;
             private readonly ShaderResourceView _listSee, _argsSee;
             private readonly UnorderedAccessView _listTo, _argsTo, _toldTo;
@@ -196,6 +203,9 @@ namespace WeatherSurfaces
             private Vector4 _wasRight, _wasUp, _wasBack;        // the camera of the last frame, and where the squares' first corner stood then
             private bool _was;
             private float _x, _y;                               // how far left of and above the window the first corner stands, pixels
+            private float _jogged;                              // (the checks: TestNearJog)
+            public float GridX => _x;
+            public float GridY => _y;
             public float Distance;                              // how far off the cloud is that most of the window shows, metres (0: none known)
             public bool Waits;                                  // (the checks: what the card found is waited for, and not read some frames later)
             public Action<string> Mark;                         // told after each part, for the timings
@@ -431,6 +441,16 @@ namespace WeatherSurfaces
                     Ride(ref data, moved, wasForward, pixel);
                 else
                     _x = _y = 0f;
+                if (TestNearJog != 0f)
+                {
+                    _jogged += TestNearJog;
+                    _x = _jogged - (float)Math.Floor(_jogged / Widest) * Widest;
+                    _y = 0.618f * _jogged - (float)Math.Floor(0.618f * _jogged / Widest) * Widest;
+                }
+                // (For a recording: what the squares go along with and where their first corner stands, and how much is let pass before a square is cut. A corner that leaps about
+                // from frame to frame while the view is steady, or ride_m of a metre or so, is the squares riding with the wrong thing; tolerance over the setting's is the governor.)
+                if (PerfTrace.On)
+                    PerfTrace.Put("near_grid", "ride_m,corner_x,corner_y,tolerance,ease,moved_m", Distance, _x, _y, tolerance, NearEase, moved.Length());
                 bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f || data.Drifty.X > 0.001f;      // (the rain's picture has the dust in the air in it too, DustAir.hlsl, and the snow blown over the ground, DriftOn)
                 Level last = _levels[_levels.Length - 1];
                 bool lots = TestNearLots < 3.5f;
@@ -834,11 +854,12 @@ namespace WeatherSurfaces
                 uint* sums = (uint*)box.DataPointer;
                 int times = Waits ? Math.Max((int)TestNearTimes, 1) : 1;
                 near = (sums[0] + sums[1] / 55.0) / times;
+                TestSawInside = sums[21] / times; TestSawBatches = sums[18] / times; TestSawBad = sums[25] / times;
                 map = (sums[3] + sums[4] / 55.0) / times;
                 if (traceStart != 0)
                 {
                     uint lines = sums[0], looks = sums[1], capped = sums[2], farLines = sums[3], farLooks = sums[4], farCapped = sums[5];
-                    uint batches = sums[18], largest = sums[19], discarded = sums[20];
+                    uint batches = sums[18], largest = sums[19], discarded = sums[20], inside = sums[21], insideDeep = sums[22], shaded = sums[24], notNumbers = sums[25];
                     long source = _sourceFrame[(Waits ? _runs - 1 : _runs) % Late];
                     reads.UnmapSubresource(from, 0);
                     PerfTrace.Put("cpu", "draw: work readback", PerfTrace.Ms(Perf.Now() - traceStart));
@@ -846,6 +867,9 @@ namespace WeatherSurfaces
                         lines, looks, capped, farLines, farLooks, farCapped, source);
                     PerfTrace.Put("ray_list", "batches,peak_requests,discarded,capacity",
                         batches / times, largest, discarded / times, ListMost, frame: source);
+                    // (Near rays that found themselves inside cloud where they were to begin, and how deep on the average; near rays whose cloud the game's own shadow maps took the sun
+                    // from; near rays whose answer was not a number. CloudDrawWalk.hlsl, CSNear.)
+                    PerfTrace.Put("ray_faults", "began_inside,inside_m,game_shaded,not_numbers", inside / times, inside > 0 ? insideDeep / (double)inside : 0.0, shaded / times, notNumbers / times, frame: source);
                 }
                 else reads.UnmapSubresource(from, 0);
                 return true;
@@ -882,8 +906,8 @@ namespace WeatherSurfaces
                     said.AppendFormat(inv, "\n  near rays, {0}: {1:0} lines a frame, {2:0.0} looks a line, {3:0.00} % came to the most looks ({4:0})", kind == 0 ? "near rays (kind 0)" : "map's places (kind 1)", lines, lines > 0 ? looks / lines : 0, lines > 0 ? 100.0 * capped / lines : 0, TestNearLooks);
                 }
 
-                said.AppendFormat(inv, "\n  ray lists, {0} batches, peak {1} of {2} requests, {3} discarded",
-                    _counted[18], _counted[19], ListMost, _counted[20]);
+                said.AppendFormat(inv, "\n  ray lists, {0} batches, peak {1} of {2} requests, {3} discarded; {4} rays began inside cloud, {5:0} m in on the average; {6} answers not numbers",
+                    _counted[18], _counted[19], ListMost, _counted[20], _counted[21], _counted[21] > 0 ? _counted[22] / (double)_counted[21] : 0.0, _counted[25]);
                 // (Why places of the map's photographs came to nothing, words 6 to 9 of Sums: CloudDrawWalk.hlsl, MapAsked.)
                 if (_counted[6] + _counted[7] + _counted[8] + _counted[9] > 0)
                     said.AppendFormat(inv, "\n  near rays, map's places with nothing to walk: {0:0} a frame with no record ripe, {1:0} not meeting the weather, {2:0} beginning past their end, {3:0} else",
