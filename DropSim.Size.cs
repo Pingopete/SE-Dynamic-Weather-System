@@ -64,10 +64,10 @@ namespace WeatherSurfaces
                 return;
             }
 
-            GiveBack(device);
-            if (_device == null || !ReferenceEquals(_device, device) || !FitOne(_main, step))
+            // (Never in a frame that makes maps as well.)
+            if (_device != null && ReferenceEquals(_device, device) && (!FitOne(_main, step) || !FitOne(_visor, step)))
                 return;
-            FitOne(_visor, step);
+            GiveBack(device);
         }
 
         // The driver keeps what is let go of, for the next thing that is made: without this the card held 397 MB after full, five sixths, two thirds, where 160 are in use (Windows'
