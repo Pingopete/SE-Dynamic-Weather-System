@@ -9425,7 +9425,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         /// <summary>
         /// This frame's work on the air grid. All of it, for this frame's camera; or, with "Air and haze" of the PERFORMANCE page below its top, so many of its sheets that it is done
         /// over two, three or four frames, in a second grid, while the last whole one is read where its own camera saw each place (AirPlace). Every frame so has the same work. The next one is made for the way
-        /// the camera will look when it is read, by how it has been turning, and a little wider than the view. Where the view has all the same turned out of the one there is, after a jump, and
+        /// the camera will look when it is read, by how it has been turning, and a little wider than the view. Where the view has all the same turned out of the one there is or is not in the one to come, after a jump, and
         /// while there is lightning, all of it is worked out at once. True: the grid is another camera's.
         /// </summary>
         private static bool AirWork(Device device, DeviceContext context, ref Constants data, int wide, int tall, int deep)
@@ -9443,7 +9443,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             bool flash = WeatherSurfaces.Lightning.Active;
             if (over <= 1 && _airNextSheet != null && ++_airIdle > 1800)
                 AirNextRelease();       // (its memory is let go of half a minute after it was last wanted)
-            if (over <= 1 || !_airFilled || cut || flash || _airFlashed || !AirHolds(ref now, ref _airSeen))
+            // (The next one is made for where the view was going when it was begun. A view that stopped or turned back meanwhile is not in it. It was read all the same, for one frame, and the sky at the
+            // picture's edge flashed darker, by up to 28 % of its light. So it is only taken if it has this frame's view in it.)
+            bool missed = _airMade > 0 && _airMade + (deep + over - 1) / Math.Max(over, 1) >= deep && !AirHolds(ref now, ref _airNext);
+            if (over <= 1 || !_airFilled || cut || flash || _airFlashed || missed || !AirHolds(ref now, ref _airSeen))
             {
                 // (Because the view has turned out of it, and with more turning to come: made for where that will be half way to the next one being done, or each of them would hold for one frame.)
                 AirCamera seen = now;
@@ -9480,7 +9483,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             AirCamera then = AirAhead(ref now, 1f);
             then.LensX = now.LensX;
             then.LensY = now.LensY;
-            if (!AirHolds(ref then, ref _airSeen) && AirHolds(ref then, ref _airNext))
+            if (!AirHolds(ref then, ref _airSeen) && AirHolds(ref then, ref _airNext) && AirHolds(ref now, ref _airNext))
                 until = deep;
             AirSheets(context, ref data, _airNext, _airNextSheet, Math.Max(_airMade, 0), until, deep);
             _airMade = until;
