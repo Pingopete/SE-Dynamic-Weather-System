@@ -390,8 +390,12 @@ draws blocks, with the real overlay and the real maps of the fall. Without
 quality, standing still and on the move. With `-Time -Hardware` it gives
 the card's time for each step and for each part left out, and with
 `-Only light` the bounce light read by the number of grids with light of
-their own. It costs 1.22 ms at full quality and 0.82 at the lowest step,
-of which 0.24 is the drawing itself (22 December 2026, 3840 x 2160).
+their own. It costs 1.19 ms at full quality and 0.84 at the lowest step
+(0.91 while walking and turning), of which 0.24 is the drawing itself
+(22 December 2026, 3840 x 2160). About half of what the lowest step saves
+is on blocks that other blocks are drawn over afterwards; where the game
+draws few of those it saves nearer 0.16. In the one frame after a jump it
+costs 0.09 more than full quality.
 
 Everything a shader could ever need at once decides how many pixels the
 card works on together, whether that part is ever run or not. The old rain

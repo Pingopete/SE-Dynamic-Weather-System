@@ -91,7 +91,7 @@ WetMade PSWet(WetSeen i)
         private const float WetDeck = 1.9f;     // how high the eye is over the deck
 
         // The base and the ships by it. `ships`: how many of the five.
-        private static WetScene MakeWetScene(int triangles)
+        private static WetScene MakeWetScene(int triangles, bool rails)
         {
             var scene = new WetScene();
             var random = new Random(20261222);
@@ -256,6 +256,15 @@ WetMade PSWet(WetSeen i)
                         }
                 }
             }
+            // (For the pictures: a railing of thin bars close before the eye, with the wet deck and its dry places behind it. What stands behind bars that go across the view is
+            // uncovered and covered again in every frame.)
+            if (rails)
+                for (int n = -40; n <= 40; n++)
+                {
+                    float x = n * 0.12f, z = -1.6f, low = -WetDeck, high = -WetDeck + 1.05f;
+                    foreach (Vector3 at in new[] { new Vector3(x, low, z), new Vector3(x + 0.03f, low, z), new Vector3(x, high, z), new Vector3(x + 0.03f, low, z), new Vector3(x + 0.03f, high, z), new Vector3(x, high, z) })
+                        corners.Add(new WetCorner { At = at, Normal = Vector3.Backward, Colour = new Vector3(0.5f, 0.45f, 0.1f) });
+                }
             scene.Blocks = corners.Count;
             const int ground = 120;
             for (int i = -ground; i < ground; i++)
@@ -313,7 +322,7 @@ WetMade PSWet(WetSeen i)
         private sealed class WetSet
         {
             public string Name;
-            public bool Moves;
+            public bool Moves, Fresh;        // Fresh: with nothing to go by from the frame before, as after a jump
             public int Mode = RainDirections.Selector, Every = 1, Grids = 6;
         }
 
@@ -350,7 +359,7 @@ WetMade PSWet(WetSeen i)
         {
             var c = CultureInfo.InvariantCulture;
             WetWeather(settings);
-            WetScene scene = MakeWetScene(triangles);
+            WetScene scene = MakeWetScene(triangles, !time);
             Say("What the rain does to blocks, by the steps of the PERFORMANCE page: a base and five ships, " + scene.Blocks / 3 + " triangles of blocks, " + wide + " x " + high + ", " + (hardware ? "on the card" : "on the processor"));
             if (!time)
                 WetPlaces();
@@ -360,6 +369,8 @@ WetMade PSWet(WetSeen i)
             {
                 var device = Keep(new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None));
                 DeviceContext context = device.ImmediateContext;
+                if (!time)
+                    WetUntold(device, context);
                 byte[] vsCode = WetCompile(stub, null, "VSWet", "vs_5_0", 0);
                 var vs = Keep(new VertexShader(device, vsCode));
                 var layout = Keep(new InputLayout(device, vsCode, new[] { new InputElement("POSITION", 0, Format.R32G32B32_Float, 0, 0), new InputElement("NORMAL", 0, Format.R32G32B32_Float, 12, 0), new InputElement("COLOR", 0, Format.R32G32B32_Float, 24, 0) }));
@@ -468,6 +479,7 @@ WetMade PSWet(WetSeen i)
                             float ex = f[0], ey = f[1];
                             var seen = new Matrix(right.X / ex, above.X / ey, 0f, ahead.X, right.Y / ex, above.Y / ey, 0f, ahead.Y, right.Z / ex, above.Z / ey, 0f, ahead.Z, 0f, 0f, 0.1f, 0f);
                             seenNow.Take(scene.Frame, WetCamera + eye, seen);
+                            seenThen.Valid &= !set.Fresh;
                             WetKept.Lay(v, set.Every, seenNow, seenThen);
                             WetKept.Seen keep = seenThen;
                             seenThen = seenNow;
@@ -619,9 +631,10 @@ WetMade PSWet(WetSeen i)
             new WetSet { Name = "rain paths off", Mode = 18 },
             new WetSet { Name = "rain paths and room maps off", Mode = 19 },
             new WetSet { Name = "wet finish off", Mode = 20 },
-                        new WetSet { Name = "every 2nd frame", Every = 2 },
+            new WetSet { Name = "every 2nd frame", Every = 2 },
             new WetSet { Name = "every 4th frame", Every = 4 },
             new WetSet { Name = "every 4th frame, turning and walking", Every = 4, Moves = true },
+            new WetSet { Name = "every 4th frame, just jumped", Every = 4, Fresh = true },
             new WetSet { Name = "full, turning and walking", Moves = true },
             // (Not a step of any row: what the rain shelter of four more grids costs on surfaces, which is why "Grids with own light" leaves it alone.)
             new WetSet { Name = "rain kept off by 2 grids of the 6", Grids = 2 },
@@ -663,6 +676,51 @@ WetMade PSWet(WetSeen i)
                         Thread.Sleep(0);
                     runs = counted.PSInvocationCount / Over;
                     return clock.Disjoint ? double.NaN : (to - from) * 1000.0 / clock.Frequency / Over;
+                }
+
+                // One frame after another, each timed for itself, while the camera walks and turns: whether they are even.
+                foreach (int every in new[] { 1, 2, 4 })
+                {
+                    const int Frames = 16;
+                    var set = new WetSet { Every = every, Moves = true };
+                    var each = new List<double>[Frames];
+                    for (int n = 0; n < Frames; n++)
+                        each[n] = new List<double>();
+                    for (int go = 0; go < 9; go++)
+                    {
+                        for (int n = -5; n < 0; n++)
+                        {
+                            stand(n);
+                            put(set);
+                            draw(now, null);
+                        }
+                        for (int n = 0; n < Frames; n++)
+                        {
+                            stand(n);
+                            put(set);
+                            context.Begin(whole);
+                            context.End(before);
+                            draw(now, null);
+                            context.End(after);
+                            context.End(whole);
+                            context.Flush();
+                            QueryDataTimestampDisjoint clock;
+                            long from, to;
+                            while (!context.GetData(whole, AsynchronousFlags.None, out clock) || !context.GetData(before, AsynchronousFlags.None, out from) || !context.GetData(after, AsynchronousFlags.None, out to))
+                                Thread.Sleep(0);
+                            if (!clock.Disjoint)
+                                each[n].Add((to - from) * 1000.0 / clock.Frequency);
+                        }
+                    }
+                    var middles = new List<double>();
+                    foreach (List<double> one in each)
+                    {
+                        one.Sort();
+                        if (one.Count > 0)
+                            middles.Add(one[Math.Min(2, one.Count - 1)]);
+                    }
+                    middles.Sort();
+                    Say("  every " + every + ": " + Frames + " frames one after another, walking and turning: " + N(middles[0], "0.000") + " to " + N(middles[middles.Count - 1], "0.000") + " ms each");
                 }
 
                 foreach (bool land in new[] { false, true })
@@ -861,6 +919,84 @@ RWTexture2D<float4> Says : register(u0);
             }
         }
 
+        // How the camera goes in the pictures, metres and degrees a frame: a walk and a slow turn, a quick look round, a step to the side along a railing, and past at a hundred metres a second.
+        private static readonly (string Name, double Across, double On, double Turns)[] WetWays = { ("going", 0.03, -0.08, 0.7), ("turning", 0.0, 0.0, 4.0), ("along", 0.05, 0.0, 0.0), ("flying", 0.2, -1.6, 0.0) };
+
+        // The game draws decals, trees and the ground into the same targets by shaders that know nothing of the fourth. What is in it there has to stay as it was.
+        private static void WetUntold(Device device, DeviceContext context)
+        {
+            const string text = @"
+float4 VSAll(uint n : SV_VertexID) : SV_Position { return float4(n == 2 ? 3.0 : -1.0, n == 1 ? 3.0 : -1.0, 0.5, 1.0); }
+struct Four { float4 a : SV_Target0, b : SV_Target1, c : SV_Target2; float2 d : SV_Target3; };
+struct Three { float4 a : SV_Target0, b : SV_Target1, c : SV_Target2; };
+Four PSFour(float4 at : SV_Position) { Four o; o.a = 0.1; o.b = 0.2; o.c = 0.3; o.d = float2(0.25, 0.75); return o; }
+Three PSThree(float4 at : SV_Position) { Three o; o.a = at.x / 64.0; o.b = 0.6; o.c = at.y / 64.0; return o; }";
+            var held = new List<IDisposable>();
+            T Keep<T>(T one) where T : IDisposable { held.Add(one); return one; }
+            try
+            {
+                const int Side = 64;
+                var into = new RenderTargetView[4];
+                Texture2D kept = null;
+                for (int n = 0; n < 4; n++)
+                {
+                    Texture2D one = Keep(n == 3 ? WetKept.Picture(device, Side, Side) : new Texture2D(device, new Texture2DDescription { Width = Side, Height = Side, MipLevels = 1, ArraySize = 1, Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.RenderTarget }));
+                    into[n] = Keep(new RenderTargetView(device, one));
+                    kept = one;
+                }
+                Texture2DDescription desc = kept.Description;
+                desc.Usage = ResourceUsage.Staging;
+                desc.BindFlags = BindFlags.None;
+                desc.CpuAccessFlags = CpuAccessFlags.Read;
+                var back = Keep(new Texture2D(device, desc));
+                var vs = Keep(new VertexShader(device, ShaderBytecode.Compile(text, "VSAll", "vs_5_0").Bytecode));
+                var four = Keep(new PixelShader(device, ShaderBytecode.Compile(text, "PSFour", "ps_5_0").Bytecode));
+                var three = Keep(new PixelShader(device, ShaderBytecode.Compile(text, "PSThree", "ps_5_0").Bytecode));
+                // (As the game's MyBlendStateManager.BlendDecalNormalColorExt.)
+                BlendStateDescription mixes = BlendStateDescription.Default();
+                mixes.IndependentBlendEnable = true;
+                for (int n = 0; n < 3; n++)
+                {
+                    mixes.RenderTarget[n].IsBlendEnabled = true;
+                    mixes.RenderTarget[n].SourceBlend = n == 1 ? BlendOption.SourceAlpha : BlendOption.One;
+                    mixes.RenderTarget[n].DestinationBlend = BlendOption.InverseSourceAlpha;
+                    mixes.RenderTarget[n].RenderTargetWriteMask = ColorWriteMaskFlags.Red | ColorWriteMaskFlags.Green | ColorWriteMaskFlags.Blue;
+                }
+                var decal = Keep(new BlendState(device, mixes));
+                int wrong = 0;
+                foreach (BlendState blend in new[] { null, decal })
+                {
+                    context.ClearState();
+                    context.OutputMerger.SetRenderTargets(null, into);
+                    context.Rasterizer.SetViewport(0, 0, Side, Side);
+                    context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
+                    context.VertexShader.Set(vs);
+                    context.PixelShader.Set(four);
+                    context.Draw(3, 0);
+                    context.OutputMerger.SetBlendState(blend);
+                    context.PixelShader.Set(three);
+                    context.Draw(3, 0);
+                    context.CopyResource(kept, back);
+                    SharpDX.DataBox box = context.MapSubresource(back, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                    for (int y = 0; y < Side; y++)
+                        for (int x = 0; x < Side; x++)
+                        {
+                            ushort* at = (ushort*)(box.DataPointer + y * box.RowPitch) + x * 2;
+                            wrong += Math.Abs(at[0] - 16384) > 1 || Math.Abs(at[1] - 49151) > 1 ? 1 : 0;
+                        }
+                    context.UnmapSubresource(back, 0);
+                }
+                context.ClearState();
+                Judge(wrong == 0, "what a shader that knows nothing of the fourth target draws, mixed in as a decal and not, leaves what is in it: " + wrong + " places are otherwise");
+            }
+            finally
+            {
+                held.Reverse();
+                foreach (IDisposable one in held)
+                    one.Dispose();
+            }
+        }
+
         private static void WetPictures(Action<WetSet> put, Action<PixelShader, PixelShader> draw, Func<byte[][]> read, PixelShader now, PixelShader nowLand, PixelShader then, PixelShader thenLand, string folder, int wide, int high, Action<Vector3D> stand, Action<double, double> look)
         {
             var views = new[] { new Vector3D(0, -4, 0), new Vector3D(35, -8, 0), new Vector3D(-40, -10, 0), new Vector3D(150, -6, 0), new Vector3D(-20, -25, 12) };
@@ -895,11 +1031,21 @@ RWTexture2D<float4> Says : register(u0);
                         }
                         byte[][] still = read();
                         Say("  " + name + " " + step.Name.PadRight(8) + "standing still: " + WetApart(full, still, wide, high));
+                        foreach (var way in WetWays)
+                        {
+                        // (Each begins from having stood still.)
+                        stand(new Vector3D(0, view.Z, 0));
+                        look(view.X, view.Y);
+                        for (int n = 0; n < 5; n++)
+                        {
+                            put(step);
+                            draw(now, nowLand);
+                        }
                         var frames = new byte[13][][];
                         for (int n = 0; n < frames.Length; n++)
                         {
-                            stand(new Vector3D(0.03 * n, 0.01 * n + view.Z, -0.08 * n));
-                            look(view.X + 0.7 * n, view.Y + 0.1 * n);
+                            stand(new Vector3D(way.Across * n, 0.01 * n + view.Z, way.On * n));
+                            look(view.X + way.Turns * n, view.Y + 0.1 * n);
                             put(step);
                             draw(now, nowLand);
                             frames[n] = read();
@@ -909,8 +1055,8 @@ RWTexture2D<float4> Says : register(u0);
                         byte[][] before = null;
                         for (int n = 0; n < frames.Length; n++)
                         {
-                            stand(new Vector3D(0.03 * n, 0.01 * n + view.Z, -0.08 * n));
-                            look(view.X + 0.7 * n, view.Y + 0.1 * n);
+                            stand(new Vector3D(way.Across * n, 0.01 * n + view.Z, way.On * n));
+                            look(view.X + way.Turns * n, view.Y + 0.1 * n);
                             put(WetTimed[0]);
                             draw(now, nowLand);
                             byte[][] whole = read();
@@ -919,8 +1065,8 @@ RWTexture2D<float4> Says : register(u0);
                             {
                                 worst = much;
                                 said = WetApart(whole, frames[n], wide, high);
-                                WetSave(folder, name + "-" + step.Name + "-going", frames[n], wide, high);
-                                WetSave(folder, name + "-" + step.Name + "-going-full", whole, wide, high);
+                                WetSave(folder, name + "-" + step.Name + "-" + way.Name, frames[n], wide, high);
+                                WetSave(folder, name + "-" + step.Name + "-" + way.Name + "-full", whole, wide, high);
                             }
                             if (before != null)
                             {
@@ -929,7 +1075,8 @@ RWTexture2D<float4> Says : register(u0);
                             }
                             before = whole;
                         }
-                        Say("  " + name + " " + step.Name.PadRight(8) + "going, the worst of " + frames.Length + " frames: " + said + "; from one frame to the next " + N(flicker / (frames.Length - 1), "0.00") + "% changes by over a tenth, and " + N(flickerFull / (frames.Length - 1), "0.00") + "% when worked out whole");
+                        Say("  " + name + " " + step.Name.PadRight(8) + way.Name + ", the worst of " + frames.Length + " frames: " + said + "; from one frame to the next " + N(flicker / (frames.Length - 1), "0.00") + "% changes by over a tenth, and " + N(flickerFull / (frames.Length - 1), "0.00") + "% when worked out whole");
+                        }
                         stand(new Vector3D(0, view.Z, 0));
                         look(view.X, view.Y);
                     }

@@ -260,6 +260,7 @@ namespace WeatherSurfaces
             Perf.FrameMark();
             PerfTrace.BeginFrame();
             CameraNow = camera;
+            WetKept.Rest();     // (nothing is handed on in a frame that does not get so far as to say so below)
             if (Ready)
             {
                 // Start the disjoint query before the first GPU work, including light and shadow.

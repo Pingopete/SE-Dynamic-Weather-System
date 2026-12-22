@@ -128,7 +128,7 @@ namespace WeatherSurfaces
             Label = "Wetness and rain shelter",
             Names = new[] { "every frame", "every 2nd", "every 4th" },
             Values = new[] { 1f, 2f, 4f },
-            Hint = "How often it is worked out where rain lands on blocks and where their puddles are. In between, each spot keeps what it had. Lost at the left: where something has just moved away, the shelter behind it is rough for one frame, and a roof that comes or goes shows a moment later.",
+            Hint = "How often it is worked out where rain lands on blocks and where their puddles are. In between, each spot keeps what it had. Lost at the left: the edges of wet and dry patches are a little less exact as you move, and a roof that comes or goes shows a moment later.",
             Quality = new[] { 0, 1, 1, 2, 2, 2 },
             Card = FrameTest.Older | FrameTest.Newer,
         };

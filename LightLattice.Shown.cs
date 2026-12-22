@@ -30,7 +30,7 @@ namespace WeatherSurfaces
             if (its.Frame != _showFrame)
             {
                 if (Shows.Count > 64)
-                    Shows.Clear();      // (grids that went while they were left out)
+                    Forget();
                 float step = told.Seconds / FadeIn;
                 its.Part = grid.Beyond ? System.Math.Max(its.Part - step, 0f) : System.Math.Min(its.Part + step, 1f);
                 its.Frame = _showFrame;
@@ -43,6 +43,17 @@ namespace WeatherSurfaces
             }
 
             return its.Part * its.Part * (3f - 2f * its.Part);
+        }
+
+        // Grids that went while they were left out. (Not those of now: one of them forgotten would count as shown in full, and flash up.)
+        private static void Forget()
+        {
+            var gone = new List<long>();
+            foreach (KeyValuePair<long, Showing> one in Shows)
+                if (one.Value.Frame < _showFrame - 1)
+                    gone.Add(one.Key);
+            foreach (long id in gone)
+                Shows.Remove(id);
         }
 
         // When all else of the frame is worked out, the last word to the shaders that read: of the blocks of a grid that is not shown nobody need look out for near the others

@@ -243,6 +243,10 @@ void WS_WriteKept(out WS_KeptOutput result, float3 color, float metal, float glo
             }
         }
 
+        /// <summary>A frame begins, on the drawing thread: no pass is given the targets of the frame before. (They are the game's own too, which it lets go when the size of its
+        /// picture changes; and a frame that stops short of <see cref="Frame"/> would hand the same picture round for ever.)</summary>
+        internal static void Rest() => _drawing = null;
+
         /// <summary>Whether a pass has anything to be given (asked before the pass's own context is looked up).</summary>
         internal static bool Wants => _drawing != null;
 

@@ -820,16 +820,31 @@ void WS_KeepWet(float3 camRel, float3 geomN, float open, float puddle)
     wsWetKept = float2(held, (uint)(WS_KeptFar(far) * 16383.0 + 0.5) * 4u + wsWetAge) / 65535.0;
 }
 
-// What there is to go by from the last frame: 0 = nothing, it is to be worked out here; 1 = `open` and `puddle` are what this place had; 2 = something nearer stood here. Then this is as good
-// as always a surface that something will be drawn over (of all that the card works out for blocks a third to a half is), and it is left at what the maps of the rooms say.
-// Where that something has just gone the place looks so for this one frame, and nothing is handed on from it.
+// Where a place, counted from the camera, was in the last frame's picture (x, y: 0 to 1) and how far off (z), if it is on what this surface is on.
+float3 WS_KeptPlace(float3 camRel)
+{
+    float4 place = float4(camRel, 1.0);
+    float3 was = float3(dot(ws_land[WS_whose * 3], place), dot(ws_land[WS_whose * 3 + 1], place), dot(ws_land[WS_whose * 3 + 2], place));
+    return float3(was.xy / max(was.z, 1e-3) * float2(0.5, -0.5) + 0.5, was.z);
+}
+
+// Whether something of the last picture there was nearer than `far` (as WS_KeptFar has it).
+bool WS_KeptBefore(float2 uv, float far)
+{
+    float2 had = WS_KeptWet.Load(int3((int2)(uv * frame_.Screen.resolution), 0));
+    return had.x * 65535.0 > 8191.5 && had.y < far;
+}
+
+// What there is to go by from the last frame: 0 = nothing, it is to be worked out here; 1 = `open` and `puddle` are what this place had; 2 = something nearer stood here, and stands
+// here still. Then something will be drawn over this (of all that the card works out for blocks a third to a half goes so), and it is left at what the maps of the rooms say.
+// (That it stands here still has to be asked: what stood before a place is at another one in the picture now, and what it has just let go is in full view. Left at what the maps
+// of the rooms say for its one frame, each bar of a railing drew a dull streak after it over a puddle as one walked by.)
 uint WS_HadWet(float2 at, float3 camRel, float3 geomN, out float open, out float puddle)
 {
     open = 0.0;
     puddle = 0.0;
-    float4 place = float4(camRel, 1.0);
-    float3 was = float3(dot(ws_land[WS_whose * 3], place), dot(ws_land[WS_whose * 3 + 1], place), dot(ws_land[WS_whose * 3 + 2], place));
-    float2 uv = was.xy / max(was.z, 1e-3) * float2(0.5, -0.5) + 0.5;
+    float3 was = WS_KeptPlace(camRel);
+    float2 uv = was.xy;
     uint2 square = ((uint2)at >> 4) & 1u;
     uint found = 0u, every = (uint)(ws_groundRow1.w + 0.5);
     wsWetAge = every > 2u ? square.x * 2u + (square.x ^ square.y) : square.x ^ square.y;
@@ -846,6 +861,16 @@ uint WS_HadWet(float2 at, float3 camRel, float3 geomN, out float open, out float
         bool same = (held >> 13) == WS_KeptFace(geomN) && abs(nearer) < apart;
         found = held < 8192u ? 0u : nearer > 4.0 * apart ? 2u : same && age + 1u < every ? 1u : 0u;
         wsWetAge = !same ? wsWetAge : found == 1u ? age + 1u : 0u;
+
+        // What stood nearer, and is as much nearer or further now as this place is, would be here in the picture now if it was there in the last one; or here, if it goes with the camera. Both are asked.
+        [branch]
+        if (found == 2u)
+        {
+            float now = dot(float4(camRel, 1.0), float4(frame_.Environment.view_projection_matrix._m03_m13_m23_m33));
+            float stands = exp2((far >> 2) / 16383.0 * 20.0 - 4.0) + now - was.z, behind = WS_KeptFar(was.z) - 4.0 * apart;
+            float3 there = WS_KeptPlace(camRel * (stands / max(now, 1e-3)));
+            found = stands > 0.0625 && there.z > 0.0625 && all(there.xy >= 0.0) && all(there.xy < 1.0) && WS_KeptBefore(there.xy, behind) && WS_KeptBefore(at / frame_.Screen.resolution, behind) ? 2u : 0u;
+        }
     }
     return found;
 }
