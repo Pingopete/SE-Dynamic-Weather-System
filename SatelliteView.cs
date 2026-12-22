@@ -179,10 +179,10 @@ namespace WeatherSurfaces
             });
 
             var domes = new Dome[CellRule.DomesMost];
-            float least = Math.Max(0.35f * 2f * Reach * _low / _side, 30f);
+            float least = Sky.TestLeast > 0f ? Sky.TestLeast : Math.Max(0.35f * 2f * Reach * _low / _side, 30f);
             _odd = new List<Vector3>();
             Condition[] told = view.New.Cells;
-            for (int kind = 0; kind < 3; kind++)
+            for (int kind = (int)Sky.TestSizes; kind < 3; kind++)
                 for (int n = 0; n < set.Count[kind]; n++)
                 {
                     ref Cell cell = ref set.Cells[kind][n];
@@ -197,7 +197,7 @@ namespace WeatherSurfaces
                     for (int d = 0; d < many; d++)
                     {
                         Dome dome = domes[d];
-                        if (dome.Radius < least)
+                        if (dome.Radius < least && (d > 0 || Sky.TestLeast <= 0f))
                             continue;
                         float r = dome.Radius, basis = cell.Base, high = dome.Height;
                         if (dome.Ball > 0.5f)
@@ -215,7 +215,7 @@ namespace WeatherSurfaces
                         {
                             float up = parts == 0 ? 1f : k / (float)parts, z = shaft * up, wide = r * (1f - 0.3f * up * up);
                             bool crown = k == parts;
-                            Lay(Vector3.Normalize(dome.At + dome.Leans * (z / _low)), wide, basis, high / _depth, what, (off, d2) => basis + z + (crown ? round * (float)Math.Sqrt(Math.Max(1f - d2 / (wide * wide), 0f)) : 0f), (off, d2) => Math.Min((1f - (float)Math.Sqrt(d2) / wide) * 6f, 1f));
+                            Lay(Vector3.Normalize(dome.At + dome.Leans * (z / _low)), wide * 13f / 12f, basis, high / _depth, what, (off, d2) => basis + z + (crown ? round * (float)Math.Sqrt(Math.Max(1f - d2 / (wide * wide), 0f)) : 0f), (off, d2) => MathHelper.Clamp((1f - (float)Math.Sqrt(d2) / wide) * 6f + 0.5f, 0f, 1f));      // (its rim is soft, half of that inside its edge and half outside: all of it inside, each heap hid a sixth less than it does)
                         }
                     }
 

@@ -15,7 +15,10 @@ namespace WeatherSurfaces
         /// the world by everything, by air alone; the light of the world itself; 1 where something solid stands.</summary>
         public static float TestHides = 0f;
 
-        /// <summary>A part of the weather left out before it is drawn, for telling the parts apart: 1 the high sheet, 2 closed low cloud (over 0.9 of the sky), 4 all low cloud, 8 anvils, 16 low cloud that is not closed. Added up.</summary>
+        /// <summary>For the cheap view alone: no column narrower than this, metres, but for each cell's middle one, as CellRule.Domes leaves them out far off (0: by the map's spots); and the smallest size of cell that is laid (0 small, 1 medium, 2 large).</summary>
+        public static float TestLeast = 0f, TestSizes = 0f;
+
+        /// <summary>A part of the weather left out before it is drawn, for telling the parts apart: 1 the high sheet, 2 closed low cloud (over 0.9 of the sky), 4 all low cloud, 8 anvils, 16 low cloud that is not closed, 32 the even share of cells too small to be drawn one by one. Added up.</summary>
         public static float TestLess = 0f;
 
         internal static bool Less(int part) => ((int)TestLess & part) != 0;
@@ -59,11 +62,11 @@ namespace WeatherSurfaces
             }
 
             float[] whole = Drawn(0f), wholeOver = Drawn(1f);
-            for (int n = 0; n < 5; n++) context.PixelShader.SetShaderResource(70 + n, null);
+            foreach (int slot in new[] { 70, 71, 72, 73, 74, 5, 16, 18 }) context.PixelShader.SetShaderResource(slot, null);       // (with Near and far clouds on, and without)
             context.PixelShader.SetShaderResource(DrawContract.SlotFarLight, null);
             context.PixelShader.SetShaderResource(DrawContract.SlotFarDistance, null);
             float[] wet = Drawn(0f), wetOver = Drawn(1f);
-            for (int n = 0; n < 3; n++) context.PixelShader.SetShaderResource(80 + n, null);
+            foreach (int slot in new[] { 80, 81, 82, 23, 24, 25 }) context.PixelShader.SetShaderResource(slot, null);
             float[] air = Drawn(0f), airOver = Drawn(1f);
             context.OutputMerger.SetRenderTargets(after);
             view.Dispose();

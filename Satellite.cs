@@ -1239,7 +1239,7 @@ namespace WeatherSurfaces
                 CellRule rule = SatRule(view);
                 field.Make(view, map._clock);
                 rule.Find(field, Vector3.Up, SatReach(rule, false), set);
-                var eye = new SatelliteView(foot, 1.6f * tall, plan.Number("from", SatelliteView.Geostationary), plan.Number("lens", 0f));
+                var eye = new SatelliteView(foot, 1.6f * (Sky.TestHides > 0.5f ? Math.Max(tall, 1080) : tall), plan.Number("from", SatelliteView.Geostationary), plan.Number("lens", 0f));
                 eye.Build(map, view, rule, set, MathHelper.Clamp(Resolved.Now.WxCellSize, 0.25f, 4f));
                 if (Sky.TestHides > 0.5f)
                 {
