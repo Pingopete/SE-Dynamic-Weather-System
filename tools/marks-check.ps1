@@ -20,6 +20,7 @@ $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $Plu
 $all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
 $table = $plugin.GetType("WeatherSurfaces.SliderMarks")
 $at = $table.GetMethod("At", $all)
+$curves = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("CurveOf", $all)
 $faults = 0
 # What is counted for each slider; how far the middle and a mark may be off, as a share (fewer hours than the table was made from scatter more, and the rare outcomes most).
 foreach ($one in @(
@@ -31,7 +32,9 @@ foreach ($one in @(
     $rows = @($said | Where-Object { $_ -like "*`t$($one[1])`t*" } | ForEach-Object { , ($_ -split "`t") })
     $unit = [double]::Parse((($rows | Where-Object { $_[1] -eq "1" })[7]), $plain)
     foreach ($row in $rows) {
-        $value = [double]::Parse($row[1], $plain)
+        # (The tables are of what the model is given, which is what the slider's curve makes of its place.)
+        $curve = $curves.Invoke($null, @([string]("Model" + $one[0])))
+        $value = [double]$curve.Used([single][double]::Parse($row[1], $plain))
         $want = [object[]]@([single]$value, [single]0, [single]0, [single]0, [single]0)
         [void]$at.Invoke($table.GetField($one[0], $all).GetValue($null), $want)
         $has = 5, 6, 8, 9 | ForEach-Object { [double]::Parse($row[$_], $plain) / $unit }

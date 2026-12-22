@@ -85,7 +85,9 @@ namespace WeatherSurfaces
             float shower = known && below && CloudAsk.Over(compass.Up, out CloudHere cells) ? cells.Shower : 0f;
             string falls = Falling(ref c, ref odds, below, shower);
             text.Append(", ").Append(falls.Length > 0 ? falls : "dry");
-            float flashes = known ? CloudAsk.Flashes(compass.Up, KindLimit.Hearing * depth) : odds.Storms * MathHelper.Pi * KindLimit.Hearing * KindLimit.Hearing * odds.Flashes;
+            // (Few cells become a storm: CellRule.Few.cs. Where the single ones are not known, thunder is told only where there is as likely as not one within hearing.)
+            float heard = known ? 0f : odds.Storms * MathHelper.Pi * KindLimit.Hearing * KindLimit.Hearing;
+            float flashes = known ? CloudAsk.Flashes(compass.Up, KindLimit.Hearing * depth) : heard >= 0.5f ? heard * odds.Flashes : 0f;
             if (flashes >= KindLimit.Frequent)
                 text.Append(", thunder again and again");
             else if (flashes >= 0.1f)
@@ -247,8 +249,8 @@ namespace WeatherSurfaces
             Condition here = spots[Half + Half * Side].Air;
             if (CloudAsk.Knows(compass.Up))
                 StormNear(found, compass.Up, reach, radius);
-            else if (!Towering(ref here, depth))
-                Put(found, spots, Nearest(spots, c => Towering(ref c, depth)), c => "thunderstorms", ref compass, survey, hills);
+            else
+                Put(found, spots, Storming(spots, depth, apart), c => "thunderstorms", ref compass, survey, hills);
             Front(found, spots, ref compass, apart);
             if (here.Steady < KindLimit.Steady)
                 Put(found, spots, Nearest(spots, c => c.Steady >= KindLimit.Steady), c => c.Snow >= KindLimit.Snow ? "snow" : "steady rain", ref compass, survey, hills);
@@ -311,11 +313,27 @@ namespace WeatherSurfaces
             return along.LengthSquared() > 1e-8f ? Vector3.Normalize(along) : compass.North;
         }
 
-        // Whether cells grow here that make lightning: by the one large cell in twenty that is strongest. (Asked at six hundred places
-        // at once, so it is a quicker question than CellOdds.Of.)
-        private static bool Towering(ref Condition c, float depth)
+        // About how far off the nearest storm is, where the single ones are not known (-1: too far, or it is about the place itself and told with that): from the place outward, the spot up to which there is as likely as not one of them.
+        // (It named the nearest air in which a storm could grow. In hot, wet country that is everywhere, and few cells become one: so it told of storms at nearly every place when there were two or three on the planet.)
+        private static int Storming(Spot[] spots, float depth, float apart)
         {
-            return c.Low > 0.05f && CellOdds.Charged(ref c, depth) > 0.1f;
+            var order = new List<int>();
+            for (int n = 0; n < spots.Length; n++)
+                if (spots[n].In)
+                    order.Add(n);
+            order.Sort((a, b) => spots[a].Far.CompareTo(spots[b].Far));
+            float sum = 0f, each = apart * apart / (depth * depth);
+            foreach (int n in order)
+            {
+                ref Condition c = ref spots[n].Air;
+                if (c.Low <= 0.05f || CellOdds.Charged(ref c, depth) <= 0f)
+                    continue;       // (the quick question first)
+                sum += CellOdds.Of(ref c, depth).Storms * each;
+                if (sum >= 0.7f)
+                    return spots[n].Far < KindLimit.Hearing * depth ? -1 : n;
+            }
+
+            return -1;
         }
 
         // A front: where the air changes by so many degrees over two weather depths, and is lifted along that line: the wind runs together there, or a

@@ -64,12 +64,14 @@ namespace WeatherSurfaces
                 keep *= Mixed(1f, Ease(0.3f, 0.7f, Row(way, near)), rows);
             keep = Sat(keep);
 
-            float strength = rising * Middling[2] * (float)Math.Exp(Uneven[2] * Bell(draw, 6u)) * Mixed(0.5f, 1f, keep);
-            float widest = 0.45f * Spacing[2], own = Held(Climb(strength, lid, room, at.Unstable), Tallest[2] * widest);
+            float storm = Storm(draw), strength = rising * Middling[2] * (float)Math.Exp(Uneven[2] * Bell(draw, 6u)) * Mixed(0.5f, 1f, keep);
+            float widest = 0.45f * Spacing[2], own = Held(Climb(strength, lid, room, Goes(at.Unstable, storm)), Tallest[2] * widest);
             // The greatest height it has got to by this age: it climbs until nearly half its life, then stands, then falls together; what it got to stays.
             float reached = own * Mixed(0.4f, 1f, keep) * Mixed(Ease(-0.05f, 0.42f, age), (float)Math.Sqrt(Ease(0f, 0.14f, age)), filled);
             // (It comes as the tower nears the top of the weather, and spreads out over some minutes: by its height alone it came in two and a half.)
-            float amount = Ease(0.75f, 0.9f, reached / Math.Max(room, 1f)) * Ease(0.25f, 0.5f, age) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low);
+            // (And only a tower that has gone through its lid has one: that is what brings it up against the top. Where the lid itself stood just under the top, as over high ground in the north and south, every
+            // plain heap that stopped at its lid had an anvil: three of four belonged to no storm. The towers of the warm lands, with far more room over them, stopped at six tenths of it and had none.)
+            float amount = Ease(AirRules.AnvilFrom, AirRules.AnvilFrom + 0.15f, reached / Math.Max(room, 1f)) * Sat((own - 1.15f * lid) / (0.2f * Depth)) * Ease(0.25f, 0.5f, age) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low) * storm;
             float there = 1f - Ease(0.6f, 1f, (way - set.Foot).Length() * Radius / Math.Max(set.Reach[2], 1f));
             // (Where it is and how large are worked out also before there is any of it, so that the interval it comes in knows where it begins: CloudInterval.Hang.)
             if (there <= 0f)
@@ -80,14 +82,15 @@ namespace WeatherSurfaces
             Vector3 shear = Conditions.Along(way, at.ShearE, at.ShearN);
             Vector3 lean = CloudLean(shear, strength, own / Depth);
             float blows = lean.Length();
-            anvil.Way = Vector3.Normalize(way + lean * (reached / Radius) + shear * (float)(Drifted(age) * period / Radius));
+            anvil.Way = Vector3.Normalize(way + lean * (reached / Radius) + shear * (float)(Drifted(age) * Math.Min(period, _rides[2]) / Radius));
             anvil.Along = blows > 1e-4f ? lean / blows : Conditions.East(way);
             anvil.Amount = amount;
             anvil.Top = at.Base + reached;
-            // (From a little over the tower's own width to four times that as long as the tower stands, and wider yet after.)
-            anvil.Radius = Math.Min(Wide(own), widest) * swollen * (float)Math.Sqrt(keep) * (1.5f + 2.5f * Sat((age - 0.35f) / 0.65f) + 1.5f * Sat((age - 1f) / AnvilOutlives)) * there;
+            // (From a little over the tower's own width to nearly twice that as long as the tower stands, and a little wider yet after. At four times, and as long again down the wind, one hid a third of the way round to the horizon;
+            // at nearly three times one was a sixth of the planet's radius wide, and by itself looked like a whole weather system from orbit.)
+            anvil.Radius = Math.Min(Wide(own), widest) * swollen * (float)Math.Sqrt(keep) * (AirRules.AnvilBegins + AirRules.AnvilSpreads * (Sat((age - 0.35f) / 0.65f) + 0.6f * Sat((age - 1f) / AnvilOutlives))) * there;
             anvil.Core = tower;
-            anvil.Stretch = 1f + 12f * Math.Min(blows, 0.25f);
+            anvil.Stretch = 1f + AirRules.AnvilStretch * Math.Min(blows, 0.25f);
             anvil.Old = Ease(0.62f, 1f + AnvilOutlives, age);
             return anvil;
         }

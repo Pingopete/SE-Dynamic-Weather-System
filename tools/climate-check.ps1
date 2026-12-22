@@ -91,7 +91,8 @@ if ($SettingsFile) {
 }
 foreach ($pair in ($Set -split "," | Where-Object { $_ })) {
     $name, $value = $pair.Split("=")
-    if ($name.StartsWith("Sky.")) { $plugin.GetType("WeatherSurfaces.Sky").GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
+    if ($name.StartsWith("AirRules.")) { $plugin.GetType("WeatherSurfaces.AirRules").GetField($name.Substring(9), $all).SetValue($null, [float]$value) }
+    elseif ($name.StartsWith("Sky.")) { $plugin.GetType("WeatherSurfaces.Sky").GetField($name.Substring(4), $all).SetValue($null, [float]$value) }
     else { $plugin.GetType("WeatherSurfaces.WeatherState").GetField($name, $all).SetValue($null, [float]$value) }
 }
 

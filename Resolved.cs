@@ -271,7 +271,7 @@ namespace WeatherSurfaces
                     .Append(", cloud and haze for each metre x").Append(Times(now.PerMetre)).Append('.');
 
             if (used.WeatherDepth != 1f)
-                sb.Append("\nThe depth is the planet's own, x").Append(Times(now.Own)).Append(", times your Weather depth, ").Append(Times(used.WeatherDepth)).Append('.');
+                sb.Append("\nThe depth is the planet's own, x").Append(Times(now.Own)).Append(", times what your Weather depth comes to, ").Append(Times(used.WeatherDepth)).Append('.');
             float air = AirAmount(sky, out double height, out double seen);
             if (sky != null && air != 1f)
                 sb.Append("\nThe weather goes by x").Append(Times(air)).Append(" of the stock planet's air: its density is ").Append(Times(sky.SurfaceDensity))
@@ -587,7 +587,7 @@ namespace WeatherSurfaces
                     Bind();
 
                 Resolved now = _now, into = _spare ?? (_spare = new Resolved { _values = new float[_bound.Length] });
-                PlanetFactors factors = PlanetFactors.For(Planets.Now, _wished == null ? 1f : MathHelper.Clamp(_wished.GetNumber(), _wished.Min, _wished.Max));
+                PlanetFactors factors = PlanetFactors.For(Planets.Now, _wished == null ? 1f : Works(_wished, MathHelper.Clamp(_wished.GetNumber(), _wished.Min, _wished.Max)));
                 PlanetAir air = Planets.Now.Sky?.Air ?? PlanetAir.Stock;
                 bool changed = now == null || !now.Planet.SameAs(factors) || !ReferenceEquals(now.Air.Of, air);
                 into.Planet = factors;
@@ -597,7 +597,7 @@ namespace WeatherSurfaces
                     float value;
                     if (def.Kind == SettingKind.Number)
                     {
-                        value = MathHelper.Clamp(def.GetNumber(), def.Min, def.Max);
+                        value = Works(def, MathHelper.Clamp(def.GetNumber(), def.Min, def.Max));
                         // The one place a setting is multiplied by its planet's factor. (The range is the stock planet's, and
                         // is multiplied with the value: so on the stock planet exactly today's values can be reached, and on
                         // another planet the range moves with the factor.)
@@ -633,6 +633,9 @@ namespace WeatherSurfaces
                 return into;
             }
         }
+
+        // (The sliders of the weather as a whole come to less at their ends than they say: SettingCurve.)
+        private static float Works(SettingDef def, float value) => def.Curve == null ? value : def.Curve.Used(value);
 
         /// <summary>
         /// How far the driest air raises the base of a cloud here, metres. (The weather model gives how dry the air is as a

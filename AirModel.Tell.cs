@@ -141,7 +141,8 @@ namespace WeatherSurfaces
             // At low settings require stronger gusts as well as less dust.
             // Bound the cubic before scaling so a very fast wind cannot
             // silently turn a 0.07 storm setting into a full-strength wall.
-            ratio *= (0.45f + 0.55f * Sat(amount)) * (1f - 0.45f * shelter);
+            // (Only well below a half: taken all the way up to 1 there was no dust left anywhere under a half.)
+            ratio *= (0.45f + 0.55f * Ease(0.05f, 0.5f, amount)) * (1f - 0.45f * shelter);
             if (ratio <= 1f) return 0f;
             float dry = 1f - Ease(0.60f, 0.95f, rh);
             float lifted = Sat(loose * (ratio * ratio * ratio - ratio) / 12f);
@@ -154,7 +155,7 @@ namespace WeatherSurfaces
             Spread(CSteerE, _upE, windComponent: true);
             Spread(CSteerN, _upN, windComponent: true);
             Dips(); Level();
-            float D = Depth, tall = D / 5700f, perLid = 1f / Math.Max(By.Lid, 0.1f), lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
+            float D = Depth, tall = D / 5700f, perLid = By.LidHigh, lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
             Bands(cy =>
             {
                 for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++)

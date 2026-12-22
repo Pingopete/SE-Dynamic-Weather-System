@@ -648,7 +648,9 @@ public static class WsMenuCheck
                             // (And since the menu was made anew, 18 December: a row whose setting this build still has a row for, under another
                             // name or on another page (Settings.TableFaults and part 2 above see that it stands there), and a row taken out on
                             // purpose whose setting is still read and written: Settings.Unlisted.)
-                            bool allowed = row == null || retired.Contains(rowKey) || unlisted.Contains(rowKey)
+                            // (And a row whose setting has a new name because its value means another thing now: SettingDef.Was takes the old one over.)
+                            FieldInfo wasKey = now.Def.GetField("WasKey", All);
+                            bool allowed = row == null || wasKey != null && defs.Any(d => (string)wasKey.GetValue(d) == rowKey && Convert.ToString(got(d, "Row")) != "None") || retired.Contains(rowKey) || unlisted.Contains(rowKey)
                                 || defs.Any(d => (string)got(d, "Key") == rowKey && Convert.ToString(got(d, "Row")) != "None")
                                 || oldMark != null && defs.Any(d => (string)got(d, "Key") == rowKey && (bool)oldMark.GetValue(d));
                             gone.Add(on[n].Name + ": " + label + (row == null ? "" : " (" + got(row, "Key") + ")"));
