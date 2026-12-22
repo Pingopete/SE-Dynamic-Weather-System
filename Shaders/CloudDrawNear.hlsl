@@ -675,6 +675,9 @@ void SummitSnow(float2 uv, float3 dir, float solid, inout float4 cloud, inout fl
 // `solid`: how far off what the game drew there is (from 1e8 on: nothing). The cloud and the rain handed back are what is in front of
 // that. `air`: the air in front of them both, with what is between the two seen past the nearer; `behind`: the air beyond, and how much
 // of the world shows through all of it. `cloudAt`: how far off the middle of the cloud is.
+#ifdef NEAR_STRUCK
+static float3 struckAt = 0.0, struckHides = 0.0;        // the near rays' first body, the rest of their cloud, and the map's
+#endif
 void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, out float4 rain, out float rainAt, out float4 air, out float4 behind, out float3 flash, out float3 rainFlash, out float cloudAt, out float driftOpacity)
 {
     driftOpacity = 0.0;
@@ -694,10 +697,26 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
             cloud = OneFront(cloud, place, body, solid);
             lost = cloud.a / all;
         }
+#ifdef NEAR_STRUCK
+        // (For the flash's light: how much each of the two bodies hides here, and how far off its middle is, km.)
+        float rest = max(OneA.SampleLevel(Smooth, at, 0).a - body.a, 0.0), seen = body.a > 0.0005 ? body.a : 0.0;
+        struckAt.x = place.y * 0.001 / max(body.a, 1e-4);
+        struckAt.y = rest > 0.0005 ? place.w * 0.001 / rest : struckAt.x;
+        [branch] if (firm && seen > 0.0)
+            seen *= OneUpTo(place.x / body.a, place.y / body.a, body.a, solid);
+        struckHides.xy = float2(min(seen, cloud.a), max(cloud.a - seen, 0.0));
+#endif
     }
 
     // The map's far cloud behind the near one (the joiner's, Shaders/CloudDrawLay.hlsl; nothing while the map is off).
+#ifdef NEAR_STRUCK
+    float nearAt = cloudAt, nearHides = cloud.a;
+#endif
     LayFar(pos, uv, dir, solid, OneE.SampleLevel(Smooth, at, 0), cloud, share, cloudAt);
+#ifdef NEAR_STRUCK
+    struckHides.z = max(cloud.a - nearHides, 0.0);
+    struckAt.z = struckHides.z > 0.0005 ? (cloudAt * cloud.a - nearAt * nearHides) * 0.001 / struckHides.z : cloudAt * 0.001;
+#endif
     [branch] if (ridgeFlow.w > 0.0 && solid > 0.4 * ridgeFlow.x)
         SummitSnow(uv, dir, solid, cloud, share, cloudAt);
 

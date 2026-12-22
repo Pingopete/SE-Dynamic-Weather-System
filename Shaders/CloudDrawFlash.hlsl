@@ -132,9 +132,10 @@ void CSStruckFind(uint3 id : SV_DispatchThreadID)
                 float least = OneLeast(near), most = OneMost(ats[k]);
                 nearest = min(nearest, least);
                 furthest = max(furthest, most);
-                // (Four that are not alike stand on an outline, and what is between their least and most may be the mean of two clouds: not for the middle one.)
+                // (Four that are far from alike stand on an outline, and what is between their least and most may be the mean of two clouds: not for the middle one. A tenth is let pass: under that the
+                // underside of a deck, seen along its length, was found in some places and not in those beside them, and had bright and dark squares.)
                 float best = OneLeast(ats[k] > 0.0 ? off : 1e9);
-                [flatten] if (best < miss && most < least * 1.02 + 20.0)
+                [flatten] if (best < miss && most < least * 1.1 + 100.0)
                 {
                     miss = best;
                     mid = clamp(by, least, most);
@@ -198,18 +199,17 @@ float3 Struck(float2 pos, float2 uv, float cloudAt, float hidden, float3 own, fl
 {
     [branch] if (hidden <= 0.0005)
         return lit;
-    float at = cloudAt * 0.001;
-    float4 m = FlashMid.SampleLevel(Smooth, uv, 0), glows = FlashGlow.SampleLevel(Smooth, uv, 0), other = m;
+    float4 m = FlashMid.SampleLevel(Smooth, uv, 0), glows = FlashGlow.SampleLevel(Smooth, uv, 0), on = float4(m.rgb, glows.y);
     [branch] if (glows.w > 0.0)
     {
-        // (Not all the cloud here is as far off.)
-        [branch] if (at < m.w)
-            other = FlashNear.SampleLevel(Smooth, uv, 0);
-        else
-            other = FlashFar.SampleLevel(Smooth, uv, 0);
+        // (Not all the cloud here is as far off. Then each of the up to three clouds of this line has the light of where it stands, and not all of them that of the mean of the three: that stands in the clear
+        // air between them, and where a lit cloud not far beside this line stood as far off, the dark ones here shone like it. With the camera moving that was in bright squares, as wide as the near rays stand apart.)
+        float4 n = FlashNear.SampleLevel(Smooth, uv, 0), b = FlashFar.SampleLevel(Smooth, uv, 0);
+        // (What is nearly as far off as one of them is that one: or the dark cloud round a bright one had a little of its light, as far as the places of the three pictures reach.)
+        float3 before = saturate((struckAt - m.w) / min(n.w - m.w, -1e-3) * 1.3 - 0.15), beyond = saturate((struckAt - m.w) / max(b.w - m.w, 1e-3) * 1.3 - 0.15);
+        float all = max(dot(struckHides, 1.0), 1e-6), toNear = dot(before, struckHides) / all, toFar = dot(beyond, struckHides) / all;
+        on = on * (1.0 - toNear - toFar) + float4(n.rgb, glows.x) * toNear + float4(b.rgb, glows.z) * toFar;
     }
-    // (What is nearly as far off as one of them is that one: or the dark cloud round a bright one had a little of its light, as far as the places of the three pictures reach.)
-    float4 on = lerp(float4(m.rgb, glows.y), float4(other.rgb, at < m.w ? glows.x : glows.z), saturate((at - m.w) / (at < m.w ? min(other.w - m.w, -1e-3) : max(other.w - m.w, 1e-3)) * 1.3 - 0.15));
     [branch] if (dot(on.rgb, 1.0) > 0.0)
         on.rgb *= StruckShape(uv, own, hidden, cloudAt);
     // (The last breath of a cloud, too thin to be found for the pictures, has no light in them: it goes out softly, or it ended in steps as wide as their places.)

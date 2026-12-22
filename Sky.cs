@@ -6240,8 +6240,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestFlash     how bright a flash of lightning is, three kilometres ahead and to the right, in the measured pictures TestFlashAt and the one after, and again half as bright three pictures on (0: none).
         //   TestWallBars  over 0: the wall (TestWall) is a railing of bars so many metres apart, each a tenth of that thick, and open between them.
         //   TestFlashFar  over -1: the flash is in the cloud so many metres on over the ground, TestFlashAside to the right of that, TestFlashHigh over the low ground, and comes down to it if TestFlashBolt is 1.
-        //   TestFlashFor  it is lit in so many measured pictures on end (0: as told above).
-        public static float TestFlash = 0f, TestFlashAt = 8f, TestWallBars = 0f, TestFlashFar = -1f, TestFlashAside = 0f, TestFlashHigh = 5000f, TestFlashBolt = 0f, TestFlashFor = 0f;
+        //   TestFlashFor  it is lit in so many measured pictures on end (0: as told above).  TestFlashTwo  a second flash, half as bright and violet, so many metres to the right of the first (0: none).
+        public static float TestFlash = 0f, TestFlashAt = 8f, TestWallBars = 0f, TestFlashFar = -1f, TestFlashAside = 0f, TestFlashHigh = 5000f, TestFlashBolt = 0f, TestFlashFor = 0f, TestFlashTwo = 0f;
+
+        private static Vector3D _testFlashWay, _testFlashAside;
 
         private static void TestFlashNow(int shot, ref Constants data)
         {
@@ -6264,9 +6266,17 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             Vector3D on = Vector3D.Normalize((Vector3D)ahead - over * Vector3D.Dot((Vector3D)ahead, over)), aside = Vector3D.Cross(on, over);
             double turn = TestFlashFar / data.Ground.X, turnAside = TestFlashAside / data.Ground.X;
             Vector3D way = Vector3D.Normalize(over * Math.Cos(turn) + on * Math.Sin(turn) + aside * Math.Tan(turnAside));
+            // (It stands where it was put in its first picture, as in the game, however the camera goes and turns.)
+            if (since == 0 || _testFlashWay == Vector3D.Zero) { _testFlashWay = way; _testFlashAside = aside; }
+            way = _testFlashWay;
             var from = (Vector3)(middle + way * (data.Ground.X + TestFlashHigh));
             data.FlashAt0 = new Vector4(from, bright);
             data.FlashTo0 = TestFlashBolt > 0.5f ? new Vector4((Vector3)(middle + way * data.Ground.X), 0.37f) : new Vector4(from, -1f);
+            if (TestFlashTwo == 0f) return;
+            Vector3 second = from + (Vector3)_testFlashAside * TestFlashTwo;
+            data.FlashAt1 = new Vector4(second, bright * 0.5f);
+            data.FlashTo1 = new Vector4(second, -1f);
+            data.FlashHue1 = new Vector4(1.1f, 0.7f, 1.6f, 1f);
         }
         private static string _turnsSaid = "";
 
