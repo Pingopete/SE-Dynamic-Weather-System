@@ -25,15 +25,15 @@ namespace WeatherSurfaces
 
         // How much cloud lies between a flash and the places round it: 48 x 48 x 32 places for each of the two flashes (FlashBoxMany, CloudDrawFlashBox.hlsl), 0.3 MB, filled anew in each frame with a flash.
         // And the cloud's own light, evenly over a part of the picture: 32 x 18 x 16 places (FlashMeanMany, CloudDrawFlashMean.hlsl), 0.04 MB.
-        // And the light of the flash on the cloud: 480 x 270 places of the picture (FlashLitMany, CloudDrawFlash.hlsl) at three distances, and the air's glow before each, 4.1 MB.
+        // And the light of the flash on the cloud: 480 x 270 places of the picture (FlashLitMany, CloudDrawFlash.hlsl) at three distances, and the air's glow before each, and how far off the cloud is, 5.2 MB.
         private sealed class FlashBox : IDisposable
         {
             public const int Slot = 106;
             private const int Wide = 48, Tall = 32, Across = 32, Down = 18, Deep = 16, LitWide = 480, LitTall = 270;
-            private readonly ComputeShader _fill, _shape, _light;
-            private readonly Texture2D[] _lit = new Texture2D[4];
-            private readonly UnorderedAccessView[] _litTo = new UnorderedAccessView[4];
-            private readonly ShaderResourceView[] _litSee = new ShaderResourceView[4];
+            private readonly ComputeShader _fill, _shape, _find, _light;
+            private readonly Texture2D[] _lit = new Texture2D[5];
+            private readonly UnorderedAccessView[] _litTo = new UnorderedAccessView[5];
+            private readonly ShaderResourceView[] _litSee = new ShaderResourceView[5];
             private readonly Texture3D _places, _mean;
             private readonly UnorderedAccessView _to, _meanTo;
             private readonly ShaderResourceView _see, _meanSee;
@@ -52,6 +52,8 @@ namespace WeatherSurfaces
                 _meanSee = new ShaderResourceView(device, _mean);
                 using (ShaderBin.Built built = ShaderBin.Compile(StruckText, "CSStruck", "cs_5_0"))
                     _light = new ComputeShader(device, built.Bytecode);
+                using (ShaderBin.Built built = ShaderBin.Compile(StruckText, "CSStruckFind", "cs_5_0"))
+                    _find = new ComputeShader(device, built.Bytecode);
                 for (int n = 0; n < _lit.Length; n++)
                 {
                     _lit[n] = GpuMemory.Made(new Texture2D(device, new Texture2DDescription { Width = LitWide, Height = LitTall, MipLevels = 1, ArraySize = 1, Format = Format.R16G16B16A16_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess }), "CloudDrawFlash.lit");
@@ -82,12 +84,17 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetUnorderedAccessView(0, _meanTo);
                 c.ComputeShader.Set(_shape);
                 c.Dispatch(Across / 8, Down / 6, 1);
-                c.ComputeShader.SetUnorderedAccessViews(0, _litTo);
+                c.ComputeShader.SetUnorderedAccessView(0, _litTo[4]);
+                c.ComputeShader.Set(_find);
+                c.Dispatch((LitWide + 7) / 8, (LitTall + 7) / 8, 1);
+                c.ComputeShader.SetUnorderedAccessViews(0, _litTo[0], _litTo[1], _litTo[2], _litTo[3]);
+                c.ComputeShader.SetShaderResource(Slot + 6, _litSee[4]);
                 c.ComputeShader.Set(_light);
                 c.Dispatch((LitWide + 7) / 8, (LitTall + 7) / 8, 1);
                 c.ComputeShader.Set(null);
                 c.ComputeShader.SetUnorderedAccessViews(0, null, null, null, null);
                 c.ComputeShader.SetShaderResource(Slot, null);
+                c.ComputeShader.SetShaderResource(Slot + 6, null);
                 c.ComputeShader.SetShaderResources(DrawContract.SlotFarLight, null, null, null, null, null);
                 c.ComputeShader.SetConstantBuffer(DrawContract.ConstantsSlot, null);
                 c.ComputeShader.SetConstantBuffer(7, null);
@@ -96,7 +103,7 @@ namespace WeatherSurfaces
             public void Show(DeviceContext c, bool on)
             {
                 c.PixelShader.SetShaderResource(Slot + 1, on ? _meanSee : null);
-                for (int n = 0; n < _lit.Length; n++)
+                for (int n = 0; n < 4; n++)
                     c.PixelShader.SetShaderResource(Slot + 2 + n, on ? _litSee[n] : null);
             }
 
@@ -110,6 +117,7 @@ namespace WeatherSurfaces
                 }
 
                 _light?.Dispose();
+                _find?.Dispose();
                 _meanSee?.Dispose();
                 _meanTo?.Dispose();
                 _mean?.Dispose();

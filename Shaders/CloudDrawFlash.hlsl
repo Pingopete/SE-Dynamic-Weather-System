@@ -5,8 +5,8 @@
 // cut into squares as wide as the cloud, dark at night, had asked for. So neither has any now. The flash is put on here, on the finished cloud of the pixel, by where each part of it stands and
 // how much of it is seen, whoever drew it.
 //
-// At every pixel by itself that cost 0.7 ms at 4K. The light goes softly from place to place and only the cloud's outlines are sharp, so it is worked out for 480 x 270 places of the picture (CSStruck), in
-// each for three distances at which there is cloud round about, and a pixel only looks up how far off its own cloud is among them.
+// At every pixel by itself that cost 0.7 ms at 4K. The light goes softly from place to place and only the cloud's outlines are sharp, so it is worked out for 480 x 270 places of the picture (CSStruckFind and
+// CSStruck), in each for three distances at which there is cloud round about, and a pixel only looks up how far off its own cloud is among them.
 #include "CloudDrawFlashBox.hlsl"
 #include "CloudDrawFlashMean.hlsl"
 
@@ -16,6 +16,7 @@ Texture2D<float4> FlashNear : register(t108);       // the light of the flash on
 Texture2D<float4> FlashMid : register(t109);        // the same for the cloud that is nearest to the flash
 Texture2D<float4> FlashFar : register(t110);        // and for the furthest
 Texture2D<float4> FlashGlow : register(t111);       // how bright the air before each of the three glows (all three colours added up)
+Texture2D<float4> FlashFound : register(t112);      // for CSStruck: how far off the cloud in each place is, the nearest, the furthest and the one nearest to the flash, km (0: none)
 static const float2 FlashLitMany = float2(480.0, 270.0);
 
 // The light of the flashes on cloud at p (from the camera): FlashLit (Sky.cs) with the cloud in the way read from the box.
@@ -96,69 +97,90 @@ float StruckNearest(float3 dir)
     return at;
 }
 
+// Where there is cloud in each place's own piece of the picture: each of the near rays' two bodies and the map's. Real cloud alone counts, never the mean of two: that stands in the clear air between them,
+// by the flash itself, and drew a bright line round every cloud before a lit one.
+[numthreads(8, 8, 1)]
+void CSStruckFind(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)FlashLitMany))
+        return;
+    float2 uv = (float2(id.xy) + 0.5) / FlashLitMany;
+    float stretch;
+    float3 dir = Line(uv, stretch);
+    float nearest = 1e9, furthest = 0.0, mid = 0.0, miss = 1e9;
+    [branch] if (StruckComesBy(dir))
+    {
+        float by = StruckNearest(dir);
+        [unroll] for (int n = 0; n < 4; n++)
+        {
+            float2 to = uv + (float2(n & 1, n >> 1) - 0.5) * 0.5 / FlashLitMany, at = ((to * oneSize.xy + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
+            float4 whole = OneA.GatherAlpha(Exact, at), first = min(OneC.GatherAlpha(Exact, at), whole), rest = whole - first;
+            float4 ats[3];
+            ats[0] = first > 0.002 ? OneB.GatherGreen(Exact, at) / max(first, 1e-4) : 0.0;
+            ats[1] = rest > 0.002 ? OneB.GatherAlpha(Exact, at) / max(rest, 1e-4) : 0.0;
+            ats[2] = 0.0;
+            [branch] if (cutUse.z > 0.5)
+            {
+                float4 far = FarLight.GatherAlpha(Exact, to);
+                ats[2] = far > 0.002 ? FarDistance.GatherGreen(Exact, to) * 1000.0 / max(far, 1e-4) : 0.0;
+            }
+
+            [unroll] for (int k = 0; k < 3; k++)
+            {
+                float4 near = ats[k] > 0.0 ? ats[k] : 1e9, off = abs(ats[k] - by);
+                float least = OneLeast(near), most = OneMost(ats[k]);
+                nearest = min(nearest, least);
+                furthest = max(furthest, most);
+                // (Four that are not alike stand on an outline, and what is between their least and most may be the mean of two clouds: not for the middle one.)
+                float best = OneLeast(ats[k] > 0.0 ? off : 1e9);
+                [flatten] if (best < miss && most < least * 1.02 + 20.0)
+                {
+                    miss = best;
+                    mid = clamp(by, least, most);
+                }
+            }
+        }
+    }
+
+    OneToA[id.xy] = furthest > 0.0 ? float4(nearest, furthest, mid, 0.0) * 0.001 : 0.0;
+}
+
 [numthreads(8, 8, 1)]
 void CSStruck(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= (uint2)FlashLitMany))
         return;
-    float2 uv = (float2(id.xy) + 0.5) / FlashLitMany, wide = oneSize.xy / FlashLitMany;
-    float stretch;
-    float3 dir = Line(uv, stretch);
+    // (What the places round about have counts for each, so that what a pixel reads between four places has its own cloud in all of them.)
+    float nearest = 1e9, furthest = 0.0;
+    float mids[9];
+    [unroll] for (int n = 0; n < 9; n++)
+    {
+        float3 found = FlashFound.Load(int3(clamp(int2(id.xy) + int2(n % 3, n / 3) - 1, 0, int2(FlashLitMany) - 1), 0)).xyz;
+        nearest = found.y > 0.0 ? min(nearest, found.x) : nearest;
+        furthest = max(furthest, found.y);
+        mids[n] = found.z;
+    }
+
     float4 a = 0.0, m = 0.0, b = 0.0;
     float3 glows = 0.0;
-    [branch] if (StruckComesBy(dir))
+    [branch] if (furthest > 0.0)
     {
-        // Where there is cloud round about: each of the near rays' two bodies and the map's, as far as the middles of the places beside this one, so that what a pixel reads between four places has its own cloud in all
-        // of them. (Real cloud alone counts, never the mean of two: that stands in the clear air between them, by the flash itself, and drew a bright line round every cloud before a lit one.)
-        float by = StruckNearest(dir), nearest = 1e9, furthest = 0.0, mid = 0.0, miss = 1e9;
-        [loop] for (int ring = 0; ring < 2 && furthest <= 0.0; ring++)
-            [loop] for (int n = 0; n < 9; n++)
-            {
-                float2 pos = clamp(uv * oneSize.xy + (float2(n % 3, n / 3) - 1.0) * wide * (ring == 0 ? 1.0 : 0.5), 0.5, oneSize.xy - 0.5);
-                float2 at = ((pos + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
-                float4 whole = OneA.GatherAlpha(Exact, at), first = min(OneC.GatherAlpha(Exact, at), whole), rest = whole - first;
-                float4 where1 = OneB.GatherGreen(Exact, at) / max(first, 1e-4), where2 = OneB.GatherAlpha(Exact, at) / max(rest, 1e-4), far = 0.0, where3 = 0.0;
-                [branch] if (cutUse.z > 0.5)
-                {
-                    far = FarLight.GatherAlpha(Exact, pos * oneSize.zw);
-                    where3 = FarDistance.GatherGreen(Exact, pos * oneSize.zw) * 1000.0 / max(far, 1e-4);
-                }
-
-                float4 near1 = first > 0.002 && where1 > 0.0 ? where1 : 1e9, near2 = rest > 0.002 && where2 > 0.0 ? where2 : 1e9, near3 = far > 0.002 && where3 > 0.0 ? where3 : 1e9;
-                nearest = min(nearest, min(OneLeast(near1), min(OneLeast(near2), OneLeast(near3))));
-                [unroll] for (int k = 0; k < 3; k++)
-                {
-                    float4 ats = k == 0 ? near1 : k == 1 ? near2 : near3;
-                    // (Four that are not alike stand on an outline, and what is between their least and most may be the mean of two clouds: not for the middle one.)
-                    float4 there = ats < 1e8;
-                    float most = OneMost(ats * there);
-                    bool alike = most < OneLeast(ats) * 1.04 + 50.0;
-                    furthest = max(furthest, most);
-                    [unroll] for (int j = 0; j < 4; j++)
-                        [flatten] if (alike && ats[j] < 1e8)
-                        {
-                            if (abs(ats[j] - by) < miss)
-                            {
-                                miss = abs(ats[j] - by);
-                                mid = ats[j];
-                            }
-                        }
-                }
-            }
-
-        [branch] if (furthest > 0.0)
+        float2 uv = (float2(id.xy) + 0.5) / FlashLitMany;
+        float stretch;
+        float3 dir = Line(uv, stretch);
+        b = float4(StruckAt(dir, uv, furthest * 1000.0, glows.z), furthest);
+        a = m = b;
+        glows = glows.z;
+        [branch] if (nearest < furthest * 0.99)
         {
-            b = float4(StruckAt(dir, uv, furthest, glows.z), furthest * 0.001);
-            a = m = b;
-            glows = glows.z;
-            [branch] if (nearest < furthest * 0.99)
-            {
-                a = float4(StruckAt(dir, uv, nearest, glows.x), nearest * 0.001);
-                m = mid <= nearest ? a : b;
-                glows.y = mid <= nearest ? glows.x : glows.z;
-                [branch] if (mid > nearest && mid < furthest)
-                    m = float4(StruckAt(dir, uv, mid, glows.y), mid * 0.001);
-            }
+            a = float4(StruckAt(dir, uv, nearest * 1000.0, glows.x), nearest);
+            float by = StruckNearest(dir) * 0.001, mid = 0.0;
+            [unroll] for (int k = 0; k < 9; k++)
+                mid = mids[k] > 0.0 && (mid <= 0.0 || abs(mids[k] - by) < abs(mid - by)) ? mids[k] : mid;
+            m = mid <= nearest ? a : b;
+            glows.y = mid <= nearest ? glows.x : glows.z;
+            [branch] if (mid > nearest && mid < furthest)
+                m = float4(StruckAt(dir, uv, mid * 1000.0, glows.y), mid);
         }
     }
 
