@@ -53,7 +53,8 @@ namespace WeatherSurfaces
                     float up = y > 0 ? CPressUp[x + (y - 1) * CW] : CPressUp[turn], down = y < CH - 1 ? CPressUp[x + (y + 1) * CW] : CPressUp[turn + y * CW];
                     float gn = (up - down) / (2f * CStep);
                     Balance(-ge, -gn, _fC[i], AirRules.RubUpper, AirRules.RubUpperMore, out float ve, out float vn);
-                    float soft = By.Wind / (float)Math.Sqrt(1f + (ve * ve + vn * vn) / (40f * 40f));
+                    // (Bounded with the control in it: multiplied after, Wind at 3 let it blow at 120 m/s up there and tore every tower over.)
+                    float soft = By.Wind / (float)Math.Sqrt(1f + By.Wind * By.Wind * (ve * ve + vn * vn) / (40f * 40f));
                     CSteerE[i] = ve * soft; CSteerN[i] = vn * soft;
                     // The upper air itself goes only along the lines of pressure: what flows across them up there sinks and comes back below.
                     float g = (float)Math.Sqrt(ge * ge + gn * gn), s = (float)Math.Sqrt(ve * ve + vn * vn), rub = AirRules.RubUpper + AirRules.RubUpperMore * s, across = rub / (rub * rub + _fC[i] * _fC[i] + 1e-12f);
