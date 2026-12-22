@@ -32,6 +32,14 @@ namespace WeatherSurfaces
         /// (looking straight up, any turn of the view is one), which the squares cannot go along with: they can only be shifted, not turned (NearRays.Ride).</summary>
         public static float TestNearJog = 0f;
 
+        /// <summary>For the checks: 0 = the squares go along with the camera's own way alone, as before 21 December 2026; 1 = and with the wind that carries the cloud (NearDrift).</summary>
+        public static float TestNearWind = 1f;
+
+        // How far the wind has carried the cloud since the last frame, metres (CloudDraw.Frame sets it). The near rays' squares go along with the cloud so that each ray meets the same
+        // piece of it frame after frame (NearRays.Ride). They went along with the camera's way alone: with the weather's clock going and wind blowing, cloud overhead slid under squares
+        // that stood still on the screen, about a pixel a frame for cloud a kilometre off in 15 m/s, and its outlines and small pieces were drawn from other rays in every frame.
+        internal static Vector3 NearDrift;
+
         /// <summary>For the checks: the most looks a line may have (the plan's cap, 160); for proof R1, so many made-up lines of the map's kind at the head of the first lot, each
         /// TestNearDummyLong metres long and lying level from the camera; TestNearTimes over 0: each walk of a lot is timed on the card, done so many times over (keeps the card's clock up); TestNearDummyLot 1: the made-up lines go at the head of the last lot instead.</summary>
         public static float TestNearLooks = 160f, TestNearDummy = 0f, TestNearDummyLong = 100000f, TestNearTimes = 0f, TestNearDummyLot = 0f;
@@ -110,6 +118,8 @@ namespace WeatherSurfaces
             }
 
             _nearRays.Mark = mark;
+            // (Seen from the cloud, the camera has gone its own way and the cloud's the other way round: one step for the ride, the pattern and the rays' beginnings alike.)
+            moved += NearDrift;
             _nearRays.Run(context, ref held, depth, held.Ground.X + 3000f, moved, -wasBack, NearTolerance * NearEase, NearTolerance * 0.5f * Math.Max(1f, NearEase * 0.5f), TestNearGrain * Math.Max(1f, Math.Min(NearEase, 3f)), TestNearRide > 0.5f, WeatherSurfaces.Lightning.Active);
             context.PixelShader.SetShaderResource(8, null);
             context.PixelShader.SetConstantBuffer(4, null);

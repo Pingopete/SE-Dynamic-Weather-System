@@ -243,6 +243,7 @@ namespace WeatherSurfaces
                     _nearRays.MapShotsTo = _mapOn ? _map.ShotOut : null;
                     _nearRays.Lent = Lend;
                     _nearRays.Waits = TestDrawWarm > 0f && TestDrawWaits > 0.5f && !Timing;      // (offline: the walk's counts are waited for and said under the picture; not while it is timed)
+                    NearDrift = TestNearWind > 0.5f && !f.Jumped ? CloudMaps.WindHere * (float)(f.Rate * f.Seconds) : Vector3.Zero;
                     NearRun(c, ref held, f.Depth3D, f.Maps, f.MapSettings, f.Moved, f.WasBack, Marks);
                     // (The near rays' PSDraw reads the constants as their own passes left them: the window's own pixels, nothing nudged or built up. The caller puts the frame's back after the lay.)
                     _laid = held;
