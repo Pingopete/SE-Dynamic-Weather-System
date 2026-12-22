@@ -17,7 +17,8 @@ namespace WeatherSurfaces
     /// a walk past the hills was six.
     ///
     /// Worked out on a thread of its own while the bolt is still on its way down (some milliseconds; the planet's heights keep nothing between one question and the next, so any thread may ask).
-    /// Twice over, for the lowest and the highest part of the bright channel: between the two edges lies the soft one. (Holes dug by hand are not in these heights.)
+    /// For four heights on the bright channel, from its lowest part to its highest: the soft edge lies between them. (With the two ends alone it came out much too dark behind a round hill, as
+    /// a higher light looks over another part of it.) (Holes dug by hand are not in these heights.)
     /// </summary>
     internal static unsafe partial class BoltShadow
     {
@@ -31,7 +32,7 @@ namespace WeatherSurfaces
             public Vector3D Light;
             public Vector3 Up, Toward, Aside;           // at the light: up, level towards the camera, and level across that
             public float Tall;                          // how far the bright part goes up and down from the light
-            public Vector2[] High;                      // the slope of the skyline as seen from its lowest and its highest part
+            public Vector4[] High;                      // the slope of the skyline as seen from four heights on it, the lowest first
         }
 
         private static Task<Skyline> _skyJob;
@@ -60,13 +61,13 @@ namespace WeatherSurfaces
                     {
                         _skyPicture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                         {
-                            Width = SkyRings, Height = SkyWays, ArraySize = 1, MipLevels = 1, Format = Format.R32G32_Float, SampleDescription = new SampleDescription(1, 0),
+                            Width = SkyRings, Height = SkyWays, ArraySize = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float, SampleDescription = new SampleDescription(1, 0),
                             Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
                         }), "BoltShadow.skyline");
                         _skyView = new ShaderResourceView(device, _skyPicture);
                     }
 
-                    _context.UpdateSubresource(done.High, _skyPicture, 0, SkyRings * sizeof(Vector2));
+                    _context.UpdateSubresource(done.High, _skyPicture, 0, SkyRings * sizeof(Vector4));
                     _sky = done;
                     _skyFor = done.Seed;
                     return true;
@@ -101,20 +102,20 @@ namespace WeatherSurfaces
             to.Normalize();
             Vector3D aside = Vector3D.Cross(up, to), foot = ground(bolt.Light);
             double tall = Math.Max(Vector3D.Dot((Vector3D)bolt.Tall, up), 1.0);
-            var line = new Skyline { Seed = bolt.Seed, Light = bolt.Light, Up = (Vector3)up, Toward = (Vector3)to, Aside = (Vector3)aside, Tall = (float)tall, High = new Vector2[SkyWays * SkyRings] };
+            var line = new Skyline { Seed = bolt.Seed, Light = bolt.Light, Up = (Vector3)up, Toward = (Vector3)to, Aside = (Vector3)aside, Tall = (float)tall, High = new Vector4[SkyWays * SkyRings] };
             for (int w = 0; w < SkyWays; w++)
             {
                 // (By the middle of each place of the texture, so that it is read right between two.)
                 double turn = Math.PI * Math.Sinh(SkyBend * (2.0 * (w + 0.5) / SkyWays - 1.0)) / Math.Sinh(SkyBend);
                 Vector3D way = to * Math.Cos(turn) + aside * Math.Sin(turn);
-                double low = -1e4, high = -1e4;
+                var high = new Vector4(-1e4f);
                 for (int r = 0; r < SkyRings; r++)
                 {
                     Vector3D q = ground(foot + way * (SkyFrom * Math.Pow(SkyTo / SkyFrom, (r + 0.5) / SkyRings))) - bolt.Light;
                     double over = Vector3D.Dot(q, up), off = Math.Max((q - up * over).Length(), 1.0);
-                    low = Math.Max(low, (over + tall) / off);
-                    high = Math.Max(high, (over - tall) / off);
-                    line.High[r + SkyRings * w] = new Vector2((float)low, (float)high);
+                    double one = 1.0 / off, third = tall / 3.0;
+                    high = Vector4.Max(high, new Vector4((float)((over + tall) * one), (float)((over + third) * one), (float)((over - third) * one), (float)((over - tall) * one)));
+                    line.High[r + SkyRings * w] = high;
                 }
             }
 

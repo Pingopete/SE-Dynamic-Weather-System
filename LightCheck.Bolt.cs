@@ -459,7 +459,7 @@ namespace WeatherSurfaces
                 _say("   " + strike.Name + ": the light on what is seen, now against before " + F(Mean(after, p) / Math.Max(Mean(before, p), 1e-9), "0.0000") + " (straight " + F(behind.Straight) + ", thrown about " + F(behind.Round) + "); the shader " + (told ? "for a flash" : "of every other frame")
                     + (told || strike.Bolt ? "" : "; " + before.Zip(after, (a, b) => a != b).Count(d => d) + " pixels differ"));
                 if (strike.Bolt)
-                    BoltTruth(device, strike, look, tanX, tanY, near, p, flash, foot);
+                    BoltTruth(device, strike, look, tanX, tanY, near, p, flash, foot, folder);
                 if (hardware && strike.Time)
                 {
                     // In turns, the quickest of the middles.
@@ -548,7 +548,7 @@ namespace WeatherSurfaces
         }
 
         // The picture of the shadow against lines followed to the same four heights of the channel, a place of it at a time.
-        private static void BoltTruth(Device device, Strike strike, MatrixD look, double tanX, double tanY, double near, Pictured p, Vector3D flash, Vector3D foot)
+        private static void BoltTruth(Device device, Strike strike, MatrixD look, double tanX, double tanY, double near, Pictured p, Vector3D flash, Vector3D foot, string folder)
         {
             const int across = FewWide / 8, down = FewHigh / 8;
             var got = new VRageMath.PackedVector.HalfVector2[across * down];
@@ -571,7 +571,8 @@ namespace WeatherSurfaces
 
             Vector3D light = BoltShadow.TestLight, rises = BoltShadow.TestTall;
             int seen = 0, dark = 0, lit = 0, leaks = 0, lost = 0;
-            double off = 0.0;
+            double off = 0.0, lean = 0.0;
+            var both = new byte[3 * across * down * 2];         // (the picture of the shadow and, under it, what the lines say)
             var gate = new object();
             Parallel.For(0, down, new ParallelOptions { MaxDegreeOfParallelism = 8 }, y =>
             {
@@ -600,6 +601,12 @@ namespace WeatherSurfaces
                     {
                         seen++;
                         off += Math.Abs(sees - has.X);
+                        lean += has.X - sees;
+                        for (int j = 0; j < 3; j++)
+                        {
+                            both[3 * (x + across * y) + j] = (byte)(255 * MathHelper.Clamp(has.X, 0f, 1f));
+                            both[3 * (x + across * (y + down)) + j] = (byte)(255 * sees);
+                        }
                         dark += sees == 0.0 ? 1 : 0;
                         lit += sees == 1.0 ? 1 : 0;
                         leaks += sees == 0.0 && has.X > 0.5 ? 1 : 0;
@@ -607,7 +614,14 @@ namespace WeatherSurfaces
                     }
                 }
             });
-            _say("      the shadow against lines followed: " + seen + " places face the bolt, " + dark + " of them dark and " + lit + " lit; off by " + F(off / Math.Max(seen, 1), "0.000") + " in the mean; lit where it is dark " + F(100.0 * leaks / Math.Max(dark, 1), "0.0") + "%, dark where it is lit " + F(100.0 * lost / Math.Max(lit, 1), "0.0") + "%"
+            using (FileStream to = File.Create(Path.Combine(folder, strike.File + "-shadow.ppm")))
+            {
+                byte[] head = System.Text.Encoding.ASCII.GetBytes("P6\n" + across + " " + 2 * down + "\n255\n");
+                to.Write(head, 0, head.Length);
+                to.Write(both, 0, both.Length);
+            }
+
+            _say("      the shadow against lines followed: " + seen + " places face the bolt, " + dark + " of them dark and " + lit + " lit; off by " + F(off / Math.Max(seen, 1), "0.000") + " in the mean (" + (lean < 0.0 ? "too dark by " : "too bright by ") + F(Math.Abs(lean) / Math.Max(seen, 1), "0.000") + "); lit where it is dark " + F(100.0 * leaks / Math.Max(dark, 1), "0.0") + "%, dark where it is lit " + F(100.0 * lost / Math.Max(lit, 1), "0.0") + "%"
                 + (strike.Cloud ? " (the lines know nothing of the cloud)" : ""));
         }
 

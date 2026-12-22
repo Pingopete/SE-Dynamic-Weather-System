@@ -25,7 +25,7 @@ cbuffer BoltPass : register(b0)
 };
 
 Texture2D<float> Depth : register(t0);
-Texture2D<float2> Skyline : register(t1);       // how steeply the highest ground up to each distance (x) each way (y) stands, seen from the lowest and the highest bright part of the channel
+Texture2D<float4> Skyline : register(t1);       // how steeply the highest ground up to each distance (x) each way (y) stands, seen from four heights on the bright part of the channel, the lowest first
 Texture3D<float> FlashBox : register(t2);       // how much cloud lies between the channel and the places round it (CloudDrawFlashFill.hlsl)
 SamplerState Smooth : register(s0);
 RWTexture2D<float2> BoltTo : register(u0);      // x: how much of the light gets there, -1 where nothing is drawn, -2 where the surface is turned away; y: how far off the surface is
@@ -151,10 +151,10 @@ float BoltPastHills(float3 p)
     float2 at = float2(log(far / 15.0) / log(600.0) - 1.2 / 64.0, sign(turn) * log(abs(turn) + sqrt(turn * turn + 1.0)) / 3.0 * 0.5 + 0.5);
     [branch] if (at.x <= 0.0)
         return 1.0;
-    // (How many metres under the edge of the shade: of the lowest light, and of the highest. As sure as the heights are.)
-    float2 under = Skyline.SampleLevel(Smooth, at, 0) * far - (over + float2(boltSkyToward.w, -boltSkyToward.w));
+    // (How many metres under the edge of the shade, for each of the four heights; between two of them it goes evenly. As sure as the heights are.)
+    float4 under = Skyline.SampleLevel(Smooth, at, 0) * far - (over + boltSkyToward.w * float4(1.0, 1.0 / 3.0, -1.0 / 3.0, -1.0));
     float sure = 3.0 + 0.006 * far;
-    return 1.0 - saturate((under.x + sure) / (max(under.x - under.y, 0.0) + 2.0 * sure));
+    return 1.0 - dot(saturate((under.xyz + sure) / (max(under.xyz - under.yzw, 0.0) + 2.0 * sure)), 1.0 / 3.0);
 }
 
 // Through the cloud between: from the box that is filled for the flash's light on cloud (CloudDrawFlashBox.hlsl has the same measures).
