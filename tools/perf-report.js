@@ -674,6 +674,13 @@ async function analyse(read) {
             case "memory":
                 if (a >= 0) sample(g, "MiB    plugin GPU memory", a / 1048576);
                 break;
+            case "card_memory":
+                // (Windows' own count: what the game draws with and has to fetch from the PC's memory, and how full the whole card is.)
+                if (a >= 0) {
+                    sample(g, "MiB    pushed out of the card", a / 1048576);
+                    sample(g, "MiB    held by the whole card", numeric(row[8]) / 1048576);
+                }
+                break;
         }
     });
     result.groups = groups.filter(g => g.n);

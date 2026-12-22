@@ -668,6 +668,7 @@ namespace WeatherSurfaces
                 Whole(row.Key, row.Field, row.Get, row.Set, 0, row.Last).Steps(MenuPage.Performance, row.Label, row.Names, () => row.Shown);
             }
             Whole("perfQuality", nameof(WeatherState.PerfQuality), () => WeatherState.PerfQuality, v => WeatherState.PerfQuality = v, 0, PerfPage.LastLevel).Steps(MenuPage.Performance, PerfPage.QualityLabel, PerfPage.Levels, () => PerfPage.Any);
+            Whole("perfGameTextures", nameof(WeatherState.GameTextureMemory), () => WeatherState.GameTextureMemory, v => WeatherState.GameTextureMemory = v, 0, GameTextures.Last).Steps(MenuPage.Performance, GameTextures.Label, GameTextures.Names, () => true);
             Words("perfOwn", nameof(WeatherState.PerfOwn), () => WeatherState.PerfOwn, v => WeatherState.PerfOwn = v, "");
 
             // Where the menu was left. These are kept in the file and left out of presets and undo.

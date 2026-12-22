@@ -12,7 +12,7 @@ namespace WeatherSurfaces
     {
         // What the writer has to say, for the game thread to put in the chat.
         private static readonly ConcurrentQueue<string> Said = new ConcurrentQueue<string>();
-        private static void Say(string text) => Said.Enqueue(text);
+        internal static void Say(string text) => Said.Enqueue(text);
 
         /// <summary>Game thread: the next line for the chat, or null.</summary>
         internal static string NextSaid() => Said.TryDequeue(out string text) ? text : null;
@@ -175,7 +175,7 @@ namespace WeatherSurfaces
             private void Look(string directory, Entry[] ring)
             {
                 var rule = new FrameWatch();
-                long head = 0, next = 0, zero = 0, until = 0, lastFile = 0;
+                long head = 0, next = 0, zero = 0, until = 0, lastFile = 0, lastMemory = 0;
                 StreamWriter file = null;
                 string name = null;
                 try
@@ -195,6 +195,14 @@ namespace WeatherSurfaces
                             ref Entry r = ref _batch[i];
                             ring[head++ % Kept] = r;
                             rule.Take(r.Frame, Ms(r.Tick - Started), r.Kind, r.Name, r.A, r.B, r.C);
+                        }
+
+                        // (And once a second whether anything of the game's was pushed out of the card: the first thing to ask when the ground gets slower.)
+                        GpuMemory.Reading memory = GpuMemory.Last;
+                        if (memory != null && memory.Stamp != lastMemory)
+                        {
+                            lastMemory = memory.Stamp;
+                            ring[head++ % Kept] = CardMemory(memory);
                         }
 
                         long now = Stopwatch.GetTimestamp();

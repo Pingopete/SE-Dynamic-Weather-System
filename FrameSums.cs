@@ -137,7 +137,8 @@ namespace WeatherSurfaces
         internal readonly List<Row> Rows = new List<Row>();
         internal double FullMs = double.NaN, Null = double.NaN, DrawNull = double.NaN, Paced = double.NaN, Draw = double.NaN, Waits = double.NaN, Between = double.NaN, WaitShare = double.NaN, GameBusy = double.NaN, GameEvery = double.NaN;
         internal readonly double[] Ledger = new double[FrameLedger.Names.Length];
-        internal int Holds, FullFrames, Hitches, Pauses;
+        internal int Holds, FullFrames, Hitches, Pauses, MemoryReadings;
+        internal double PushedLeast, PushedMost, FillMost, CardSize;        // bytes pushed out of the card into the PC's memory during the test, and how full the card was
         internal bool WeatherRan;
         internal string Limit = "";
         internal readonly List<KeyValuePair<string, double>> Ours = new List<KeyValuePair<string, double>>();
@@ -220,6 +221,13 @@ namespace WeatherSurfaces
                     frame.Rain = c;
                     break;
                 }
+                case "card_memory":
+                    if (!(a >= 0.0) || !(e > 0.0)) break;
+                    if (MemoryReadings++ == 0 || a < PushedLeast) PushedLeast = a;
+                    PushedMost = Math.Max(PushedMost, a);
+                    FillMost = Math.Max(FillMost, d);
+                    CardSize = e;
+                    break;
                 case "frame_refused":
                     _refusedIn.Add(id);
                     break;
@@ -578,6 +586,15 @@ namespace WeatherSurfaces
             return line;
         }
 
+        private string MemoryLine()
+        {
+            if (MemoryReadings == 0) return "The card's memory: not read.";
+            string card = " The card held up to " + GpuMemory.Size((long)FillMost) + " of " + GpuMemory.Size((long)CardSize) + ", everybody's data together; Windows begins to push things out at about " + GpuMemory.Size(CardGauge.UsableOf((long)CardSize)) + ".";
+            return PushedMost > GpuMemory.PushedOut.Much
+                ? "THE CARD'S MEMORY: " + GpuMemory.Size((long)PushedLeast) + " to " + GpuMemory.Size((long)PushedMost) + " of the game's data was pushed out into the PC's memory during the test. Whatever is drawn with it is much slower: do not compare this table with others." + card
+                : "The card's memory: nothing to speak of was pushed out of it (at most " + N(PushedMost / 1048576.0, "0") + " MB)." + card;
+        }
+
         /// <summary>For the chat, a line to a message.</summary>
         internal string[] Chat(string file, string ended)
         {
@@ -592,6 +609,8 @@ namespace WeatherSurfaces
             said.Add(Title + (whole ? "" : " (stopped early: " + ended + ")") + ": " + N(FullMs, "0.0") + " ms a frame, " + Fps(FullMs) + " FPS" + (Levels ? " as set now." : "."));
             if (Stands != null)
                 said.Add("Not at full quality on the PERFORMANCE page: " + Stands + ".");
+            if (PushedMost > GpuMemory.PushedOut.Much)
+                said.Add("Up to " + GpuMemory.Size((long)PushedMost) + " of the game's data was pushed out of the card into the PC's memory meanwhile. The picture is slower than it should be, and these figures are not worth much. /ws memory test says what it is.");
             said.Add(LimitLine());
             // Held up by anything but the card (a frame cap, the drawing or the game thread) or with VSync on, time saved on the card does not shorten the frame.
             bool shows = Limit == "the card", known = !Limit.StartsWith("not known", StringComparison.Ordinal);
@@ -656,6 +675,7 @@ namespace WeatherSurfaces
             text.AppendLine().Append("Full picture: ").Append(N(FullMs)).Append(" ms a frame, ").Append(Fps(FullMs)).Append(" FPS, from ").Append(FullFrames).Append(" settled frames. ")
                 .Append(Holds).Append(" of ").Append(_course.Holds.Length).Append(" holds seen, ").Append(Hitches).AppendLine(" hitches left out.");
             text.Append("The PERFORMANCE page as set: ").Append(Stands ?? "every row at full quality").AppendLine(".");
+            text.AppendLine(MemoryLine());
             text.AppendLine(LimitLine());
             if (!double.IsNaN(WaitShare))
                 text.Append("The drawing thread waited for the card for over half a millisecond in ").Append(N(100.0 * WaitShare, "0")).Append("% of frames. Other waits between frames: ").Append(N(Between)).AppendLine(" ms.");

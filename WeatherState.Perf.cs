@@ -35,6 +35,9 @@ namespace WeatherSurfaces
         /// <summary>How many grids have light and shelter of their own.</summary>
         public static int PerfGrids;
 
+        /// <summary>How much less of the card the game may fill with its textures: 0 is the game's own value, untouched (GameTextures.cs). Not one of the rows above: the slider over them leaves it alone.</summary>
+        public static int GameTextureMemory;
+
         /// <summary>Where "Quality against speed" stands: 0 is the top, where the rows are the owner's own.</summary>
         public static int PerfQuality;
 

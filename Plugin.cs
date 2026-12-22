@@ -83,6 +83,7 @@ namespace WeatherSurfaces
                 SunFlare.Apply(_harmony);
                 MoonShadow.Apply(_harmony);
                 WorldStore.Apply(_harmony);
+                GameTextures.Apply();
                 // VanillaWeather.Apply(_harmony) is left out on purpose: the game's own weather is to run
                 // exactly as the game has it for now. The code is still in VanillaWeather.cs.
 
@@ -291,6 +292,16 @@ namespace WeatherSurfaces
                 return;
 
             _disposed = true;
+            try
+            {
+                // (First, with the patches still in: the game's texture memory is its own again.)
+                GameTextures.Restore();
+            }
+            catch (Exception ex)
+            {
+                Log("unload: the game's texture memory could not be put back: " + ex.Message);
+            }
+
             PerfTrace.Stop(_unloadingForReload ? "hot reload" : "unload");
 
             try

@@ -259,6 +259,7 @@ namespace WeatherSurfaces
             Diag.Drawing();
             Perf.FrameMark();
             PerfTrace.BeginFrame();
+            GameTextures.OnFrame();
             CameraNow = camera;
             WetKept.Rest();     // (nothing is handed on in a frame that does not get so far as to say so below)
             if (Ready)
