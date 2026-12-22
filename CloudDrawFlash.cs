@@ -30,9 +30,6 @@ namespace WeatherSurfaces
             return Vector3D.DistanceSquared(at, which == 0 ? _boxOf0 : _boxOf1) < 25.0 ? _boxView : null;
         }
 
-        /// <summary>The map of how high the ground is (r), as the last frame's drawing had it. Null: none.</summary>
-        internal static ShaderResourceView HillsNow => _liftView;
-
         private static string StruckText => _struckText ?? (_struckText = "#define NEAR_RAYS 1\n#define NEAR_STRUCK 1\n" + WholeText);
         private static string FlashText => _flashText ?? (_flashText = NewText + "\n" + ShaderText.Get("CloudDrawFlashFill.hlsl"));
 

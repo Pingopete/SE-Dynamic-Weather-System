@@ -29,7 +29,7 @@ namespace WeatherSurfaces
     ///
     /// A flash inside cloud has none of the second, and costs what it did.
     /// </summary>
-    internal static unsafe class BoltShadow
+    internal static unsafe partial class BoltShadow
     {
         /// <summary>Where the lighting finds the picture. Must match SurfaceFlash.hlsli.</summary>
         private const int Slot = 126;
@@ -148,7 +148,8 @@ namespace WeatherSurfaces
                 // (One that comes to ground: from the bright part near its foot, where shadows are long. One that runs across under the cloud: from its middle.)
                 if (Vector3D.Dot(up, Vector3D.Normalize(end - centre)) > 0.5)
                 {
-                    double high = Math.Min(0.3 * length, 250.0 * Resolved.Now.Planet.AirDepthLess);
+                    // (Higher for one further off, or a rise of the ground of a few metres would put a mile of country in its shade. As it was when it struck: it does not wander as the camera goes.)
+                    double high = Math.Min(0.3 * length, MathHelper.Clamp(0.25 * (end - camera).Length(), 200.0, 450.0) * Resolved.Now.Planet.AirDepthLess);
                     _bolt.Light = end + up * high;
                     _bolt.Tall = (Vector3)(up * (0.5 * high));
                 }
@@ -201,7 +202,7 @@ namespace WeatherSurfaces
 
         private struct Constants
         {
-            public Vector4 Lens, Right, Up, Back, Size, At, Tall, Planet, Hills, From, To;
+            public Vector4 Lens, Right, Up, Back, Size, At, Tall, Planet, SkyUp, SkyToward, SkyAside, From, To;
         }
 
         private static string Text => ShaderText.Get("BoltShadow.hlsl");
@@ -212,7 +213,7 @@ namespace WeatherSurfaces
         private static ComputeShader _shader;
         private static Task<byte[]> _making;
         private static Buffer _constants;
-        private static SamplerState _smooth, _round;
+        private static SamplerState _smooth;
         private static Texture2D _picture;
         private static UnorderedAccessView _into;
         private static ShaderResourceView _view;
@@ -225,13 +226,14 @@ namespace WeatherSurfaces
         private static Matrix _ofView;
         private static Vector4 _ofLens;
         private static long _ofTime;
-        private static bool _ofBox;
+        private static bool _ofBox, _ofSky;
 
-        // (For the check: how often it was worked out; and the box of cloud and the map of the ground, which the drawing of the cloud has in the game.)
+        // (For the check: how often it was worked out; and the box of cloud, which the drawing of the cloud has in the game.)
         internal static int Made;
-        internal static ShaderResourceView TestBox, TestHills;
-        internal static float TestHillSpan;
+        internal static ShaderResourceView TestBox;
         internal static ShaderResourceView TestSees => _view;
+        internal static Vector3D TestLight => _bolt.Light;
+        internal static Vector3 TestTall => _bolt.Tall;
         internal static void TestForget() { lock (Gate) { _bolt = default; _on = _shows = false; _ofSeed = 0f; } }
 
         /// <summary>A bolt throws its shadow in this frame, and the picture of that is there.</summary>
@@ -307,15 +309,15 @@ namespace WeatherSurfaces
                 Picture(device, across, down);
             int which = 0;
             ShaderResourceView cloud = TestBox ?? Sky.FlashBoxFor(_bolt.From, out which);
+            bool sky = SkylineReady(device, camera);
             long now = Stopwatch.GetTimestamp();
             // (Read from a camera that has turned or gone a little it is still right: it knows the camera it was drawn from. Only what has come into view since is missing.)
-            if (!made && _ofSeed == _bolt.Seed && _ofBox == (cloud != null) && _ofLens == lens && (now - _ofTime) / (double)Stopwatch.Frequency < KeptFor && Vector3D.DistanceSquared(camera, _ofCamera) < 0.02 * 0.02
+            if (!made && _ofSeed == _bolt.Seed && _ofBox == (cloud != null) && _ofSky == sky && _ofLens == lens && (now - _ofTime) / (double)Stopwatch.Frequency < KeptFor && Vector3D.DistanceSquared(camera, _ofCamera) < 0.02 * 0.02
                 && Vector3.DistanceSquared(new Vector3(view.M13, view.M23, view.M33), new Vector3(_ofView.M13, _ofView.M23, _ofView.M33)) < 1e-6f
                 && Vector3.DistanceSquared(new Vector3(view.M12, view.M22, view.M32), new Vector3(_ofView.M12, _ofView.M22, _ofView.M32)) < 1e-6f)
                 return;
 
             PlanetFrame frame = Planets.Now;
-            ShaderResourceView hills = frame?.Sky != null && frame.GroundKnown ? TestHills ?? Sky.HillsNow : null;
             var data = new Constants
             {
                 Lens = lens,
@@ -325,8 +327,10 @@ namespace WeatherSurfaces
                 Size = new Vector4(wide, tall, 1f / wide, 1f / tall),
                 At = new Vector4((Vector3)(_bolt.Light - camera), Reach),
                 Tall = new Vector4(_bolt.Tall, 0f),
-                Planet = frame?.Sky != null ? new Vector4((Vector3)(frame.Sky.Centre - camera), hills != null ? frame.LowGround : 0f) : Vector4.Zero,
-                Hills = new Vector4(TestHills != null ? TestHillSpan : WeatherMap.GroundLift, cloud != null && frame?.Sky != null ? 1f : 0f, 0f, 0f),
+                Planet = frame?.Sky != null ? new Vector4((Vector3)(frame.Sky.Centre - camera), cloud != null ? 1f : 0f) : Vector4.Zero,
+                SkyUp = sky ? new Vector4(_sky.Up, 1f) : Vector4.Zero,
+                SkyToward = sky ? new Vector4(_sky.Toward, _sky.Tall) : Vector4.Zero,
+                SkyAside = sky ? new Vector4(_sky.Aside, 0f) : Vector4.Zero,
                 From = new Vector4((Vector3)(_bolt.From - camera), which),
                 To = new Vector4((Vector3)(_bolt.To - camera), 0f),
             };
@@ -336,8 +340,7 @@ namespace WeatherSurfaces
             ComputeShaderStage stage = context.ComputeShader;
             stage.SetConstantBuffer(0, _constants);
             stage.SetSampler(0, _smooth);
-            stage.SetSampler(1, _round);
-            stage.SetShaderResources(0, depth, hills, cloud);
+            stage.SetShaderResources(0, depth, sky ? _skyView : null, cloud);
             FallShadow.Bind(stage);
             stage.SetUnorderedAccessView(0, _into);
             stage.Set(_shader);
@@ -358,6 +361,7 @@ namespace WeatherSurfaces
             _ofSize = data.Size;
             _ofTime = now;
             _ofBox = cloud != null;
+            _ofSky = sky;
         }
 
         // ---- what the lighting is told --------------------------------------------------------------------------------------
@@ -433,7 +437,6 @@ namespace WeatherSurfaces
                 _context = new DeviceContext(device);
                 _constants = GpuMemory.Made(new Buffer(device, sizeof(Constants), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "BoltShadow.constants");
                 _smooth = new SamplerState(device, new SamplerStateDescription { Filter = Filter.MinMagMipLinear, AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp, MaximumLod = float.MaxValue });
-                _round = new SamplerState(device, new SamplerStateDescription { Filter = Filter.MinMagMipLinear, AddressU = TextureAddressMode.Wrap, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp, MaximumLod = float.MaxValue });
                 _shader = new ComputeShader(device, _making.GetAwaiter().GetResult());
             }
 
@@ -471,7 +474,7 @@ namespace WeatherSurfaces
             Utilities.Dispose(ref _shader);
             Utilities.Dispose(ref _constants);
             Utilities.Dispose(ref _smooth);
-            Utilities.Dispose(ref _round);
+            LetSkyline();
             Utilities.Dispose(ref _context);
             _device = null;
         }

@@ -33,7 +33,7 @@ namespace WeatherSurfaces
             double high = -far2 / (2.0 * BoltBall);
             if (far > 90.0)
                 high += Math.Min((far - 90.0) / 200.0, 1.0) * (3.0 * Math.Sin(dx * 0.021 + 1.0) * Math.Sin(dz * 0.017) + 0.7 * Math.Sin(dx * 0.09) * Math.Cos(dz * 0.11));
-            high += Bump(dx, dz, 560, -470, 120, 150) + Bump(dx, dz, 760, -260, 90, 130) + Bump(dx, dz, -900, -1300, 210, 320) + Bump(dx, dz, 300, 1500, 180, 300) + Bump(dx, dz, -1500, 500, 160, 280);
+            high += Bump(dx, dz, 560, -470, 120, 150) + Bump(dx, dz, 760, -260, 90, 130) + Bump(dx, dz, -900, -1300, 480, 380) + Bump(dx, dz, 300, 1500, 180, 300) + Bump(dx, dz, -1500, 500, 160, 280);
             return high;
         }
 
@@ -79,7 +79,7 @@ namespace WeatherSurfaces
             for (int go = 0; go < 4000 && s < far; go++)
             {
                 Vector3D at = from + way * s;
-                if (at.Y > 260.0 && way.Y > 0.0)
+                if (at.Y > 500.0 && way.Y > 0.0)
                     break;
                 double over = at.Y - BoltLand(at.X, at.Z);
                 if (over < 0.0)
@@ -172,7 +172,8 @@ namespace WeatherSurfaces
             public double High = 1900.0;            // of the flash in its cloud
             public bool Bolt = true, Cloud;         // comes out of its cloud; and a bank of cloud lies between
             public double Power = 0.52;             // as LightDiscs.SurfaceFlashes hands it on: a middling bolt's first stroke at the owner's settings
-            public bool Time;
+            public bool Time, Many;                 // measure what it costs; with six grids near by
+            public double Night = 0.02;             // the light of the night's sky, by an overcast day's
         }
 
         private static MethodInfo _nowSetter;
@@ -212,10 +213,12 @@ namespace WeatherSurfaces
                     new Strike { Name = "a base, a bolt 1500 m off", File = "base-1500m", Eye = front, To = house, Foot = Beyond(front, house, 1500, -62), Time = true },
                     new Strike { Name = "a ship on the ground, a bolt 300 m off", File = "ship-300m", Eye = shipEye, To = craft + new Vector3D(0, 1, 0), Foot = Beyond(shipEye, craft, 300, 16) },
                     new Strike { Name = "in the hangar, a bolt 300 m off", File = "hangar", Eye = Base.At(12, 4, 8) + eye, To = Base.At(32, 6, 60), Foot = Beyond(front, house, 300, -14) },
+                    new Strike { Name = "a bolt behind a hill, 2 km off", File = "hill-between", Eye = Base.World.Translation * new Vector3D(1, 0, 1) + new Vector3D(95, 30, 150), To = Base.World.Translation * new Vector3D(1, 0, 1) + new Vector3D(-20, 34, -30), Foot = new Vector3D(-1160, 0, -1680) },
                     new Strike { Name = "a bolt behind the hills, 1 km off", File = "hills", Eye = Base.At(-60, 0, 190) + new Vector3D(0, 26, 0), To = Base.At(70, 0, 0) + new Vector3D(0, 6, 0), Foot = new Vector3D(860, 0, -640), Wide = 60 },
                     new Strike { Name = "cloud between the bolt and the ground", File = "cloud-between", Eye = front + new Vector3D(0, 14, 0), To = house, Foot = Beyond(front, house, 700, -14), Cloud = true },
                     new Strike { Name = "a flash inside the cloud, 2 km off", File = "in-cloud", Eye = front, To = house, Foot = new Vector3D(1500, 0, -1300), Bolt = false, Time = true },
-                    new Strike { Name = "a storm under the horizon, 28 km off", File = "horizon-28km", Eye = front, To = house, Foot = new Vector3D(23000, 0, -16000), High = 4000, Bolt = false },
+                    new Strike { Name = "a storm under the horizon, 28 km off", File = "horizon-28km", Eye = front, To = house, Foot = new Vector3D(23000, 0, -16000), High = 4000, Bolt = false, Night = 0.001 },
+                    new Strike { Name = "six grids, a bolt 300 m off", File = "six-grids", Eye = front, To = house, Foot = Beyond(front, house, 300, -14), Time = true, Many = true },
                 };
                 byte[] asking, struck, fetching, struckFetching;
                 byte[] Of(int which)
@@ -234,8 +237,12 @@ namespace WeatherSurfaces
                 struck = Of(3);
                 for (int n = 0; n < 600 && !BoltShadow.Ready(device); n++)
                     Thread.Sleep(50);
-                BoltShadow.TestHillSpan = 1000f;
-                BoltShadow.TestHills = BoltHills(device, body, owned);
+                BoltShadow.TestGround = at =>
+                {
+                    // (The place over the level ground, brought down or up to the land.)
+                    Vector3D way = Vector3D.Normalize(at - body.Centre) * BoltBall + body.Centre;
+                    return new Vector3D(way.X, BoltLand(way.X, way.Z), way.Z);
+                };
                 string only = Environment.GetEnvironmentVariable("WS_LIGHT_VIEW");
                 foreach (Strike strike in strikes)
                     if (only == null || only.Split(',').Contains(strike.File))
@@ -244,7 +251,8 @@ namespace WeatherSurfaces
             finally
             {
                 typeof(Planets).GetField("_now", All).SetValue(null, hadNow);
-                BoltShadow.TestBox = BoltShadow.TestHills = null;
+                BoltShadow.TestBox = null;
+                BoltShadow.TestGround = null;
                 BoltShadow.Release();
                 SkyTimes = 1.0;
                 Fine.Clear();
@@ -256,34 +264,23 @@ namespace WeatherSurfaces
 
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
 
-        // The planet's map of the ground, as coarse as the weather's own.
-        private static ShaderResourceView BoltHills(Device device, PlanetFacts body, List<IDisposable> owned)
-        {
-            int wide = WeatherMap.FineW, high = WeatherMap.FineH;
-            var cells = new byte[4 * wide * high];
-            for (int y = 0; y < high; y++)
-                for (int x = 0; x < wide; x++)
-                {
-                    double lon = ((x + 0.5) / wide - 0.5) * 2.0 * Math.PI, lat = (0.5 - (y + 0.5) / high) * Math.PI;
-                    double dx = Math.Cos(lat) * Math.Cos(lon) * BoltBall, dz = Math.Cos(lat) * Math.Sin(lon) * BoltBall, over = 100.0;
-                    if (lat > 1.3)
-                        over += BoltLand(dx + body.Centre.X, dz + body.Centre.Z) + (dx * dx + dz * dz) / (2.0 * BoltBall);
-                    cells[4 * (x + wide * y)] = (byte)MathHelper.Clamp(over / 1000.0 * 255.0, 0.0, 255.0);
-                }
-
-            _say("   the map of the hills: " + wide + " x " + high + ", " + F(2.0 * Math.PI * BoltBall / wide, "0") + " m to a place");
-            var texture = new Texture2D(device, new Texture2DDescription { Width = wide, Height = high, ArraySize = 1, MipLevels = 1, Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource });
-            device.ImmediateContext.UpdateSubresource(cells, texture, 0, wide * 4);
-            var seen = new ShaderResourceView(device, texture);
-            owned.Add(texture);
-            owned.Add(seen);
-            return seen;
-        }
-
         private static void BoltOne(Device device, Strike strike, Pictured p, byte[] asking, byte[] struck, byte[] fetching, byte[] struckFetching, string folder, bool hardware)
         {
             const double near = 0.05;
             const int wide = FewWide, high = FewHigh;
+            int hadThings = Things.Count;
+            if (strike.Many)
+                foreach (Vector3D at in new[] { Base.At(-40, 0, 60), Base.At(-30, 0, 120), Base.At(120, 0, 110), Base.At(70, 0, 160) })
+                {
+                    var more = new Thing(20 + Things.Count, 2.5, new Vector3I(0, 0, 0), new Vector3I(8, 4, 12), Laid(at, 62.0 + 40.0 * Things.Count, 0.5 * 2.5));
+                    more.Fill(0, 4, 0, 32, 12, 48, 3, Colour(0.3, 0.3, 0.33));
+                    more.Fill(8, 12, 8, 24, 16, 40, 3, Colour(0.3, 0.3, 0.33));
+                    more.Fill(4, 0, 4, 6, 4, 44, 3, Colour(0.3, 0.3, 0.33));
+                    more.Fill(26, 0, 4, 28, 4, 44, 3, Colour(0.3, 0.3, 0.33));
+                    Things.Add(more);
+                }
+            SkyTimes = strike.Night;
+            SendSky(device);
             strike.Eye.Y = Math.Max(strike.Eye.Y, BoltLand(strike.Eye.X, strike.Eye.Z) + 1.5);
             double tanX = Math.Tan(strike.Wide * Math.PI / 360.0), tanY = tanX * high / wide;
             MatrixD look = MatrixD.CreateWorld(strike.Eye, Vector3D.Normalize(strike.To - strike.Eye), new Vector3D(0, 1, 0));
@@ -292,7 +289,7 @@ namespace WeatherSurfaces
             foot.Y = fromMid < 5000.0 ? BoltLand(foot.X, foot.Z) : Math.Sqrt(Math.Max(BoltBall * BoltBall - fromMid * fromMid, 0.0)) - BoltBall;
             Vector3D up = Vector3D.Normalize(foot - (mid - new Vector3D(0, BoltBall, 0))), flash = foot + up * strike.High;
             var at0 = new Vector4((Vector3)(flash - camera), (float)strike.Power);
-            var to0 = new Vector4((Vector3)((strike.Bolt ? foot : flash) - camera), strike.Bolt ? 0.37f : -1f);
+            var to0 = new Vector4((Vector3)((strike.Bolt ? foot : flash) - camera), strike.Bolt ? 0.05f + 0.9f * (Math.Abs(strike.File.GetHashCode()) % 997) / 997f : -1f);
             var hue0 = new Vector4(0.92f, 0.97f, 1.25f, 1f);
             const float bright = 0.5f * 16f * 1.3f * 2.0333f;
 
@@ -391,6 +388,14 @@ namespace WeatherSurfaces
                     {
                         BoltShadow.TestForget();
                         BoltShadow.Cast(device, c, pictures[0], camera, view, projection, at0, to0, hue0, Vector4.Zero, new Vector4(0, 0, 0, -1), Vector4.One);
+                        for (int n = 0; strike.Bolt && n < 200 && !BoltShadow.TestSkyReady; n++)
+                        {
+                            Thread.Sleep(10);
+                            BoltShadow.Cast(device, c, pictures[0], camera, view, projection, at0, to0, hue0, Vector4.Zero, new Vector4(0, 0, 0, -1), Vector4.One);
+                        }
+
+                        if (strike.Bolt)
+                            _say("      the skyline worked out in " + F(BoltShadow.TestSkyTook, "0.0") + " ms on its thread");
                         behind = BoltShadow.Here(camera, ref at, to0);
                         told = BoltShadow.Tell(c, camera, at0, to0, hue0, Vector4.Zero, new Vector4(0, 0, 0, -1), Vector4.One, behind, BoltShadow.Behind.Nothing, bright, out BoltShadow.ForLighting more);
                         Vector4[] v = Numbers(new Vector4(at0.X, at0.Y, at0.Z, at0.W * behind.Both));
@@ -497,6 +502,7 @@ namespace WeatherSurfaces
             finally
             {
                 BoltShadow.TestBox = null;
+                Things.RemoveRange(hadThings, Things.Count - hadThings);
                 c.ClearState();
                 for (int k = owned.Count - 1; k >= 0; k--)
                     owned[k].Dispose();
@@ -563,8 +569,7 @@ namespace WeatherSurfaces
                 }
             }
 
-            double length = (flash - foot).Length(), tall = Math.Min(0.3 * length, 250.0);
-            Vector3D up = (flash - foot) / length, light = foot + up * tall;
+            Vector3D light = BoltShadow.TestLight, rises = BoltShadow.TestTall;
             int seen = 0, dark = 0, lit = 0, leaks = 0, lost = 0;
             double off = 0.0;
             var gate = new object();
@@ -585,7 +590,7 @@ namespace WeatherSurfaces
                         continue;
                     for (double h = -0.875; h < 1.0; h += 0.25)
                     {
-                        Vector3D to = light + up * (0.5 * tall * h) - at;
+                        Vector3D to = light + rises * h - at;
                         double most = to.Length();
                         if (!BoltSeen(at, to / most, most, out _, out _, out _, out _))
                             sees += 0.125;

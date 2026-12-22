@@ -16,17 +16,18 @@ cbuffer BoltPass : register(b0)
     float4 boltSize;        // the picture's width and height, and one over each
     float4 boltAt;          // xyz: the place that the light is taken to come from; w: how far from it shadows are looked for
     float4 boltTall;        // xyz: from there to the top of the bright part of the channel
-    float4 boltPlanet;      // xyz: the planet's middle; w: the radius of its low ground (0: no hills to ask about)
-    float4 boltHills;       // x: how high the highest ground is over that; y: 1 if there is a box of the cloud round the flash
+    float4 boltPlanet;      // xyz: the planet's middle; w: 1 if there is a box of the cloud round the flash
+    float4 boltSkyUp;       // for the skyline (BoltShadow.Hills.cs), as seen from the light, xyz: up; w: 1 if there is one
+    float4 boltSkyToward;   // xyz: the way in the middle of it, level; w: how far up and down from the light the channel is bright
+    float4 boltSkyAside;    // xyz: level across that
     float4 boltFrom;        // xyz: where the channel begins in the cloud; w: which of the two in the box it is
     float4 boltTo;          // xyz: where it ends
 };
 
 Texture2D<float> Depth : register(t0);
-Texture2D<float4> Lift : register(t1);          // r: how high the ground is, for all the planet (Sky.cs)
+Texture2D<float2> Skyline : register(t1);       // how steeply the highest ground up to each distance (x) each way (y) stands, seen from the lowest and the highest bright part of the channel
 Texture3D<float> FlashBox : register(t2);       // how much cloud lies between the channel and the places round it (CloudDrawFlashFill.hlsl)
 SamplerState Smooth : register(s0);
-SamplerState Round : register(s1);
 RWTexture2D<float2> BoltTo : register(u0);      // x: how much of the light gets there, -1 where nothing is drawn, -2 where the surface is turned away; y: how far off the surface is
 
 #include "FallShadow.hlsl"
@@ -137,35 +138,29 @@ float BoltPastGround(float3 p, float3 n, float3 l, float dist)
     return 1.0 - blocked;
 }
 
-float2 BoltPlace(float3 spot)      // (MapPlace, Sky.cs)
+// Past the hills: is the place lower than the skyline, seen from the light? The part of the bright channel that stands clear of it.
+float BoltPastHills(float3 p)
 {
-    float x = abs(spot.x) + abs(spot.z) < 1e-9 ? 1.0 : spot.x;
-    return float2(atan2(spot.z, x) / 6.2831853 + 0.5, 0.5 - asin(clamp(spot.y, -1.0, 1.0)) / 3.1415927);
-}
-
-// Past the hills further off, by the weather's own map of how high the ground is. One reading of it is some hundreds of metres wide: so the line is begun no lower than that map has the ground
-// at both its ends, and what is close to either is left to the others.
-float BoltPastHills(float3 p, float3 to, float dist)
-{
-    [branch] if (boltPlanet.w <= 0.0 || dist < 400.0)
+    [branch] if (boltSkyUp.w < 0.5)
         return 1.0;
-    float3 rel = p - boltPlanet.xyz;
-    float r = length(rel), over = max(Lift.SampleLevel(Round, BoltPlace(rel / r), 0.0).r * boltHills.x - (r - boltPlanet.w), 0.0), blocked = 0.0;
-    [loop] for (int k = 0; k < 6; k++)
-    {
-        float along = 0.12 + 0.76 * (k + 0.5) / 6.0;
-        float3 q = rel + to * along;
-        float high = length(q);
-        blocked = max(blocked, saturate((Lift.SampleLevel(Round, BoltPlace(q / high), 0.0).r * boltHills.x - (high - boltPlanet.w) - over * (1.0 - along)) / (40.0 + 0.03 * dist)));
-    }
-
-    return 1.0 - blocked;
+    float3 off = p - boltAt.xyz;
+    float over = dot(off, boltSkyUp.xyz);
+    float2 level = float2(dot(off, boltSkyToward.xyz), dot(off, boltSkyAside.xyz));
+    float far = max(length(level), 1.0), turn = atan2(level.y, level.x) / 3.14159265 * sinh(3.0);
+    // (Up to a ring short of the place itself: the slope that it lies on would shade it. What is that near is the business of the others.)
+    float2 at = float2(log(far / 15.0) / log(600.0) - 1.2 / 64.0, sign(turn) * log(abs(turn) + sqrt(turn * turn + 1.0)) / 3.0 * 0.5 + 0.5);
+    [branch] if (at.x <= 0.0)
+        return 1.0;
+    // (How many metres under the edge of the shade: of the lowest light, and of the highest. As sure as the heights are.)
+    float2 under = Skyline.SampleLevel(Smooth, at, 0) * far - (over + float2(boltSkyToward.w, -boltSkyToward.w));
+    float sure = 3.0 + 0.006 * far;
+    return 1.0 - saturate((under.x + sure) / (max(under.x - under.y, 0.0) + 2.0 * sure));
 }
 
 // Through the cloud between: from the box that is filled for the flash's light on cloud (CloudDrawFlashBox.hlsl has the same measures).
 float BoltPastCloud(float3 p)
 {
-    [branch] if (boltHills.y < 0.5)
+    [branch] if (boltPlanet.w < 0.5)
         return 1.0;
     const float3 half0 = float3(13000.0, 13000.0, 9000.0), many = float3(48.0, 48.0, 32.0);
     float3 upward = normalize(boltFrom.xyz - boltPlanet.xyz), by = abs(upward.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
@@ -195,10 +190,11 @@ void CSBolt(uint3 id : SV_DispatchThreadID)
         reaches = -2.0;
     else [branch] if (dist < boltAt.w)
     {
-        reaches = BoltPastHills(p, to, dist) * BoltPastCloud(p);
-        [branch] if (reaches > 0.02)
-            reaches *= BoltPastGround(p, n, to / dist, dist);
-        [branch] if (reaches > 0.02)
+        float cloud = BoltPastCloud(p);
+        reaches = BoltPastHills(p);
+        [branch] if (reaches * cloud > 0.02)
+            reaches = min(reaches, BoltPastGround(p, n, to / dist, dist));
+        [branch] if (reaches * cloud > 0.02)
         {
             // (Four pixels of the 8 x 8, each on the surface that is drawn at the middle one, and each to a height of its own on the channel.)
             static const float2 Spots[4] = { float2(-2.6, -0.9), float2(0.9, -2.6), float2(-0.9, 2.6), float2(2.6, 0.9) };
@@ -216,8 +212,11 @@ void CSBolt(uint3 id : SV_DispatchThreadID)
                 sum += through;
             }
 
-            reaches *= 0.25 * sum;
+            // (The less of the two and not the one times the other: a hill that is in the picture as well was counted twice.)
+            reaches = min(reaches, 0.25 * sum);
         }
+
+        reaches *= cloud;
 
         reaches = lerp(reaches, 1.0, smoothstep(0.75, 1.0, dist / boltAt.w));
     }
