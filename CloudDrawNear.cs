@@ -825,6 +825,8 @@ namespace WeatherSurfaces
                 GpuTime.Detail(c, "judge");
                 if (TestNearLots < 1.5f && _n.WasBack.W > 0.5f)
                 {
+                    if (ReferenceEquals(last, _told))
+                        Fill(c, last, _use > 1 ? _levels[_use - 2] : null, false);       // (it is filled the second time only)
                     Told(c, false);
                     return;
                 }
@@ -865,7 +867,7 @@ namespace WeatherSurfaces
                 Solids(c, TileOf(l.Step * 2));
                 _n.Tile.W = asks ? 0f : 1f;
                 Put(c);
-                // (The finest corners are filled where the rays' answers stand: of those only the picture that says where there is one is read.)
+                // (The finest corners are filled where the rays' answers stand, the second time only: of the answers only the picture that says where there is one is read.)
                 bool here = ReferenceEquals(l, _told);
                 Told(c, !here);
                 See(c, before);

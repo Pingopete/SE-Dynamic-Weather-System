@@ -6,28 +6,35 @@
 // pictures: 112 MB less at 3840 x 2160, and nothing is copied. What says where a ray stands (ToldF.a) is a picture of its own and is only read here: a second lot of rays
 // and a second filling after it find it as they would have.
 //
-// It is CSOneSpread (CloudDrawNear.hlsl) for the finest spacing with the rays in two lots, line for line but for that; what is changed there has to be changed here. OneF is
+// And filled once, when both lots of rays are walked. Before the second lot this only asks for the rays that are wanted besides: what it would fill in then nobody reads before it is
+// filled again. (The wider spacings are filled both times: the next one is judged by them.)
+//
+// Otherwise it is CSOneSpread (CloudDrawNear.hlsl) for the finest spacing with the rays in two lots; what is changed there has to be changed here. OneF is
 // not filled: of the finest corners nobody reads it.
 [numthreads(8, 8, 1)]
 void CSOneFillHere(uint3 id : SV_DispatchThreadID)
 {
     if (any(id.xy >= (uint2)oneMany.xy))
         return;
-    if (oneTile.w > 0.5 && OneArgs.Load(0) == 0)       // (filling again after the second lot, and there was none)
-        return;
     if (ToldF.Load(int3(id.xy, 0)).a > 0.5)
         return;
 
-    float2 goes = 0.0;      // from where to where the new ray is walked
     uint into = OneInto();
-    float2 at = (id.xy / (float)into + 0.5) / oneMany.zw;
-    OneToA[id.xy] = OneA.SampleLevel(Smooth, at, 0);
-    OneToB[id.xy] = OneB.SampleLevel(Smooth, at, 0);
-    OneToC[id.xy] = OneC.SampleLevel(Smooth, at, 0);
-    OneToD[id.xy] = OneD.SampleLevel(Smooth, at, 0);
-    OneToE[id.xy] = OneE.SampleLevel(Smooth, at, 0);
+    if (oneTile.w > 0.5)
+    {
+        // (The second lot is walked, or there was none: filled now, once.)
+        float2 at = (id.xy / (float)into + 0.5) / oneMany.zw;
+        OneToA[id.xy] = OneA.SampleLevel(Smooth, at, 0);
+        OneToB[id.xy] = OneB.SampleLevel(Smooth, at, 0);
+        OneToC[id.xy] = OneC.SampleLevel(Smooth, at, 0);
+        OneToD[id.xy] = OneD.SampleLevel(Smooth, at, 0);
+        OneToE[id.xy] = OneE.SampleLevel(Smooth, at, 0);
+        return;
+    }
+
+    float2 goes = 0.0;      // from where to where the new ray is walked
     int2 square = id.xy / into, over = id.xy % into;
-    if (over.x + over.y == 0 || oneTile.w > 0.5)       // (oneTile.w: the second lot is walked, this only fills)
+    if (over.x + over.y == 0)
         return;
     uint cut = OneCuts.Load(int3(square, 0));
     if (over.x == 0)
