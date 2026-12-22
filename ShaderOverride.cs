@@ -53,7 +53,7 @@ namespace WeatherSurfaces
         public const int SkySeenSlot = 111;
         public const int SkyShownSlot = 112;
         public const int SkyRoomsSlot = 113;
-        private const string LightingShader = @"Lighting\LightDir.hlsl";
+        internal const string LightingShader = @"Lighting\LightDir.hlsl";
         private const string AmbientFunction = "float3 AmbientDiffuse(float3 N, float farFactor)";
 
         // The game's main lighting shader (Lighting\LightDir.hlsl, which lights every solid surface)
@@ -626,7 +626,7 @@ static const bool wsLocalPlant = true;
 
         // Only use the spare normal alpha on the known opaque layout. If the
         // game changes it, both shaders fall back to the drawn position.
-        private static bool CanMarkTerrain(string vanillaDir)
+        internal static bool CanMarkTerrain(string vanillaDir)
         {
             string path = Path.Combine(vanillaDir, BufferWriter);
             return File.Exists(path) && File.ReadAllText(path).Contains("output.gbuffer1 = float4(nenc, ao, 0);");

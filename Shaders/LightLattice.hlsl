@@ -67,7 +67,8 @@ float LLSunComes()
 
     // (Nothing but sky in view: as it was.)
     float now = count > 4.0 ? passes / count : had.y > 0.5 ? had.x : 1.0;
-    return had.y > 0.5 ? lerp(had.x, now, 0.08) : now;
+    // (lagOn.w: how many frames have gone since it was last asked, where that is more than one: LightLattice.Often.cs.)
+    return had.y > 0.5 ? lerp(had.x, now, lagOn.w > 1.5 ? 1.0 - pow(0.92, min(lagOn.w, 60.0)) : 0.08) : now;
 }
 
 // Lights in the sky that have a way and a width of their own: planets and moons. xyz towards it, w the cosine of half its width; then rgb its light, as a disc of one brightness.

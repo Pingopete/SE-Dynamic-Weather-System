@@ -64,6 +64,9 @@
     <EmbeddedResource Include="Shaders\Tour.hlsl" LogicalName="Tour.hlsl" />
     <EmbeddedResource Include="Shaders\LightLattice.hlsli" LogicalName="LightLattice.hlsli" />
     <EmbeddedResource Include="Shaders\LightRead.hlsli" LogicalName="LightRead.hlsli" />
+    <EmbeddedResource Include="Shaders\LightFew.hlsli" LogicalName="LightFew.hlsli" />
+    <EmbeddedResource Include="Shaders\LightFew.hlsl" LogicalName="LightFew.hlsl" />
+    <EmbeddedResource Include="Shaders\SurfaceFew.hlsli" LogicalName="SurfaceFew.hlsli" />
     <EmbeddedResource Include="Shaders\LightLattice.hlsl" LogicalName="LightLattice.hlsl" />
   </ItemGroup>
   <ItemGroup>
