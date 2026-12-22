@@ -4123,7 +4123,8 @@ Drawn PSDraw(VOut i)
         // pixel further out, with no cloud on its line, was not. An outline, yellow or pink, round every far cloud.)
         float3 warmed = airGrid.y > 0.5 ? 1.0 : lerp(lerp(1.0, warmRain, saturate(rain.a)), warmBehind, saturate(cloudOnly));
         // (And lightning's light on all of it, this frame's: it is not in anything that is built up over frames.)
-        float3 added = air.rgb + flash + air.a * rainFlash + air.a * (joined + through * behind.rgb * warmed);
+        // (On the rain as far as the rain shows past the cloud, like its own light: whole, the lit rain was seen through the top of the storm it falls from.)
+        float3 added = air.rgb + flash + air.a * rainFlash * showRain + air.a * (joined + through * behind.rgb * warmed);
         float3 tinted = Reddens(dir, solid) * Stars(dir, solid, added);
 
         // Lightning: the bolt itself, where it is not behind anything solid; dimmed by the air it is seen through, and by
