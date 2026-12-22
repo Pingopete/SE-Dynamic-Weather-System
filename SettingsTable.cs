@@ -487,6 +487,9 @@ namespace WeatherSurfaces
             Number("modelLowsLikely", nameof(WeatherState.ModelLowsLikely), () => WeatherState.ModelLowsLikely, v => WeatherState.ModelLowsLikely = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Lows (x)", 0f, 3f, 2).In("x");
             Number("modelLowsSize", nameof(WeatherState.ModelLowsSize), () => WeatherState.ModelLowsSize, v => WeatherState.ModelLowsSize = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Low size (x)", 0f, 3f, 2).In("x");
             Number("modelLowsStrength", nameof(WeatherState.ModelLowsStrength), () => WeatherState.ModelLowsStrength, v => WeatherState.ModelLowsStrength = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Low strength (x)", 0f, 3f, 2).In("x");
+            // (How the cloud of the lows and of any full sky is shaped: AirModel.Arms.cs. 0 is one slab, as it was before 22 December 2026.)
+            Number("modelArms", nameof(WeatherState.ModelArms), () => WeatherState.ModelArms, v => WeatherState.ModelArms = v, 1f, 0f, 2f).Slider(MenuPage.Global, "Spiral arms (x)", 0f, 2f, 2).In("x");
+            Number("modelBreaks", nameof(WeatherState.ModelBreaks), () => WeatherState.ModelBreaks, v => WeatherState.ModelBreaks = v, 1f, 0f, 2f).Slider(MenuPage.Global, "Broken tops (x)", 0f, 2f, 2).In("x");
             Number("wxCellSize", nameof(WeatherState.WxCellSize), () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, 0.25f, 4f).Slider(MenuPage.Global, "Cloud size (x)", 0.25f, 3f, 2);
             Number("wxCellLife", nameof(WeatherState.WxCellLife), () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, 0.1f, 10f).Slider(MenuPage.Global, "Cloud life (x)", 0.1f, 4f, 2);
             Number("wxCloudSolid", nameof(WeatherState.WxCloudSolid), () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, 0.05f, 10f).Slider(MenuPage.Clouds, "Cloud thickness (x)", 0.1f, 4f, 2);

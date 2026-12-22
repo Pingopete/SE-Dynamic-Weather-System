@@ -31,7 +31,7 @@ namespace WeatherSurfaces
 
         public float Low;               // 0 to 1: how much of the sky low cloud fills
         public float Layered;           // 0 to 1: how much of that cloud comes of slow broad lift (0 separate heaps, 1 one even deep deck)
-        public float Deck;              // metres: how deep the layered part stands over its base
+        public float Deck;              // metres: how high the even sheet that closes a full sky stands over its base (a floor: the cells stand on it. CellRule.SheetTop)
         public float Open;              // -1 to 1: closed cells (overcast with thin clear lines) to open cells (clear with rings of cloud)
 
         public float Rising;            // the strength of rising air: sun-heated ground, fronts, slopes, the outflow of near storms
@@ -843,8 +843,7 @@ namespace WeatherSurfaces
                 {
                     Condition* one = start + x;
                     floor = Math.Min(floor, one->Base);
-                    // PSFloor uses a convex mix of these two thicknesses.
-                    sheet = Math.Max(sheet, Math.Max(0.86f * (one->Lid - one->Base), 0.88f * one->Deck));
+                    sheet = Math.Max(sheet, one->Deck);
                     ceiling = Math.Max(ceiling, Math.Max(one->Top, Math.Max(one->Base + one->Deck, one->HighBase + one->HighDeep)));
                 }
 

@@ -42,7 +42,7 @@ namespace WeatherSurfaces
 
         private readonly List<AirState> _past = new List<AirState>();       // the oldest first
         private readonly List<StepTaken> _ran = new List<StepTaken>();      // the last steps of the weather, the oldest first
-        private readonly float[] _controls = new float[13], _controlsNow = new float[13];
+        private readonly float[] _controls = new float[15], _controlsNow = new float[15];
         private bool _controlsKnown;
         private long _movedAt;                          // when the controls were last seen to change, and the weather has not been brought round to them since (0: it has)
         private Turning _turning;                       // the run under way
@@ -54,7 +54,7 @@ namespace WeatherSurfaces
         private sealed class Turning
         {
             public AirModel Air;                        // the weather as it would be with them, on its way to the present
-            public readonly float[] Controls = new float[13];
+            public readonly float[] Controls = new float[15];
             public int Quick;                           // quick steps still to go,
             public double To;                           // to this moment: a step of the weather that is shown, at or before what was shown when it began
             public AirState From;                       // its state at that moment, for the world's save
@@ -124,6 +124,8 @@ namespace WeatherSurfaces
         {
             into[0] = use.ModelMoisture; into[1] = use.ModelRising; into[2] = use.ModelLid; into[3] = use.ModelInstability; into[4] = use.ModelWind; into[5] = use.ModelSpin; into[6] = use.ModelLowsLikely;
             into[7] = use.ModelLowsSize; into[8] = use.ModelLowsStrength; into[9] = use.ModelHigh; into[10] = use.ModelRain; into[11] = use.ModelHeat; into[12] = use.ModelDust;
+            // (These two are only the shape its cloud is told in; the way round is the quickest to show them.)
+            into[13] = use.ModelArms; into[14] = use.ModelBreaks;
         }
 
         private static bool Alike(float[] one, float[] other)

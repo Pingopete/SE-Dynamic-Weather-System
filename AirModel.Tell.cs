@@ -153,7 +153,7 @@ namespace WeatherSurfaces
         {
             Spread(CSteerE, _upE, windComponent: true);
             Spread(CSteerN, _upN, windComponent: true);
-            Dips(); Level();
+            Dips(); Level(); Arms();
             float D = Depth, tall = D / 5700f, perLid = 1f / Math.Max(By.Lid, 0.1f), lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
             Bands(cy =>
             {
@@ -188,7 +188,8 @@ namespace WeatherSurfaces
                     // (Where steady rain falls the cloud is at least as much of one piece as it rains hard: a band of rain can be narrower than what `_sheet` is evened out over.)
                     c.Layered = Math.Max(Math.Max(_sheet[i], c.Steady), 0.2f * Sat((TopFull[i] - 0.9f) * 5f) * (1f - Sat(rises)));
                     float deep = level + Math.Min(D * (0.06f + 0.65f * _deep[i]), 0.8f * (c.Top - level));
-                    c.Deck = Math.Max(deep + (c.Lid - deep) * alone - c.Base, 0.03f * D);
+                    float deck = Math.Max(deep + (c.Lid - deep) * alone - c.Base, 0.03f * D), stands = 0.86f * Math.Max(c.Lid - c.Base, 0.02f * D); stands += (Math.Max(stands, 0.88f * deck) - stands) * c.Layered;
+                    c.Deck = stands;
 
                     // Cold air over warm wet ground boils in open rings; a wide sheet under sinking air that nothing heats lies in closed ones.
                     float open = Sat(under * 1.5f) * Sat(AirWater[i] * 1.5f) * Sat((wind - 4f) / 6f), closed = Sat((cover - 0.5f) * 2.5f) * Sat(0.3f + Sinks[i] - under) * (1f - Sat(rises * 1.2f));
@@ -201,7 +202,7 @@ namespace WeatherSurfaces
 
                     c.High = high;
                     c.HighDeep = D * (0.04f + 0.16f * high);
-                    c.HighBase = Math.Max(Math.Min(0.5f * country + D * (0.72f + 0.08f * warm), c.Top - c.HighDeep), c.Base + c.Deck + 0.02f * D);
+                    c.HighBase = Math.Max(Math.Min(0.5f * country + D * (0.72f + 0.08f * warm), c.Top - c.HighDeep), c.Base + deck + 0.02f * D);
 
                     float r = blow * (1f + 0.35f * Math.Min(rises, 1.5f)) / (lifts * (1f + Land.Rough[i])),     // (rising air brings the wind from higher up down in gusts)
                           loose = Land.Dust[i] * (1f - Sat(3f * Soil[i])) * (1f - Land.Frozen[i]);
@@ -213,6 +214,7 @@ namespace WeatherSurfaces
                     c.WindE = east; c.WindN = north;
                     c.ShearE = _upE[i] - 0.75f * east; c.ShearN = _upN[i] - 0.75f * north;
                     c.Press = Math.Max(Math.Min((PressLow[i] + _dips[i]) * 1000f, 100f), -100f);       // (held to its range: with every control at its most a low went a little past it)
+                    Broken(i, ref c, stands, deck / D);
                     cells[i] = c;
                 }
             });

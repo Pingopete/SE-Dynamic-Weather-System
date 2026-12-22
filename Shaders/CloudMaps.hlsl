@@ -518,7 +518,7 @@ Floors PSFloor(float4 at : SV_Position)
     float2 place = ConditionPlace(way);
     Condition air = ConditionAt(way);
     // (How high the even sheet stands over the base: CellRule.SheetTop works out the same.)
-    float lid = max(air.Lid - air.Base, 0.02 * nestH.x) * 0.86, sheet = lerp(lid, max(lid, air.Deck * 0.88), air.Layered);
+    float sheet = max(air.Deck, 0.017 * nestH.x);
     float4 sum = SwellSum.SampleLevel(Smooth, float3(at.xy / passX.w, passY.x), 0);
     // (The line where the sheet closes goes round the swells, out where it is thick and in where it is thin: by the filling of the sky alone it was a straight cliff.)
     float swell = sum.x / max(sum.y, 0.35), closing = smoothstep(0.93, 0.995, air.Low + 0.035 * swell * saturate(8.0 * (1.0 - air.Low)));

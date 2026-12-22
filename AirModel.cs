@@ -37,6 +37,15 @@ namespace WeatherSurfaces
         public static float LowGrows = 3.6f, LowFades = 1f;         // for one turn of its own wind: how fast a well fed one grows, and how fast any fades
         public static float LowMixes = 2.6f;                        // turns after which its own air is wound up and mixed
         public static float LowDrift = 0.4f;                        // m/s toward the pole when grown
+        // their arms, and how the cloud of a full sky is broken up (AirModel.Arms.cs)
+        public static float ArmOpen = 1.3f, ArmWinds = 2.3f;        // how far round an arm goes for each time it gets e times as far from the middle: when born, and how much more when wound up
+        public static float ArmGoes = 0.35f, ArmLumps = 0.6f;       // how fast the arms go round, against the low's own wind; and for how many of its turns a lump in them lasts
+        public static float ArmRagged = 1.7f, ArmSharp = 1f;        // how far the lumps push an arm to and fro, radians; and how narrow the arms are against the gaps
+        public static float OwnFull = 6f, OwnRain = 0.8f, OwnRises = 0.35f, OwnMost = 1.2f;       // what makes an arm or a lump of the air itself, and the most it counts
+        public static float ShieldHolds = 0.95f;                    // how far steady rain, and what lies round it, keeps the sky closed
+        public static float GapFrom = 4.2f, GapOpens = 6f, ArmFills = 5f;                        // how far the sky opens between two arms and fills on one (on the scale where a share is as far from nothing as from all)
+        public static float HighOpens = 0.92f, HighThins = 0.5f;    // and the high sheet between two arms; and how much of it is left out where it is quite full: solid from rim to rim it was a lid of its own over everything
+        public static float FloorDeep = 0.11f, FloorWet = 0.08f, CrestDeep = 0.13f, CrestDeck = 0.22f;     // depths: the floor of a full sky, more where steady rain falls, more on an arm, and more there where the layered cloud is deep
         // the air above
         // K: how much colder than the air mass under it the air above would be by itself, over cold ground, and how much more over the hottest. Under 0 it lies warmer: that is the lid which most days
         // have in a temperate or cold country, so that low air wants more than its own warmth, a front or a wet hot day, to break through. (At 1.5 and 6 it thundered on 62 of 100 days there.)
@@ -77,7 +86,7 @@ namespace WeatherSurfaces
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it. (They come in by Take: AirControls.cs.)</summary>
     internal sealed partial class AirControls
     {
-        public float Moisture = 1f, Rising = 1f, Lid = 1f, Instability = 1f, Dust = 1f, Wind = 1f, Spin = 1f, LowsLikely = 1f, LowsSize = 1f, LowsStrength = 1f, High = 1f, Rain = 1f, Heat = 1f;
+        public float Moisture = 1f, Rising = 1f, Lid = 1f, Instability = 1f, Dust = 1f, Wind = 1f, Spin = 1f, LowsLikely = 1f, LowsSize = 1f, LowsStrength = 1f, High = 1f, Rain = 1f, Heat = 1f, Arms = 1f, Breaks = 1f;
     }
 
     /// <summary>A low: a dip in the pressure, with what bore it and how far it has come.</summary>

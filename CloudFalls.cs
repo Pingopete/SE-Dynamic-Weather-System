@@ -177,7 +177,7 @@ namespace WeatherSurfaces
         {
             if (over <= 0f)
                 return 1f;
-            float sheet = CellRule.SheetTop(ref air, depth), closing = Closing(air.Low, swell);
+            float sheet = CellRule.BodyTop(ref air, depth), closing = Closing(air.Low, swell);
             float rise = swell * Math.Min(0.16f * sheet, 260f * depth / CellRule.StockDepth) * (1f - 0.4f * air.Layered);
             return Sat(1f - over / Math.Max(0.12f * depth, sheet * (0.55f + 0.45f * closing) + 1.2f * rise));
         }

@@ -30,6 +30,8 @@ namespace WeatherSurfaces
             Set(ref Rain, use.ModelRain);
             Set(ref Heat, use.ModelHeat);
             Set(ref Dust, use.ModelDust);
+            Set(ref Arms, use.ModelArms);
+            Set(ref Breaks, use.ModelBreaks);
             return other;
         }
     }
