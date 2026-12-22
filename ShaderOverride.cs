@@ -378,6 +378,9 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
                 foreach (KeyValuePair<string, string> file in plan.Files)
                     WriteFile(Path.Combine(stagingDir, file.Key), file.Value);
 
+                // Every build the check will ask for is begun now, several at a time (ShaderOverride.Ahead.cs); below they are taken as they were before.
+                _current = Ahead.Start(vanillaShadersDir, stagingDir, plan);
+
                 var total = System.Diagnostics.Stopwatch.StartNew();
                 int checkedCount = 0;
                 foreach (Variant variant in Variants)
@@ -491,6 +494,7 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
 
                 sb.AppendLine("Override validated against " + checkedCount + " shader variants in " + (total.ElapsedMilliseconds / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s.");
                 sb.Append(timings);
+                sb.Append(_current?.Report());
                 log = sb.ToString();
                 return true;
             }
@@ -502,6 +506,8 @@ float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 
             }
             finally
             {
+                _current?.Stop();
+                _current = null;
                 try
                 {
                     if (Directory.Exists(stagingDir))
@@ -740,6 +746,9 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
         // a shader that builds but never got our change is no use, and building alone does not tell the two apart.
         private static bool TryCompileStage(string vanillaDir, string overrideDir, string file, string entry, string profile, out string error, string mustRead = null, string[] macros = null)
         {
+            if (overrideDir != null && _current != null && _current.Take(KeyOf(overrideDir, file, entry, profile, mustRead, macros), out bool built, out error, out _))
+                return built;
+
             string path = Path.Combine(vanillaDir, file);
             try
             {
@@ -794,6 +803,9 @@ void WS_WriteTerrain(out GbufferOutput output, float3 color, float metal, float 
         // `instructions`: how many the built shader has, which says what it costs to draw with better than how long it took to build.
         private static bool TryCompile(string vanillaDir, string overrideDir, Variant variant, out string error, out int instructions)
         {
+            if (overrideDir != null && _current != null && _current.Take(KeyOf(overrideDir, variant), out bool built, out error, out instructions))
+                return built;
+
             instructions = 0;
             string path = Path.Combine(vanillaDir, variant.File);
             if (!File.Exists(path))
