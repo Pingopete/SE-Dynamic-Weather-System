@@ -53,12 +53,12 @@ float3 WS_SnowSunk(int2 at, float3 place, float3 facing, float3 sun, float here,
     float3 across = normalize(cross(facing, abs(facing.z) < 0.7 ? float3(0, 0, 1) : float3(1, 0, 0))), down = cross(facing, across);
     float3 sum = here, every = 1.0;
     float2 mid = place.xy / -place.z;
-    float turn = ((at.x & 1) * 2 + ((at.x ^ at.y) & 1) + 0.5) * 0.25;
+    float turn = frac(52.9829189 * frac(dot(float2(at), float2(0.06711056, 0.00583715))));       // (evenly spread over any few pixels that lie together: Jimenez 2014)
     // (Close by it reaches over more pixels, and is asked for in more places.)
-    int taps = (int)clamp(reach * pixels / -place.z / 6.0, 6.0, 14.0);
+    int taps = (int)clamp(reach * pixels / -place.z / 5.0, 6.0, 16.0);
     [loop] for (int k = 0; k < taps; k++)
     {
-        // (Evenly outwards, turned each time by the golden angle; four pixels that lie in a square each look in other places, or the edge of a shadow would be seen many times over.)
+        // (Evenly outwards, turned each time by the golden angle; neighbouring pixels each look in other places, or the edge of a shadow would be seen many times over.)
         float r = (k + turn) / taps * reach, c, s;
         sincos((k + turn) * 2.3999632, s, c);
         float3 to = place + (across * c + down * s) * r;
