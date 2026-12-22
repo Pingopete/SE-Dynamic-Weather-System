@@ -39,6 +39,7 @@ param(
     [int]$Every = 10,
     [int]$Atonce = 8,
     [int]$Threads = 1,
+    [double]$Radius = 0,            # (of the planet, metres: 0 is the 60 km one. Say the same again with -Anvils and -Real for its runs)
     [int]$Seed = 5,
     [string]$Seeds = "",
     [double]$Lon = 0,
@@ -91,6 +92,7 @@ public static class WsTestResolver {
     $script:all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
     $script:sky = $plugin.GetType("WeatherSurfaces.Sky")
     $script:map = $plugin.GetType("WeatherSurfaces.WeatherMap")
+    if ($Radius -gt 0) { $sky.GetField("TestRadius", $all).SetValue($null, [single]$Radius) }
     $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path)
     # (Shaders are read from this copy's own store, and what has to be built is put there and nowhere else.)
     $plugin.GetType("WeatherSurfaces.ShaderBin").GetField("_folder", $all).SetValue($null, [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot "..\obj\test-shaders")).FullName)
@@ -243,7 +245,7 @@ if (-not $Table -and $wanted.Count) {
     while ($queue.Count -or $going.Count) {
         while ($queue.Count -and $going.Count -lt $Atonce) {
             $into = $queue.Dequeue()
-            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -One `"$into`" -Days $($Days.ToString($inv)) -Hours $($Hours.ToString($inv)) -Every $Every -Threads $Threads -Seed $($seedOf[$into]) -Lon $($Lon.ToString($inv)) -Frames $Frames -Gap $($Gap.ToString($inv)) -Side $Side -Ground `"$Ground`" -PluginDll `"$used`" -GameBin `"$GameBin`""
+            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -One `"$into`" -Days $($Days.ToString($inv)) -Hours $($Hours.ToString($inv)) -Every $Every -Threads $Threads -Seed $($seedOf[$into]) -Lon $($Lon.ToString($inv)) -Frames $Frames -Gap $($Gap.ToString($inv)) -Side $Side -Radius $($Radius.ToString($inv)) -Ground `"$Ground`" -PluginDll `"$used`" -GameBin `"$GameBin`""
             $p = Start-Process powershell.exe $words -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $into "log.txt") -RedirectStandardError (Join-Path $into "errors.txt")
             [void]$p.Handle
             $going[$into] = @{ P = $p; At = Get-Date }

@@ -28,6 +28,9 @@ namespace WeatherSurfaces
         // How long an anvil outlives its tower, a share of the life.
         private const float AnvilOutlives = 0.5f;
 
+        // How old an anvil is as soon as no tower feeds it any more.
+        private const float Unfed = 0.85f;
+
         // A large cell's own anvil, and the one that the patch's last cell left. Both come of one rule, from a cell's draw and the air where it is now, so that where one round passes into the next
         // the anvil the old tower had and the one it leaves are the same to the last bit; and nothing has to be kept or saved. (The last round's cell is worked out again from its draw, as it would
         // stand had it gone on: where it began in its patch, and the wind carrying it on from there.)
@@ -78,7 +81,7 @@ namespace WeatherSurfaces
                 return anvil;
 
             // It leans by the shear over how fast its tower rose (Shape), and as the tower falls together the wind up there takes it away: the shear over the wind lower down that the tower's foot goes with.
-            // (Little by little, from three quarters of the tower's life to a little after its end: begun all at once, the turn in its path was cut short by the straight lines of the intervals, a jump of 175 m.)
+            // (Little by little, from the time its tower begins to sink to a little after its end: begun all at once, the turn in its path was cut short by the straight lines of the intervals, a jump of 175 m.)
             Vector3 shear = Conditions.Along(way, at.ShearE, at.ShearN);
             Vector3 lean = CloudLean(shear, strength, own / Depth);
             float blows = lean.Length();
@@ -91,8 +94,8 @@ namespace WeatherSurfaces
             anvil.Radius = Math.Min(Wide(own), widest) * swollen * (float)Math.Sqrt(keep) * (AirRules.AnvilBegins + AirRules.AnvilSpreads * (Sat((age - 0.35f) / 0.65f) + 0.6f * Sat((age - 1f) / AnvilOutlives))) * there;
             anvil.Core = tower;
             anvil.Stretch = 1f + AirRules.AnvilStretch * Math.Min(blows, 0.25f);
-            // (Once the tower lets go of it nothing feeds it: it thins to a veil in fibres. As solid as before it hung over the last of the tower like a cloud of another kind.)
-            anvil.Old = Math.Max(Ease(0.62f, 1f + AnvilOutlives, age), 0.8f * Ease(0.84f, 1.08f, age));
+            // (Once the tower lets go of it nothing feeds it: it thins to a veil in fibres, also before the tower's time is out (DrawAnvil). As solid as before it hung over the last of the tower like a cloud of another kind.)
+            anvil.Old = Math.Max(Ease(0.62f, 1f + AnvilOutlives, age), Unfed * Ease(0.86f, 1f, age));
             return anvil;
         }
 
@@ -104,15 +107,16 @@ namespace WeatherSurfaces
         internal AnvilShape DrawAnvil(ref Cell cell)
         {
             AnvilShape cap = cell.OwnAnvil;
-            float radius = Math.Min(cell.Radius, cap.Core);
+            float radius = Math.Min(cell.Radius, cap.Core), old = cap.Old;
             cap.Core = 0f;
+            cap.Old = Math.Max(old, Unfed);     // (as long as nothing is found to feed it)
             if (radius < 9f || cap.Radius <= 0f || cell.Height <= 0f)
                 return cap;
 
             Piece main = MainColumn(ref cell, cell.Height, Unit(cell.Draw, 19u) * 6.283f);
             // Centre thickness of the sheet alone in PSAnvils. Follow the lean
             // to that underside, stopping at the present crown as it subsides.
-            float sheet = Depth * (0.025f + 0.13f * (1f - 0.6f * cap.Old));
+            float sheet = Depth * (0.025f + 0.13f * (1f - 0.6f * old));
             float join = cap.Top - cell.Base - sheet;
             float contact = 1f - Ease(-0.25f * sheet, 0.1f * sheet, join - main.High);
             if (contact <= 0f || join <= 0f)
@@ -126,6 +130,7 @@ namespace WeatherSurfaces
             float offset = (crown - cap.Way).Length() * Radius;
             contact *= 1f - Ease(main.Wide, 2f * main.Wide, offset);
             contact *= 1f - Ease(0.88f, 0.97f, cell.Age);
+            cap.Old = Math.Max(old, Unfed * (1f - contact));
             cap.Way = Vector3.Normalize(Vector3.Lerp(cap.Way, crown, contact));
             cap.Core = main.Wide * (radius / cell.Radius) * contact;
             return cap;
@@ -140,10 +145,10 @@ namespace WeatherSurfaces
             return Depth * (0.025f + (1f - 0.6f * cap.Old) * (0.055f * Ease(0f, 0.4f, in1) + 0.075f * in1 * in1 * in1)) + Math.Min(0.2f * Depth, core) * Sat(5.35f * cap.Core / wide) * flare * flare;
         }
 
-        // How far the wind up there has taken an anvil from over its tower's foot, in lives at the shear's speed: it takes it at nothing until 0.75 of the life, at the whole of the shear from 1.1, and between those at a speed that rises smoothly (the integral of Ease).
+        // How far the wind up there has taken an anvil from over its tower's foot, in lives at the shear's speed: it takes it at nothing until 0.85 of the life, for until then it hangs on its tower, at the whole of the shear from 1.2, and between those at a speed that rises smoothly (the integral of Ease).
         private static float Drifted(float age)
         {
-            const float from = 0.75f, to = 1.1f;
+            const float from = 0.85f, to = 1.2f;
             float t = Sat((age - from) / (to - from));
             return (to - from) * (t * t * t - 0.5f * t * t * t * t) + Math.Max(age - to, 0f);
         }

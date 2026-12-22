@@ -420,7 +420,8 @@ Targets PSDomes(Drawn i)
 // ---- the even sheet's swells, and the anvils: added up -----------------------------------------------------------------
 
 // How far round an anvil the cirrus thins out, in the anvil's own widths. (The map has one height for all the ice over a place. By the mean of the two an anvil under cirrus was drawn
-// up to half a kilometre higher in its middle, and more at its rim, than its tower reaches. The air that rose in the storm sinks round it, so there the sky does clear.)
+// up to half a kilometre higher in its middle, and more at its rim, than its tower reaches. The air that rose in the storm sinks round it, so there the sky does clear. When the tower
+// is gone the cirrus closes over what is left: a leftover anvil in a hole of its own looked more than ever like a cloud by itself.)
 #define AnvilRing 1.3
 
 struct DrawnSwell
@@ -486,7 +487,7 @@ AnvilSums PSAnvils(DrawnSwell i)
     // (Its ice streams out from the tower while that stands, and goes down the wind when it is gone: streaming out from nothing it looked like iron filings round a magnet.)
     float3 blows = normalize(off / (far + 0.5 * core) * standing + 0.9 * i.c.xyz);
     AnvilSums o;
-    o.sum = float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, saturate(4.0 * i.b.x) * (1.0 - smoothstep(1.0, AnvilRing, out1)));
+    o.sum = float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, saturate(4.0 * i.b.x) * (1.0 - smoothstep(0.3, 0.8, old)) * (1.0 - smoothstep(1.0, AnvilRing, out1)));
     // (How near the tower, for the veil: by it the ice is solid. An old anvil is fibres and gaps all over.)
     o.flow = float4(amount * dot(blows, passE1.xyz), amount * dot(blows, passN1.xyz), amount, amount * saturate(stem + 0.5 * (1.0 - 0.8 * old) * in1));
     return o;
