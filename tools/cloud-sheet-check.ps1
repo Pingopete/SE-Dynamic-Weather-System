@@ -61,7 +61,7 @@ SamplerState Smooth : register(s3);
 static const float4 nestG=float4(60000,0,0,0), nestH=float4(5700,0,0,0), passY=0, passX=0;
 static float4 passEye=0;
 struct Weather {float High, HighBase, HighDeep;};
-struct Result {float4 high, what;};
+struct Result {float4 high, flow, what;};
 struct Cell {float4 d;};
 static const float4 passE1=float4(1,0,0,0),passN1=float4(0,1,0,0);
 struct AnvilSums{float4 sum;float4 flow;};
