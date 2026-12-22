@@ -123,7 +123,8 @@ foreach ($target in @(@("VRageRender.MyRenderingPass", "Begin"), @("VRage.Render
     $info = [HarmonyLib.Harmony]::GetPatchInfo($method)
     $count = if ($info) { $info.Postfixes.Count } else { 0 }
     Write-Host ("  {0}.{1}: {2} postfix" -f $target[0], $target[1], $count)
-    if ($count -ne 1) { $failed = $true }
+    # (The new pipeline's G-buffer pass has two: ShelterFeed's own, and RainPixels', which puts a fourth target beside the game's three for WetKept.)
+    if ($count -ne $(if ($target[0] -like "*MyGBufferRenderPass") { 2 } else { 1 })) { $failed = $true }
 }
 $sceneFound = $shelterFeed.GetProperty("SceneForOldGlass", $all).GetValue($null)
 Write-Host ("  scene picture and depth found for the older glass pass (seated-in cockpits): {0}" -f $sceneFound)
