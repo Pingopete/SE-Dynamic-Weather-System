@@ -59,16 +59,17 @@ namespace WeatherSurfaces
             Card = FrameTest.Shadow | FrameTest.OurSky,
         };
 
-        // ---- cloud refresh: the near rays and the far map. Value: drawn every so many frames.
+        // ---- cloud refresh: the far map's photographs, which are most of what the cloud costs while anything moves. Value: how many times as long each is kept (CloudDrawMapPlan.cs, Longer; CloudDraw.Govern).
+        // (The near rays are not in it: they keep nothing of the picture from one frame to the next, which is what ended the smears, and are the smaller part.)
         internal static readonly Control CloudRefresh = new Control("perfCloudRefresh", nameof(WeatherState.PerfCloudRefresh), () => WeatherState.PerfCloudRefresh, v => WeatherState.PerfCloudRefresh = v)
         {
-            On = false,
+            On = true,
             Section = Often,
-            Label = "Cloud refresh",
-            Names = new[] { "every frame", "every 2nd" },
-            Values = new[] { 1f, 2f },
-            Hint = "How often the cloud is drawn. In between, the last picture of it moves with the camera. Lost at the left: cloud close by, flown past fast, is a frame behind.",
-            Quality = new[] { 0, 0, 0, 1, 1, 1 },
+            Label = "Far cloud refresh",
+            Names = new[] { "full rate", "half rate", "a quarter" },
+            Values = new[] { 1f, 2f, 4f },
+            Hint = "How often each piece of far cloud is drawn again. Meanwhile it moves with the camera and the wind. Saves most in flight and while the weather's clock runs. Lost at the left: far cloud grows and changes in slightly larger steps.",
+            Quality = new[] { 0, 0, 1, 1, 2, 2 },
             Card = FrameTest.OurSky,
             CatchUpMs = FrameTest.CatchUp,
             NearFarOnly = true,
