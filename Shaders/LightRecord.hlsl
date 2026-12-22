@@ -19,7 +19,9 @@ cbuffer LightRecordNow : register(b12)
     float4 recStar;         // rgb the light of the stars on level ground; w: 0 none of this is in use, 1 it is, and 1 more for each body that follows
     float4 recMoonAt[3];    // planets and moons in the sky: xyz the way to each, w the sine of half its width
     float4 recMoonLit[3];   // rgb the light of each on what faces it, before the air; w how much of that there is by day
-    // The sky's fill on cloud (CloudSkyFill.hlsl): x how strong it is where the sun does not reach (1 as in life), y 1 = how much sky each place sees is looked for, 2 = from how deep it is under the face (cheaper), 0 = the light volume's column alone.
+    // The sky's fill on cloud (CloudSkyFill.hlsl): x how strong it is where the sun's light is kept off (1 as in life; what is over 1 fills hollows and creases in), y 1 = how much sky each place sees is looked for, 2 = from how deep it is under the face (cheaper), 0 = the light volume's column alone.
+    // z: how much of recCloud.x the sky's light on cloud takes where no sunlight gets to the cloud, after sunset and at night; w: how many times the sky's light
+    // the sun's must be at the cloud for all of recCloud.x (CloudSkyStrength).
     float4 recFill;
 };
 Texture2DArray<float4> RecTable : register(t100);   // 0 the sun, white from overhead; 1 twice the mean of the light from all round; 2 on a sheet that looks up; 3 on one that looks down. rgb 4096 times as large as it is; a: by how much it is raised, a power of two
@@ -74,6 +76,20 @@ float RecAmbient(float3 rel, float2 at, out float3 down, out float3 up, out floa
 }
 
 float3 Sunlight(float3 rel);    // (further on in the sky's text)
+
+// How strong the sky's light is on cloud ("Sky light on cloud"): as set while the sun's light gets to where the cloud is, and recFill.z of that
+// where none does, after sunset and at night. Most of that strength stands for sunlight that other cloud throws about into the shade (the sky's
+// light in shade is raised some four times for it, CloudSkyFill.hlsl), and where the sun's light is gone there is none to throw about: cloud lit
+// by the sky alone was twice as bright as that sky all through the dusk, and at midnight nine times as bright as a white sheet under the same
+// stars. One strength for all made the cloud's shade by day a twelfth of what it is, or the night's cloud twelve times too bright.
+// `sunHere` is the sun's light where the cloud is (Sunlight, clear of cloud), `skyDown` the sky's on a sheet that looks up there (RecAmbient, the
+// stars and moons in it). The strength is all there while the sun's is recFill.w times the sky's or more, which it is by day and until the sun
+// is nearly down, and falls smoothly to the night's as the sun's light fails.
+float CloudSkyStrength(float3 sunHere, float3 skyDown)
+{
+    float t = saturate(dot(sunHere, RecSeen) / max(recFill.w * dot(skyDown, RecSeen), 1e-12));
+    return recCloud.x * lerp(recFill.z, 1.0, t * (2.0 - t));
+}
 
 float3 RecColoured(float3 c, float by)
 {

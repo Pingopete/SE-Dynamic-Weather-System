@@ -54,6 +54,8 @@ namespace WeatherSurfaces
     {
         public string Key;              // the name in the settings file
         public string[] OldKeys;        // names earlier builds wrote: read the same way, never written
+        public string WasKey;           // a name earlier builds wrote for a number that meant something else: read through WasThen, never written
+        public Func<float, float> WasThen;      // what a value written under WasKey comes to as this setting means it now
         public string Field;            // the WeatherState field that holds the value; null for what the menu itself keeps
         public SettingKind Kind;
         public bool Saved = true;       // false for a name that is only read (an old name that sets more than one field)
@@ -102,6 +104,7 @@ namespace WeatherSurfaces
         public int Place = -1;          // and its place in that record's list of values (-1: it has none)
 
         public SettingDef Old(params string[] keys) { OldKeys = keys; return this; }
+        public SettingDef Was(string key, Func<float, float> then) { WasKey = key; WasThen = then; return this; }
         public SettingDef Writes(Func<float> write) { WriteNumber = write; return this; }
         public SettingDef Unread(float fallback) { FixedFallback = true; Fallback = fallback; return this; }
         public SettingDef OfTheMenu() { MenuState = true; return this; }
@@ -152,6 +155,19 @@ namespace WeatherSurfaces
 
         // The same by name, the old names included, for reading a line.
         private static readonly Dictionary<string, SettingDef> ByKey = new Dictionary<string, SettingDef>(StringComparer.Ordinal);
+
+        // Names earlier builds wrote for a number whose meaning has changed since (SettingDef.Was): the setting has a new name, and a line
+        // with the old one is worked over into it as it is read. It is never written again, so that happens once for a file. A file or
+        // preset that has both goes by the new name's line.
+        private static readonly Dictionary<string, SettingDef> ByWas = new Dictionary<string, SettingDef>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// "Sky light on cloud" as files of before 21 December 2026 have it (cloudSkyLight), as it is meant now (cloudSkyLevel). It was one
+        /// strength for the sky's light by day and the stars' by night; now the night takes a twelfth of it (Sky.NightOnCloud). A value under
+        /// the built-in 0.8 was a cloud dimmed for the night's sake: it keeps that night, twelve times the value, and by day goes no higher
+        /// than the built-in look. 0.8 and over stays: the day stays as it was set, and the night is a twelfth of what it was.
+        /// </summary>
+        internal static float SkyLightWas(float old) => old >= 0.8f ? old : Math.Min(old / Sky.NightOnCloud, 0.8f);
 
         // Names given twice while the table was built. (Looked at by TableFaults: the table is built as the plugin starts,
         // where nothing may throw.)
@@ -231,6 +247,8 @@ namespace WeatherSurfaces
                 if (def.OldKeys != null)
                     foreach (string old in def.OldKeys)
                         Index(old, def);
+                if (def.WasKey != null)
+                    ByWas[def.WasKey] = def;
             }
         }
 
@@ -520,7 +538,7 @@ namespace WeatherSurfaces
             Number("duskBright", nameof(WeatherState.DuskBright), () => WeatherState.DuskBright, v => WeatherState.DuskBright = v, 1f, 0f, 3f).Slider(MenuPage.Atmosphere, "Dusk brightness", 0f, 2f, 2);
             Number("duskColour", nameof(WeatherState.DuskColour), () => WeatherState.DuskColour, v => WeatherState.DuskColour = v, 1.25f, 0f, 4f).Slider(MenuPage.Atmosphere, "Dusk colour", 0f, 2.5f, 2);
             Number("duskPurple", nameof(WeatherState.DuskPurple), () => WeatherState.DuskPurple, v => WeatherState.DuskPurple = v, 1f, 0f, 8f).Slider(MenuPage.Atmosphere, "Dusk purple", 0f, 4f, 2);
-            Number("cloudSkyLight", nameof(WeatherState.CloudSkyLight), () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.8f, 0f, 8f).Slider(MenuPage.Lighting, "Sky light on cloud", 0f, 3f, 2);
+            Number("cloudSkyLevel", nameof(WeatherState.CloudSkyLight), () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.8f, 0f, 8f).Was("cloudSkyLight", SkyLightWas).Slider(MenuPage.Lighting, "Sky light on cloud", 0f, 3f, 2);
             Number("cloudSkyColour", nameof(WeatherState.CloudSkyColour), () => WeatherState.CloudSkyColour, v => WeatherState.CloudSkyColour = v, 0.8f, 0f, 4f).Slider(MenuPage.Lighting, "Sky light colour on cloud", 0f, 2.5f, 2);
             Number("skyFillCloud", nameof(WeatherState.SkyFillCloud), () => WeatherState.SkyFillCloud, v => WeatherState.SkyFillCloud = v, 1f, 0f, 8f).Slider(MenuPage.Lighting, "Sky fill in cloud shade", 0f, 3f, 2);
             Switch("skyFillLooks", nameof(WeatherState.SkyFillLooks), () => WeatherState.SkyFillLooks, v => WeatherState.SkyFillLooks = v, true).Toggle(MenuPage.Lighting, "Sky fill: look around");
@@ -669,6 +687,10 @@ namespace WeatherSurfaces
             foreach (string key in Retired)
                 if (ByKey.ContainsKey(key))
                     faults.Add(key + ": the name is retired (an old file may still hold a value that meant something else) and must not be used again");
+
+            foreach (KeyValuePair<string, SettingDef> was in ByWas)
+                if (ByKey.ContainsKey(was.Key) || Array.IndexOf(Retired, was.Key) >= 0 || was.Value.Kind != SettingKind.Number || was.Value.WasThen == null)
+                    faults.Add(was.Key + ": the old name of " + was.Value.Key + " with another meaning, but it is still a name of the table, or retired, or not a number's");
 
             foreach (string[] fold in Folds)
                 foreach (string key in fold)

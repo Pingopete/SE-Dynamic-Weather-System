@@ -2199,8 +2199,9 @@ float3 WalkTint(float4 sums, float hazed, float4 where4)
         // a place in the cloud goes by how much cloud stands over it and how much under it: see the walk.)
         float3 mean;
         RecAmbient(rel, RecAt(rel), fromSky, fromGround, mean);
-        float3 greyed = GreyedTint(fromSky, dot(normalize(rel), sun.xyz)) * (dot(fromSky, RecSeen) * recCloud.x);
-        fromSky = RecColoured(fromSky, recCloud.y) * (recCloud.x * airGives.rgb);
+        float strength = CloudSkyStrength(sunColour, fromSky);
+        float3 greyed = GreyedTint(fromSky, dot(normalize(rel), sun.xyz)) * (dot(fromSky, RecSeen) * strength);
+        fromSky = RecColoured(fromSky, recCloud.y) * (strength * airGives.rgb);
         fromGround *= recCloud.z * airGives.rgb;
         return (sunColour * (sums.x + airFar.rgb * (0.55 * hazed)) + fromSky * sums.y + greyed * sums.z + fromGround * sums.w) * ground.y * sunGives.rgb;
     }

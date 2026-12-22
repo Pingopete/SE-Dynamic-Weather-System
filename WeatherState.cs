@@ -328,7 +328,7 @@ namespace WeatherSurfaces
         public static float DuskBright = 1f;        // by how much the light of a low sun and of the dusk is raised (0 = not at all, as in life)
         public static float DuskColour = 1.25f;     // how strong the colours of a low sun and of the dusk are (1 = as in life, 0 = grey)
         public static float DuskPurple = 1f;        // how much thin haze there is high up, which is what turns the dusk purple after the sun is down (0 = none)
-        public static float CloudSkyLight = 0.8f;   // how strongly the sky lights the cloud: its tops and sides by day, all of it at dusk
+        public static float CloudSkyLight = 0.8f;   // how strongly the sky lights the cloud while the sun's light gets to it: its tops and sides by day and at sunset; after sunset and at night a twelfth of it (Sky.NightOnCloud, Sky.SunOnCloud). In the file: cloudSkyLevel (cloudSkyLight before 21 December 2026, one strength for day and night)
         public static float CloudSkyColour = 0.8f;  // how much of the sky's colour that light has (0 = white, 1 = all of it)
         public static float CloudGroundLight = 0.2f;    // how strongly the ground's light lights the cloud's underside
         public static bool CloudLetsDown = true;    // air, haze, rain and snow under cloud are lit by what the cloud lets down, and not by a clear sky's light made less
@@ -339,8 +339,8 @@ namespace WeatherSurfaces
         public static float StarBright = 1f;            // the light of the stars at night, times the plugin's own measure of it (MoonLight.cs)
         public static float StarBlue = 0.5f;            // and how blue it is
         public static float MoonBright = 1f;            // the light of planets and moons at night, times the plugin's own measure of it
-        // The sky's fill on cloud (CloudSkyFill.hlsl): the light of the whole sky above in the parts of the cloud the sun does not reach.
-        public static float SkyFillCloud = 1f;          // how strong it is there (1 = as in life, 0 = none); the sun's light and the sunlit parts are not changed
+        // The sky's fill on cloud (CloudSkyFill.hlsl): the sky's light in the parts of the cloud the sun's light is kept off, shaded sides, hollows and creases.
+        public static float SkyFillCloud = 1f;          // how strong it is there (0 = none, 1 = as it falls; what is over 1 goes evenly into hollows and creases too); sunlit crowns are not changed
         public static bool SkyFillLooks = true;         // found by short looks toward the sky (dearer, more shape); off: by how deep a place is in the cloud (cheaper)
 
         public static float CloudAmbientColour = 0.6444f;    // how much of their colour the light of the sky and of the ground give the cloud (0 white, 1 as they are)

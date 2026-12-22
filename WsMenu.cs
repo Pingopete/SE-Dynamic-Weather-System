@@ -822,11 +822,11 @@ namespace WeatherSurfaces
         {
             AddSection(ref y, "The light of sun and sky");
             AddSlider(ref y, "Sky light on cloud", 0f, 3f, 2, () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.8f, null,
-                "How strongly the sky lights cloud.");
+                "How strongly the sky lights cloud by day and at sunset. Once the sun's light is gone, and at night, cloud takes a twelfth of it.");
             AddSlider(ref y, "Sky light colour on cloud", 0f, 2.5f, 2, () => WeatherState.CloudSkyColour, v => WeatherState.CloudSkyColour = v, 0.8f, null,
                 "0: white. 1: the sky's own colour.");
             AddSlider(ref y, "Sky fill in cloud shade", 0f, 3f, 2, () => WeatherState.SkyFillCloud, v => WeatherState.SkyFillCloud = v, 1f, null,
-                "Sky light in the cloud's shaded parts, by how much sky each spot sees. 1: about as bright as before, with shape.");
+                "Sky light where the sun is kept off cloud: shaded sides, hollows, creases. Over 1 fills hollows and creases in. Sunlit tops stay.");
             AddToggle(ref y, "Sky fill: look around", () => WeatherState.SkyFillLooks, v => WeatherState.SkyFillLooks = v,
                 "On: looks toward the sky for the fill (more shape, 2-4 ms at 4K in shade). Off: cheaper, flatter.");
             AddSlider(ref y, "Ground light on cloud", 0f, 2f, 2, () => WeatherState.CloudGroundLight, v => WeatherState.CloudGroundLight = v, 0.2f, null,
