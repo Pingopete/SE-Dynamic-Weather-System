@@ -32,6 +32,11 @@ void WS_LeanAsk(uint2 pixel)
     [branch] if (IsDepthForeground(depth) && llHead.x > 0.5 && (WS_SkyLight.Load(int3(0, 0, 0)).a > 0.5 || llMore.w > 0.5))
     {
         SurfaceInterface input = read_gbuffer(pixel);
-        wsLean = LLAskLean(WS_LeanPlace(input.position, Gbuffer1[pixel].a), input.N, reflect(-input.V, input.N));
+#if defined(WS_PLANET_TERRAIN)
+        float kind = Gbuffer1[pixel].a;     // (WS_SURFACE_KIND)
+#else
+        float kind = 0.0;
+#endif
+        wsLean = LLAskLean(WS_LeanPlace(input.position, kind), input.N, reflect(-input.V, input.N));
     }
 }

@@ -123,7 +123,9 @@ bool LLFieldLean(uint f, float3 p, float3 n, float3 r, uint level, out float3 l,
     }
 
     float4 seenA = wA * openA, seenB = wB * openB;
-    float all8 = seenA.x;
+    // (Each product goes into the sum unrounded, as LLField's do on a card. Put down as x + y the compiler takes two rounded products for the first two, and beside glass, where a line
+    // lets a part of the light by, the answer came out a last bit apart. So the first is no bare product here. Not `precise`: that rounds every sum of the shader otherwise.)
+    float all8 = max(seenA.x, 0.0);
     all8 += seenA.y; all8 += seenA.z; all8 += seenA.w; all8 += seenB.x; all8 += seenB.y; all8 += seenB.z; all8 += seenB.w;
     [branch] if (!(all8 > 0.0015))
     {
