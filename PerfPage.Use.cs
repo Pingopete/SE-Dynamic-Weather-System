@@ -233,6 +233,16 @@ namespace WeatherSurfaces
             return text.Append(WeatherState.CloudDrawNew ? " near and far" : " classic").ToString();
         }
 
+        /// <summary>How the page stands, in words, for the head of a test's table: what a frame cost is worth little without it. Null with every row at full quality.</summary>
+        internal static string Stands()
+        {
+            var rows = new List<string>();
+            foreach (Control control in All)
+                if (control.Shown && AsSet(control) > 0)
+                    rows.Add(control.Label + " " + control.Names[AsSet(control)]);
+            return rows.Count == 0 ? null : string.Join(", ", rows);
+        }
+
         // ---- the figures beside the rows -----------------------------------------------------------------------------------
 
         private sealed class Figure

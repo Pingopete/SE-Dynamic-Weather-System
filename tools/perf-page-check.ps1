@@ -186,7 +186,7 @@ $installer.GetField('<Active>k__BackingField', $all).SetValue($null, $true)
 $installer.GetField('<Fingerprint>k__BackingField', $all).SetValue($null, 'offline')
 [void](Run $installer 'NoteLoaded')
 $feed.GetField('<Ready>k__BackingField', $all).SetValue($null, $true)
-Set-Step 'perfAir' 1; Set-Step 'perfCloudShadow' $steps['perfCloudShadow']      # (one row part of the way down, one at its lowest: that one is not tested)
+Set-Step 'perfAir' 1; Set-Step 'perfSkyLight' $steps['perfSkyLight']      # (one row part of the way down, one at its lowest: that one is not tested)
 $before = Snapshot
 $normal = As-Set
 $course = Course

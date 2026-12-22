@@ -78,6 +78,7 @@ namespace WeatherSurfaces
 
         private readonly FrameTest.Course _course;
         internal bool Levels => _course.Levels;
+        internal string Stands;             // how the PERFORMANCE page stood as the test began; null: every row at full quality
 
         internal FrameSums(FrameTest.Course course = null) { _course = course ?? FrameTest.Frame; }
 
@@ -589,6 +590,8 @@ namespace WeatherSurfaces
 
             bool whole = ended == "frame complete" || ended == "levels complete";
             said.Add(Title + (whole ? "" : " (stopped early: " + ended + ")") + ": " + N(FullMs, "0.0") + " ms a frame, " + Fps(FullMs) + " FPS" + (Levels ? " as set now." : "."));
+            if (Stands != null)
+                said.Add("Not at full quality on the PERFORMANCE page: " + Stands + ".");
             said.Add(LimitLine());
             // Held up by anything but the card (a frame cap, the drawing or the game thread) or with VSync on, time saved on the card does not shorten the frame.
             bool shows = Limit == "the card", known = !Limit.StartsWith("not known", StringComparison.Ordinal);
@@ -652,6 +655,7 @@ namespace WeatherSurfaces
             text.Append(Title).Append(" of ").Append(flight).Append(" (").Append(ended).AppendLine(")");
             text.AppendLine().Append("Full picture: ").Append(N(FullMs)).Append(" ms a frame, ").Append(Fps(FullMs)).Append(" FPS, from ").Append(FullFrames).Append(" settled frames. ")
                 .Append(Holds).Append(" of ").Append(_course.Holds.Length).Append(" holds seen, ").Append(Hitches).AppendLine(" hitches left out.");
+            text.Append("The PERFORMANCE page as set: ").Append(Stands ?? "every row at full quality").AppendLine(".");
             text.AppendLine(LimitLine());
             if (!double.IsNaN(WaitShare))
                 text.Append("The drawing thread waited for the card for over half a millisecond in ").Append(N(100.0 * WaitShare, "0")).Append("% of frames. Other waits between frames: ").Append(N(Between)).AppendLine(" ms.");

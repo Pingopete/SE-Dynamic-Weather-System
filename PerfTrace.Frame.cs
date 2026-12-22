@@ -100,6 +100,7 @@ namespace WeatherSurfaces
             internal int Stopped;
             internal FrameTest.Course Course;
             internal string Stamp;
+            internal readonly string Stands = PerfPage.Stands();
 
             private void Sum(FrameSums sums, int count)
             {

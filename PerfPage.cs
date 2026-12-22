@@ -13,6 +13,13 @@ namespace WeatherSurfaces
     {
         // How many steps "Quality against speed" has, from full quality to the fastest. Each row's Quality line has one entry
         // for each of them, the row's own step there: it begins with 0, never goes back, and ends with the row's last step.
+        //
+        // The lines as they stand, 22 December 2026, by what was measured outside the game (3840 x 2160; what each row saves there is in PERFORMANCE.md): the least visible first.
+        //   high     what could not be told from full quality side by side: bounce and sky light for half the pixels, its updates and the rain in the air every 2nd frame.
+        //   good     what is only seen on the move, if at all: the first step of wetness, air, sky light and far cloud, and soft light for a quarter of the pixels.
+        //   medium   the same further down, and the first grids without light of their own.
+        //   low      every row whose loss is one of time at its last step, and one more grid.
+        //   fastest  the two losses that show in a still picture as well: only two grids with light of their own, and the steps at the rims of cloud.
         private static readonly string[] LevelNames = { "full", "high", "good", "medium", "low", "fastest" };
 
         private const string Often = "Refreshed less often", Fewer = "Worked out for fewer pixels", Reach = "Reach and detail";
@@ -28,7 +35,7 @@ namespace WeatherSurfaces
             Names = new[] { "every frame", "every 2nd", "every 3rd", "every 4th" },
             Values = new[] { 1f, 2f, 3f, 4f },
             Hint = "How often far rain, snow curtains and dust in the air are worked out. Each frame does a share of the picture, and the rest moves on with the camera and the wind. A flash shows at once. Lost at the left: a touch of grain in rain, and rain just uncovered is coarser for a moment.",
-            Quality = new[] { 0, 1, 1, 1, 2, 3 },
+            Quality = new[] { 0, 1, 1, 2, 3, 3 },
             Card = FrameTest.OurSky,
             NearFarOnly = true,
         };
@@ -42,13 +49,13 @@ namespace WeatherSurfaces
             Names = new[] { "every frame", "every 2nd", "every 3rd", "every 4th" },
             Values = new[] { 1f, 2f, 3f, 4f },
             Hint = "Over how many frames haze and light shafts are worked out. The last ones are seen from where the camera is now, and a sudden turn or a flash is worked out at once. Lost at the left: shafts beside moving ships come up to a tenth of a second late. Takes 180 MB of the card's memory.",
-            Quality = new[] { 0, 1, 1, 2, 3, 3 },
+            Quality = new[] { 0, 0, 1, 2, 3, 3 },
             Card = FrameTest.OurSky,
         };
 
-        // ---- the sky's light for the world. Value: how many times as long between two as at full, one frame in four (Sky.cs, SkyLightDue). (Cloud shadow on the ground is not in it, though the setting is named for both: it is
+        // ---- the sky's light for the world. Value: how many times as long between two as at full, one frame in four (Sky.cs, SkyLightDue). (Cloud shadow on the ground is not in it: it is
         // laid on the game's own picture of the sunlight, which is new in every frame; what could be kept of it is worth under a tenth of a millisecond.)
-        internal static readonly Control CloudShadow = new Control("perfCloudShadow", nameof(WeatherState.PerfCloudShadow), () => WeatherState.PerfCloudShadow, v => WeatherState.PerfCloudShadow = v)
+        internal static readonly Control SkyLight = new Control("perfSkyLight", nameof(WeatherState.PerfSkyLight), () => WeatherState.PerfSkyLight, v => WeatherState.PerfSkyLight = v)
         {
             On = true,
             Section = Often,
@@ -56,7 +63,7 @@ namespace WeatherSurfaces
             Names = new[] { "full rate", "half rate", "a quarter", "an eighth" },
             Values = new[] { 1f, 2f, 4f, 8f },
             Hint = "How often the light that the whole sky gives the world is worked out: from about 15 times a second down to twice. A flash, a sunset or a jump is followed at once. Lost at the left: the light follows drifting cloud in small steps.",
-            Quality = new[] { 0, 1, 2, 2, 3, 3 },
+            Quality = new[] { 0, 0, 1, 2, 3, 3 },
             Card = FrameTest.OurSky,
         };
 
@@ -87,7 +94,7 @@ namespace WeatherSurfaces
             Names = new[] { "fine", "coarse" },
             Values = new[] { 1f, 1.2f },
             Hint = "How coarsely the nearer cloud may be drawn. Lost at the left: the rims of cloud show small steps, most against a bright sky, and the smallest folds and wisps soften.",
-            Quality = new[] { 0, 0, 0, 0, 1, 1 },
+            Quality = new[] { 0, 0, 0, 0, 0, 1 },
             Card = FrameTest.OurSky,
             CatchUpMs = FrameTest.CatchUp,
             NearFarOnly = true,
@@ -104,7 +111,7 @@ namespace WeatherSurfaces
             Names = new[] { "every frame", "every 2nd", "every 4th", "every 8th" },
             Values = new[] { 1f, 2f, 4f, 8f },
             Hint = "How often the soft light in rooms and shade follows the sky and sun. Lost at the left: it follows a changing sky up to eight frames late. Lightning, moving ships and new blocks do not wait.",
-            Quality = new[] { 0, 1, 1, 2, 3, 3 },
+            Quality = new[] { 0, 1, 2, 3, 3, 3 },
             Card = FrameTest.Setup | FrameTest.End,
             CatchUpMs = FrameTest.CatchUp,
         };
@@ -118,7 +125,7 @@ namespace WeatherSurfaces
             Names = new[] { "all pixels", "half", "a quarter" },
             Values = new[] { 1f, 2f, 4f },
             Hint = "How many pixels work out the soft light on surfaces for themselves. The others take it from the pixels beside them. Edges, railings and grooves always work it out. Lost at the left: soft light is a trace smoother on fine bumps.",
-            Quality = new[] { 0, 1, 1, 2, 2, 2 },     // (hardly to be seen even held side by side, so it comes early: tools\light-check.ps1 -What few)
+            Quality = new[] { 0, 1, 2, 2, 2, 2 },     // (hardly to be seen even held side by side, so it comes early: tools\light-check.ps1 -What few)
             Card = FrameTest.Lighting,
         };
 
@@ -133,7 +140,7 @@ namespace WeatherSurfaces
             Names = new[] { "every frame", "every 2nd", "every 4th" },
             Values = new[] { 1f, 2f, 4f },
             Hint = "How often it is worked out where rain lands on blocks and where their puddles are. In between, each spot keeps what it had. Lost at the left: the edges of wet and dry patches are a little less exact as you move, and a roof that comes or goes shows a moment later.",
-            Quality = new[] { 0, 1, 1, 2, 2, 2 },
+            Quality = new[] { 0, 0, 1, 2, 2, 2 },
             Card = FrameTest.Older | FrameTest.Newer,
         };
 
@@ -156,15 +163,15 @@ namespace WeatherSurfaces
             On = true,
             Section = Reach,
             Label = "Grids with own light",
-            Names = new[] { "6 grids", "5 grids", "4 grids", "3 grids", "2 grids" },
-            Values = new[] { 6f, 5f, 4f, 3f, 2f },
+            Names = new[] { "6 grids", "4 grids", "3 grids", "2 grids" },       // (5 saved 0.10 ms: no step worth having)
+            Values = new[] { 6f, 4f, 3f, 2f },
             Hint = "How many ships and bases have soft light of their own: the one you are in first, then the nearest and largest. Lost at the left: the others are lit as if they stood in the open, so their rooms and undersides are too bright. Rain shelter stays with all of them.",
-            Quality = new[] { 0, 0, 1, 2, 3, 4 },
+            Quality = new[] { 0, 0, 0, 1, 2, 3 },
             Card = FrameTest.Setup | FrameTest.Lighting,
             CatchUpMs = FrameTest.CatchUp,
         };
 
         // ======== the list ======== (in the order the page has them, each section's rows together)
-        internal static readonly Control[] All = { Rain, Air, CloudShadow, Bounce, WetPixels, CloudRefresh, LightPixels, CloudCoarse, WetFar, Grids };
+        internal static readonly Control[] All = { Rain, Air, SkyLight, Bounce, WetPixels, CloudRefresh, LightPixels, CloudCoarse, WetFar, Grids };
     }
 }

@@ -11,8 +11,8 @@ namespace WeatherSurfaces
         /// <summary>How often haze and light shafts are worked out.</summary>
         public static int PerfAir;
 
-        /// <summary>How often cloud shadow on the world and the sky's light for the world are.</summary>
-        public static int PerfCloudShadow;
+        /// <summary>How often the sky's light for the world is.</summary>
+        public static int PerfSkyLight;
 
         /// <summary>How often the cloud is drawn.</summary>
         public static int PerfCloudRefresh;

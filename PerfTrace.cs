@@ -292,7 +292,7 @@ namespace WeatherSurfaces
             private void Write(FileStream output)
             {
                 string result, end = null;
-                FrameSums sums = Frames ? new FrameSums(Course) : null;
+                FrameSums sums = Frames ? new FrameSums(Course) { Stands = Stands } : null;
                 try
                 {
                     using (output)

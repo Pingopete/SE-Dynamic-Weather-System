@@ -4367,14 +4367,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
         /// <summary>
         /// Whether the sky's light for the world is worked out anew in this frame: one frame in four, or in eight, sixteen or thirty-two ("Sky light updates" of the PERFORMANCE page,
-        /// PerfPage.CloudShadow). Then still in the next of those one in four if the camera has gone two hundred metres since, the sun a quarter of a degree, or the weather ten of its seconds, and at once after a flash.
+        /// PerfPage.SkyLight). Then still in the next of those one in four if the camera has gone two hundred metres since, the sun a quarter of a degree, or the weather ten of its seconds, and at once after a flash.
         /// </summary>
         private static bool SkyLightDue(Vector3D camera, Vector3 sun)
         {
             if (++_probeTurn % 4 != 0)
                 return false;
             double clock = CloudMaps.DrawnClock;
-            int longer = (int)PerfPage.Value(PerfPage.CloudShadow);
+            int longer = (int)PerfPage.Value(PerfPage.SkyLight);
             if (longer > 1 && _skyLightReady && !_probeFlashed && _probeTurn % (4 * longer) != 0 && Vector3D.DistanceSquared(camera, _probeCamera) < 40000.0
                 && Vector3.DistanceSquared(sun, _probeSun) < 1.9e-5f && Math.Abs(clock - _probeClock) < 10.0)
                 return false;
@@ -6213,7 +6213,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         {
             WeatherState.PerfRain = Math.Min(most, steps / 10000 % 10);
             WeatherState.PerfAir = Math.Min(most, steps / 1000 % 10);
-            WeatherState.PerfCloudShadow = Math.Min(most, steps / 100 % 10);
+            WeatherState.PerfSkyLight = Math.Min(most, steps / 100 % 10);
             WeatherState.PerfCloudRefresh = Math.Min(most, steps / 10 % 10);
             WeatherState.PerfCloudCoarse = Math.Min(most, steps % 10);
         }
