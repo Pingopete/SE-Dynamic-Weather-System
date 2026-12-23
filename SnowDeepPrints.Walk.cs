@@ -97,8 +97,8 @@ namespace WeatherSurfaces
             return true;
         }
 
-        /// <summary>The sole of a boot whose ankle is there.</summary>
-        internal static Kept Sole(Vector3D ankle, Vector3 way, float most) => new Kept { At = ankle + (Vector3D)way * 0.055, Way = way, Long = 0.168f, Wide = 0.071f, Press = Math.Min(0.32f, 0.72f * most), Kind = Foot };
+        /// <summary>The sole of a boot whose ankle is there. (Measured on the game's own bodies, tools\snow-prints-check.ps1 -What models: the man's boot is 34 cm long, the woman's `size` 0.8 of it.)</summary>
+        internal static Kept Sole(Vector3D ankle, Vector3 way, float most, float size = 1f) => new Kept { At = ankle + (Vector3D)way * (0.096 * size), Way = way, Long = 0.169f * size, Wide = 0.075f * size, Press = Math.Min(0.32f, 0.72f * most), Kind = Foot };
 
         // ---- a wheel -----------------------------------------------------------------------------------------------
 
@@ -164,6 +164,7 @@ namespace WeatherSurfaces
             public MyCharacterBone Left, Right;
             public FootDown L, R;
             public Vector3D Then;
+            public float Boot;                          // how large its boots are, 1 = the man's
             public bool Known, Seen;
         }
 
@@ -249,6 +250,7 @@ namespace WeatherSurfaces
                         one = new Walker { Who = who, Left = who.AnimationController.FindBone(who.Definition.LeftAnkleBoneName, out _), Right = who.AnimationController.FindBone(who.Definition.RightAnkleBoneName, out _) };
                         if (one.Left == null || one.Right == null)
                             continue;
+                        one.Boot = who.Definition.Model != null && who.Definition.Model.IndexOf("Female", StringComparison.OrdinalIgnoreCase) >= 0 ? 0.8f : 1f;
                         Walkers.Add(who.EntityId, one);
                     }
 
@@ -387,7 +389,7 @@ namespace WeatherSurfaces
                 if (!Stepped(ref foot, place, way, ankle.Y - stands, body, seconds, frame.Up, out Vector3D at, out Vector3 points) || _rays >= RaysMost)
                     return;
                 if (Ground(at + (Vector3D)frame.Up * 0.5, at - (Vector3D)frame.Up * 0.55, who, out _))
-                    Press(Sole(at, points, most));
+                    Press(Sole(at, points, most, one.Boot));
             }
         }
 
@@ -480,12 +482,21 @@ namespace WeatherSurfaces
             if (grid.BlocksCount > 6000)
                 return;
             foreach (MyCubeBlock block in grid.GetFatBlocks())
-                if (block is MyLandingGear gear && gear.LockPositions != null && into.Count < most)
-                    foreach (Matrix place in gear.LockPositions)
+                if (block is MyLandingGear gear && gear.Model != null && into.Count < most)
+                {
+                    // (It stands on the whole of its underside, the box's lowest face. Where it holds on, LockPositions, is only a spot in the middle of that.)
+                    MatrixD stands = gear.PositionComp.WorldMatrixRef;
+                    BoundingBox box = gear.Model.BoundingBox;
+                    bool upright = Vector3D.Dot(stands.Up, (Vector3D)up) > 0.7;
+                    Vector3 middle = box.Center, half = box.HalfExtents;
+                    if (upright)
                     {
-                        gear.GetBoxFromMatrix(place, out Vector3 half, out Vector3D at, out Quaternion turned);
-                        Add(into, at, MatrixD.CreateFromQuaternion(turned), half, up);
+                        middle.Y = box.Min.Y + 0.03f;
+                        half.Y = 0.03f;
                     }
+
+                    Add(into, Vector3D.Transform(middle, stands), stands, half, up);
+                }
 
             // And the lowest of its blocks, along whichever of its axes is nearest to upright.
             MatrixD world = grid.PositionComp.WorldMatrixRef;

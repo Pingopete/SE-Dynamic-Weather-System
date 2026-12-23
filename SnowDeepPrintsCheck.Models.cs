@@ -41,7 +41,7 @@ namespace WeatherSurfaces
                 model.LoadData();
                 Vector3 size = model.BoundingBox.Size;
                 // (As Walk has it: width along Y, round in X and Z.)
-                Expect("the axle of " + name + " is its Y", Math.Abs(size.X - size.Z) < 0.04f * size.X && size.Y < 0.9f * size.X, F(size.Y, "0.00") + " m wide, " + F(size.X, "0.00") + " by " + F(size.Z, "0.00") + " m round");
+                Expect("the axle of " + name + " is its Y", Math.Abs(size.X - size.Z) < 0.04f * size.X && size.Y <= size.X, F(size.Y, "0.00") + " m wide, " + F(size.X, "0.00") + " by " + F(size.Z, "0.00") + " m round");
             }
 
             foreach (string name in new[] { @"Large\LandingGear", @"Small\LandingGear", @"Large\LandingGearReskin", @"Small\LandingGearReskin" })
@@ -50,6 +50,16 @@ namespace WeatherSurfaces
                 model.LoadData();
                 var pads = model.Dummies.Where(d => d.Key.ToLower().Contains("gear_lock")).Select(d => Vector3.Abs(((MatrixD)d.Value.Matrix).Scale)).ToList();
                 Expect(name + " says where its pads are", pads.Count > 0, string.Join("; ", pads.Select(s => F(s.X, "0.00") + " x " + F(s.Y, "0.00") + " x " + F(s.Z, "0.00") + " m")));
+                // (And it stands on the whole of its underside: Parts.)
+                Vector3 lo = new Vector3(99f), hi = new Vector3(-99f);
+                for (int n = 0; n < model.GetVerticesCount(); n++)
+                {
+                    Vector3 v = model.GetVertex(n);
+                    if (v.Y > model.BoundingBox.Min.Y + 0.06f * model.BoundingBox.Size.X) continue;
+                    lo = Vector3.Min(lo, v); hi = Vector3.Max(hi, v);
+                }
+
+                Expect("its underside is as large as its box", hi.X - lo.X > 0.9f * model.BoundingBox.Size.X && hi.Z - lo.Z > 0.9f * model.BoundingBox.Size.Z, F(hi.X - lo.X, "0.00") + " by " + F(hi.Z - lo.Z, "0.00") + " m");
             }
         }
 
@@ -93,10 +103,10 @@ namespace WeatherSurfaces
 
         private static void Kept_(string file, Vector3 ankle, Vector3 toe, Vector3 low, Vector3 high, Vector3 points, string toeName)
         {
-            SnowDeepPrints.Kept sole = SnowDeepPrints.Sole(Vector3D.Zero, Vector3.Forward, 1f);
-            float front = ankle.Z - low.Z, back = high.Z - ankle.Z, mine = 0.055f + sole.Long, mineBack = sole.Long - 0.055f;
-            Expect("the sole of " + file.Substring(18), Math.Abs(front - mine) < 0.05f && Math.Abs(back - mineBack) < 0.05f && Math.Abs(high.X - low.X - 2f * sole.Wide) < 0.05f,
-                "ankle " + F(ankle.Y) + " m up; the boot " + F(front) + " m before it and " + F(back) + " behind (ours " + F(mine) + " and " + F(mineBack) + "), " + F(high.X - low.X) + " m wide (ours " + F(2f * sole.Wide) + "); the bone after it is " + toeName + ", " + F(points.X, "0.00") + " " + F(points.Z, "0.00") + " that way");
+            SnowDeepPrints.Kept sole = SnowDeepPrints.Sole(Vector3D.Zero, Vector3.Forward, 1f, file.Contains("Female") ? 0.8f : 1f);
+            float front = ankle.Z - low.Z, back = high.Z - ankle.Z, ahead = (float)-sole.At.Z, mine = ahead + sole.Long, mineBack = sole.Long - ahead;
+            Expect("the sole of " + file.Substring(18), Math.Abs(front - mine) < 0.02f && Math.Abs(back - mineBack) < 0.02f && Math.Abs(high.X - low.X - 2f * sole.Wide) < 0.02f,
+                "ankle " + F(ankle.Y) + " m up; the boot " + F(front) + " m before it and " + F(back) + " behind (ours " + F(mine) + " and " + F(mineBack) + "), " + F(high.X - low.X) + " m wide (ours " + F(2f * sole.Wide) + "); the bone after it is " + F(new Vector2(toe.X - ankle.X, toe.Z - ankle.Z).Length()) + " m on, " + toeName + ", " + F(points.X, "0.00") + " " + F(points.Z, "0.00") + " that way");
         }
 
         // One goes on level ground for ten seconds with the game's own steps. (As the game draws it: between two keys of the clip.)

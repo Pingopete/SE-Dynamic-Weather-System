@@ -341,7 +341,7 @@ namespace WeatherSurfaces
                     worst = Math.Max(worst, least);
                 }
 
-                Expect(one.Item1 + " leaves one print to a step", Math.Abs(made[0] - who.Stood.Count) <= 2 && worst < 0.35, made[0] + " prints for " + who.Stood.Count + " steps, the furthest off its foot " + F(worst) + " m (the middle of the sole is 5.5 cm before the ankle)");
+                Expect(one.Item1 + " leaves one print to a step", Math.Abs(made[0] - who.Stood.Count) <= 2 && worst < 0.35, made[0] + " prints for " + who.Stood.Count + " steps, the furthest off its foot " + F(worst) + " m (the middle of the sole is 9.6 cm before the ankle)");
             }
 
             // Somebody who stands and shifts a little.
