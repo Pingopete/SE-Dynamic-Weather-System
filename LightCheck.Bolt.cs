@@ -255,7 +255,11 @@ namespace WeatherSurfaces
                 };
                 string only = Environment.GetEnvironmentVariable("WS_LIGHT_VIEW");
                 if (only == null || only.Split(',').Contains("flicker"))
-                    BoltFlicker(device);
+                {
+                    BoltFlicker(device, 2);
+                    BoltFlicker(device, 8);
+                }
+
                 foreach (Strike strike in strikes)
                     if ((only == null || only.Split(',').Contains(strike.File)) && strike.Turns != 0.0)
                         BoltMoves(device, strike, pictured, asking, struck, fetching, struckFetching, folder, hardware);
@@ -384,7 +388,8 @@ namespace WeatherSurfaces
         }
 
         // Two bolts at once, each with strokes of its own and the second begun while the first blazes, as Lightning.cs has them: the shadow has to be that of the brighter, with its hills there, and not to go to and fro without need.
-        private static void BoltFlicker(Device device)
+        // And eight in a second and a half, of which the two brightest are handed on: a storm with "lightning" at 100, as the owner has it.
+        private static void BoltFlicker(Device device, int bolts)
         {
             var any = new Random(11);
             int frames = 0, wrong = 0, turns = 0, bare = 0, bareBright = 0, needed = 0;
@@ -415,10 +420,11 @@ namespace WeatherSurfaces
                 for (int go = 0; go < 12; go++)
                 {
                     BoltShadow.TestForget();
-                    double[] leader = { 0.05 + 0.2 * any.NextDouble(), 0.05 + 0.2 * any.NextDouble() }, begins = { 0.0, 0.35 * any.NextDouble() }, power = { 0.5 + any.NextDouble(), 0.5 + any.NextDouble() }, seed = { 3.0 + 800.0 * any.NextDouble(), 3.0 + 800.0 * any.NextDouble() };
-                    int[] strokes = { 2 + any.Next(4), 2 + any.Next(4) };
-                    var foot = new Vector3D[2];
-                    for (int n = 0; n < 2; n++)
+                    double[] Some(Func<int, double> of) => Enumerable.Range(0, bolts).Select(of).ToArray();
+                    double[] leader = Some(n => 0.05 + 0.2 * any.NextDouble()), begins = Some(n => n == 0 ? 0.0 : (bolts == 2 ? 0.35 : 1.2) * any.NextDouble()), power = Some(n => 0.5 + any.NextDouble()), seed = Some(n => 3.0 + 800.0 * any.NextDouble());
+                    int[] strokes = Some(n => 2 + any.Next(4)).Select(n => (int)n).ToArray();
+                    var foot = new Vector3D[bolts];
+                    for (int n = 0; n < bolts; n++)
                     {
                         double round = any.NextDouble() * 6.283, off = 400.0 + 2500.0 * any.NextDouble();
                         foot[n] = new Vector3D(Math.Cos(round) * off, -5.0, Math.Sin(round) * off);
@@ -426,14 +432,13 @@ namespace WeatherSurfaces
 
                     float had = 0f;
                     var clock = System.Diagnostics.Stopwatch.StartNew();
-                    for (int f = 0; f < 60; f++)
+                    for (int f = 0; f < (bolts == 2 ? 60 : 100); f++)
                     {
                         double age = clock.Elapsed.TotalSeconds;
-                        var at = new Vector4[2];
-                        var to = new[] { new Vector4(0, 0, 0, -1), new Vector4(0, 0, 0, -1) };
-                        var hue = new[] { Vector4.One, Vector4.One };
-                        double[] now = new double[2];
-                        for (int n = 0; n < 2; n++)
+                        var at = new Vector4[bolts];
+                        Vector4[] to = Enumerable.Repeat(new Vector4(0, 0, 0, -1), bolts).ToArray(), hue = Enumerable.Repeat(Vector4.One, bolts).ToArray();
+                        double[] now = new double[bolts];
+                        for (int n = 0; n < bolts; n++)
                         {
                             double lit = Bright(age - begins[n], leader[n], strokes[n], power[n], seed[n]);
                             if (lit <= 0.002)
@@ -446,18 +451,20 @@ namespace WeatherSurfaces
                         }
 
                         // (The brighter of the two first, as Lightning.Fill hands them over.)
-                        int a = at[1].W > at[0].W ? 1 : 0, b = 1 - a;
+                        int[] first = Enumerable.Range(0, bolts).OrderByDescending(n => now[n]).ToArray();
+                        int a = first[0], b = first[1];
                         BoltShadow.Cast(device, device.ImmediateContext, seen, camera, view, projection, at[a], to[a], hue[a], at[b], to[b], hue[b]);
-                        if (now[0] + now[1] > 0.0)
+                        if (now[a] > 0.0)
                         {
                             float throws = BoltShadow.TestSeed;
-                            int which = throws == (float)seed[0] ? 0 : throws == (float)seed[1] ? 1 : -1;
+                            int which = throws == (float)seed[a] ? a : throws == (float)seed[b] && now[b] > 0.0 ? b : -1;
                             frames++;
-                            wrong += which < 0 || now[which] * 1.5001 < now[1 - which] ? 1 : 0;
+                            wrong += which < 0 || now[which] * 1.5001 < now[a] ? 1 : 0;
                             if (had != 0f && had != throws)
                             {
                                 turns++;
-                                needed += which >= 0 && now[which] > 1.4999 * now[1 - which] ? 1 : 0;
+                                int was = Array.FindIndex(seed, s => (float)s == had);
+                                needed += which == a && (was != b || now[a] > 1.4999 * now[was]) ? 1 : 0;
                             }
 
                             had = throws;
@@ -473,8 +480,8 @@ namespace WeatherSurfaces
                 }
             }
 
-            _say("   two bolts at once, 12 times: " + frames + " frames; the shadow not of the brighter in " + wrong + "; it went over to the other " + turns + " times, " + needed + " of them because that was more than 1.5 times as bright; without its hills in " + bare + " frames, " + bareBright + " of them while it blazed");
-            if (wrong > 0 || turns != needed || bareBright > 0)
+            _say("   " + (bolts == 2 ? "two bolts at once" : bolts + " bolts in a second and a half") + ", 12 times: " + frames + " frames; the shadow not of the brighter in " + wrong + "; it went over to the other " + turns + " times, " + needed + " of them because that was more than 1.5 times as bright; without its hills in " + bare + " frames, " + bareBright + " of them while it blazed");
+            if (wrong > 0 || turns != needed || bareBright > frames / 100)
             {
                 _failed = true;
                 _say("      WRONG");

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
@@ -37,6 +38,9 @@ namespace WeatherSurfaces
         }
 
         private static Skyline _sky;
+        // (What they are written into, used again: with the owner's lightning several bolts begin each second, and a hundred kilobytes thrown away for each would have the memory swept in play.)
+        private static readonly Stack<Vector4[]> Spare = new Stack<Vector4[]>();
+        private const double SlowRough = 8.0;           // milliseconds: if the rough one took that long the planet answers slowly, and it has to do
         private static Texture2D _skyPicture;
         private static ShaderResourceView _skyView;
 
@@ -64,18 +68,24 @@ namespace WeatherSurfaces
             if (ground == null)
                 return;
             bolt.Asked = true;
+            Vector4[] high = Spare.Count > 0 ? Spare.Pop() : new Vector4[SkyWays * SkyRings];
+            bolt.High = high;
             // (A thread of its own: with the pool's all busy the bolt could blaze before the hills were there, and shine through them. And a rough one first, for the same reason.)
             Task.Factory.StartNew(() =>
             {
                 try
                 {
-                    bolt.Sky = Work(bolt, centre, camera, ground, 4, 2);
-                    bolt.Sky = Work(bolt, centre, camera, ground, 1, 1);
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    bolt.Sky = Work(bolt, high, centre, camera, ground, 4, 2);
+                    if (watch.Elapsed.TotalMilliseconds < SlowRough || TestGround != null)
+                        bolt.Sky = Work(bolt, high, centre, camera, ground, 1, 1);
                 }
                 catch (Exception ex)
                 {
                     Plugin.Log("Shadows of lightning: the hills round a bolt could not be found out, it shines without them. " + ex.Message);
                 }
+
+                bolt.Done = true;
             }, TaskCreationOptions.LongRunning);
         }
 
@@ -102,7 +112,7 @@ namespace WeatherSurfaces
             return true;
         }
 
-        private static Skyline Work(Chosen bolt, Vector3D centre, Vector3D camera, Func<Vector3D, Vector3D> ground, int ways, int rings)
+        private static Skyline Work(Chosen bolt, Vector4[] into, Vector3D centre, Vector3D camera, Func<Vector3D, Vector3D> ground, int ways, int rings)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             Vector3D up = Vector3D.Normalize(bolt.Light - centre), to = camera - bolt.Light;
@@ -112,7 +122,7 @@ namespace WeatherSurfaces
             to.Normalize();
             Vector3D aside = Vector3D.Cross(up, to), foot = ground(bolt.Light);
             double tall = Math.Max(Vector3D.Dot((Vector3D)bolt.Tall, up), 1.0);
-            var line = new Skyline { Seed = bolt.Seed, Rough = ways > 1, Light = bolt.Light, Up = (Vector3)up, Toward = (Vector3)to, Aside = (Vector3)aside, Tall = (float)tall, High = new Vector4[SkyWays * SkyRings] };
+            var line = new Skyline { Seed = bolt.Seed, Rough = ways > 1, Light = bolt.Light, Up = (Vector3)up, Toward = (Vector3)to, Aside = (Vector3)aside, Tall = (float)tall, High = into };
             for (int w = 0; w < SkyWays; w += ways)
             {
                 // (By the middle of each place of the texture, so that it is read right between two.)
@@ -140,6 +150,14 @@ namespace WeatherSurfaces
             SharpDX.Utilities.Dispose(ref _skyView);
             SharpDX.Utilities.Dispose(ref _skyPicture);
             _sky = null;
+        }
+
+        // The bolt is over: what its skyline was written into is free for the next, if nobody writes there any more. (Under the gate, as everything that reads it.)
+        private static void Over(Chosen bolt)
+        {
+            if (bolt.Done && bolt.High != null && Spare.Count < 6)
+                Spare.Push(bolt.High);
+            bolt.High = null;
         }
     }
 }

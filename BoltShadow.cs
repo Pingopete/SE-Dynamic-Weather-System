@@ -95,6 +95,8 @@ namespace WeatherSurfaces
             public long LitAt;                          // when it was last lit
             public bool Asked;                          // its skyline is being worked out, or has been (BoltShadow.Hills.cs)
             public volatile Skyline Sky;
+            public Vector4[] High;                      // what that is written into
+            public volatile bool Done;                  // nobody writes there any more
             public float Peak;                          // the most light it has given at the camera
             public float Strength;                      // of its shadow, 0 to 1
             public Vector3D From, To, Light;            // its channel, and the place that the light is taken to come from
@@ -149,6 +151,7 @@ namespace WeatherSurfaces
                 {
                     if (_bolt == Bolts[k])
                         _bolt = NoBolt;
+                    Over(Bolts[k]);
                     Bolts.RemoveAt(k);
                 }
 
