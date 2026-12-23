@@ -72,6 +72,31 @@ namespace WeatherSurfaces
                     "it is a new object, sharing no field with the one it was copied from");
                 Equal(middle, back.Pack(), "copied out again at once");
 
+                // A state as the weather before 22 December 2026 left it, without the three fields that came then: out of a hot reload, and out of a save.
+                var plainly = new MemoryStream();
+                begun._air.StateIsOlder = true;
+                byte[] older = begun.Pack();
+                var shelved = new AirState();
+                shelved.Take(begun._air);
+                begun._air.StateIsOlder = false;
+                shelved.Write(new BinaryWriter(plainly));
+                plainly.Position = 0;
+                AirState again = AirState.Read(new BinaryReader(plainly));
+                WeatherMap over = Unpack(older, out why);
+                bool brought = over != null && over._air.StateIsOlder;
+                if (brought)
+                {
+                    over._air.Threads = QuickThreads;
+                    for (int n = 0; n < 40; n++)
+                        over.Step();
+                }
+
+                var on40 = new AirState();
+                if (brought)
+                    on40.Take(over._air);
+                Line(brought && !over._air.StateIsOlder && !on40.Astray() && over._air.LowCount > 0, "a state of the weather before this one is taken up, brought over at its first step, and goes on" + (over == null ? " (" + why + ")" : string.Empty));
+                Line(again.Older && again.Fits() && !again.Astray(), "and what a world saved of that one is known by its fields and fits");
+
                 // (What was found at the last step is not kept, and is found out again from the state, as it stands at the end of the step and not
                 // in the middle of it. So the map given out before the next step is not quite the last one: how far off it is, against what a step moves it.)
                 byte[] before = new byte[FN * 12], after = new byte[FN * 12], next = new byte[FN * 12];

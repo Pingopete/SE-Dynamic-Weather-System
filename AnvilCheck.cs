@@ -169,7 +169,7 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// A camera at the storm nearest to a place, some minutes on: it is found at the kept moment and followed. storm (latitude longitude), minutes, off (metres away), up (metres over the storm's cloud base; "ground": from the ground),
-        /// side (degrees from the way its anvil is drawn out: 90 square on to it), lens. The sun stands behind the camera's shoulder, so that one storm's life is seen in one light.
+        /// side (degrees from the way its anvil is drawn out: 90 square on to it), lens. With stand=1 the camera stays where it is at the kept moment, and the weather goes by it. The sun stands behind the camera's shoulder, so that one storm's life is seen in one light.
         /// </summary>
         private static void AnvilEye(WeatherMap map, Planned plan, TourView one)
         {
@@ -212,11 +212,13 @@ namespace WeatherSurfaces
             // (The camera stays by the storm and keeps the bearing that it had at the kept moment.)
             Vector3 along = cell.OwnAnvil.Radius > 0f ? cell.OwnAnvil.Along : cell.LeftAnvil.Along;
             int steps = (int)Math.Round(plan.Number("minutes", 0f) * 60.0 / map._air.Dt);
+            bool stands = plan.Number("stand", 0f) > 0.5f;
             if (steps > 0)
             {
                 map.Followed(steps, 1);
                 map.SatAsItIs();
-                Find();
+                if (!stands)
+                    Find();
             }
 
             Vector3 way = cell.Way;
