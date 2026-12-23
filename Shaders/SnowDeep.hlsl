@@ -29,8 +29,9 @@ StructuredBuffer<float4> Patches : register(t3);
 Texture2D<float> DepthAt : register(t4);
 Texture2D<float4> NormalAt : register(t5);
 Texture2D<float4> MarkAt : register(t6);
-Texture2D<float2> ShadeAt : register(t7);
+Texture2D<float4> ShadeAt : register(t7);
 Texture2D<float4> SoilColour : register(t8);
+Texture2D<float4> SnowNormal : register(t9);      // (the game's own picture of snow, only read: its crust, too fine for the heights)
 SamplerState Round : register(s0);
 SamplerState Clamped : register(s1);
 
@@ -135,7 +136,7 @@ float4 Laid(float2 p)
         [loop] for (int k = 0; k < 26; k++)
         {
             float high = Stands(p - way * far, ground);                  // (what stands up the wind)
-            if (high > 0.05) { float x = far / high; mostLee = max(mostLee, high * lerp(0.45, 1.0, smoothstep(0.0, 0.7, x)) * exp(-pow(x / 2.7, 1.6))); }
+            if (high > 0.05) { float x = far / high; mostLee = max(mostLee, high * lerp(0.72, 1.0, smoothstep(0.0, 0.8, x)) * exp(-pow(x / 2.7, 1.6))); }
             high = Stands(p + way * far, ground);                        // (and down the wind)
             if (high > 0.05) { float x = far / high; mostLuff = max(mostLuff, high * smoothstep(0.10, 0.55, x) * exp(-x * x / 1.1)); mostCut = max(mostCut, smoothstep(0.45, 0.05, x)); }
             far = far * 1.16 + 0.05;
@@ -159,7 +160,7 @@ float4 Laid(float2 p)
     float hollow = (GroundSmooth(p + float2(1.5, 0)) + GroundSmooth(p - float2(1.5, 0)) + GroundSmooth(p + float2(0, 1.5)) + GroundSmooth(p - float2(0, 1.5))) * 0.25 - ground;
     float edge = smoothstep(1.0, 0.9, 2.0 * max(abs(p.x), abs(p.y)) / (DRIFT * DRIFT_CELL));
     float blows = d_wind.z;
-    return lerp(float4(0, 1, 1, 0), float4((lee * 0.62 + luff * 0.42) * blows, (1.0 - 0.8 * cut * blows) * (1.0 - 0.65 * ends * blows), lerp(1.0, open, 1.0), hollow), edge);
+    return lerp(float4(0, 1, 1, 0), float4((lee * 0.62 + luff * 0.42) * blows, (1.0 - 0.8 * cut * blows) * (1.0 - 0.4 * ends * blows), lerp(1.0, open, 1.0), hollow), edge);
 }
 [numthreads(8, 8, 1)] void CSDrift(uint3 id : SV_DispatchThreadID)
 {
@@ -229,9 +230,9 @@ float Snow(float2 p, float t)
             float d = pow(pow(abs(f.x), 2.6) + pow(abs(f.y), 2.6), 1.0 / 2.6) + (0.06 * Lumps(p / 0.03) + 0.05 * Lumps(p / 0.012 + 5.0) * Holds(0.012, t)) * Holds(0.03, t);
             float wide = t / 0.06;
             down = max(down, smoothstep(1.30 * soft + wide, 0.62, d));
-            rim = max(rim, smoothstep(2.0 * soft + wide, 1.38 * soft, d) * smoothstep(0.98 * soft, 1.34 * soft, d) * (1.0 + 0.9 * Lumps(p / 0.045) + 0.5 * Lumps(p / 0.018)));
+            rim = max(rim, smoothstep(1.95 * soft + wide, 1.36 * soft, d) * smoothstep(1.0 * soft, 1.30 * soft, d) * saturate(0.55 + 1.3 * Lumps(p / 0.16 + 9.0)) * (1.0 + 0.7 * Lumps(p / 0.05) + 0.6 * Lumps(p / 0.022) + 0.4 * Lumps(p / 0.013)));
         }
-        lies += min(sink, 0.1) * 0.19 * rim * (1.0 - down) - sink * down * down * (3.0 - 2.0 * down);
+        lies += min(sink, 0.1) * 0.20 * rim * (1.0 - down) - sink * down * down * (3.0 - 2.0 * down);
     }
     return lies;
 }
@@ -245,7 +246,7 @@ float Snow(float2 p, float t)
     float lies = d_wind.w > 0.0 ? Snow(p, t) : 0.0, mesh = GroundMesh(p);
     // (Snow evens out the ground's own edges; where it runs out it dips under the ground, so that it ends in a ragged line and not in a step.)
     float bed = lerp(mesh, max(GroundSmooth(p), mesh - 0.6 * lies), saturate(lies / 0.10));
-    TopTo[int3(cell & (WIDE - 1), part.z)] = bed + lies - 0.045 * smoothstep(0.014, 0.0, lies);
+    TopTo[int3(cell & (WIDE - 1), part.z)] = bed + lies - 0.03 * smoothstep(0.016, 0.0, lies);
 }
 
 float Top(float2 p, float level)
@@ -334,12 +335,12 @@ float Shut(float3 p, float3 n)
     return 0.0;
 #else
     float shut = 0.0;
-    [loop] for (int d = 0; d < 8; d++)
+    [loop] for (int d = 0; d < 32; d++)
     {
         float2 to;
-        sincos((d + 0.37) * 0.7853982, to.y, to.x);
+        sincos((d + 0.37) * 0.19634954, to.y, to.x);
         float wall = Through(p + n * 0.03, normalize(float3(to, 0.12))), roof = Through(p + n * 0.03, normalize(float3(to * 0.5, 1.0)));
-        shut += (0.6 * saturate(1.0 - wall / 2.5) + 0.4 * saturate(1.0 - roof / 6.0)) / 8.0;
+        shut += (0.6 * saturate(1.0 - wall / 2.5) + 0.4 * saturate(1.0 - roof / 6.0)) / 32.0;
     }
     return shut;
 #endif
@@ -378,6 +379,8 @@ Kept PSSheet(Drawn i)
 {
     float far = Far(i.p.xy);
     float3 n = SnowWay(i.p.xy, far, ddx(i.p.xy), ddy(i.p.xy));
+    float3 crust = SnowNormal.Sample(Round, i.p.xy / 2.0).xyz * 2.0 - 1.0;
+    n = normalize(n + float3(-crust.x, crust.y, 0.0) * 0.45 / max(crust.z, 0.3));
     // What a hollow loses of the sky: how much higher it stands round about, at two distances.
     float shut = 0.0;
     float near_ = LevelAt(far);
@@ -416,10 +419,10 @@ float3 PlaceAt(float2 at, float depth)
 #ifndef STEPS
 #define STEPS 26
 #endif
-float2 PSShade(float4 at : SV_Position) : SV_Target
+float4 PSShade(float4 at : SV_Position) : SV_Target
 {
     float depth = DepthAt.Load(int3(at.xy, 0));
-    if (depth <= 0.0) return float2(1.0, 0.0);
+    if (depth <= 0.0) return float4(1, 0, 0, 0);
     float3 p = PlaceAt(at.xy, depth);
     float far = Far(p.xy), clear = 1.0;
 #ifndef TIMED
@@ -444,22 +447,24 @@ float2 PSShade(float4 at : SV_Position) : SV_Target
             inside += (s - was) * saturate(0.5 - over / 0.006);
             was = s;
             s = s * 1.17 + 0.006;
-            if (inside > 0.25) break;
+            if (inside > 0.32) break;
         }
-    return float2(lit * clear, exp(-inside / 0.05) * clear);
+    // The light that comes through: where the sun itself falls it counts for little, and the less of the sun there is the more, up to somewhat over what level snow has of it. It goes by how
+    // the place lies at large: so it begins gradually over a crest, with no line where the one ends and the other begins.
+    float l0 = min(ceil(base) + 1.0, LEVELS - 1.0), t = FINEST * exp2(l0);
+    float3 n = normalize(float3(Top(p.xy - float2(t, 0), l0) - Top(p.xy + float2(t, 0), l0), Top(p.xy - float2(0, t), l0) - Top(p.xy + float2(0, t), l0), 2.0 * t));
+    float faced = dot(n, d_sun.xyz), level = max(d_sun.z, 0.12);
+    float much = max(1.0 + 0.45 * smoothstep(0.0, 0.5, -faced) - saturate(faced) * lit / level, 0.0) * lerp(0.4, 1.0, 1.0 - lit);
+    return float4(lit * clear, exp(-inside / 0.08), much * clear / 1.5, 0.0);
 }
-// (Its colour: the red goes first. Kept as one number, how much is left at 5 cm to the e-th part.)
+// (Its colour: the red goes first. Kept as one number, how much is left if 8 cm took all but the e-th part.)
 float4 PSThrough(float4 at : SV_Position) : SV_Target
 {
     uint mark = (uint)(MarkAt.Load(int3(at.xy, 0)).a * 255.0 + 0.5);
     float4 kept = NormalAt.Load(int3(at.xy, 0));
     if (mark < 2u || kept.a < 0.5) discard;
-    float2 shade = ShadeAt.Load(int3(at.xy, 0));
-    if (shade.y < 0.02) discard;
-    float2 f = kept.xy * 4.0 - 2.0;
-    float e = dot(f, f), g = sqrt(1.0 - e / 4.0);
-    float3 v = float3(f * g, 1.0 - e / 2.0), n = v.x * d_right.xyz + v.y * d_above.xyz - v.z * d_ahead.xyz;
-    float faced = dot(n, d_sun.xyz);
-    float3 left = pow(shade.y, 0.05 / float3(0.020, 0.026, 0.036));
-    return float4(d_light.rgb * left * (d_light.w * (0.55 * smoothstep(0.02, 0.55, -faced) + saturate(faced) * (1.0 - shade.x))), 0.0);
+    float4 shade = ShadeAt.Load(int3(at.xy, 0));
+    if (shade.y * shade.z < 0.01) discard;
+    float3 left = pow(shade.y, 0.08 / float3(0.045, 0.054, 0.068));
+    return float4(d_light.rgb * left * (d_light.w * shade.z * 1.5 * max(d_sun.z, 0.12)), 0.0);
 }

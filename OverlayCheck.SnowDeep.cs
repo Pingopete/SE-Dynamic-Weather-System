@@ -45,6 +45,11 @@ namespace WeatherSurfaces
             new Stand { Name = "far", Eye = new Vector3(10f, -45f, 14f), At = new Vector3(-6f, 40f, 0f), Lens = 65f },
         };
 
+        private static readonly Snowy[] DeepSkies =
+        {
+            new Snowy { Name = "morning", Sun = Way(352, 19), Beam = new Vector3(0.80f, 0.65f, 0.47f), Zenith = new Vector3(0.028f, 0.056f, 0.135f), Horizon = new Vector3(0.105f, 0.120f, 0.155f), Glow = new Vector3(0.4f, 0.29f, 0.17f), Key = 0.50f },
+        };
+
         private struct DeepPart { public int X, Y, Level, P0, Wide, High, P1, P2; }
 
         /// <summary>`what`: pictures, times, walk, steady. `depths`: metres of snow, one after the other; 0 = the painted snow of today.</summary>
@@ -102,11 +107,11 @@ namespace WeatherSurfaces
                 adds.RenderTarget[0].SourceBlend = adds.RenderTarget[0].DestinationBlend = adds.RenderTarget[0].SourceAlphaBlend = adds.RenderTarget[0].DestinationAlphaBlend = BlendOption.One;
                 adds.RenderTarget[0].BlendOperation = adds.RenderTarget[0].AlphaBlendOperation = BlendOperation.Add;
                 BlendState add = Keep(held, new BlendState(device, adds));
-                ShaderResourceView soil = GamePicture(device, content, "Soil_cm.dds", true, held);
+                ShaderResourceView soil = GamePicture(device, content, "Soil_cm.dds", true, held), crust = GamePicture(device, content, "Snow_01_ForAxisXZ_ng.dds", false, held);
 
                 Paper[] made = new[] { Format.R32G32B32A32_Float, Format.R32G32B32A32_Float, Format.R32G32B32A32_Float, Format.R32G32B32A32_Float }.Select(one => Keep(held, new Paper(device, wide, high, one))).ToArray();
                 Paper[] kept = new[] { Format.R8G8B8A8_UNorm_SRgb, Format.R10G10B10A2_UNorm, Format.R8G8B8A8_UNorm }.Select(one => Keep(held, new Paper(device, wide, high, one))).ToArray();
-                Paper shade = Keep(held, new Paper(device, wide, high, Format.R8G8_UNorm)), none = Keep(held, new Paper(device, wide, high, Format.R8_UNorm)), lit = Keep(held, new Paper(device, wide, high, Format.R11G11B10_Float));
+                Paper shade = Keep(held, new Paper(device, wide, high, Format.R8G8B8A8_UNorm)), none = Keep(held, new Paper(device, wide, high, Format.R8_UNorm)), lit = Keep(held, new Paper(device, wide, high, Format.R11G11B10_Float));
                 Texture2D depthPicture = Keep(held, new Texture2D(device, new Texture2DDescription { Width = wide, Height = high, MipLevels = 1, ArraySize = 1, Format = Format.R32_Typeless, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.DepthStencil | BindFlags.ShaderResource }));
                 DepthStencilView depthInto = Keep(held, new DepthStencilView(device, depthPicture, new DepthStencilViewDescription { Dimension = DepthStencilViewDimension.Texture2D, Format = Format.D32_Float }));
                 ShaderResourceView depthFrom = Keep(held, new ShaderResourceView(device, depthPicture, new ShaderResourceViewDescription { Dimension = ShaderResourceViewDimension.Texture2D, Format = Format.R32_Float, Texture2D = new ShaderResourceViewDescription.Texture2DResource { MipLevels = 1 } }));
@@ -329,6 +334,7 @@ namespace WeatherSurfaces
                     c.PixelShader.SetShaderResource(0, ground.From);
                     c.PixelShader.SetShaderResource(2, tops.From);
                     c.PixelShader.SetShaderResource(8, soil);
+                    c.PixelShader.SetShaderResource(9, crust);
                 }
 
                 float depthNow = -1f;
@@ -451,6 +457,7 @@ namespace WeatherSurfaces
                         ps.SetSampler(s, smooth);
                     ps.SetSampler(13, smooth);
                     ps.SetShaderResource(8, null);
+                    ps.SetShaderResource(9, null);
                     ps.SetShaderResource(0, depthFrom);
                     for (int n = 0; n < 3; n++)
                         ps.SetShaderResource(1 + n, kept[n].From);
@@ -501,7 +508,7 @@ namespace WeatherSurfaces
                 }
 
                 float[] asked = depths.Split(',').Select(v => float.Parse(v, plain)).ToArray();
-                foreach (Snowy sky in skies.Split(',').Select(name => Skies.First(one => one.Name == name)))
+                foreach (Snowy sky in skies.Split(',').Select(name => DeepSkies.Concat(Skies).First(one => one.Name == name)))
                 {
                     skyCells = Still(SnowSkyCells(sky), 8, 8, Format.R32G32B32A32_Float, 16);
                     foreach (Stand stand in stands.Split(',').Select(name => DeepStands.First(one => one.Name == name)))
