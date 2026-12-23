@@ -40,7 +40,7 @@ namespace WeatherSurfaces
         {
             const float dt = 1f / 60f;
             float bright = WeatherState.SplashBright, opacity = WeatherState.SplashOpacity, facing = WeatherState.SplashFacing;
-            var ship = new Vector3(6f, 0f, 0f);
+            var ship = new Vector3(-6f, 0f, 0f);        // (into the rain, so that it lands on the wall)
             var moves = new[]
             {
                 new { Name = "walking along a wall at 4 m/s", From = new Vector3(-1.5f, 1.75f, -14f), Go = new Vector3(0f, 0f, 4f), Turned = 90f, Turns = 0f, Down = 5f, Nods = 0f, Ship = Vector3.Zero, Facade = true },
@@ -49,8 +49,8 @@ namespace WeatherSurfaces
                 new { Name = "looking down at one's feet, 120 degrees a second", From = new Vector3(-7f, 1.75f, -9f), Go = Vector3.Zero, Turned = 0f, Turns = 0f, Down = 5f, Nods = 120f, Ship = Vector3.Zero, Facade = false },
                 new { Name = "before the slope", From = new Vector3(3.5f, 1.9f, 4f), Go = new Vector3(1f, 1f, 0f), Turned = 90f, Turns = 0f, Down = 15f, Nods = 0f, Ship = Vector3.Zero, Facade = false },
                 new { Name = "along a window from outside", From = new Vector3(1.6f, 1.7f, -7f), Go = new Vector3(0f, 0f, 4f), Turned = 90f, Turns = 0f, Down = 0f, Nods = 0f, Ship = Vector3.Zero, Facade = false },
-                new { Name = "along a window from inside", From = new Vector3(5.8f, 1.7f, -6f), Go = new Vector3(0f, 0f, 2.5f), Turned = -90f, Turns = 0f, Down = 0f, Nods = 0f, Ship = Vector3.Zero, Facade = false },
-                new { Name = "on a ship going at 6 m/s", From = new Vector3(-6f, 1.75f, -8f), Go = Vector3.Zero, Turned = 90f, Turns = 0f, Down = 15f, Nods = 0f, Ship = ship, Facade = true },
+                new { Name = "along a window from inside", From = new Vector3(5.4f, 1.7f, -6.8f), Go = new Vector3(0f, 0f, 3f), Turned = -90f, Turns = 0f, Down = 0f, Nods = 0f, Ship = Vector3.Zero, Facade = false },
+                new { Name = "on a ship going at 6 m/s, before a wall", From = new Vector3(-1f, 1.75f, -8f), Go = Vector3.Zero, Turned = 80f, Turns = 0f, Down = 10f, Nods = 0f, Ship = ship, Facade = true },
             };
             try
             {
@@ -61,12 +61,13 @@ namespace WeatherSurfaces
                     foreach (var move in moves)
                     {
                         YardWith(move.Facade);
+                        few.Many = Math.Min(want.Many, move.Name.Contains("window") ? 1f : 0.35f);
                         _yardNet = null;
                         var then = new Dictionary<long, double>();
                         var byAngle = new double[6, 3];
                         double worst = 0.0, sum = 0.0, step = 0.0, twice = 0.0, half = 0.0;
                         int looked = 0, steps = 0, off = 0;
-                        for (int n = 0; n < 36; n++)
+                        for (int n = 0; n < (move.Name.Contains("window") ? 72 : 36); n++)
                         {
                             float t = n * dt;
                             YardMoment now = YardFrom(move.From + move.Go * t, move.Turned + move.Turns * t, move.Down + move.Nods * t);
@@ -104,25 +105,30 @@ namespace WeatherSurfaces
                                 for (int j = 0; j < seen.Count && alone; j++)
                                     alone = j == k || Math.Abs(seen[j].X - one.X) > 2.2f * wide || Math.Abs(seen[j].Y - one.Y) > 2.2f * wide;
                                 if (!alone) continue;
-                                double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
+                                double a = 0.0, b = 0.0, c = 0.0, d = 0.0, bShould = 0.0, dShould = 0.0;
+                                Vector3 way = all[k].At + (all[k].Rides ? now.Went : Vector3.Zero) - now.Eye;
+                                double leaves = YardLeft(all[k].Normal, way, 1f);
                                 for (int y = (int)(one.Y - wide); y <= (int)(one.Y + wide); y++)
                                     for (int x = (int)(one.X - wide); x <= (int)(one.X + wide); x++)
                                         if (x >= 0 && y >= 0 && x < into.Wide && y < into.Tall)
                                         {
-                                            int p = (x + y * into.Wide) * 3 + 1;
+                                            int p = (x + y * into.Wide) * 3;
                                             a += whole[p]; b += faded[p]; c += brighter[p]; d += thinner[p];
+                                            // (Pixel by pixel, for the shader leaves out every one that shows by less than 0.004.)
+                                            double shows = whole[p] / Math.Max(all[k].Red, 1e-6f);
+                                            bShould += shows * leaves >= 0.004 ? whole[p] * leaves : 0.0;
+                                            dShould += shows * 0.5 >= 0.004 ? whole[p] * 0.5 : 0.0;
                                         }
 
                                 // (Those of a mere few pixels, or nearly over, are nothing but the threshold under which a pixel is left out.)
                                 if (a < 20.0 * all[k].Red * all[k].Shows) continue;
-                                Vector3 way = all[k].At + (all[k].Rides ? now.Went : Vector3.Zero) - now.Eye;
-                                double left = b / a, should = YardLeft(all[k].Normal, way, 1f), wrong = Math.Abs(left - should);
+                                double left = b / a, should = bShould / a, wrong = Math.Abs(left - should);
                                 looked++;
                                 sum += wrong;
                                 worst = Math.Max(worst, wrong);
                                 off += wrong > 0.03 ? 1 : 0;
                                 twice = Math.Max(twice, Math.Abs(c / a - 2.0));
-                                half = Math.Max(half, Math.Abs(d / a - 0.5));
+                                half = Math.Max(half, Math.Abs(d - dShould) / a);
                                 int which = Math.Min((int)(Math.Asin(Math.Min(Math.Abs(Vector3.Dot(all[k].Normal, way)) / way.Length(), 1f)) * 180.0 / Math.PI / 15.0), 5);
                                 byAngle[which, 0]++;
                                 byAngle[which, 1] += left;
@@ -161,6 +167,68 @@ namespace WeatherSurfaces
             finally
             {
                 WeatherState.SplashBright = bright; WeatherState.SplashOpacity = opacity; WeatherState.SplashFacing = facing;
+                YardWith(false);
+            }
+        }
+
+        public static string TestSplashOld = "";        // another text of Splashes.hlsl, whole
+
+        // The very same splashes by another text of the shader and by this build's, with the controls so that nothing is changed (no fade, brightness and opacity 1): value by value of the picture.
+        private static void YardSame(Device device, DeviceContext context, RainDrops.Wanted want, Vector3 falls)
+        {
+            float bright = WeatherState.SplashBright, opacity = WeatherState.SplashOpacity, facing = WeatherState.SplashFacing;
+            WeatherState.SplashBright = WeatherState.SplashOpacity = 1f;
+            WeatherState.SplashFacing = 0f;
+            var views = new[]
+            {
+                new { Name = "the deck and a wall", At = YardFrom(new Vector3(-7f, 1.9f, -9f), 90f, 6f), Facade = true, Lamp = false },
+                new { Name = "the same by a lamp", At = YardFrom(new Vector3(-7f, 1.9f, -9f), 90f, 6f), Facade = true, Lamp = true },
+                new { Name = "straight down", At = YardFrom(new Vector3(-7f, 1.75f, -9f), 90f, 85f), Facade = true, Lamp = false },
+                new { Name = "a window from outside", At = YardFrom(new Vector3(1.4f, 1.7f, -5f), 90f, 0f), Facade = false, Lamp = false },
+                new { Name = "a window from inside", At = YardFrom(new Vector3(5.4f, 1.7f, -5f), -90f, 0f), Facade = false, Lamp = false },
+                new { Name = "the slope", At = YardFrom(new Vector3(3.5f, 1.9f, 4f), 90f, 12f), Facade = false, Lamp = false },
+            };
+            try
+            {
+                using (var into = new YardPicture(device, 1920, 1080))
+                    foreach (var view in views)
+                    {
+                        YardWith(view.Facade);
+                        _yardNet = null;
+                        _yardLampAt = view.Lamp ? (Vector3?)new Vector3(-2.5f, 2.6f, -9f) : null;
+                        YardSee(context, into, view.At, want.Lens, false);
+                        for (int n = 0; n < 18; n++)
+                            YardFrame(device, context, into, view.At, want, falls, 1f / 60f, false, false, null);
+                        Func<float[]> drawn = () =>
+                        {
+                            YardPaint(context, into, 0.1f, new Vector3(0.1f));
+                            YardFrame(device, context, into, view.At, want, falls, 0f, false, true, null);
+                            return YardRead(device, context, into);
+                        };
+                        float[] now = drawn();
+                        Splashes.DrawnBy(device, Text, TestSplashOld);
+                        float[] then = drawn();
+                        Splashes.DrawnBy(device, Text, null);
+                        WeatherState.SplashFacing = 1f;
+                        float[] faded = drawn();
+                        WeatherState.SplashFacing = 0f;
+                        YardPaint(context, into, 0.1f, new Vector3(0.1f));
+                        float[] bare = YardRead(device, context, into);
+                        int other = 0, painted = 0, fades = 0;
+                        for (int n = 0; n < now.Length; n++)
+                        {
+                            other += now[n] != then[n] ? 1 : 0;
+                            painted += now[n] != bare[n] ? 1 : 0;
+                            fades += now[n] != faded[n] ? 1 : 0;
+                        }
+
+                        YardJudge(other == 0 && painted > 1000 && fades > 100, "{0}: {1} values of the picture hold splashes; by the other text of the shader {2} of them differ (with the fade at 1, {3})", view.Name, painted, other, fades);
+                    }
+            }
+            finally
+            {
+                WeatherState.SplashBright = bright; WeatherState.SplashOpacity = opacity; WeatherState.SplashFacing = facing;
+                _yardLampAt = null;
                 YardWith(false);
             }
         }

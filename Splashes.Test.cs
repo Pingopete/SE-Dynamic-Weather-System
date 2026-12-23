@@ -541,6 +541,7 @@ namespace WeatherSurfaces
                         case "maps": YardOnMaps(device, context, want, falls); break;
                         case "leaves": YardLeaves(device, context, want, falls); break;
                         case "angles": YardAngles(device, context, want, falls); break;
+                        case "same": YardSame(device, context, want, falls); break;
                         case "facing": YardFacing(device, context, use, want, falls * pace); break;
                         case "look": YardLooks(device, context, use, want, falls * pace); break;
                         case "pictures": YardPictures(device, context, use, want, falls * pace); break;

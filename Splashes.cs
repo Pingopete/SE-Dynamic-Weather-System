@@ -316,6 +316,19 @@ namespace WeatherSurfaces
             return all;
         }
 
+        /// <summary>For the checks: drawn from now on by another text of Splashes.hlsl; null: by the build's own again.</summary>
+        internal static void DrawnBy(Device device, string sky, string text)
+        {
+            text = RainDrops.TextOf(sky) + "\n" + (text ?? ShaderText.Get("Splashes.hlsl"));
+            Drop(ref _strip); Drop(ref _draw);
+            using (ShaderBin.Built strip = ShaderBin.Compile(text, "VSSplash", "vs_5_0"))
+            using (ShaderBin.Built draw = ShaderBin.Compile(text, "PSSplash", "ps_5_0"))
+            {
+                _strip = new VertexShader(device, strip.Bytecode);
+                _draw = new PixelShader(device, draw.Bytecode);
+            }
+        }
+
         internal const float LifeIs = Life;
         internal static bool OnPane(in One one) => (one.Kind & 128) != 0;
 
