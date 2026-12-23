@@ -95,6 +95,8 @@ namespace WeatherSurfaces
                 bool ok = !asked("moves") || Moves(said);
                 if (asked("cost") && hardware)
                     Costs(said);
+                if (asked("starts") && hardware)
+                    Starts(said);
                 said.AppendLine(ok ? "DROP ROWS PASSED" : "DROP ROWS FAILED");
                 return said.ToString();
             }
@@ -356,21 +358,29 @@ namespace WeatherSurfaces
                 SetRows(new Mix());
                 Frames(130);
                 long back = full - OnTheCard();
+                said.AppendLine("  " + mix.Name.PadRight(32) + N(real / 1048576.0, "0").PadLeft(4) + " (" + N(meant / 1048576.0, "0") + ")   back at the defaults " + N(back / 1048576.0, "0").PadLeft(3) + "    " + N(card[50], "0.000") + "   " + N(work, "0.00") + "   " + N(waits[Goes / 2], "0.00"));
+            }
+        }
 
-                // From a start: nothing there, then the maps made at this setting straight away.
-                DropSim.Reset();
-                SharpDX.Direct3D11.DeviceContext now = _device.ImmediateContext;
-                now.ClearState();
-                now.Flush();
-                using (var device = _device.QueryInterface<SharpDX.DXGI.Device3>()) device.Trim();
-                System.Threading.Thread.Sleep(60);
-                long none = OnTheCard();
+        // The same for a start: nothing there, then the maps made at the setting straight away.
+        private static void Starts(StringBuilder said)
+        {
+            SetWeather(new Case { Falls = 1f });
+            said.AppendLine().AppendLine("what the windows' maps take of the card's memory by Windows' own count when the plugin starts at the setting, MB (as counted from their sizes):");
+            foreach (Mix mix in new[] { new Mix { Name = "defaults" }, new Mix { Name = "half", Maps = 3 }, new Mix { Name = "a third", Maps = 4 }, new Mix { Name = "a sixth", Maps = 6 }, new Mix { Name = "distant an eighth", Far = 7 },
+                new Mix { Name = "near half, distant a quarter", Maps = 3, Far = 5 }, new Mix { Name = "2 sets", Sets = 1 }, new Mix { Name = "1 set", Sets = 2 }, new Mix { Name = "fade from 4 m", Fade = 6 }, new Mix { Name = "defaults again" } })
+            {
+                // (Once through, so that all else it makes for itself is there before the count, and let go of again.)
                 SetRows(mix);
                 Frames(20);
-                long start = OnTheCard() - none;
-                SetRows(new Mix());
-                Frames(130);
-                said.AppendLine("  " + mix.Name.PadRight(32) + N(real / 1048576.0, "0").PadLeft(4) + " (" + N(meant / 1048576.0, "0") + ")   back at the defaults " + N(back / 1048576.0, "0").PadLeft(3) + "   takes from a start " + N(start / 1048576.0, "0").PadLeft(3) + "    " + N(card[50], "0.000") + "   " + N(work, "0.00") + "   " + N(waits[Goes / 2], "0.00"));
+                DropSim.Release();
+                _device.ImmediateContext.ClearState();
+                _device.ImmediateContext.Flush();
+                using (var device = _device.QueryInterface<SharpDX.DXGI.Device3>()) device.Trim();
+                System.Threading.Thread.Sleep(100);
+                long none = OnTheCard();
+                Frames(20);
+                said.AppendLine("  " + mix.Name.PadRight(32) + N((OnTheCard() - none) / 1048576.0, "0").PadLeft(4) + " (" + N(DropSim.PlanOf(mix.Maps, mix.Far, mix.Sets, mix.Fade).Bytes(3) / 1048576.0, "0") + ")");
             }
         }
 
