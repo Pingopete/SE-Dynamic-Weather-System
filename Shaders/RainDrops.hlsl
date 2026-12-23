@@ -293,15 +293,15 @@ float DropCarried(inout float3 p, bool flake, float own, out float faster)
     return shows;
 }
 
-// Which way and how far a drop so much faster than the field goes past the camera in one look, along the world's axes. Without a gust of its own, as all the others.
-float3 DropGoes(bool powder, bool flake, float faster)
+// Which way (gives back) and how far (`far`) a drop so much faster than the field goes past the camera in one look, along the world's axes. Without a gust of its own, as all the others.
+float3 DropGoes(bool powder, bool flake, float faster, out float far)
 {
-    float3 go = (powder ? dropPowderGo.xyz : dropGo.xyz) * (powder ? dropPowderGo.w : (flake ? dropLong.y : dropLong.x));
+    float3 go = powder ? dropPowderGo.xyz : dropGo.xyz;
+    far = powder ? dropPowderGo.w : (flake ? dropLong.y : dropLong.x);
     [branch] if (dropGust.x > 0.0)
     {
         float3 past = float3(dropPast.xy, powder ? dropPast.w : dropPast.z), now = past + float3(dropWind.xy * faster, 0.0);
-        go = (fallsSide.xyz * now.x + fallsNorth.xyz * now.y + fallsUp.xyz * now.z)
-            * ((powder ? dropPowderGo.w : (flake ? dropLong.y : dropLong.x)) / max(length(past), 0.5 * length(now) + 0.02));
+        go = (fallsSide.xyz * now.x + fallsNorth.xyz * now.y + fallsUp.xyz * now.z) / max(length(past), 0.5 * length(now) + 0.02);
     }
     return go;
 }
@@ -602,7 +602,9 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         stretched = DropFar(away, own1, least);
     longer *= stretched;
     float wide = max(own1, least * away);
-    float3 v = DropInView(at), go = DropInView(DropGoes(powder, flake, faster)) * (longer * 0.5);
+    float goesFar;
+    float3 v = DropInView(at), go = DropInView(DropGoes(powder, flake, faster, goesFar));
+    go *= goesFar * longer * 0.5;
     float3 a = v - go, b = v + go;
     float2 spare = (wide * 1.5) * sqrt(1.0 + lens.xy * lens.xy);
     if (max(a.z, b.z) < 0.2 || any(min(abs(a.xy) * sign(a.xy * b.xy) - lens.xy * a.z, abs(b.xy) - lens.xy * b.z) > spare))
@@ -809,7 +811,9 @@ DropSeen VSDrop(uint id : SV_VertexID)
     float longer = f16tof32(drop.kind & 0x7FFF), away = length(drop.at), own = (flake ? dropWide.y : dropWide.x) * DropSize((drop.kind >> 24) / 255.0, flake);
 
     // Its two ends: where it is at the beginning and at the end of one look. (What of it is behind the eye is cut off.)
-    float3 v = DropInView(drop.at), go = DropInView(DropGoes(powder, flake, f16tof32(drop.goes))) * (longer * 0.5);
+    float goesFar;
+    float3 v = DropInView(drop.at), go = DropInView(DropGoes(powder, flake, f16tof32(drop.goes), goesFar));
+    go *= goesFar * longer * 0.5;
     if (flake)
     {
         // (Each flake slides a way of its own as it comes down: no two go quite alike, unless they go past so fast that it does not show.)
