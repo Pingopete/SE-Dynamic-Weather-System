@@ -132,10 +132,10 @@ float3 SprayLeans(float3 at)
     return faces;
 }
 
-#define SPRAY_GUSTS 2.0
-#define SPRAY_GUSTS_WIDE 256.0
+#define SPRAY_GUSTS 4.0
+#define SPRAY_GUSTS_WIDE 128.0
 
-// The gusts, worked out for a net of places round the camera and not for each place of the picture: on a screen of 3840 by 2160 an eighth as many, and the smallest of the gusts are several times as large as its meshes.
+// The gusts, worked out for a net of places round the camera and not for each place of the picture: on a screen of 3840 by 2160 one for thirty, and the smallest of the gusts are eight times as wide as its meshes.
 [numthreads(8, 8, 1)]
 void CSSprayGusts(uint3 id : SV_DispatchThreadID)
 {
@@ -388,7 +388,7 @@ float3 SprayLit(float3 at, float3 dir)
     float passes = DropSky.SampleLevel(Smooth, clamp(8.0 + p.xy / fallsAt.w * 8.0, 0.5, 15.5) / float2(16.0, 17.0), 0).r;
     sky *= recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - passes);
     float towards = saturate(dot(dir, sun.xyz) * 0.5 + 0.5);
-    sunlight *= passes * (0.7 + 1.8 * towards * towards * towards * towards);
+    sunlight *= passes * (0.7 + 0.7 * towards * towards * towards * towards);      // (no more than that: with the sun low under thick cloud a whole field of it glowed brighter than the sky behind it)
     [branch] if (tuneC.w > 0.5 && dot(sunlight, 1.0) > 0.02 * dot(sky, 1.0))
         sunlight *= VolumeSun(at, false);
     int count = (int)(falls4.y + 0.5);
@@ -412,10 +412,11 @@ float3 SprayLit(float3 at, float3 dir)
 float SprayBack(int2 here, float3 x, float3 way, float3 upIs, float deep, float through)
 {
     int2 last = (int2)spraySize.zw - 1;
-    float mean = deep * 0.26;
-    [unroll] for (int part = 0; part < 2; part++)
+    static const float2 parts[4] = { float2(0.14, 0.26), float2(0.48, 0.24), float2(0.96, 0.23), float2(1.9, 0.27) };     // (how far back, in lengths of the way through it, and how much of what is seen lies round there)
+    float mean = 0.0;
+    [unroll] for (int part = 0; part < 4; part++)
     {
-        float back1 = (part == 0 ? 0.6 : 1.4) * through, there1 = deep;
+        float back1 = parts[part].x * through, there1 = deep;
         float3 on = x - way * back1;
         on += upIs * (dot(x, upIs) - dot(on, upIs));        // (kept to the level of the surface)
         [branch] if (on.z > 0.3 && back1 > 0.1)
@@ -425,10 +426,11 @@ float SprayBack(int2 here, float3 x, float3 way, float3 upIs, float deep, float 
             {
                 SprayAt before = SprayUnpacked(SprayFrom.Load(int3(there, 0)));
                 float off = before.near * on.z;     // 1: it is the same surface; less: that has ended there; more: something stands before it
-                there1 = off > 1.12 ? deep : off < 0.88 ? 0.0 : before.deep;
+                float under = (1.0 - 1.0 / max(off, 1e-3)) * dot(on, upIs);      // how much lower what is seen there lies, metres: beside a crate that is the deck it stands on
+                there1 = off > 1.12 ? deep : off < 0.88 || under > 0.25 + 0.15 * back1 ? 0.0 : before.deep;
             }
         }
-        mean += there1 * 0.37;
+        mean += there1 * parts[part].y;
     }
     return mean;
 }
@@ -448,8 +450,9 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
     float most = 0.0, ahead = solid;
 
     // Over its own surface.
-    [branch] if (own.deep > 0.0 || own.near > 0.0 && own.sine < 0.7)
-        most = SprayBack(here, v * solid, v / slant, upIs, own.deep, min(1.0 / own.sine, SprayLongest) * sprayLook.x) * SprayLong(own.sine, own.sine * slant * solid);
+    float through = SprayLong(own.sine, own.sine * slant * solid);
+    [branch] if (own.near > 0.0 && (own.deep > 0.0 ? 2.0 * own.deep : own.sine < 0.7 ? sprayLook.y * (1.0 + sprayFoot.w) : 0.0) * through > SprayLeast)       // (or too little to be seen, even with more of it further back)
+        most = SprayBack(here, v * solid, v / slant, upIs, own.deep, min(1.0 / own.sine, SprayLongest) * sprayLook.x) * through;
 
     // Over one further down the picture that the line has passed: of all of them the one there is most of.
     [branch] if (any(down != 0.0))
@@ -486,7 +489,7 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
             }
         }
 
-        [branch] if (best > 0)
+        [branch] if (best > 0 && bestMost > 0.5 * SprayLeast)
         {
             // And that one again with its edge found to the pixel: between the place that is on the surface and the one next to it that is not. (By whole places the haze over an edge jumped as the camera moved.)
             int2 there = (int2)round(here + down * best);
@@ -506,7 +509,8 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
             float rises = dot(upIs, SprayWay(lerp((float2)from, (float2)to, upper) + 0.5) - q);
             float ends = min(drop > rises * 1.0001 ? off * drop / (drop - rises) : 1e6, min(solid, 2.0 * off + 2.0));
             float high = dot(upIs, v - q) * ends - drop * (ends - off);
-            float deep = SprayBack(there, q * off, q / length(q), upIs, a.deep, min(1.0 / a.sine, SprayLongest) * sprayLook.x);
+            float deep = SprayBack(there, q * off, q / length(q), upIs, a.deep, max(min(1.0 / a.sine, SprayLongest) * sprayLook.x, 4.0));
+            deep *= saturate((deep / max(a.deep, 1e-6) - 0.26) / 0.74);      // (the wind takes it off a small thing, a crate, a man's head, before there is a layer of it to stand over that: it takes some two metres of the way the look goes)
             float over = deep * SprayLong(a.sine, a.sine * length(q) * off) * exp(-max(high, 0.0) / sprayLook.x) * saturate((46.0 - best) / 12.0);
             if (over > most)
             {
@@ -522,7 +526,7 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
     [branch] if (hides > 0.003)
     {
         float3 at = SprayWorld(v) * ahead, dir = at / max(length(at), 1e-3);
-        light = SprayLit(at, dir);
+        light = SprayLit(at - dir * min(0.1 * length(at), 1.25), dir);      // (from a little before where the look ends: that may be the face of a wall, and whether a lamp's light gets there is asked by whole blocks)
         float3 p = float3(dot(at, fallsSide.xyz), dot(at, fallsNorth.xyz), dot(at, fallsUp.xyz));
         hides *= DropLeft(dir, (SprayPixel(here) + 0.5) / spraySize.xy, length(at), falls.z > 0.5 ? DropFallen(p) : sprayMore.w);
         if (BadWeatherPixel(float4(light, hides)))

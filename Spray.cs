@@ -27,7 +27,7 @@ namespace WeatherSurfaces
     internal static unsafe class Spray
     {
         private const int Cell = 4, Tile = 8;       // (SPRAY_CELL, SPRAY_TILE)
-        private const int Gusts = 256;              // (SPRAY_GUSTS_WIDE)
+        private const int Gusts = 128;              // (SPRAY_GUSTS_WIDE)
         private const int Orders = 32;              // bytes: what is drawn (corners, tiles, 0, 0), and from 16 on how much work there is (groups, 1, 1)
         private const float High = 0.22f;           // metres: the height over which it thins to about a third
         private const float Deep = 0.0135f;         // how much of what is under it it hides from straight above, in the hardest rain
