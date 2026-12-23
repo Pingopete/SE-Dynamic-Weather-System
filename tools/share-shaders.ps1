@@ -84,7 +84,12 @@ public static class WsShareShaders {
         held = null;
         try {
             string path = (string)pathOf.Invoke(null, new object[] { source, entry, profile });
-            if (own != null && Whole(path)) Put(path, Path.Combine(own, Path.GetFileName(path)));
+            if (own != null && Whole(path)) {
+                // (One in the pool that is cut off, after the computer went down say, makes way: it was left there for good, and everybody built that shader anew.)
+                string there = Path.Combine(own, Path.GetFileName(path));
+                if (File.Exists(there) && !Whole(there)) File.Delete(there);
+                Put(path, there);
+            }
         } catch { }
         finally { try { claim.ReleaseMutex(); claim.Dispose(); } catch { } }
     }
@@ -138,19 +143,20 @@ public static class WsShareShaders {
         } catch { }
     }
 
-    public static void PassBefore(string passDir) {
+    // Only the one pass that is asked for. (All of them were copied: the folder keeps the newest forty, so those of the player's own earlier builds would have been thrown out for passes of the test copies.)
+    static string NameOfPass(object plan) { return (string)plan.GetType().GetField("Fingerprint", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).GetValue(plan) + ".pass"; }
+
+    public static void PassBefore(string passDir, object plan) {
         try {
-            foreach (string file in Directory.GetFiles(passes, "*.pass")) {
-                string to = Path.Combine(passDir, Path.GetFileName(file));
-                if (File.Exists(to)) continue;
-                Directory.CreateDirectory(passDir);
-                if (Put(file, to)) PassRead++;
-            }
+            string name = NameOfPass(plan), from = Path.Combine(passes, name), to = Path.Combine(passDir, name);
+            if (File.Exists(to) || !File.Exists(from)) return;
+            Directory.CreateDirectory(passDir);
+            if (Put(from, to)) PassRead++;
         } catch { }
     }
 
-    public static void PassAfter(string passDir) {
-        try { foreach (string file in Directory.GetFiles(passDir, "*.pass")) Put(file, Path.Combine(passes, Path.GetFileName(file))); } catch { }
+    public static void PassAfter(string passDir, object plan) {
+        try { string name = NameOfPass(plan); if (File.Exists(Path.Combine(passDir, name))) Put(Path.Combine(passDir, name), Path.Combine(passes, name)); } catch { }
     }
 }
 '@

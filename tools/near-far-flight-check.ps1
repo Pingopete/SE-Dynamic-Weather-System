@@ -20,8 +20,10 @@ param(
     [int]$Wide = 1368,
     [string]$MeasuredBy = "",   # the build whose FlightCompare counts (else the one that draws): to hold an older build against the same measure
     [switch]$Lines,         # every picture's own numbers
-    [string]$Keep = ""      # a folder for the pictures and the files of what was seen (else they are thrown away)
+    [string]$Keep = "",     # a folder for the pictures and the files of what was seen (else they are thrown away)
+    [switch]$Hardware, [switch]$Software      # on the card inside a turn on it; three minutes there, very long in software (tools\on-card.ps1)
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 # Where each scene is looked at from, and the most squares to a thousand that may jump and stand apart.
@@ -42,7 +44,7 @@ try {
         foreach ($one in "true", "new") {
             $block = if ($one -eq "true") { 1 } else { 0 }
             $warm = if ($one -eq "true") { 0 } else { 60 }
-            $set = "Sky.TestHardware=1,Sky.TestTrue=1,Sky.TestWide=$Wide,Sky.TestBlock=$block,Sky.TestFlicker=245,Sky.TestFlight=$Flight,Sky.TestFlightSeen=1,Sky.TestKeep=0,Sky.TestScene=$scene,Sky.TestClockRate=1,$place,Sky.TestWarm=8,Sky.TestDrawWarm=$warm,Sky.TestTime=0,Sky.TestDrawWaits=0"
+            $set = "Sky.TestHardware=$(if ($Hardware) { 1 } else { 0 }),Sky.TestTrue=1,Sky.TestWide=$Wide,Sky.TestBlock=$block,Sky.TestFlicker=245,Sky.TestFlight=$Flight,Sky.TestFlightSeen=1,Sky.TestKeep=0,Sky.TestScene=$scene,Sky.TestClockRate=1,$place,Sky.TestWarm=8,Sky.TestDrawWarm=$warm,Sky.TestTime=0,Sky.TestDrawWaits=0"
             # (Each in a process of its own: storm-check.ps1 sets the plugin's test fields, and a second picture in the same process would begin with the first one's photographs.)
             $said = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "storm-check.ps1") -PluginDll $PluginDll -GameBin $GameBin -Live -SettingsFile (Join-Path $work "$one.txt") -Tag "-$scene-$one" -Places 5 -Out $work -Steps 600 -Set $set
             if (-not (Test-Path (Join-Path $work "storm-$scene-$one.seen"))) { $said | Write-Output; throw "no picture was drawn (scene $scene, $one)" }

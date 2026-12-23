@@ -81,8 +81,10 @@ light-swap       | light-check.ps1          | -What swap | draw | 10 | 2
 light-moves      | light-check.ps1          | -What moves | draw | 4 | 2
 light-same       | light-check.ps1          | -What same | draw | 8 | 2
 light-cubes      | light-check.ps1          | -What cubes | draw | 100 | 2
+near-far-flight  | near-far-flight-check.ps1 |  | draw | 173 | 4
 # Not here, each by hand through card.ps1: light-check -What few and -What lean (about a quarter of an hour each on the card, WS_CARD_SHARE=1);
-# light-check -What pace and -What links (they hold real times of the card against each other: the card alone, without WS_CARD_SHARE; links needs WS_LIGHT_WAS_LINKS).
+# light-check -What pace and -What links (they hold real times of the card against each other: the card alone, without WS_CARD_SHARE; links needs WS_LIGHT_WAS_LINKS);
+# light-check -What draw (its cost and pictures, long); pack-check and dome-compare (they hold two builds against each other).
 light-often      | light-check.ps1          | -What often | draw | 40 | 2
 fault            | fault-check.ps1          |  | draw | 136 | 4
 '@
