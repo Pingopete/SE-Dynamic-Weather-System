@@ -4318,6 +4318,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             LightLattice.Shaders(into);     // (the light from all round: LightLattice.cs)
             MoonShaders(into);              // (the shadows by moonlight: MoonShadow.cs, SkyMoon.cs)
             BoltShadow.Shaders(into);       // (the shadows of lightning: BoltShadow.cs)
+            SnowBed.Shaders(into);          // (the ground under lying snow: SnowBed.cs)
             Borders.Shaders(into);          // (the view of where one way of drawing ends and the next begins: Borders.cs)
             CloudDraw.Shaders(into);        // (the new drawing of the cloud: the near rays, the map and the cut, CloudDraw.cs)
         }

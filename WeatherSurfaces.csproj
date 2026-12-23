@@ -90,6 +90,8 @@
     <EmbeddedResource Include="Shaders\SurfaceLean.hlsli" LogicalName="SurfaceLean.hlsli" />
     <EmbeddedResource Include="Shaders\LightLattice.hlsl" LogicalName="LightLattice.hlsl" />
     <EmbeddedResource Include="Shaders\SnowLight.hlsli" LogicalName="SnowLight.hlsli" />
+    <EmbeddedResource Include="Shaders\SnowBed.hlsl" LogicalName="SnowBed.hlsl" />
+    <EmbeddedResource Include="Shaders\SnowBed.hlsli" LogicalName="SnowBed.hlsli" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Drawing" />
