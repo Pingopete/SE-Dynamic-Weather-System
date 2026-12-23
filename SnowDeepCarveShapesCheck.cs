@@ -238,6 +238,34 @@ namespace WeatherSurfaces
 
         private static void Bodies()
         {
+            foreach (string file in new[] { @"Models\Characters\Astronaut\SE_astronaut.mwm", @"Models\Characters\Astronaut\Female\SE_astronaut.mwm" })
+            {
+                var model = new MyModel(file);
+                model.LoadData();
+                model.LoadAnimationData(true);
+                var bones = SnowDeepPrintsCheck.BonesOf(model);
+                var at = new Dictionary<int, List<Vector3>>();
+                for (int t = 0; t < model.GetTrianglesCount(); t++)
+                {
+                    var w = model.GetBoneIndicesWeights(t);
+                    if (w == null) { _say("no weights"); break; }
+                    void One(int v, Vector4UByte i, Vector4 k)
+                    {
+                        int best = 0; for (int n = 1; n < 4; n++) if (k[n] > k[best]) best = n;
+                        if (!at.TryGetValue(i[best], out var l)) at.Add(i[best], l = new List<Vector3>());
+                        l.Add(model.GetVertex(v));
+                    }
+                    var tri = model.GetTriangle(t);
+                    One(tri.I0, w.Value.Vertex0.Indices, w.Value.Vertex0.Weights); One(tri.I1, w.Value.Vertex1.Indices, w.Value.Vertex1.Weights); One(tri.I2, w.Value.Vertex2.Indices, w.Value.Vertex2.Weights);
+                }
+                foreach (var b in bones)
+                {
+                    Vector3 p = b.GetAbsoluteRigTransform().Translation;
+                    string has = "";
+                    if (at.TryGetValue(b.Index, out var l)) { Vector3 lo = l[0], hi = l[0]; foreach (var v in l) { lo = Vector3.Min(lo, v); hi = Vector3.Max(hi, v); } has = l.Count + " from " + F(lo.X) + " " + F(lo.Y) + " " + F(lo.Z) + " to " + F(hi.X) + " " + F(hi.Y) + " " + F(hi.Z); }
+                    if (has != "" && !b.Name.Contains("RigR") && !b.Name.Contains("Index") && !b.Name.Contains("Ring") && !b.Name.Contains("Midd") && !b.Name.Contains("Litt")) _say(b.Index + " " + b.Name + " < " + b.Parent?.Name + " at " + F(p.X) + " " + F(p.Y) + " " + F(p.Z) + "   " + has);
+                }
+            }
         }
 
         // ---- both drawn from below, and compared -------------------------------------------------------------------------
@@ -275,12 +303,12 @@ namespace WeatherSurfaces
                 {
                     piece.Model.Placed(piece, placed);
                     // (No bounds: everything is drawn, nothing taken for hidden.)
-                    full.Add(placed, piece.Model.Points.Length, piece.Model.Corners, piece.Model.Corners.Length, all, new Vector3(-1e4f), new Vector3(1e4f));
+                    full.Add(placed, piece.Model.Points.Length, piece.Model.Corners, piece.Model.Corners.Length, all, lows, highs, true);
                     all += piece.Model.Triangles;
                 }
 
                 var skin = new SnowDeepCarve.FromBelow(down, lows, highs, cell, 40000000);
-                skin.Add(job.Points, job.Points.Length, job.Corners, job.Corners.Length, 0, new Vector3(-1e4f), new Vector3(1e4f));
+                skin.Add(job.Points, job.Points.Length, job.Corners, job.Corners.Length, 0, lows, highs, true);
                 float bottom = float.MaxValue;
                 for (int n = 0; n < full.Wide * full.Deep; n++)
                     bottom = Math.Min(bottom, full.High[n]);

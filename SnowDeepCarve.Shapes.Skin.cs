@@ -277,9 +277,9 @@ namespace WeatherSurfaces
             }
 
             /// <summary>Lays these triangles in, numbered from `first` on. `low`, `high`: their bounds, in the thing's own metres.</summary>
-            public void Add(Vector3[] points, int pointsMany, int[] corners, int cornersMany, int first, Vector3 low, Vector3 high)
+            public void Add(Vector3[] points, int pointsMany, int[] corners, int cornersMany, int first, Vector3 low, Vector3 high, bool whole = false)
             {
-                if (!Shows(low, high, out int x0, out int y0, out int x1, out int y1))
+                if (!Shows(low, high, out int x0, out int y0, out int x1, out int y1) && !whole)
                     return;
                 if (_seen.Length < pointsMany)
                     _seen = new Vector3[Math.Max(pointsMany, _seen.Length * 2)];
@@ -293,7 +293,8 @@ namespace WeatherSurfaces
 
                 for (int t = 0; t < cornersMany; t += 3)
                     Lay(ref _seen[corners[t]], ref _seen[corners[t + 1]], ref _seen[corners[t + 2]], first + t / 3);
-
+                if (whole)
+                    return;         // (nothing is to be hidden by it: checks)
                 for (int ty = y0; ty <= y1; ty++)
                     for (int tx = x0; tx <= x1; tx++)
                     {
