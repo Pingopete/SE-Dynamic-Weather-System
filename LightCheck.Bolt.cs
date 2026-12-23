@@ -230,7 +230,7 @@ namespace WeatherSurfaces
                     new Strike { Name = "a ship, a bolt 300 m off, walking and turning", File = "moves", Eye = shipEye, To = craft + new Vector3D(0, 1, 0), Foot = Beyond(shipEye, craft, 300, 16), Goes = new Vector3D(0.35, 0, 0.1), Turns = 0.6 },
                     new Strike { Name = "six grids, a bolt 300 m off", File = "six-grids", Eye = front, To = house, Foot = Beyond(front, house, 300, -14), Time = true, Many = true },
                 };
-                byte[] asking, struck, fetching, struckFetching;
+                byte[] asking, struck, fetching, struckFetching, snowing, struckSnowing, struckSnowingFetching;
                 byte[] Of(int which)
                 {
                     using (ShaderBin.Built built = ShaderBin.Compile(LightFew.LightingText(vanilla, which), "__pixel_shader", "ps_5_0"))
@@ -245,6 +245,11 @@ namespace WeatherSurfaces
                 asking = Of(1);
                 struckFetching = Of(4);
                 struck = Of(5);
+                // (And with the light in lying snow as well: the two were made apart, and each has its lines in the same text.)
+                snowing = Of(3);
+                struckSnowing = Of(7);
+                struckSnowingFetching = Of(6);
+                _boltSnow = new[] { snowing, struckSnowing, struckSnowingFetching };
                 for (int n = 0; n < 600 && !BoltShadow.Ready(device); n++)
                     Thread.Sleep(50);
                 BoltShadow.TestGround = at =>
@@ -310,7 +315,7 @@ namespace WeatherSurfaces
         // Some frames one after another with the camera going on and turning: what share of its light each place on the ground keeps in the shade, held against the same place a frame before. Nothing in the world moves, so whatever changes there crawls.
         private static void BoltMoves(Device device, Strike strike, Pictured p, byte[] asking, byte[] struck, byte[] fetching, byte[] struckFetching, string folder, bool hardware)
         {
-            const int w = FewWide, h = FewHigh;
+            int w = FewWide, h = FewHigh;
             double tanX = Math.Tan(strike.Wide * Math.PI / 360.0), tanY = tanX * h / w;
             float[] had = null, hadDepth = null;
             Vector3D hadEye = default;
@@ -499,10 +504,12 @@ namespace WeatherSurfaces
             }
         }
 
+        private static byte[][] _boltSnow;
+
         private static void BoltOne(Device device, Strike strike, Pictured p, byte[] asking, byte[] struck, byte[] fetching, byte[] struckFetching, string folder, bool hardware)
         {
             const double near = 0.05;
-            const int wide = FewWide, high = FewHigh;
+            int wide = FewWide, high = FewHigh;
             int hadThings = Things.Count;
             if (strike.Many)
                 foreach (Vector3D at in new[] { Base.At(-40, 0, 60), Base.At(-30, 0, 120), Base.At(120, 0, 110), Base.At(70, 0, 160) })
@@ -704,12 +711,70 @@ namespace WeatherSurfaces
                 BoltSave(Path.Combine(folder, strike.File + "-now.ppm"), after, p, shown, strike, look, tanX, tanY, near, flash, foot);
                 _say("   " + strike.Name + ": the light on what is seen, now against before " + F(Mean(after, p) / Math.Max(Mean(before, p), 1e-9), "0.0000") + " (straight " + F(behind.Straight) + ", thrown about " + F(behind.Round) + "); the shader " + (told ? "for a flash" : "of every other frame")
                     + (told || strike.Bolt ? "" : "; " + before.Zip(after, (a, b) => a != b).Count(d => d) + " pixels differ"));
+                // With the light in lying snow: asked for nothing it is the same picture; asked for something ($env:WS_LIGHT_SNOW, which lays snow in the view as well) the shadow is there all the same.
+                Buffer SnowNumbers(float[] ask)
+                {
+                    var numbers = new float[ShelterFeed.FloatCount];
+                    Array.Copy(ask, 0, numbers, ShelterFeed.SnowLightIndex, 3);
+                    numbers[ShelterFeed.SnowLightIndex + 3] = 1f;
+                    return Own(Buffer.Create(device, numbers, new BufferDescription(numbers.Length * 4, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)));
+                }
+
+                PixelShader snowy = Own(new PixelShader(device, _boltSnow[0])), withSnowy = Own(new PixelShader(device, _boltSnow[1])), withSnowyFetching = Own(new PixelShader(device, _boltSnow[2]));
+                Buffer noSnow = SnowNumbers(new float[3]), snowAsked = SnowNumbers(SnowAsked ?? new float[3]);
+                void Snowed(PixelShader by, Buffer numbers, bool few = false)
+                {
+                    c.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, numbers);
+                    Lit(by, few);
+                }
+
+                if (told)
+                {
+                    Snowed(withSnowy, noSnow);
+                    c.ClearState();
+                    Vector3[] idle = Read(device, target, wide, high);
+                    int off = 0;
+                    float most = 0f;
+                    for (int k = 0; k < idle.Length; k++)
+                        if (idle[k] != after[k])
+                        {
+                            off++;
+                            most = Math.Max(most, (idle[k] - after[k]).AbsMax() / Math.Max(after[k].AbsMax(), 1e-6f));
+                        }
+                    _say("      with the light in lying snow, asked for nothing: " + off + " pixels differ, by " + F(100.0 * most, "0.00") + "% at the most");
+                    _failed |= off > 2e-5 * idle.Length || most > 0.03f;
+                    if (SnowAsked != null)
+                    {
+                        Buffer had = longer;
+                        longer = null;
+                        Snowed(snowy, snowAsked);
+                        c.ClearState();
+                        Vector3[] lies = Read(device, target, wide, high);
+                        longer = had;
+                        Snowed(withSnowy, snowAsked);
+                        c.ClearState();
+                        Vector3[] both = Read(device, target, wide, high);
+                        BoltSave(Path.Combine(folder, strike.File + "-snow-now.ppm"), both, p, shown, strike, look, tanX, tanY, near, flash, foot);
+                        // (Where the shadow takes most of the light off without the snow's, it has to with it.)
+                        long dark = 0, kept = 0;
+                        for (int k = 0; k < both.Length; k++)
+                            if (Lum((Vector3D)after[k]) < 0.5 * Lum((Vector3D)before[k]))
+                            {
+                                dark++;
+                                kept += Lum((Vector3D)both[k]) < 0.65 * Lum((Vector3D)lies[k]) ? 1 : 0;
+                            }
+                        _say("      asked for " + string.Join(":", SnowAsked.Select(v => F(v, "0.##"))) + ": " + F(100.0 * both.Where((v, k) => v != after[k]).Count() / both.Length, "0.0") + "% of the pixels have light in snow; of " + dark + " in the shadow " + F(100.0 * kept / Math.Max(dark, 1), "0.0") + "% are in it with that too; "
+                            + both.Count(v => !v.IsValid() || v.Min() < 0f) + " out of range");
+                        _failed |= dark > 1000 && kept < 0.9 * dark || both.Any(v => !v.IsValid() || v.Min() < 0f);
+                    }
+                }
+
                 if (strike.Bolt)
                     BoltTruth(device, strike, look, tanX, tanY, near, p, flash, foot, folder);
                 if (hardware && strike.Time)
                 {
                     // In turns, the quickest of the middles.
-                    double was = 1e9, now = 1e9, wasFew = 1e9, nowFew = 1e9, pass = 1e9, calm = 1e9;
+                    double was = 1e9, now = 1e9, wasFew = 1e9, nowFew = 1e9, pass = 1e9, calm = 1e9, snowWas = 1e9, snowNow = 1e9;
                     void Again()
                     {
                         BoltShadow.TestForget();
@@ -725,6 +790,14 @@ namespace WeatherSurfaces
                         wasFew = Math.Min(wasFew, Timed(device, 20, () => Lit(fetches, true), () => c.ClearState()));
                         WeatherState.PerfLightPixels = 0;
                         longer = had;
+                        if (SnowAsked != null)
+                        {
+                            snowNow = Math.Min(snowNow, Timed(device, 20, () => Snowed(told ? withSnowy : snowy, snowAsked), () => c.ClearState()));
+                            longer = null;
+                            snowWas = Math.Min(snowWas, Timed(device, 20, () => Snowed(snowy, snowAsked), () => c.ClearState()));
+                            longer = had;
+                        }
+
                         now = Math.Min(now, Timed(device, 20, () => Lit(told ? with : asks), () => c.ClearState()));
                         WeatherState.PerfLightPixels = 1;
                         nowFew = Math.Min(nowFew, Timed(device, 20, () => Lit(told ? withFetching : fetches, true), () => c.ClearState()));
@@ -746,7 +819,7 @@ namespace WeatherSurfaces
 
                     double goesOn = watch.Elapsed.TotalMilliseconds / 200.0;
                     _say("      cost: the picture of the shadow " + F(pass, "0.000") + " ms (" + F(calm, "0.000") + " for nothing); the lighting " + F(was, "0.000") + " ms before, " + F(now, "0.000") + " now; with bounce light for half the pixels " + F(wasFew, "0.000") + " and " + F(nowFew, "0.000")
-                        + "; the drawing thread " + F(goesOn, "0.000") + " ms to hand it over, " + F(hand, "0.000") + " in the first frame of a bolt");
+                        + "; the drawing thread " + F(goesOn, "0.000") + " ms to hand it over, " + F(hand, "0.000") + " in the first frame of a bolt" + (SnowAsked != null ? "; the lighting with the light in snow " + F(snowWas, "0.000") + " before, " + F(snowNow, "0.000") + " now" : ""));
                 }
 
                 WeatherState.PerfLightPixels = hadStep;
@@ -798,6 +871,8 @@ namespace WeatherSurfaces
                     double q = Math.Sqrt(Math.Max(v.Z, -0.999) * 8.0 + 8.0);
                     into.Normal[k] = (uint)Math.Min(Math.Max((v.X / q + 0.5) * 1023.0 + 0.5, 0), 1023) | (uint)Math.Min(Math.Max((v.Y / q + 0.5) * 1023.0 + 0.5, 0), 1023) << 10 | 1023u << 20 | (kind == 0 ? 3u << 30 : 0u);
                     into.More[k] = 90u << 8;
+                    if (SnowAsked != null)
+                        SnowOn(into, k, strike.Eye + way * far, n, kind);
                 }
             });
         }
@@ -805,7 +880,7 @@ namespace WeatherSurfaces
         // The picture of the shadow against lines followed to the same four heights of the channel, a place of it at a time.
         private static void BoltTruth(Device device, Strike strike, MatrixD look, double tanX, double tanY, double near, Pictured p, Vector3D flash, Vector3D foot, string folder)
         {
-            const int across = FewWide / 8, down = FewHigh / 8;
+            int across = FewWide / 8, down = FewHigh / 8;
             var got = new VRageMath.PackedVector.HalfVector2[across * down];
             using (var made = BoltShadow.TestSees.ResourceAs<Texture2D>())
             {
@@ -882,7 +957,7 @@ namespace WeatherSurfaces
 
         private static void BoltSave(string file, Vector3[] of, Pictured p, double shown, Strike strike, MatrixD look, double tanX, double tanY, double near, Vector3D flash, Vector3D foot)
         {
-            const int wide = FewWide, high = FewHigh;
+            int wide = FewWide, high = FewHigh;
             var bytes = new byte[3 * wide * high];
             var glow = new float[wide * high];
             if (strike.Bolt)

@@ -694,16 +694,16 @@ namespace WeatherSurfaces
         }
 
         /// <summary>
-        /// Drawing thread: every flash with a bolt that is not over, as Fill gives one. Not two alone: with many at once a bolt stays behind two others until it strikes, and then the hills round it
-        /// have to be known already (BoltShadow.Hills.cs).
+        /// Drawing thread: every flash with a bolt that is not over and has one of the two full lights, as Fill gives one. Also while it gives next to no light yet: when it strikes, the hills round it
+        /// have to be known already (BoltShadow.Hills.cs). The others light cloud alone (Lightning.Far.cs) and throw no shadow: no hills are worked out for them.
         /// </summary>
         internal static void Coming(Vector3D camera, List<KeyValuePair<Vector4, Vector4>> into)
         {
             into.Clear();
-            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            long now = Clock();
             lock (Sync)
                 foreach (Flash flash in Flashes)
-                    if (flash.Bolt && Seconds(flash.Start, now) < flash.Lasts)
+                    if (flash.Full && flash.Bolt && Seconds(flash.Start, now) < flash.Lasts)
                         into.Add(new KeyValuePair<Vector4, Vector4>(new Vector4((Vector3)(flash.At - camera), 1f), new Vector4((Vector3)(flash.To - camera), flash.Seed)));
         }
 
