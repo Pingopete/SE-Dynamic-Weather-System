@@ -245,8 +245,8 @@ too low.
 ## What each row of the PERFORMANCE page saves
 
 `/ws perf levels` is the frame test for the rows of the PERFORMANCE
-page. Stand still with the weather at 0x and hold the view for about a
-minute. Each row in turn goes to its lowest step for a second, against
+page. Stand still with the weather at 0x and hold the view for about 80
+seconds. Each row in turn goes to its lowest step for a second, against
 the settings as they are, twice over, and last all rows together. No
 setting is written. `/ws perf stop`, a hot reload, leaving the world, a
 shader reload, a part stopping on an error and moving a row of the page

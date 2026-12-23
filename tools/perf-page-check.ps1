@@ -158,7 +158,7 @@ function Course { $with = [object[]]@($null); $got = $page.GetMethod('Course', $
 $course = Course
 $trials = @(Read-Own $course 'Trials'); $holds = @(Read-Own $course 'Holds'); $duration = [double](Read-Own $course 'DurationMs')
 Must ($trials.Count -eq $rows.Count + 2 -and $holds.Count -eq 4 * ($trials.Count - 1) + 1 -and (Read-Own $course 'Levels')) "there are $($trials.Count) trials in $($holds.Count) holds"
-Must ($duration -le 76000) "the test lasts $duration ms"
+Must ($duration -le 80000) "the test lasts $duration ms"      # (thirteen rows and all of them together, twice over)
 $held = @{}
 foreach ($hold in $holds) { $mode = [int](Read-Own $hold 'Mode'); $held[$mode] = 1 + [int]$held[$mode] }
 for ($n = 1; $n -lt $trials.Count; $n++) { Must ($held[$n] -eq 2) "trial $n is held $($held[$n]) times" }

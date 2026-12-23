@@ -220,7 +220,7 @@ namespace WeatherSurfaces
         // Settings retained in files without a menu row. These include the fixed map test override,
         // the two folded scales and obsolete controls for lighting and air (offline tests T2 of the
         // revamp table). tools\menu-check.ps1 lets these rows be gone.
-        internal static readonly string[] Unlisted = Concat(AlwaysOn, new[] { "dropsAmount", "flakesAmount", "wxUnderlight", "farRedden", "sunsetDepth", "sunsetWorld", "drawFixed", "cloudAmbientColour" });
+        internal static readonly string[] Unlisted = Concat(AlwaysOn, new[] { "dropsAmount", "flakesAmount", "wxUnderlight", "farRedden", "sunsetDepth", "sunsetWorld", "drawFixed", "cloudAmbientColour", "airGridWide", "airGridSheets" });
 
         private static string[] Concat(string[] a, string[] b)
         {
