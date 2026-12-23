@@ -292,12 +292,17 @@ ask for the soft light by a quicker way, the same to the last bit: 0.38 to
 0.90 ms less (`tools/light-check.ps1 -What few,lean -Hardware`). That is why
 "half" is no step of that row any more: it saved 0.01 to 0.3 ms.
 
-For the owner's view at the base in heavy rain that comes to about 15.0 ms
+Before the rain became cheaper (below), the owner's view at the base in
+heavy rain came to about 15.0 ms
 at "full" (from 15.8), 14.4 at "high", 13.2 at "good", 12.4 at "medium",
 12.0 at "low" and 11.6 at "fastest". These are sums of the table and not a
 measurement of a frame: `/ws perf levels` there is the judge. Measured in
-one go on the build before the rain became cheaper (below), all of the cloud and rain drawing at its lowest
-saves 0.95 ms of 4.64 under a rain deck and 0.38 of 3.09 before a front.
+one go on the build before the rain became cheaper (below), all of the cloud
+and rain drawing at its lowest saves 0.95 ms of 4.64 under a rain deck and 0.38 of 3.09 before a front.
+
+The cheaper rain should take about 1.0 ms more off "full", and 0.6 to 0.8 off
+the steps below it, where the rain was already refreshed less often (a sum
+too, not yet measured in the game).
 
 ### What the rain volumes cost, and why less than before
 
