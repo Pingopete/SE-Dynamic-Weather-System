@@ -112,6 +112,7 @@ namespace WeatherSurfaces
         }
 
         private static readonly Vector4[] Few = new Vector4[3];
+        private static Vector4[] _spare;
 
         private static void Table(GroundRecord.DeepReader reader, GroundRecord.Ask ask, SnowFrame frame, float under)
         {
@@ -133,7 +134,8 @@ namespace WeatherSurfaces
             }
 
             long began = Stopwatch.GetTimestamp();
-            var made = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = x0, FirstY = y0, FirstZ = z0, StepUp = stepUp, LowRadius = ask.LowRadius };
+            var made = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = x0, FirstY = y0, FirstZ = z0, StepUp = stepUp, LowRadius = ask.LowRadius, Lies = _spare ?? new Vector4[Across * Across * Up] };
+            _spare = null;
             for (int y = 0; y < Across; y++)
                 for (int x = 0; x < Across; x++)
                 {
@@ -169,6 +171,8 @@ namespace WeatherSurfaces
             made.Changed = _changes;
             if (news || moved)
                 Volatile.Write(ref _table, made);
+            else
+                _spare = made.Lies;     // (nobody has seen it)
             TableTook = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
         }
 
@@ -317,10 +321,12 @@ namespace WeatherSurfaces
 
         private static float Along(double metres) => (float)(metres - Math.Floor(metres / 8192.0) * 8192.0);
 
+        private static readonly Vector4[] SendCells = new Vector4[GroundRecord.DeepTable.Across * GroundRecord.DeepTable.Across * GroundRecord.DeepTable.Up];
+
         private static unsafe void Send(DeviceContext context, GroundRecord.DeepTable table)
         {
             const int Across = GroundRecord.DeepTable.Across, Up = GroundRecord.DeepTable.Up;
-            var cells = new Vector4[Across * Across * Up];
+            Vector4[] cells = SendCells;
             for (int k = 0, to = 0; k < Up; k++)
                 for (int at = 0; at < Across * Across; at++, to++)
                     cells[to] = table.Lies[at * Up + k];
