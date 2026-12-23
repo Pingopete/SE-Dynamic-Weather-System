@@ -377,6 +377,11 @@ WetMade PSWet(WetSeen i)
         {
             var c = CultureInfo.InvariantCulture;
             WetWeather(settings);
+            if (was != null && !was.Contains("ws_shore"))
+            {
+                WeatherState.PuddleEdge = WeatherState.PuddleMargin = WeatherState.WindRipples = 0f;      // (another overlay from before the edge of puddles: the same to the byte only without it)
+                Resolved.Fresh();
+            }
             _standing = only != null && only.StartsWith("stand", StringComparison.Ordinal);
             _huts = _standing && only.StartsWith("standdoubt", StringComparison.Ordinal);
             WetScene scene = MakeWetScene(triangles, !time && !_standing);

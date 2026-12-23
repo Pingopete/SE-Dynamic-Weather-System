@@ -118,6 +118,11 @@ cbuffer WS_Extra : register(b12)
     float4 ws_sets;             // the three sets of water maps (DropSim.Fill): xyz = how far each goes from the camera, metres (0 = there is none), w = where the last drops have faded out
     float4 ws_setPixel;         // xyz = metres per map pixel of each, in its own lengths (those are the grid's metres divided by its scale and by the next); w = 1 / the metres over which drops fade out
     float4 ws_setCoarser;       // xyz = how many times larger the drops of each are than its scale has them
+    float4 ws_shore;            // the edge of puddles (PuddleShore.hlsli, PuddleShore.cs): x = how uneven, y = how wide the wet margin is, z = how strong the ripples of the wind are, w = 0 none of the three, 1 as it is (for looking at: 2 the surface's own unevenness alone, 3 ours alone)
+    float4 ws_shoreAt[8];       // how its four pictures lie on the ground, two vectors each: what a metre is along them; w: of the first, how rough the wind makes water there; of the last four, how far the small waves have gone
+    float4 ws_shoreGone[8];     // the last for each entry
+    float4 ws_shoreWind[2];     // and how rough, the entries one after the other
+    float4 ws_shoreGust[4];     // how much of that there is with the gusts, at 4 by 4 places 20 m apart round the camera (1: no more and no less)
 };
 
 // Bit 4 enables projected shelter. The low bits select optional comparisons.
@@ -1875,6 +1880,7 @@ void WS_MarkSnow(inout MaterialOutputInterface output, float own, float planets,
         output.coverage = 1 + (uint)(saturate(own) * 14.0 + 0.5) + 16 * (terrain ? (uint)(saturate(planets) * 15.0 + 0.5) : WS_SKINNED ? 15 : 0);
 #endif
 }
+#include "PuddleShore.hlsli"
 
 void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal, bool terrain)
 {
@@ -1885,6 +1891,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         float3 detailN = normalize(output.normal);
         float3 geomN = normalize(geomNormal);
         float3 n = normalize(lerp(geomN, detailN, 0.6));
+        float dryGloss = output.gloss, dryAo = output.ao;
 
         float3 camRel = ReconstructWorldPosition(pixel.screen_position.z, screen_to_uv(pixel.screen_position.xy));
 
@@ -2004,7 +2011,19 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                 // past eight. Water does not stand on the side of a hill. It used to be allowed out to some twenty degrees,
                 // and whole slopes were dotted with pools.)
                 float level = terrain ? saturate((flat - 0.9903) / 0.0073) : saturate((flat - 0.9945) / 0.004);
-                if (had ? hadPuddle > 0.0 : level > 0.0)
+                [branch]
+                if (ws_shore.w > 0.5 && !WS_SKINNED)
+                {
+                    [branch]
+                    if (level > 0.0 && (!had || hadPuddle > 0.0))
+                    {
+                        // (How open it is, by the steps it is kept in for the next frame: the water's edge goes by it so finely that it stood a finger's breadth elsewhere in
+                        // every second frame near a roof's edge, when the one was worked out and the next taken over.)
+                        float even = terrain ? 1.0 : round(openToRain * 255.0) / (255.0 * max(openToRain, 1e-3));
+                        WS_Shore(camRel, geomN, detailN, up, terrain, level, saturate(laid.x * 1.25 * even), openToRain, dryGloss, dryAo, had, hadPuddle, output);
+                    }
+                }
+                else if (had ? hadPuddle > 0.0 : level > 0.0)
                 {
                     float puddle = hadPuddle;
                     [branch]

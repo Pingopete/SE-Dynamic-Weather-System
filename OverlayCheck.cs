@@ -888,6 +888,12 @@ namespace WeatherSurfaces
             }
 
             _context.PixelShader.SetShaderResource(PaneShadow.TextureSlot, test.Net && !_unbound ? _net?.Picture : null);
+            if (Resolved.Now.PuddleEdge + Resolved.Now.PuddleMargin + Resolved.Now.WindRipples > 0f)
+            {
+                if (PuddleShore.View == null)
+                    PuddleShore.Make(_device, PuddleShore.Drawn());
+                PuddleShore.Bind(_context.PixelShader);
+            }
         }
 
         // The water maps as they were kept once, for an overlay from then: all nine in one picture. (They have to be of one size for it, as they are with the rows at their defaults.)
@@ -1311,6 +1317,7 @@ namespace WeatherSurfaces
             _keepIn = sizes && folder != null ? folder : Environment.GetEnvironmentVariable("WS_KEEP_SHADERS");
             if (sizes && hardware) { Wide = 3840; Tall = 2160; }
             else if (only == DropRows) { Wide = 1920; Tall = 1080; }
+            PuddleShore.TestFills = true;       // (its picture is made on the way, Reads)
             try
             {
                 // The shaders: what stands in for the game once, then each overlay for each kind of surface.
@@ -1439,6 +1446,9 @@ namespace WeatherSurfaces
 
                     Settings.Restore(builtIn);
                     Settings.Restore(test.Approved ? approved : settings);
+                    // (Held against an overlay from before the edge of puddles, the new one has to give the same picture to the bit: without it.)
+                    if (other != null && !against.Contains("ws_shore"))
+                        WeatherState.PuddleEdge = WeatherState.PuddleMargin = WeatherState.WindRipples = 0f;
                     SetWeather(test);
                     if (Drops(test))
                     {

@@ -16,8 +16,10 @@
 # "often": its "Bounce light updates" (LightCheck.Often.cs): the light brought up to date every frame, every second, fourth and eighth, while the sky changes, the camera goes along, lightning strikes, a ship turns and a wall goes; and what each step costs.
 # "bolt": lightning on the world (LightCheck.Bolt.cs): the shadows of a bolt held against lines followed, a flash in its cloud pixel for pixel against the shader of every other frame, a storm under the horizon,
 #          and with -Hardware the cost. $env:WS_LIGHT_VIEW = some of base-300m,base-1500m,ship-300m,hangar,hill-between,hills,cloud-between,in-cloud,horizon-28km,six-grids.
+# "edges", "edgesteady", "edgecost" (LightCheck.Edges.cs, the place is tools\puddle-edge-check.hlsl): the edge of puddles, the wet ground round them and the wind on them, on grounds of the game's own (tools\puddle-grounds.py makes them ready;
+#          $env:WS_EDGE_GROUNDS = where they are): pictures of what a list asks for ($env:WS_EDGE_SHOTS = that file, tools\puddle-edge-shots.txt for one), and how much it flickers from frame to frame. $env:WS_EDGE_SHORE = another Shaders\PuddleShore.hlsli, for trying.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace,same,cubes,pictures,few,lean,links,often,bolt] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace,same,cubes,pictures,few,lean,links,often,bolt,edges,edgesteady,edgecost] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
 # -Hardware only through docs-research/tools/night/card.ps1. The last line is LIGHT CHECK PASSED or LIGHT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -89,6 +91,8 @@ public static class WsLightCheck
 '@
 
 if (-not $env:WS_LIGHT_WAS) { $env:WS_LIGHT_WAS = Join-Path $PSScriptRoot "light-read-was.hlsli" }
+if (-not $env:WS_EDGE_SHADER) { $env:WS_EDGE_SHADER = Join-Path $PSScriptRoot "puddle-edge-check.hlsl" }
+if (-not $env:WS_EDGE_SHOTS) { $env:WS_EDGE_SHOTS = Join-Path $PSScriptRoot "puddle-edge-shots.txt" }
 $work = Join-Path ([IO.Path]::GetTempPath()) ("ws-light-check-" + [Guid]::NewGuid().ToString("N"))
 if ($work.StartsWith($env:APPDATA, [StringComparison]::OrdinalIgnoreCase)) { throw "the scratch folder is inside the game's data: $work" }
 New-Item -ItemType Directory -Force $work | Out-Null
