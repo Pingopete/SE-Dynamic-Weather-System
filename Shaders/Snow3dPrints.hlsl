@@ -72,31 +72,31 @@ float Of(float much, float most) { return most <= 0.0 ? 0.0 : most * (1.0 - exp(
 {
     float2 p = Place(id), here = Stands(p), w = s_wind.xy, aside = float2(-w.y, w.x);
     float given = SnowLies(p).x, covered = Soft(p).y, blows = u_how.x, blow1 = min(blows, 1.0);
-    bool within = here.x > 0.35;
+    float within = smoothstep(0.10, 0.55, here.x);      // (nothing here goes over from one to the other at a stroke: each such line would be seen as a crease)
 
     // The edge of what lies dry is no line: evened out over a metre or so, but not through a wall. Within a wall it goes on for a hand's breadth, so that no gap is left along its foot.
-    float sum = within ? 0.0 : given, much = within ? 0.0 : 1.0, about = covered, nearest = within ? 9.0 : 0.0;
+    float much = 1.0 - within, sum = given * much, about = 2.0 * pow(covered, 4.0);
     [loop] for (int d = 0; d < 8; d++)
     {
         float2 to;
         sincos((d + 0.5) * 0.78539816, to.y, to.x);
+        float seen = 1.0;
         [loop] for (int k = 0; k < 4; k++)
         {
             float far = 0.18 + 0.30 * k;
             float2 q = p + to * far;
-            bool stands = Stands(q).x > 0.35;
-            about = max(about, max(Soft(q).y, stands ? 1.0 : 0.0) * (1.0 - far * 0.6));
-            if (stands) { if (within) continue; break; }
-            float weight = exp(-far * far / 0.45);
+            float stands = smoothstep(0.10, 0.55, Stands(q).x), hangs = max(Soft(q).y, stands) * (1.0 - far * 0.6);
+            about += 0.5 * pow(hangs, 4.0);
+            seen *= 1.0 - stands * (1.0 - within);
+            float weight = exp(-far * far / 0.45) * seen * (1.0 - stands);
             sum += SnowLies(q).x * weight;
             much += weight;
-            nearest = min(nearest, far);
-            if (within) break;
         }
     }
-    float fills = within ? smoothstep(0.62, 0.30, nearest) : 1.0;
-    float even = much > 0.0 ? sum / much : 0.0;
-    float lies = lerp(given, even, smoothstep(0.0, 0.35, about)) * fills;
+    float fills = lerp(1.0, smoothstep(0.4, 1.8, much), within);
+    float even = much > 0.02 ? sum / much : given;
+    float evens = smoothstep(0.1, 0.6, sqrt(sqrt(min(about, 1.0))));
+    float lies = lerp(given, even, evens) * fills;
 
     // What there is round about for the wind to carry.
     float most = max(even, given);
@@ -136,7 +136,9 @@ float Of(float much, float most) { return most <= 0.0 ? 0.0 : most * (1.0 - exp(
         lies += free * (Of(lee * blows, 2.2 * most) + Of(ridge * blows, 0.9 * most) * (1.0 - hollow * blow1));
     }
 
-    float2 to_ = float2(max(lies - given, 0.0), given > 1e-4 ? min(lies / given, 1.0) : 1.0);
+    // (Near things all of it is told as laid on top: what lies there by the map of the depth has cells of a quarter of a metre, whose edges would be seen through the evened one.)
+    float keeps = given > 1e-4 ? min(lies / given, 1.0 - evens) : 1.0 - evens;
+    float2 to_ = float2(max(lies - given * keeps, 0.0), keeps);
     if (u_how.y < 0.5)
     {
         float2 now = SnowDriftAt.Load(int3((u_part.xy + (int2)id.xy) & (SNOW_DRIFT_CELLS - 1), 0));

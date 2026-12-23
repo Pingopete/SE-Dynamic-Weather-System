@@ -33,6 +33,7 @@ namespace WeatherSurfaces
             public bool Edge;                   // made while some of what is round it was not known yet
             public int Steps;                   // steps still to go
             public float Next;                  // not before (seconds, _clock)
+            public float Deep;                  // SnowDeepLies.Most when it was last made
         }
 
         private static readonly Tile[] Held = new Tile[Tiles * Tiles];
@@ -276,7 +277,8 @@ namespace WeatherSurfaces
                         if (!tile.Held || tile.Empty || x > one.High.X + 1f || y > one.High.Y + 1f || x + TileWide < one.Low.X - 1f || y + TileWide < one.Low.Y - 1f)
                             continue;
                         tile.Stands = tile.Soft = true;
-                        tile.Steps = Math.Max(tile.Steps, 10);
+                        // (As many steps as so much more or less snow takes.)
+                        tile.Steps = Math.Max(tile.Steps, Math.Min(6 + (int)(Math.Abs(SnowDeepLies.Most - tile.Deep) / StepHigh), Steps));
                     }
                 }
 
@@ -449,6 +451,7 @@ namespace WeatherSurfaces
                     if (one.Empty || one.Steps <= 0)
                         continue;
                     waits = true;
+                    one.At1 |= frame.Fade <= 0f;        // (nobody sees it yet)
                     if (one.Next > _clock && !one.At1 || drifts >= DriftEach)
                         continue;
                     drifts++;
@@ -463,6 +466,7 @@ namespace WeatherSurfaces
                     one.Edge = edge;
                     one.Steps = one.At1 ? 0 : one.Steps - 1;
                     one.At1 = false;
+                    one.Deep = one.Steps == 0 ? SnowDeepLies.Most : one.Deep;
                     one.Next = _clock + Again;
                     var low = new Vector2(one.At.X * TileWide, one.At.Y * TileWide);
                     Say(low - 0.2f, low + TileWide + 0.2f, 0, Coarsest);
