@@ -6,6 +6,8 @@
 #         near: the shade of a roof in the air behind it, as our rain, cloud and air ask the game's maps for it (VolumeSun), against the truth. On the processor, about a minute.
 #         rest-off: the far shadow maps the game leaves out are left as the game has them (RestingMaps.cs); the check must then fail.
 #         draw:<folder>: pictures of a made-up scene (MoonCheck.Draw.cs), as bare bytes, on the processor; draw:<folder>;card: on the graphics card, and timed there.
+#         move:<folder>[;card][;frames=N][;wide=N][;only=name,name][;save=n,n]: moving pictures of a base at night (MoonCheck.Move.cs), each frame held against the way the shadow was
+#             worked out at first, every pixel for itself (tools\moon-shadow-was.hlsl); with card on the graphics card and timed there, the two ways by turns.
 # The last line is MOON CHECK PASSED or MOON CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -45,6 +47,7 @@ public static class WsMoonCheck {
     }
 }
 '@
+$env:WS_MOON_WAS = Join-Path $PSScriptRoot "moon-shadow-was.hlsl"
 $work = Join-Path ([IO.Path]::GetTempPath()) ("ws-moon-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $work | Out-Null
 try {
@@ -54,7 +57,7 @@ try {
 }
 finally { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
 $lines | ForEach-Object { Write-Output $_ }
-if ($What -like "draw:*") { exit 0 }
+if ($What -like "draw:*" -or $What -like "move:*") { exit 0 }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
 if ($faults -eq 0 -and $passes -ge $(if ($What -eq "near") { 6 } else { 30 })) { Write-Output "MOON CHECK PASSED ($passes things looked at)" } else { Write-Output "MOON CHECK FAILED ($faults faults, $passes passed)"; exit 1 }

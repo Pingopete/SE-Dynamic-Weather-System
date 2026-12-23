@@ -43,6 +43,9 @@ namespace WeatherSurfaces
     /// afresh. Until then, and wherever they cannot be had, the shadow is found by a walk along the line to the moon (blocks, hills,
     /// and what the picture shows close by); the one goes over into the other.
     ///
+    /// What it costs is kept down without anything of the shadow being older than the frame (Shaders\MoonShadow.hlsl says how): one look into each square of four
+    /// by four pixels, and only where neighbouring squares differ, at the edges of shadows, are pixels worked out one by one.
+    ///
     /// Step runs on the drawing thread, before the maps are drawn; Draw on whichever thread the game sets its lighting down on, later
     /// in the same frame.
     /// </summary>
@@ -53,6 +56,10 @@ namespace WeatherSurfaces
 
         /// <summary>The mark in ValidCascades that says the maps are the sun's. Must match ShaderOverride.PatchCsm.</summary>
         internal const uint SunsMark = 0x80000000;
+
+        /// <summary>For the checks outside the game: a picture of the cloud's shadow in place of the sky's; and after which of the four steps to stop, for timing them (0: none).</summary>
+        internal static ShaderResourceView TestCloud;
+        internal static int TestStop = 0;
 
         /// <summary>For the checks outside the game: 1 = the game's shaders are taken to have our copy of Csm.hlsli in use.</summary>
         internal static float TestInUse = 0f;
@@ -398,6 +405,8 @@ namespace WeatherSurfaces
         internal static void Shaders(List<string[]> into)
         {
             into.Add(new[] { Text, "VSMoon", "vs_5_0" });
+            into.Add(new[] { Text, "PSMoonProbe", "ps_5_0" });
+            into.Add(new[] { Text, "PSMoonTile", "ps_5_0" });
             into.Add(new[] { Text, "PSMoonRaw", "ps_5_0" });
             into.Add(new[] { Text, "PSMoonLay", "ps_5_0" });
         }
@@ -405,14 +414,14 @@ namespace WeatherSurfaces
         private static Device _device;
         private static DeviceContext _context;
         private static VertexShader _vs;
-        private static PixelShader _rawShader, _layShader;
+        private static PixelShader _probeShader, _tileShader, _rawShader, _layShader;
         private static Buffer _constants;
         private static SamplerState _smooth, _exact, _nearer;
         private static RasterizerState _raster;
         private static DepthStencilState _noDepth;
-        private static Texture2D _raw, _moon;
-        private static RenderTargetView _rawTarget, _moonTarget;
-        private static ShaderResourceView _rawView, _moonView;
+        private static Texture2D _probe, _tile, _raw, _moon;
+        private static RenderTargetView _probeTarget, _tileTarget, _rawTarget, _moonTarget;
+        private static ShaderResourceView _probeView, _tileView, _rawView, _moonView;
         private static int _wide, _tall;
         private static System.Threading.Tasks.Task _making;
         private static string _said = "no moonlight now";
@@ -464,13 +473,15 @@ namespace WeatherSurfaces
                 tall = picture.Description.Height;
             }
 
-            if (!ReferenceEquals(device, _device) || _rawShader == null)
+            if (!ReferenceEquals(device, _device) || _layShader == null)
                 Make(device);
             if (wide != _wide || tall != _tall)
                 Pictures(device, wide, tall);
 
             bool mapped = now.Holds && maps != null && settings != null;
-            ShaderResourceView cloud = Sky.MoonCloud(device, game, depth, now.Way, view, projection, wide, tall, !mapped || now.Maps < 1f);
+            // (With none of it to be seen, only the picture of the sun's reach is wanted.)
+            float strong = now.Shown * MathHelper.Clamp(WeatherState.MoonShadowStrength, 0f, 1f);
+            ShaderResourceView cloud = TestCloud != null ? TestCloud : strong > 0f ? Sky.MoonCloud(device, game, depth, now.Way, view, projection, wide, tall, !mapped || now.Maps < 1f) : null;
 
             var data = new Constants
             {
@@ -481,7 +492,7 @@ namespace WeatherSurfaces
                 To = new Vector4(now.Way, (float)Math.Tan(MathHelper.Clamp(asked.HalfWidth, 0.002f, 0.5f))),
                 Planet = asked.Planet ? new Vector4((Vector3)(-asked.Place), (float)asked.Low) : Vector4.Zero,
                 Sun = new Vector4(asked.Planet ? asked.Sun : Vector3.Up, holds ? 1f : 0f),
-                How = new Vector4(mapped ? now.Maps : 0f, now.Shown * MathHelper.Clamp(WeatherState.MoonShadowStrength, 0f, 1f), cloud != null ? 1f : 0f, 1f),
+                How = new Vector4(mapped ? now.Maps : 0f, strong, cloud != null ? 1f : 0f, 1f),
                 Size = new Vector4(wide, tall, 1f / wide, 1f / tall),
             };
 
@@ -508,9 +519,30 @@ namespace WeatherSurfaces
             }
 
             FallShadow.Bind(stage);
-            context.OutputMerger.SetRenderTargets(_rawTarget);
-            stage.Set(_rawShader);
-            context.Draw(3, 0);
+            if (strong > 0f)
+            {
+                // A look into every square of four by four pixels; what each has to do; and the pixels that have to be worked out.
+                context.Rasterizer.SetViewport(0, 0, (wide + 3) / 4, (tall + 3) / 4);
+                context.OutputMerger.SetRenderTargets(_probeTarget);
+                stage.Set(_probeShader);
+                context.Draw(3, 0);
+                if (TestStop == 1)
+                    return Handed(game);
+                context.OutputMerger.SetRenderTargets(_tileTarget);
+                stage.SetShaderResource(4, _probeView);
+                stage.Set(_tileShader);
+                context.Draw(3, 0);
+                if (TestStop == 2)
+                    return Handed(game);
+                context.OutputMerger.SetRenderTargets(_rawTarget);
+                context.Rasterizer.SetViewport(0, 0, (wide + 1) / 2, tall);
+                stage.SetShaderResource(5, _tileView);
+                stage.Set(_rawShader);
+                context.Draw(3, 0);
+                if (TestStop == 3)
+                    return Handed(game);
+                context.Rasterizer.SetViewport(0, 0, wide, tall);
+            }
 
             if (holds)
                 context.OutputMerger.SetRenderTargets((DepthStencilView)null, _moonTarget, mask);
@@ -519,15 +551,21 @@ namespace WeatherSurfaces
             stage.SetShaderResource(3, _rawView);
             stage.Set(_layShader);
             context.Draw(3, 0);
-            context.ClearState();
-            using (CommandList commands = context.FinishCommandList(false))
+            _said = !now.Holds ? "by a walk to the moon (the sun still reaches things near by)" : now.Maps > 0.99f ? "from the game's own shadow maps" : "going over to the game's own shadow maps";
+            return Handed(game);
+        }
+
+        // What was recorded goes to the card.
+        private static ShaderResourceView Handed(DeviceContext game)
+        {
+            _context.ClearState();
+            using (CommandList commands = _context.FinishCommandList(false))
             {
                 GpuTime.Open(game);
                 game.ExecuteCommandList(commands, true);
                 GpuTime.Close(game, "shadows by moonlight");
             }
 
-            _said = !now.Holds ? "by a walk to the moon (the sun still reaches things near by)" : now.Maps > 0.99f ? "from the game's own shadow maps" : "going over to the game's own shadow maps";
             return _moonView;
         }
 
@@ -576,10 +614,14 @@ namespace WeatherSurfaces
             Let();
             _device = device;
             using (ShaderBin.Built vs = ShaderBin.Compile(Text, "VSMoon", "vs_5_0"))
+            using (ShaderBin.Built probe = ShaderBin.Compile(Text, "PSMoonProbe", "ps_5_0"))
+            using (ShaderBin.Built tile = ShaderBin.Compile(Text, "PSMoonTile", "ps_5_0"))
             using (ShaderBin.Built raw = ShaderBin.Compile(Text, "PSMoonRaw", "ps_5_0"))
             using (ShaderBin.Built lay = ShaderBin.Compile(Text, "PSMoonLay", "ps_5_0"))
             {
                 _vs = new VertexShader(device, vs.Bytecode);
+                _probeShader = new PixelShader(device, probe.Bytecode);
+                _tileShader = new PixelShader(device, tile.Bytecode);
                 _rawShader = new PixelShader(device, raw.Bytecode);
                 _layShader = new PixelShader(device, lay.Bytecode);
             }
@@ -611,17 +653,19 @@ namespace WeatherSurfaces
         private static void Pictures(Device device, int wide, int tall)
         {
             LetPictures();
-            Picture(device, wide, tall, out _raw, out _rawTarget, out _rawView);
-            Picture(device, wide, tall, out _moon, out _moonTarget, out _moonView);
+            Picture(device, (wide + 3) / 4, (tall + 3) / 4, Format.R8G8B8A8_UNorm, out _probe, out _probeTarget, out _probeView);
+            Picture(device, (wide + 3) / 4, (tall + 3) / 4, Format.R8G8B8A8_UNorm, out _tile, out _tileTarget, out _tileView);
+            Picture(device, (wide + 1) / 2, tall, Format.R8_UNorm, out _raw, out _rawTarget, out _rawView);
+            Picture(device, wide, tall, Format.R8_UNorm, out _moon, out _moonTarget, out _moonView);
             _wide = wide;
             _tall = tall;
         }
 
-        private static void Picture(Device device, int wide, int tall, out Texture2D picture, out RenderTargetView target, out ShaderResourceView view)
+        private static void Picture(Device device, int wide, int tall, Format format, out Texture2D picture, out RenderTargetView target, out ShaderResourceView view)
         {
             picture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
-                Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = Format.R8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+                Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = format, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
                 BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
             }), "MoonShadow.Picture (moon passes)");
             target = new RenderTargetView(device, picture);
@@ -643,6 +687,12 @@ namespace WeatherSurfaces
 
         private static void LetPictures()
         {
+            Utilities.Dispose(ref _probeView);
+            Utilities.Dispose(ref _probeTarget);
+            Utilities.Dispose(ref _probe);
+            Utilities.Dispose(ref _tileView);
+            Utilities.Dispose(ref _tileTarget);
+            Utilities.Dispose(ref _tile);
             Utilities.Dispose(ref _rawView);
             Utilities.Dispose(ref _rawTarget);
             Utilities.Dispose(ref _raw);
@@ -656,6 +706,8 @@ namespace WeatherSurfaces
         {
             LetPictures();
             Utilities.Dispose(ref _vs);
+            Utilities.Dispose(ref _probeShader);
+            Utilities.Dispose(ref _tileShader);
             Utilities.Dispose(ref _rawShader);
             Utilities.Dispose(ref _layShader);
             Utilities.Dispose(ref _context);

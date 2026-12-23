@@ -76,12 +76,9 @@ namespace WeatherSurfaces
             return body || wing || tower || arch;
         }
 
-        private static FallShadow.State Scenery()
+        // The ground: a net of squares, fine near the camera and wide far off.
+        private static void Land()
         {
-            Corners.Clear();
-            var any = new Random(7);
-
-            // The ground: a net of squares, fine near the camera and wide far off.
             const int side = 260;
             var line = new float[side + 1];
             for (int n = 0; n <= side; n++)
@@ -104,6 +101,13 @@ namespace WeatherSurfaces
             for (int j = 0; j < side; j++)
                 for (int i = 0; i < side; i++)
                     Corners.AddRange(new[] { net[i, j], net[i + 1, j], net[i + 1, j + 1], net[i, j], net[i + 1, j + 1], net[i, j + 1] });
+        }
+
+        private static FallShadow.State Scenery()
+        {
+            Corners.Clear();
+            var any = new Random(7);
+            Land();
 
             // The ship, and the same blocks as the plugin knows them.
             var blocks = new FallShadow.Blocks { Cells = new ulong[2 * ShipDims.X * ShipDims.Y * ShipDims.Z], X = ShipDims.X, Y = ShipDims.Y, Z = ShipDims.Z };
@@ -203,20 +207,7 @@ float4 PSLight(F i) : SV_Target
             Directory.CreateDirectory(folder);
             Open(out Harmony harmony, out Harmony quiet);
 
-            // The owner's shadow settings: high, with maps of 2048 on a side.
-            Type render = AccessTools.TypeByName("VRageRender.MyRender11");
-            object settings = render.GetField("Settings", All).GetValue(null);
-            var userField = settings.GetType().GetField("User", All);
-            object user = userField.GetValue(settings);
-            foreach (string name in new[] { "ShadowQuality", "ShadowMemoryQuality" })
-            {
-                var field = user.GetType().GetField(name, All);
-                field.SetValue(user, Enum.Parse(field.FieldType, "HIGH"));
-            }
-
-            userField.SetValue(settings, user);
-            render.GetField("Settings", All).SetValue(null, settings);
-
+            OwnersShadows();
             FallShadow.State grid = Scenery();
             _count = Corners.Count;
             _said.Add("  " + _count / 3 + " triangles in the scene");
@@ -275,6 +266,23 @@ float4 PSLight(F i) : SV_Target
             }
 
             Judge(true, "drawn");
+        }
+
+        private static void OwnersShadows()
+        {
+            // The owner's shadow settings: high, with maps of 2048 on a side.
+            Type render = AccessTools.TypeByName("VRageRender.MyRender11");
+            object settings = render.GetField("Settings", All).GetValue(null);
+            var userField = settings.GetType().GetField("User", All);
+            object user = userField.GetValue(settings);
+            foreach (string name in new[] { "ShadowQuality", "ShadowMemoryQuality" })
+            {
+                var field = user.GetType().GetField(name, All);
+                field.SetValue(user, Enum.Parse(field.FieldType, "HIGH"));
+            }
+
+            userField.SetValue(settings, user);
+            render.GetField("Settings", All).SetValue(null, settings);
         }
 
         private static void Shaders(Device device)

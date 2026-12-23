@@ -663,6 +663,26 @@ card works on together, whether that part is ever run or not. The old rain
 lines were passed by and still made the overlay a third dearer. Look at the
 registers `wet-check` prints when the overlay grows.
 
+## Moonlight, step by step
+
+At night two of the timed parts belong to the moon: "shadows by moonlight"
+and "cloud and hills before the moon". Nothing of a shadow is ever older
+than the frame, so doors, rotors and ships throw it where they are. What is
+spared is looking at every pixel: one look goes into each square of four by
+four, and only where neighbouring squares differ, at the edges, are pixels
+worked out, half of them, eight joined to one. Only the shadow of cloud and
+far hills is carried on for some frames, moved with the camera. It is worked
+out whole again after a jump, a pause, a change of the clock, and in every
+frame when Time speed is so high that the weather's clock goes on by more
+than 0.07 s in one.
+
+`tools/moon-check.ps1 -What "move:<folder>;card"` holds it against the first
+way (`tools/moon-shadow-was.hlsl`), frame by frame, at a made-up base with
+moving doors, a rotor, a man and a ship; `save=0,12` writes pictures of those
+frames. Times count only when it has the card alone. `Sky.TestMoonCloud=1`
+with `Sky.TestShadow=1` does the same for the cloud in storm-check's pictures
+(`WS_MOON_CLOUD_WAS`: the path of `tools/moon-cloud-was.hlsl`).
+
 ## Checking cached rain paths
 
 The game's shaders have no fine trace any more (`FALL_BY_MAPS` in

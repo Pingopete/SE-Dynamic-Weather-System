@@ -43,6 +43,12 @@ namespace WeatherSurfaces
                         return;
                     }
 
+                    if (what != null && what.StartsWith("move:"))
+                    {
+                        Move(what.Substring(5));
+                        return;
+                    }
+
                     if (what == "near")
                     {
                         Near();
