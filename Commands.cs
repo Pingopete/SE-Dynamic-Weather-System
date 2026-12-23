@@ -113,6 +113,14 @@ namespace WeatherSurfaces
 
                     if (option == "3d")
                     {
+                        if (args.Length > 3 && args[2].ToLowerInvariant() == "lay" && float.TryParse(args[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float centimetres))
+                        {
+                            WeatherState.Snow3D = true;
+                            GroundRecord.LayDeep(centimetres / 100f);
+                            Say(Number(centimetres, "0") + " cm of snow are laid on the ground round you.");
+                            break;
+                        }
+
                         WeatherState.Snow3D = args.Length > 2 ? args[2].ToLowerInvariant() == "on" : !WeatherState.Snow3D;
                         Say(SnowDeep.Status);
                         break;

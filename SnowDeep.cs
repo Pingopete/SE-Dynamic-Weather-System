@@ -552,12 +552,13 @@ namespace WeatherSurfaces
         {
             public Vector2 Low, High;
             public int First, Last, Laid;
+            public bool Depth;              // the depth's own word (SnowDeepLies.cs), which it need not hear again
         }
 
         private static readonly List<Touch> Touches = new List<Touch>();
 
         /// <summary>A part's map has changed there (any thread). The drawing makes those heights anew within a frame or two, the nearest first. `last`: 7 for the ground and the depth, 3 for a print (finer than 5 cm).</summary>
-        internal static void Touched(Vector2 low, Vector2 high, int first = 0, int last = 7)
+        internal static void Touched(Vector2 low, Vector2 high, int first = 0, int last = 7, bool depth = false)
         {
             SnowFrame frame = Now;
             if (frame == null || !(low.X <= high.X) || !(low.Y <= high.Y))
@@ -572,10 +573,21 @@ namespace WeatherSurfaces
                     high = new Vector2(1e5f);
                     first = 0;
                     last = 7;
+                    depth = false;
                 }
 
-                Touches.Add(new Touch { Low = low, High = high, First = first, Last = last, Laid = frame.Laid });
+                Touches.Add(new Touch { Low = low, High = high, First = first, Last = last, Laid = frame.Laid, Depth = depth });
             }
+        }
+
+        /// <summary>What has been touched since the drawing last took it, but for the depth's own: for the depth, which goes by how the ground lies too. Nothing is taken.</summary>
+        internal static void SeeTouched(List<Touch> into)
+        {
+            into.Clear();
+            lock (Touches)
+                foreach (Touch one in Touches)
+                    if (!one.Depth)
+                        into.Add(one);
         }
 
         /// <summary>The drawing takes what has been touched since. (Those of a frame of measure that is no more are left out.)</summary>

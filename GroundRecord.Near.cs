@@ -56,6 +56,7 @@ namespace WeatherSurfaces
             public readonly float[] Wet = new float[Held], Snow = new float[Held], Dust = new float[Held];
             public readonly float[] LooseSnow = new float[Held];
             public readonly float[] Foot = new float[Held], Line = new float[Held];     // (as on the planet's cells, and as there nothing until the planet is Lined)
+            internal Depths Deep;               // how deep the snow lies on it (GroundRecord.Deep.cs), or null
             internal bool Lined;                // (while bytes are taken up: they were among them)
 
             internal readonly float[] Before = new float[Parents * Parents * 4];    // the mean of each sixteen, wet, snow, dust and loose snow, as it was before they were moved on
@@ -157,6 +158,7 @@ namespace WeatherSurfaces
             float[] wet = above == null ? store.Wet : above.Wet, snow = above == null ? store.Snow : above.Snow, dust = above == null ? store.Dust : above.Dust;
             float[] loose = above == null ? store.LooseSnow : above.LooseSnow;
             float[] foot = above == null ? store.Foot : above.Foot, line = above == null ? store.Line : above.Line;
+            Depths deep = above == null ? store.Deep : above.Deep;
             bool lined = store.Lined && looks.Surveyed != null;
             for (int j = 0; j < Square.Parents; j++)
             for (int i = 0; i < Square.Parents; i++)
@@ -189,6 +191,8 @@ namespace WeatherSurfaces
                     if (lined)
                         LayLines(looks, one, (x + a) & (one.Round - 1), y + b, snow, foot, line, (a + b * Square.Finer) * 9, at);
                     one.LooseSnow[at] = lined && one.Line[at] < Nowhere ? Whole(isLoose) : Math.Min(one.Snow[at], isLoose);
+                    if (one.Deep != null && deep != null)
+                        LayDeep(deep, one.Deep, at, (a + b * Square.Finer) * 9);
                 }
             }
 
