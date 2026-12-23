@@ -55,7 +55,7 @@ namespace WeatherSurfaces
                         (Vector3[] plain, double plainMs) = draw(step, step == 0 ? lean : fetches, none, planet);
                         (Vector3[] idle, _) = draw(step, with[step == 0 ? 0 : 1], none, planet);
                         (Vector3[] snow, double snowMs) = draw(step, with[step == 0 ? 0 : 1], asked, planet);
-                        int off = 0, walls = 0, broken = 0;
+                        int off = 0, walls = 0, broken = 0, lies = 0, moved = 0;
                         float offMost = 0f, wallMost = 0f, brighter = 0f;
                         if (shown == 0.0)
                             shown = 0.45 / Math.Max(Enumerable.Range(0, plain.Length / 97).Select(k => 97 * k).Where(k => p.Depth[k] > 0f).Average(k => Lum((Vector3D)plain[k])), 1e-6);
@@ -74,12 +74,15 @@ namespace WeatherSurfaces
                                 wallMost = Math.Max(wallMost, By(snow[k]));
                             }
 
+                            // (How much snow there is in the picture and how much of it the snow light changes: a view with none of either proves nothing.)
+                            lies += p.More[k] >> 24 > 1u ? 1 : 0;
+                            moved += snow[k] != plain[k] ? 1 : 0;
                             broken += snow[k].IsValid() && snow[k].Min() >= 0f ? 0 : 1;
                             brighter = Math.Max(brighter, snow[k].AbsMax() / Math.Max(plain[k].AbsMax(), 1e-4f));
                         }
 
                         _say("   " + how + ", " + (step == 0 ? "every pixel" : "one in " + (int)PerfPage.LightPixels.Values[step]) + ": the shader with snow light asked for nothing differs in " + off + " pixels (by " + F(100.0 * offMost, "0.00") + "%); asked for "
-                            + string.Join(":", SnowAsked.Select(v => F(v, "0.##"))) + ", " + walls + " pixels of white walls differ (by " + F(100.0 * wallMost, "0.00") + "%), " + broken + " out of range, at most " + F(brighter, "0.0") + " times as bright"
+                            + string.Join(":", SnowAsked.Select(v => F(v, "0.##"))) + ", " + walls + " pixels of white walls differ (by " + F(100.0 * wallMost, "0.00") + "%), " + broken + " out of range, at most " + F(brighter, "0.0") + " times as bright; " + F(100.0 * lies / plain.Length, "0.0") + "% of the picture is snow, " + F(100.0 * moved / plain.Length, "0.00") + "% changed"
                             + (plainMs > 0.0 ? "; " + F(plainMs, "0.000") + " ms without, " + F(snowMs, "0.000") + " with" : ""));
                         // (By a last rounding, as in OverlayCheck.Snow.cs.)
                         _failed |= broken > 0 || off > 2e-5 * plain.Length || walls > 2e-5 * plain.Length || offMost > 0.03f || wallMost > 0.03f;
