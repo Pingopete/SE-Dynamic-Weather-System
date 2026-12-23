@@ -58,9 +58,11 @@ namespace WeatherSurfaces
             {
                 Blocks();
                 Grids(@"Respawn\RespawnRover", 40000);
+                Grids(@"Scenarios\Scrap\Scrap_Truck", 40000);
+                Grids(@"LegacyContent\AtmosphericLander", 40000);
                 Grids(@"PlanetaryEncounters\P18_FrozenShuttle", 40000);
-                Grids(@"PlanetaryEncounters\P26_HaulerWreck", 60000);
-                Grids(@"PlanetaryEncounters\P22_FrozenColonyShip", 60000);
+                Grids(@"PlanetaryEncounters\P26_HaulerWreck", 40000);
+                Grids(@"LegacyContent\LargeShipRedQS1", 40000);
             }
 
             if (Asked("one"))
@@ -74,6 +76,9 @@ namespace WeatherSurfaces
                 Blocks();
                 Cost(@"Respawn\RespawnRover");
                 Cost(@"PlanetaryEncounters\P22_FrozenColonyShip");
+                Cost(@"LegacyContent\LargeShipRedQS1");
+                Cost(@"LegacyContent\GM2-411_Combat_Destroyer");
+                Cost(@"LegacyContent\PZK_Coockie_monster_hull");
             }
 
             if (Asked("life"))
@@ -240,10 +245,12 @@ namespace WeatherSurfaces
         {
             XDocument file = XDocument.Load(Game + @"Data\Prefabs\" + prefab + ".sbc");
             int number = 0;
+            var had = new HashSet<string>();
             foreach (XElement grid in file.Descendants("CubeGrid").ToArray())
             {
                 List<SnowDeepCarve.SkinPiece> pieces = Put(grid, out float size, out int blocks, out int dented, out string missing);
-                if (pieces.Count == 0)
+                // (Of wheels that are alike one is enough.)
+                if (pieces.Count == 0 || blocks == 1 && !had.Add(grid.Element("CubeBlocks").Elements().First().Element("SubtypeName")?.Value ?? ""))
                     continue;
                 string name = Path.GetFileName(prefab) + (number++ == 0 ? "" : "-" + number);
                 Judge(name, blocks, dented, missing, pieces, size, most, blocks == 1);
@@ -255,7 +262,7 @@ namespace WeatherSurfaces
         // The game's grid, blocks and tiles, as far as they can be put together with no world: what Read (SnowDeepCarve.Shapes.Grids.cs) goes through. Its underside must be the same as that of the list above.
         private static void Cost(string prefab)
         {
-            XElement from = XDocument.Load(Game + @"Data\Prefabs\" + prefab + ".sbc").Descendants("CubeGrid").First();
+            XElement from = XDocument.Load(Game + @"Data\Prefabs\" + prefab + ".sbc").Descendants("CubeGrid").OrderByDescending(g => g.Element("CubeBlocks").Elements().Count()).First();
             List<SnowDeepCarve.SkinPiece> pieces = Put(from, out float size, out int blocks, out _, out _);
             const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
             void Set(object of, string name, object value)
