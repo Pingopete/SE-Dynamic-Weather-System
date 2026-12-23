@@ -248,17 +248,24 @@ namespace WeatherSurfaces
             public Vector3[] Normals;
             public byte[] What;
             public bool[] Glass;                // whether a pane is before it, for the paint alone
-            public Texture2D Depth, Picture, Behind;
-            public ShaderResourceView DepthView, BehindView;
+            public Texture2D Depth, Picture, Behind, Lies, Cut;
+            public ShaderResourceView DepthView, BehindView, LiesView, CutView;      // (Lies and Cut: as the game's own pictures of the surfaces, GBuffer1 and GBuffer2, with the plugin's marks in the first)
+            public float[] Shade;               // (of what grows: how light it is)
             public RenderTargetView Target;
 
             public YardPicture(Device device, int wide, int tall)
             {
                 Wide = wide; Tall = tall;
-                Ahead = new float[wide * tall]; Normals = new Vector3[wide * tall]; What = new byte[wide * tall]; Glass = new bool[wide * tall];
+                Ahead = new float[wide * tall]; Normals = new Vector3[wide * tall]; What = new byte[wide * tall]; Glass = new bool[wide * tall]; Shade = new float[wide * tall];
                 var d = new Texture2DDescription { Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource };
                 Depth = new Texture2D(device, d);
                 DepthView = new ShaderResourceView(device, Depth);
+                d.Format = Format.R10G10B10A2_UNorm;
+                Lies = new Texture2D(device, d);
+                LiesView = new ShaderResourceView(device, Lies);
+                d.Format = Format.R8G8B8A8_UNorm;
+                Cut = new Texture2D(device, d);
+                CutView = new ShaderResourceView(device, Cut);
                 d.Format = Format.R16G16B16A16_Float;
                 d.BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget;
                 Picture = new Texture2D(device, d);
@@ -269,12 +276,14 @@ namespace WeatherSurfaces
 
             public void Dispose()
             {
-                BehindView.Dispose(); Behind.Dispose(); Target.Dispose(); Picture.Dispose(); DepthView.Dispose(); Depth.Dispose();
+                CutView.Dispose(); Cut.Dispose(); LiesView.Dispose(); Lies.Dispose(); BehindView.Dispose(); Behind.Dispose(); Target.Dispose(); Picture.Dispose(); DepthView.Dispose(); Depth.Dispose();
             }
         }
 
         private static void YardSee(DeviceContext context, YardPicture into, YardMoment now, Vector2 lens, bool hands)
         {
+            var lies = new uint[into.Wide * into.Tall];
+            var cut = new uint[into.Wide * into.Tall];
             Parallel.For(0, into.Tall, y =>
             {
                 for (int x = 0; x < into.Wide; x++)
@@ -299,6 +308,11 @@ namespace WeatherSurfaces
 
                     if (hands && x > into.Wide * 0.62f && y > into.Tall * (1.3f - 0.8f * x / into.Wide))
                         hit = new YardHit { Far = 0.5f + 0.5f * (into.Tall - y) / into.Tall, Normal = Vector3.Up, What = 2 };
+                    into.Shade[x + y * into.Wide] = 1f;
+                    if (_yardMeadow)
+                        MeadowSee(now.Eye, way, ref hit, ref into.Shade[x + y * into.Wide]);
+                    if (hit.Far > 0f)
+                        lies[x + y * into.Wide] = YardLies(now, way, hit, out cut[x + y * into.Wide]);
                     into.Ahead[x + y * into.Wide] = hit.Far > 0f ? 1f / hit.Far : 0f;
                     into.Normals[x + y * into.Wide] = hit.Normal;
                     into.What[x + y * into.Wide] = (byte)(hit.Far > 0f ? hit.What + 1 : 0);
@@ -306,6 +320,10 @@ namespace WeatherSurfaces
             });
             fixed (float* from = into.Ahead)
                 context.UpdateSubresource(new SharpDX.DataBox((IntPtr)from, into.Wide * 4, 0), into.Depth, 0);
+            fixed (uint* from = lies)
+                context.UpdateSubresource(new SharpDX.DataBox((IntPtr)from, into.Wide * 4, 0), into.Lies, 0);
+            fixed (uint* from = cut)
+                context.UpdateSubresource(new SharpDX.DataBox((IntPtr)from, into.Wide * 4, 0), into.Cut, 0);
         }
 
         // Painted before anything falls: grey concrete, darker earth, lit from above, `white` as a white sheet lies there.
@@ -318,6 +336,8 @@ namespace WeatherSurfaces
                 Vector3 normal = into.Normals[n];
                 float grey = into.What[n] == 1 ? 0.22f : into.What[n] == 2 ? 0.13f : 0.10f, face = 0.62f + 0.38f * normal.Y;
                 light[n] = into.What[n] == 0 ? new Half4(sky.X, sky.Y, sky.Z, 1f) : new Half4(white * grey * face, white * grey * face * (into.What[n] == 2 ? 0.95f : 1f), white * grey * face * (into.What[n] == 2 ? 0.75f : 1.03f), 1f);
+                if (into.What[n] > 3 || _yardMeadow && into.What[n] == 2)
+                    light[n] = MeadowPaint(into.What[n], into.Shade[n] * white);
                 if (into.Glass[n])
                     light[n] = new Half4(FromHalf(light[n].R) * 0.8f + white * 0.012f, FromHalf(light[n].G) * 0.84f + white * 0.016f, FromHalf(light[n].B) * 0.86f + white * 0.02f, 1f);
             }
@@ -394,7 +414,7 @@ namespace WeatherSurfaces
             _testState = YardState(now, falls, blocks);
             FallShadow.Send(device, context, _testState);
             YardDrawMaps(device);
-            _splashTest = new Splashes.Wanted { Camera = now.Camera, Flow = YardWorld(falls), Seconds = seconds, Panes = YardNet(now, blocks, seconds) };
+            _splashTest = new Splashes.Wanted { Camera = now.Camera, Flow = YardWorld(falls), Seconds = seconds, Panes = YardNet(now, blocks, seconds), Lies = _yardTold ? into.LiesView : null, Cut = _yardTold ? into.CutView : null };
             want.Wide = into.Wide;
             want.Tall = into.Tall;
             RainDrops.Move((Vector3)(now.Camera - _yardWas), new Vector3(falls.X, falls.Z, falls.Y), Math.Max(seconds, 1e-4f), 1f, 1f, -falls.Y);
@@ -535,6 +555,7 @@ namespace WeatherSurfaces
                     {
                         case "count": YardCounts(device, context, use, want, falls); break;
                         case "place": YardPlaces(device, context, want, falls); break;
+                        case "grass": YardGrass(device, context, use, want, falls); break;
                         case "still": YardStill(device, context, want, falls); break;
                         case "panes": YardWindows(device, context, want, falls); break;
                         case "time": YardTimes(device, context, want, falls * pace); break;
@@ -548,6 +569,8 @@ namespace WeatherSurfaces
             finally
             {
                 _splashTest = null;
+                _yardMeadow = false;
+                _yardTold = true;
                 _yardMaps = 0;
                 _yardRails = false;
                 _yardLampAt = null;
@@ -933,10 +956,14 @@ namespace WeatherSurfaces
                 {
                     foreach (var view in new[]
                     {
-                        new { Name = "the whole yard", At = YardFrom(new Vector3(-2f, 1.75f, -14f), 0f, 8f) },
-                        new { Name = "looking down at the deck", At = YardFrom(new Vector3(-3f, 1.75f, -10f), 0f, 55f) },
+                        new { Name = "the whole yard", At = YardFrom(new Vector3(-2f, 1.75f, -14f), 0f, 8f), Meadow = false },
+                        new { Name = "looking down at the deck", At = YardFrom(new Vector3(-3f, 1.75f, -10f), 0f, 55f), Meadow = false },
+                        new { Name = "a meadow before the deck, what grows not told", At = MeadowFrom, Meadow = true },
+                        new { Name = "a meadow before the deck", At = MeadowFrom, Meadow = true },
                     })
                     {
+                        _yardMeadow = view.Meadow;
+                        _yardTold = !view.Name.EndsWith("not told", StringComparison.Ordinal);
                         YardSee(context, into, view.At, want.Lens, false);
                         YardPaint(context, into, 0.1f, new Vector3(0.1f));
                         const float dt = 1f / 90f;
@@ -950,10 +977,12 @@ namespace WeatherSurfaces
                         Func<float, int, Vector2> took = (many, way) => YardTook(device, context, drops, () => { WeatherState.Splashes = many; YardFrame(device, context, into, view.At, want, falls, dt, way == 2, way > 0, null); });
                         Vector2 nothing = took(0f, 0), find = took(was, 0), all = took(was, 1), without = took(0f, 2), with = took(was, 2);
                         WeatherState.Splashes = was;
-                        YardSay("  {0} x {1}, {2}: on the card {3:0.000} ms (finding {4:0.000}, drawing {5:0.000}); all that falls with them {6:0.000}, without {7:0.000}: {8:0.000} more; on the processor {9:0.000} ms; {10} live, {11} places looked at a frame",
+                        YardSay("  {0} x {1}, {2}: on the card {3:0.0000} ms (finding {4:0.0000}, drawing {5:0.0000}); all that falls with them {6:0.000}, without {7:0.000}: {8:0.000} more; on the processor {9:0.0000} ms; {10} live, {11} places looked at a frame",
                             into.Wide, into.Tall, view.Name, all.X - nothing.X, find.X - nothing.X, all.X - find.X, with.X, without.X, with.X - without.X, all.Y - nothing.Y, live, looks);
                     }
                 }
+
+            _yardMeadow = false;
 
             // What the windows ask of the processor, with far more of them than there are at most places: 400 panes of 2.5 m round the camera, each of twelve triangles; and a model with 1500 triangles of glass gone through once, when it is first met.
             {

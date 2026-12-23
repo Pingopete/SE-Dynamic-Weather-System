@@ -808,6 +808,16 @@ the hardest rain with the owner's settings: about 0.04 ms, and under 0.02 ms on
 the processor. Nothing runs without rain, in snow, or with "Splashes" at 0.
 `tools/splash-check.ps1` counts, places, times and draws them.
 
+None land on grass, bushes or trees. The game's picture of surface normals
+already carries this plugin's mark for what grows (made for the local sky
+light), so each place is asked once, at birth: no pass, no texture and no game
+shader is added. Bare ground between tufts still gets splashes, except chinks
+narrower than four pixels. On the card at 3840 x 2160, in turns against the
+build before, two turns each: a yard of blocks 0.049 ms (was 0.044), looking
+down at a deck 0.052 (was 0.048), a meadow 0.033 (0.041 with the mark withheld).
+So up to about 0.005 ms more over blocks, less over grass. Without that picture
+(edge smoothing by samples, or the plugin's surface shaders not active) they land on plants as before.
+
 ## Idle memory and settings checks
 
 Rain and snow particle storage is allocated only when the renderer searches for

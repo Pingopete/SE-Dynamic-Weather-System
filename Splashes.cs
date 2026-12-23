@@ -22,12 +22,16 @@ namespace WeatherSurfaces
     /// Each splash is found once, at its birth, on the picture of how far off things are, lit once and tested for shelter once; the card keeps them in a ring for the fifth of a second they
     /// live. The processor hands over a handful of numbers a frame. Nothing is run where no rain falls.
     ///
+    /// None land on grass, bushes and trees. What a place is stands in the game's own picture of which way its surfaces look, where this plugin has the grass and the leaves marked for the
+    /// light of the sky (ShaderOverride.MarkFoliage): it is read once for a splash, at its birth, and no shader of the game has to be another for it.
+    ///
     /// How many there are is how many drops land: the falling drops' own number to a cubic metre (Base drop density, Near drop density, Near drop range, the test control), times how fast they
     /// come down (Drop speed), where it rains and as hard as it rains there.
     /// </summary>
     internal static unsafe partial class Splashes
     {
         private const int SplashBytes = 32;         // (struct Splash in the shader)
+        private const int LiesSlot = 78, CutSlot = 79;
         private const int RoomMost = 16384, LooksMost = 8192;
 
         private const float Life = 0.2f;            // seconds
@@ -56,6 +60,7 @@ namespace WeatherSurfaces
             public Vector3 Flow;            // how the rain goes through the world, metres a second along its axes
             public float Seconds;           // since the last frame
             public PaneShadow Panes;        // the windows near by and what of the rain reaches them; null: there are none, or it is not known
+            public ShaderResourceView Lies, Cut;    // the game's pictures of the surfaces (its GBuffer1 and GBuffer2): what grows is known by them. Null: splashes land on all that is solid
         }
 
         /// <summary>How far the sea's surface is from the middle of the planet the camera is at, metres: what is solid under it is not splashed upon. 0: no sea is known of.</summary>
@@ -154,6 +159,8 @@ namespace WeatherSurfaces
             Frame frame = Filled(many, want, now, state);
             int landed = LandedNow = Lay(now.Panes, state, frame, frame.Clock.Y);
             frame.From0.W = landed;
+            bool told = now.Lies != null && now.Cut != null;
+            frame.From1.W = told ? 1f : 0f;
             _last = frame;
             context.UpdateSubresource(ref frame, _frame);
             if (frame.Looks == 0)
@@ -163,10 +170,14 @@ namespace WeatherSurfaces
             card.SetConstantBuffer(2, _frame);
             card.SetUnorderedAccessView(5, _countInto);
             card.SetUnorderedAccessView(6, _ringInto);
+            card.SetShaderResource(LiesSlot, told ? now.Lies : null);
+            card.SetShaderResource(CutSlot, told ? now.Cut : null);
             card.Set(_find);
             context.Dispatch(((int)frame.Looks + 63) / 64, 1, 1);
             if (landed > 0)
                 PanesRun(context, landed);
+            card.SetShaderResource(LiesSlot, null);
+            card.SetShaderResource(CutSlot, null);
             card.SetUnorderedAccessView(5, null);
             card.SetUnorderedAccessView(6, null);
             card.SetConstantBuffer(2, null);
@@ -241,15 +252,17 @@ namespace WeatherSurfaces
             return frame;
         }
 
-        /// <summary>Drawn, over whatever picture is drawn into, with the sky's constants on the vertex stage and `depth`, how far off things are, on the pixel stage already.</summary>
-        internal static void Draw(DeviceContext context, ShaderResourceView depth)
+        /// <summary>Drawn, over whatever picture is drawn into, with the sky's constants on the vertex stage and `depth`, how far off things are, on the pixel stage already. `lies`: as in Wanted.</summary>
+        internal static void Draw(DeviceContext context, ShaderResourceView depth, ShaderResourceView lies)
         {
             RainDrops.DrawWith(context, _strip, _draw);
             FallShadow.Bind(context.VertexShader);
             context.VertexShader.SetConstantBuffer(2, _frame);
             context.VertexShader.SetShaderResource(1, depth);
             context.VertexShader.SetShaderResource(76, _ringView);
+            context.PixelShader.SetShaderResource(LiesSlot, lies);
             context.Draw(_room * 6, 0);
+            context.PixelShader.SetShaderResource(LiesSlot, null);
             context.VertexShader.SetShaderResource(76, null);
             context.VertexShader.SetShaderResource(1, null);
             context.VertexShader.SetConstantBuffer(2, null);
@@ -264,7 +277,10 @@ namespace WeatherSurfaces
             card.SetUnorderedAccessView(5, null);
             card.SetUnorderedAccessView(6, null);
             card.SetShaderResource(77, null);
+            card.SetShaderResource(LiesSlot, null);
+            card.SetShaderResource(CutSlot, null);
             card.SetConstantBuffer(2, null);
+            context.PixelShader.SetShaderResource(LiesSlot, null);
             context.VertexShader.SetShaderResource(76, null);
             context.VertexShader.SetShaderResource(1, null);
             context.VertexShader.SetConstantBuffer(2, null);
@@ -319,6 +335,7 @@ namespace WeatherSurfaces
             Drop(ref _countInto); Drop(ref _count);
             Drop(ref _frame);
             Drop(ref _landsView); Drop(ref _lands);
+            _chance = 0;
             PanesReset();
         }
 
@@ -359,7 +376,7 @@ namespace WeatherSurfaces
                 context.Rasterizer.SetViewport(0, 0, want.Wide, want.Tall);
                 context.VertexShader.SetConstantBuffer(0, _constants);
                 context.PixelShader.SetShaderResource(1, depth);
-                Splashes.Draw(context, depth);
+                Splashes.Draw(context, depth, now.Lies);
             }
             catch (Exception ex)
             {
@@ -377,7 +394,8 @@ namespace WeatherSurfaces
             double passed = Math.Max(RainDrops.Passed - _splashedAt, 0.0);      // (by the drops' own clock: they stand still when it does)
             _splashedAt = RainDrops.Passed;
             Vector3 flow = RainDrops.Flow;
-            return new Splashes.Wanted { Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 1.0), Panes = PaneShadow.Main };
+            ShelterFeed.SceneSurfaces(out ShaderResourceView lies, out ShaderResourceView cut);
+            return new Splashes.Wanted { Lies = lies, Cut = cut, Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 1.0), Panes = PaneShadow.Main };
         }
     }
 }
