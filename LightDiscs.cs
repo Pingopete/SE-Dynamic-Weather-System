@@ -79,11 +79,13 @@ namespace WeatherSurfaces
             told.DiscCount = count;
             if (!bare && Lightning.Active)
             {
-                Lightning.Fill(camera, out Vector4 at0, out _, out Vector4 hue0, out Vector4 at1, out _, out Vector4 hue1);
+                Lightning.Fill(camera, out Vector4 at0, out Vector4 to0, out Vector4 hue0, out Vector4 at1, out Vector4 to1, out Vector4 hue1);
+                // (With the planet in the way: BoltShadow.cs.)
+                BoltShadow.Behind behind0 = BoltShadow.Here(camera, ref at0, to0), behind1 = BoltShadow.Here(camera, ref at1, to1);
                 float bright = 0.5f * Math.Max(WeatherState.SunGives.X, Math.Max(WeatherState.SunGives.Y, WeatherState.SunGives.Z)) * 1.3f * Resolved.Now.WxCloudBright;
                 SurfaceFlashes(ref at0, ref at1);
-                AddFlash(told, at0, hue0, bright);
-                AddFlash(told, at1, hue1, bright);
+                AddFlash(told, at0, hue0, bright, behind0.Straight, behind0.Round);
+                AddFlash(told, at1, hue1, bright, behind1.Straight, behind1.Round);
             }
         }
 
@@ -96,9 +98,9 @@ namespace WeatherSurfaces
         }
 
         // Same falloff and split as PSGather. Spread the directional part across a disc with a 25 degree half angle.
-        internal static void AddFlash(LightLattice.Told told, Vector4 at, Vector4 hue, float bright)
+        internal static void AddFlash(LightLattice.Told told, Vector4 at, Vector4 hue, float bright, float straight = 1f, float round = 1f)
         {
-            if (at.W <= 0f)
+            if (at.W <= 0f || straight <= 0f && round <= 0f)
                 return;
             const float wide = 0.906f;
             var to = new Vector3(at.X, at.Y, at.Z);
@@ -106,8 +108,8 @@ namespace WeatherSurfaces
             Vector3 light = new Vector3(hue.X, hue.Y, hue.Z) * (at.W * bright / (1f + far * far / (2500f * 2500f)));
             int index = told.DiscCount++ * 2;
             told.Discs[index] = new Vector4(to / far, wide);
-            told.Discs[index + 1] = new Vector4(light * (0.75f / (2f * (1f - wide))), 0f);
-            told.Around += light * 0.25f;
+            told.Discs[index + 1] = new Vector4(light * (straight * 0.75f / (2f * (1f - wide))), 0f);
+            told.Around += light * (round * 0.25f);
         }
     }
 }

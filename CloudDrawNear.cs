@@ -580,7 +580,7 @@ namespace WeatherSurfaces
                 if (lightning)
                 {
                     // The cloud between the flash and what is round it, for the lay (CloudDrawFlash.hlsl); and then the rays are walked without the flash: they are the near cloud's alone, and are laid where cloud that is dark asks for them.
-                    _flash.Fill(c);
+                    _flash.Fill(c, data);
                     Mark?.Invoke("the cloud round the flash");
                     GpuTime.Detail(c, "cloud round the flash");
                     Constants dark = data;

@@ -14,8 +14,10 @@
 # "lean": its first step held against the game's own shader bit for bit in every state of the lattices (first begun, fading in, blocks and ground changed, a ship under way, the camera going on), under six skies, by the camera's sky and as over a planet, with what the frame test leaves out; and the lower steps while the picture changes its size (LightCheck.Lean.cs). WS_LIGHT_VIEW, WS_LIGHT_STATE, WS_LIGHT_SKY and WS_LIGHT_BRIEF = 1 narrow it; WS_LIGHT_RAW = 1 says of each picture how many pixels are a last bit apart before the picture rounds them; WS_LIGHT_FAULT = 1 puts a fault in, which it must find.
 # "links": what a frame of the lattices costs while things change, against an earlier build's LightLattice.hlsl ($env:WS_LIGHT_WAS_LINKS = that file). Alone on the card.
 # "often": its "Bounce light updates" (LightCheck.Often.cs): the light brought up to date every frame, every second, fourth and eighth, while the sky changes, the camera goes along, lightning strikes, a ship turns and a wall goes; and what each step costs.
+# "bolt": lightning on the world (LightCheck.Bolt.cs): the shadows of a bolt held against lines followed, a flash in its cloud pixel for pixel against the shader of every other frame, a storm under the horizon,
+#          and with -Hardware the cost. $env:WS_LIGHT_VIEW = some of base-300m,base-1500m,ship-300m,hangar,hill-between,hills,cloud-between,in-cloud,horizon-28km,six-grids.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace,same,cubes,pictures,few,lean,links,often] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace,same,cubes,pictures,few,lean,links,often,bolt] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
 # -Hardware only through docs-research/tools/night/card.ps1. The last line is LIGHT CHECK PASSED or LIGHT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

@@ -59,6 +59,8 @@
     <EmbeddedResource Include="Shaders\EdgeDrips.hlsl" LogicalName="EdgeDrips.hlsl" />
     <EmbeddedResource Include="Shaders\Splashes.hlsl" LogicalName="Splashes.hlsl" />
     <EmbeddedResource Include="Shaders\Borders.hlsl" LogicalName="Borders.hlsl" />
+    <EmbeddedResource Include="Shaders\BoltShadow.hlsl" LogicalName="BoltShadow.hlsl" />
+    <EmbeddedResource Include="Shaders\SurfaceFlash.hlsli" LogicalName="SurfaceFlash.hlsli" />
     <EmbeddedResource Include="Shaders\MoonShadow.hlsl" LogicalName="MoonShadow.hlsl" />
     <EmbeddedResource Include="Shaders\MoonCloud.hlsl" LogicalName="MoonCloud.hlsl" />
     <EmbeddedResource Include="Shaders\FallShadow.hlsl" LogicalName="FallShadow.hlsl" />

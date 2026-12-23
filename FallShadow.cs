@@ -503,6 +503,24 @@ namespace WeatherSurfaces
             return new KeyValuePair<string, int>(name, vectors * 4);
         }
 
+        /// <summary>Whether the grids lie as they did when `had` was noted (NoteWhere), within a tenth of a cell a hundred metres off. Of what was handed over last.</summary>
+        internal static bool Unmoved(Vector4[] had)
+        {
+            for (int n = 0; n < had.Length; n++)
+            {
+                Vector4 off = Numbers[RowsAt + n] - had[n];
+                if (Math.Abs(off.W) > 0.1f || Math.Abs(off.X) + Math.Abs(off.Y) + Math.Abs(off.Z) > 0.001f)
+                    return false;
+            }
+
+            return true;
+        }
+
+        internal static void NoteWhere(Vector4[] into)
+        {
+            Array.Copy(Numbers, RowsAt, into, 0, into.Length);
+        }
+
         /// <summary>Puts it in its slots for a stage of the drawing. Any context, any thread. Where there is nothing the slots are emptied, and the shader finds that everything reaches everywhere.</summary>
         public static void Bind(CommonShaderStage stage)
         {

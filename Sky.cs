@@ -4361,6 +4361,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             CloudShade.Shaders(into);
             LightLattice.Shaders(into);     // (the light from all round: LightLattice.cs)
             MoonShaders(into);              // (the shadows by moonlight: MoonShadow.cs, SkyMoon.cs)
+            BoltShadow.Shaders(into);       // (the shadows of lightning: BoltShadow.cs)
             Borders.Shaders(into);          // (the view of where one way of drawing ends and the next begins: Borders.cs)
             CloudDraw.Shaders(into);        // (the new drawing of the cloud: the near rays, the map and the cut, CloudDraw.cs)
         }
@@ -5983,6 +5984,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _context.Rasterizer.SetViewport(0, 0, 128, 64);
                     _context.PixelShader.Set(_probeShader);
                     _context.Draw(3, 0);
+                    if (around.FlashAt0.W > 0f)
+                    {
+                        // What the planet keeps off (BoltShadow.cs): off the light on surfaces alone. The cloud a flash lights is seen, and mirrored, over the horizon as before.
+                        Vector4 was0 = around.FlashAt0, was1 = around.FlashAt1;
+                        around.FlashAt0.W *= BoltShadow.Here(camera, ref around.FlashAt0, around.FlashTo0).Both;
+                        around.FlashAt1.W *= BoltShadow.Here(camera, ref around.FlashAt1, around.FlashTo1).Both;
+                        if (around.FlashAt0 != was0 || around.FlashAt1 != was1)
+                            _context.UpdateSubresource(ref around, _constants);
+                    }
                     _context.OutputMerger.SetRenderTargets(_skyLightTarget);
                     _context.Rasterizer.SetViewport(0, 0, 8, 8);
                     _context.PixelShader.Set(_gatherShader);

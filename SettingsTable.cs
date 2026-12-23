@@ -481,6 +481,7 @@ namespace WeatherSurfaces
             Switch("cloudSunShadow", nameof(WeatherState.CloudSunShadow), () => WeatherState.CloudSunShadow, v => WeatherState.CloudSunShadow = v, true);
             Switch("moonShadows", nameof(WeatherState.MoonShadows), () => WeatherState.MoonShadows, v => WeatherState.MoonShadows = v, true).Toggle(MenuPage.Lighting, "Moon shadows");
             Number("moonShadowStrength", nameof(WeatherState.MoonShadowStrength), () => WeatherState.MoonShadowStrength, v => WeatherState.MoonShadowStrength = v, 1f, 0f, 1f).Slider(MenuPage.Lighting, "Moon shadow strength", 0f, 1f, 2);
+            Number("lightningShadows", nameof(WeatherState.LightningShadows), () => WeatherState.LightningShadows, v => WeatherState.LightningShadows = v, 1f, 0f, 1f).Slider(MenuPage.Lighting, "Lightning shadows", 0f, 1f, 2);
             // The new weather system.
             // The controls of the new weather (WeatherState.Model.cs, AirControls.cs): each multiplies what is real. 1 is the planet as it is, 0 none of it.
             Number("modelMoisture", nameof(WeatherState.ModelMoisture), () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Moisture (x)", 0f, 3f, 2).In("x");

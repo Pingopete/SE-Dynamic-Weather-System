@@ -1,6 +1,7 @@
 using System;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
+using VRageMath;
 using Buffer = SharpDX.Direct3D11.Buffer;
 using Device = SharpDX.Direct3D11.Device;
 
@@ -16,6 +17,17 @@ namespace WeatherSurfaces
         {
             string left = WithoutNear(text, "NEAR_STRUCK");
             return left.Substring(0, left.Length - 1);      // (WithoutNear puts an end of line behind the last line too: without it the text is to the letter what it was before there was any of this)
+        }
+
+        // For the shadows of a bolt (BoltShadow.cs): the box of cloud as it was filled last, and the two flashes it was filled for.
+        private static ShaderResourceView _boxView;
+        private static Vector3D _boxOf0, _boxOf1;
+
+        /// <summary>The box, if it was filled for the flash that is there in the world; and which of its two halves is that one's.</summary>
+        internal static ShaderResourceView FlashBoxFor(Vector3D at, out int which)
+        {
+            which = Vector3D.DistanceSquared(at, _boxOf0) < 25.0 ? 0 : 1;
+            return Vector3D.DistanceSquared(at, which == 0 ? _boxOf0 : _boxOf1) < 25.0 ? _boxView : null;
         }
 
         private static string StruckText => _struckText ?? (_struckText = "#define NEAR_RAYS 1\n#define NEAR_STRUCK 1\n" + WholeText);
@@ -63,8 +75,12 @@ namespace WeatherSurfaces
             }
 
             /// <summary>Worked out for the flashes in the sky's constants. What the walk of the cloud reads must be lent to the compute stage already.</summary>
-            public void Fill(DeviceContext c)
+            public void Fill(DeviceContext c, in Constants data)
             {
+                Vector3D camera = ShelterFeed.CameraNow;
+                _boxOf0 = data.FlashAt0.W > 0f ? camera + new Vector3D(data.FlashAt0.X, data.FlashAt0.Y, data.FlashAt0.Z) : new Vector3D(double.MaxValue);
+                _boxOf1 = data.FlashAt1.W > 0f ? camera + new Vector3D(data.FlashAt1.X, data.FlashAt1.Y, data.FlashAt1.Z) : new Vector3D(double.MaxValue);
+                _boxView = _see;
                 c.ComputeShader.SetUnorderedAccessView(0, _to);
                 c.ComputeShader.Set(_fill);
                 c.Dispatch(Wide / 4, Wide / 4, 2 * Tall / 4);
@@ -122,6 +138,8 @@ namespace WeatherSurfaces
                 _meanTo?.Dispose();
                 _mean?.Dispose();
                 _shape?.Dispose();
+                if (ReferenceEquals(_boxView, _see))
+                    _boxView = null;
                 _see?.Dispose();
                 _to?.Dispose();
                 _places?.Dispose();
