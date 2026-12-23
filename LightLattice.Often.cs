@@ -18,6 +18,7 @@ namespace WeatherSurfaces
         private static int _wasDiscs;
         private static Vector3 _wasAround, _wasBeam, _wasSun, _wasUp, _wasGround;
         private static float _wasBright, _wasDepth;
+        private static Vector2 _bounce;                 // "Bounce light" and "Bounce colour" as they are laid on what the points know, each less 1
         private static ShaderResourceView _wasSky;
         private static readonly long[] WasGrid = new long[Grids];
         private static readonly MatrixD[] WasTurn = new MatrixD[Grids];
@@ -30,9 +31,12 @@ namespace WeatherSurfaces
         {
             int every = (int)PerfPage.Value(PerfPage.Bounce);
             _sinceSky++;
+            var bounce = new Vector2(told.Bounce - 1f, told.BounceColour - 1f);
+            bool moved = bounce != _bounce;
+            _bounce = bounce;
             // (Lightning, and a few frames past its end: the picture of the sky it lit is drawn one frame in four, and the last of the flash must not stay on in rooms.)
             _flashLeft = Lightning.Active ? 6 : Math.Max(_flashLeft - 1, 0);
-            if (every <= 1 || _sinceSky >= every || _sinceSky < 1 || _flashLeft > 0 || SkyChanged(told))
+            if (every <= 1 || _sinceSky >= every || _sinceSky < 1 || _flashLeft > 0 || moved || SkyChanged(told))
                 return true;
             return false;
         }
@@ -92,9 +96,8 @@ namespace WeatherSurfaces
         // The shadow of cloud on what is in view is taken a little at a time (LL_PART 1, LLSunComes): told how many frames have gone, it takes as much as it would have.
         private static void TellSince()
         {
-            if (_sinceSky <= 1)
-                return;
-            var job = new Job { LagW = _sinceSky };
+            // (And how strong bounce light is.)
+            var job = new Job { LagX = _bounce.X, LagY = _bounce.Y, LagW = _sinceSky <= 1 ? 0f : _sinceSky };
             _context.UpdateSubresource(ref job, _run);
         }
 

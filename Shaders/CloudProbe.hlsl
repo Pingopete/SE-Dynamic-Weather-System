@@ -23,6 +23,9 @@
             {
                 float between = ShadeAt(p, 2, false, 0.5);
                 float sunlight = (0.45 * exp(-between) + 0.4 * exp(-0.35 * between) + 0.15 * exp(-0.1 * between)) * (1.0 - Ridge(p, 6));
+                // (With the scattering in cloud set otherwise, by as much as the drawn cloud changes seen from the side: ScatterSun.)
+                [branch] if (ScatterSet())
+                    sunlight *= ScatterSun(between, 1.0, 1.0, 0.0) / max((0.5 * exp(-between) + 0.7 * exp(-0.35 * between) + 0.35 * exp(-0.12 * between) + 0.112 * exp(-0.04 * between)) / 1.66, 1e-6);
                 float3 fromSky, fromGround, sunHere = Sunlight(rel);
                 [branch] if (recOn.x > 0.5)
                 {

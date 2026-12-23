@@ -487,6 +487,15 @@ namespace WeatherSurfaces
             }
         }
 
+        // The finer rows of the LIGHTING page in those constants, as they stand or as set (WS_LIGHT_BOUNCE, WS_LIGHT_SHADE).
+        private static void Dials(Vector4[] v)
+        {
+            float[] bounce = Set("WS_LIGHT_BOUNCE"), shade = Set("WS_LIGHT_SHADE");
+            v[10] = new Vector4(0f, 1f, 1f, bounce.Length > 0 ? bounce[0] - 1f : 0f);
+            v[13].W = shade.Length > 0 ? shade[0] - 1f : 0f;
+            v[14].W = shade.Length > 1 ? shade[1] - 1f : 0f;
+        }
+
         // Constants and a table of sunlight as Sky.BindWorldSun hands them over, made up: a planet of sixty kilometres under the camera, its sky worked out for each place.
         private static Buffer World(Device device, out ShaderResourceView table)
         {
@@ -501,7 +510,7 @@ namespace WeatherSurfaces
             v[9] = new Vector4(60000f, 1000f, 0f, 0f);
             v[11] = new Vector4(40f, 90f, -30f, 0.4f);
             v[13] = new Vector4(0.7f, 0.8f, 1f, 0f);
-            v[10] = new Vector4(0f, 1f, 1f, 0.1f);
+            Dials(v);
             using (var texture = new Texture2D(device, new Texture2DDescription { Width = across, Height = up, ArraySize = 4, MipLevels = 1, Format = Format.R32G32B32A32_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource }))
             {
                 for (int s = 0; s < 4; s++)
@@ -545,7 +554,7 @@ namespace WeatherSurfaces
                 var pictures = new Dictionary<int, ShaderResourceView>
                 {
                     [0] = Own(new ShaderResourceView(device, depth)), [1] = Own(new ShaderResourceView(device, colour)), [2] = Own(new ShaderResourceView(device, normal)), [3] = Own(new ShaderResourceView(device, more)),
-                    [4] = Still(new ushort[wide * high], wide, high, Format.R8G8_UInt, 2), [12] = Still(new byte[] { 255 }, 1, 1, Format.R8_UNorm, 1), [19] = Own(new ShaderResourceView(device, sunlit)),
+                    [4] = Still(new ushort[wide * high], wide, high, Format.R8G8_UInt, 2), [12] = Still(new byte[] { Open }, 1, 1, Format.R8_UNorm, 1), [19] = Own(new ShaderResourceView(device, sunlit)),
                     [15] = Still(Lut(), 64, 64, Format.R32G32_Float, 8), [ShaderOverride.SkyLightSlot] = Still(SkyCells(), 8, 7, Format.R32G32B32A32_Float, 16), [ShaderOverride.SkySeenSlot] = _skyView,
                 };
                 VertexShader whole;
@@ -575,7 +584,16 @@ namespace WeatherSurfaces
                 }
 
                 bool noLattice = false, noDraw = false, noWork = false, asGame = false;
-                Buffer world = null;
+                Buffer world = null, dials = null;
+                if (Set("WS_LIGHT_SHADE").Length > 0)
+                {
+                    // (With no planet's sky by place: these two alone, as Sky.BindDials hands them over.)
+                    var alone = new Vector4[17];
+                    Dials(alone);
+                    alone[10] = Vector4.Zero;
+                    dials = Own(Buffer.Create(device, alone, new BufferDescription(17 * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)));
+                }
+
                 void Light(DeviceContext to, int step, PixelShader with, bool given = false)
                 {
                     to.Rasterizer.SetViewport(0, 0, wide, high);
@@ -589,7 +607,7 @@ namespace WeatherSurfaces
                         to.PixelShader.SetShaderResource(one.Key, one.Value);
                     LightLattice.Bind(to.PixelShader, noLattice);
                     LightLattice.BindLean(to.PixelShader, noLattice);
-                    to.PixelShader.SetConstantBuffer(13, world);
+                    to.PixelShader.SetConstantBuffer(13, world ?? dials);
                     to.PixelShader.SetSampler(13, smooth);
                     if (!noWork)
                     {

@@ -194,7 +194,10 @@ static const float LLLeast = 0.15;
 // much of the sun comes through the cloud to where the camera is (y: 1 once that is known).
 #define LL_SIDES 72
 #define LL_SAYS 120
-#define LL_LIST 128
+// From LL_OWN on: the world's nine and each grid's once more, with the light off the open ground as it is; in the first ones it is as strong as "Bounce light" has it. (Only written, and
+// only asked for, where that is not 1.)
+#define LL_OWN 128
+#define LL_LIST 200
 
 // How much each of the six sides gives for a surface facing n: those towards + in a, those towards - in b. What differs between a side and its opposite
 // goes by the cosine itself, what they share by its square. (By the squares alone slanted faces came out tinted and in bands.)

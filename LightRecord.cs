@@ -182,7 +182,7 @@ namespace WeatherSurfaces
                         now.Cloud = new Vector4(use.CloudSkyLight, use.CloudSkyColour, use.CloudGroundLight, 1.2f);
                         now.Grey = new Vector4(use.GreyUnderCloud, use.BrightUnderCloud, 2f, copy.Dusk);
                         // (The sky's fill on cloud, CloudSkyFill.hlsl: how strong where the sun's light is kept off, and whether each place's view of the sky is looked for.)
-                        now.Fill = new Vector4(use.SkyFillCloud, TestFillOld > 0.5f ? 0f : TestFillNear > 0.5f || !use.SkyFillLooks ? 2f : 1f, TestNightOnCloud >= 0f ? TestNightOnCloud : NightOnCloud, TestSunOnCloud > 0f ? TestSunOnCloud : SunOnCloud);
+                        now.Fill = new Vector4(use.SkyFillCloud, TestFillOld > 0.5f ? 0f : TestFillNear > 0.5f || !use.SkyFillLooks ? 2f : 1f, TestNightOnCloud >= 0f ? TestNightOnCloud : NightOnCloud * use.CloudNight, TestSunOnCloud > 0f ? TestSunOnCloud : SunOnCloud);
                         now.Night = NightSet(use, ref data, copy, (float)inAir);
                         LightStatus = "in use" + (_recStep >= 0 ? ", being made anew (" + Math.Min(_recStep, RecRounds + 2) + " of " + (RecRounds + 2) + ")" : string.Empty);
                     }
@@ -516,6 +516,10 @@ namespace WeatherSurfaces
             public Vector4 FlashAt0, FlashAt1, FlashHue0, FlashHue1;
         }
 
+        // (For LightCheck.Draw.cs.)
+        internal static Type SurfaceLightKind => typeof(SurfaceLight);
+        internal const int SurfaceLightSlot = 13;
+
         // The same with what the lighting's shader for frames with a flash asks besides (SurfaceFlash.hlsli): in no other frame.
         [StructLayout(LayoutKind.Sequential)]
         private struct SurfaceLightStruck
@@ -565,7 +569,7 @@ namespace WeatherSurfaces
                 VolNorth = new Vector4(_volNorth, cover ? 1f : 0f),
                 Weather = new Vector4(centre.W + CloudMaps.SlabLow, 0.3f * CellRule.StockDepth * CloudMaps.Big,
                     _volSpread, Math.Abs(WeatherState.SkyLightTest - 1f) < 0.5f ? -1f : cover ? 1f : 0f),
-                Grey = new Vector4(_recData.Grey.X, _recData.Grey.Y, use.AirBright * _skyReaches, _recData.Grey.W),
+                Grey = new Vector4(_recData.Grey.X, _recData.Grey.Y, use.AirBright * _skyReaches, use.BounceLight - 1f),
             };
             // The frame test (FrameTest.cs): the shaders' own ways of saying there is no light by place.
             if (FrameTest.Skips(FrameTest.SunByPlace))
@@ -573,6 +577,7 @@ namespace WeatherSurfaces
             if (FrameTest.Skips(FrameTest.LocalSky) && data.Weather.X > 0f)
                 data.Weather.X = 0f;
             _flashTold = false;
+            BoltShadow.ForLighting told = default;
             if (WeatherSurfaces.Lightning.Active)
             {
                 Vector3D camera = ShelterFeed.CameraNow;
@@ -581,23 +586,26 @@ namespace WeatherSurfaces
                 LightDiscs.SurfaceFlashes(ref data.FlashAt0, ref data.FlashAt1);
                 BoltShadow.Behind behind0 = BoltShadow.Planet(camera, data.FlashAt0), behind1 = BoltShadow.Planet(camera, data.FlashAt1);
                 float bright = 0.5f * Math.Max(data.Gives.X, Math.Max(data.Gives.Y, data.Gives.Z)) * data.Gives.W;
-                _flashTold = BoltShadow.Tell(context, camera, data.FlashAt0, to0, data.FlashHue0, data.FlashAt1, to1, data.FlashHue1, behind0, behind1, bright, out BoltShadow.ForLighting told);
+                _flashTold = BoltShadow.Tell(context, camera, data.FlashAt0, to0, data.FlashHue0, data.FlashAt1, to1, data.FlashHue1, behind0, behind1, bright, out told);
                 // (These two alone are what the game's own shader goes by: what the planet leaves at the camera.)
                 data.FlashAt0.W *= behind0.Both;
                 data.FlashAt1.W *= behind1.Both;
-                if (_flashTold)
-                {
-                    var longer = new SurfaceLightStruck { Surface = data, Flash = told };
-                    if (_surfaceStruck == null)
-                        _surfaceStruck = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLightStruck)), ResourceUsage.Default,
-                            BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight with a flash");
-                    context.UpdateSubresource(ref longer, _surfaceStruck);
-                }
             }
+
+            // (Two free places: of these the lighting reads only a flash's colour.)
+            data.FlashHue0.W = use.ShadeColour - 1f;
+            data.FlashHue1.W = use.CornerShade - 1f;
             if (_surfaceLight == null)
-                _surfaceLight = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLight)), ResourceUsage.Default,
-                    BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight");
-            if (!_flashTold)
+                _surfaceLight = MakeSurfaceLight(device);
+            if (_flashTold)
+            {
+                var longer = new SurfaceLightStruck { Surface = data, Flash = told };
+                if (_surfaceStruck == null)
+                    _surfaceStruck = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLightStruck)), ResourceUsage.Default,
+                        BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight with a flash");
+                context.UpdateSubresource(ref longer, _surfaceStruck);
+            }
+            else
                 context.UpdateSubresource(ref data, _surfaceLight);
             context.PixelShader.SetShaderResource(120, _recView);
             context.PixelShader.SetShaderResource(121, cover ? _letsView : null);
@@ -606,6 +614,28 @@ namespace WeatherSurfaces
             context.PixelShader.SetConstantBuffer(13, _flashTold ? _surfaceStruck : _surfaceLight);
         }
 
+        // "Shade colour" and "Corner shade" where no light by place is handed over: at a moon without air, in space, with the sky left to the game. All else is nought, by which the
+        // shaders know that there is nothing more in it. Nothing at all is handed over while both are 1.
+        private static void BindDials(Device device, DeviceContext context)
+        {
+            Resolved use = Resolved.Now;
+            if (device == null || !Alive || use.ShadeColour == 1f && use.CornerShade == 1f)
+                return;
+            lock (Gate)
+            {
+                if (_recDevice != null && !ReferenceEquals(device, _recDevice))
+                    return;
+                if (_surfaceLight == null)
+                    _surfaceLight = MakeSurfaceLight(device);
+                var data = new SurfaceLight { FlashHue0 = new Vector4(0f, 0f, 0f, use.ShadeColour - 1f), FlashHue1 = new Vector4(0f, 0f, 0f, use.CornerShade - 1f) };
+                context.UpdateSubresource(ref data, _surfaceLight);
+                context.PixelShader.SetConstantBuffer(SurfaceLightSlot, _surfaceLight);
+            }
+        }
+
+        private static Buffer MakeSurfaceLight(Device device) => GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLight)), ResourceUsage.Default,
+            BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight");
+
         internal static void BindWorldSun(Device device, DeviceContext context)
         {
             _flashTold = false;
@@ -613,6 +643,7 @@ namespace WeatherSurfaces
             context.PixelShader.SetShaderResource(120, null);
             context.PixelShader.SetShaderResource(121, null);
             context.PixelShader.SetSampler(13, null);
+            BindDials(device, context);
             if (device == null || !Alive || !FrameFeed.Ready || !WeatherState.TintGameSun || !WeatherState.OwnAir ||
                 !WeatherState.SkyModel || !WeatherState.LightRecord || WeatherState.SkyShow != 0 ||
                 Planets.Now.Bare != null || FarPlanets.Ours <= 0f)

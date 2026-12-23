@@ -829,12 +829,58 @@ namespace WeatherSurfaces
                 "How much the air takes the planet's colours.");
         }
 
-        // Everything under LIGHTING: where light and shadow fall, for all that is drawn in the sky and under it. In the order
-        // the light goes: first the one record of cloud shadow that everything reads, then what that shadow does to the
-        // ground, then to the air, and last the light that does not come straight from the sun at all.
+        // Everything under LIGHTING, by where the light is: the sun, the sky and what ground and walls throw back of it, light in cloud, shade, night, and light in the air.
         private void LightingPage(ref float y)
         {
-            AddSection(ref y, "The light of sun and sky");
+            AddSection(ref y, "Sun");
+            AddSlider(ref y, "Sunlight (x)", 0f, 3f, 2, () => WeatherState.SunOnWorld, v => WeatherState.SunOnWorld = v, 1f, null,
+                "How strong the sun is on the world.");
+            AddSlider(ref y, "Sun brightness", 0f, 4f, 2, () => WeatherState.SunBrightness, v => WeatherState.SunBrightness = v, 1f, null,
+                "Brightness of the solar disc. Zero leaves the original game disc.");
+            AddSlider(ref y, "Sun glare", 0f, 2f, 2, () => WeatherState.SunGlare, v => WeatherState.SunGlare = v, 1f, null,
+                "Intensity of the glow, rays and local loss of contrast. Zero restores the game's glow.");
+            AddSlider(ref y, "Glare spread", 0.25f, 2f, 2, () => WeatherState.SunSpread, v => WeatherState.SunSpread = v, 1f, null,
+                "Width of the glow and the veil around the visible sun.");
+            AddSlider(ref y, "Sun rays", 0f, 2f, 2, () => WeatherState.SunRays, v => WeatherState.SunRays = v, 0.65f, null,
+                "Fine rays from the exposed part of the sun. Zero removes them.");
+
+            AddSection(ref y, "Sky and bounce light");
+            AddToggle(ref y, "Light finds its way indoors", () => WeatherState.Lattice, v => WeatherState.Lattice = v,
+                "On: the light from all round is worked out for each place. Round every ship and base near you, and over the ground about you, lies a lattice of points, and each finds out how much of the sky it sees past walls, roofs, rock and trees, and what light comes to it off them, in their colours. So a hangar is light at its mouth and dark at its back, a room is lit by its window, the ground under a parked ship is dark, and the sky's own colour fills every shade as strongly as it truly does, which is far more than before. Windows let light through; opening a door lights the room behind it within a second. At a moon without air, a planet standing in its sky lights the ground from its side. Nothing is remembered from picture to picture, and a ship carries its own light along. Off (as built in, for now): one light from all round for everything, as before; and overcast keeps its sharp shadows. It takes some 220 megabytes of the card's memory while on. Needs the Shaders button (or a restart) once after this was added.", Faults.Lattice);
+            MyGuiControlLabel lattices = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
+            lattices.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
+            Add(lattices);
+            _readouts.Add(new ReadoutBinding(lattices, () => (Faults.Lattice.Stopped ? "Light by lattices: " + Faults.Brief(Faults.Lattice) : LightLattice.Status) + " " + (WeatherState.Lattice ? LightLand.Status : string.Empty), wide: WideSmall));
+            y += 0.04f;
+            AddSlider(ref y, "Sky light (x)", 0f, 4f, 2, () => WeatherState.LatticeStrength, v => WeatherState.LatticeStrength = v, 1f, null,
+                "Controls soft light on surfaces while Light finds its way indoors is on. Lower values darken shadows.");
+            AddSlider(ref y, "Bounce light (x)", 0f, 4f, 2, () => WeatherState.BounceLight, v => WeatherState.BounceLight = v, 1f, null,
+                "Light thrown back by ground, walls and floors, apart from light straight from the sky (Sky light). 0: none. It shows most in rooms, hangars and under ships.");
+            AddSlider(ref y, "Bounce colour (x)", 0f, 3f, 2, () => WeatherState.BounceColour, v => WeatherState.BounceColour = v, 1f, null,
+                "How much paint and ground tint the light that bounces off them. 0: grey. Needs Light finds its way indoors.");
+            AddSlider(ref y, "Shade colour (x)", 0f, 2f, 2, () => WeatherState.ShadeColour, v => WeatherState.ShadeColour = v, 1f, null,
+                "How strong the colours of soft light in the shade are, such as the blue of a clear sky. 0: grey. Its brightness stays.");
+            AddSlider(ref y, "Least light indoors", 0f, 0.02f, 4, () => WeatherState.LatticeFloor, v => WeatherState.LatticeFloor = v, 0.0005f, null,
+                "Light left in a room no light reaches.");
+            AddSlider(ref y, "Sky mirror indoors", 0f, 1f, 2, () => WeatherState.SkyLightIndoors, v => WeatherState.SkyLightIndoors = v, 0.2755f, null,
+                "How much the sky shows in glossy floors indoors.");
+            AddSlider(ref y, "Sky light on the world", 0f, 0.1f, 4, () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, null,
+                "Sets the sky light on surfaces when indoor lighting is off. With indoor lighting on, use Sky light (x) for brightness. Zero here disables sky light in both modes.");
+            AddSlider(ref y, "Game fill light", 0f, 1f, 2, () => WeatherState.SkyLightKeeps, v => WeatherState.SkyLightKeeps = v, 0f, null,
+                "How much of the game's flat light is kept.");
+
+            AddSection(ref y, "Light in cloud");
+            AddSlider(ref y, "Light scattered in cloud (x)", 0f, 3f, 2, () => WeatherState.CloudScatter, v => WeatherState.CloudScatter = v, 1f, null,
+                "How much light bounces about inside cloud. 0: only direct light, so shaded sides turn dark. 1: as built in. More: cloud glows from within. Works on every cloud, day and night. Cloud brightness changes all of a cloud, this only its shade: sunlit faces keep theirs. Far cloud follows in patches, within a second or two.");
+            AddSlider(ref y, "Scattering depth (x)", 0.25f, 4f, 2, () => WeatherState.CloudScatterDepth, v => WeatherState.CloudScatterDepth = v, 1f, null,
+                "How far that light gets into thick cloud. Low: thick cloud soon turns dark inside and beneath. High: light comes through, as in thin mist. The cloud stays as solid as it was.");
+            AddSlider(ref y, "Cloud glow towards sun (x)", 0f, 3f, 2, () => WeatherState.CloudGlow, v => WeatherState.CloudGlow = v, 1f, null,
+                "How much brighter all thin cloud is on the sun's side of the sky. Silver lining is the narrow bright rim close to the sun.");
+            AddSlider(ref y, "Silver lining intensity", 0f, 12f, 2, () => WeatherState.SilverLining, v => WeatherState.SilverLining = v, 1f, null,
+                "Brightens sunlit edges on all clouds, including cirrus. Thick cloud blocks the light. Zero turns off the extra rim light.");
+            AddSlider(ref y, "Silver lining spread (x)", 0.25f, 8f, 2, () => WeatherState.SilverSpread, v => WeatherState.SilverSpread = v, 1f, null,
+                "How far around the sun cloud rims brighten. 1 keeps the original angle. Higher values widen it without raising peak brightness.");
+            AddSubtitle(ref y, "Shaded sides and undersides");
             AddSlider(ref y, "Sky light on cloud", 0f, 3f, 2, () => WeatherState.CloudSkyLight, v => WeatherState.CloudSkyLight = v, 0.36f, null,
                 "How strongly the sky lights cloud by day and at sunset. Once the sun's light is gone, and at night, cloud takes under a fifth of it.");
             AddSlider(ref y, "Sky light colour on cloud", 0f, 2.5f, 2, () => WeatherState.CloudSkyColour, v => WeatherState.CloudSkyColour = v, 0.8f, null,
@@ -843,26 +889,41 @@ namespace WeatherSurfaces
                 "Sky light where the sun is kept off cloud: shaded sides, hollows, creases. Over 1 fills hollows and creases in. Sunlit tops stay.");
             AddSlider(ref y, "Ground light on cloud", 0f, 2f, 2, () => WeatherState.CloudGroundLight, v => WeatherState.CloudGroundLight = v, 0.2f, null,
                 "Light from sunlit ground on cloud's underside.");
+            AddSlider(ref y, "Cloud interior depth (x)", 0f, 2f, 2, () => WeatherState.CloudInterior, v => WeatherState.CloudInterior = v, 1f, null,
+                "Dims the soft light in dense cloud pockets over the near shadow range. Zero keeps the original fill light.");
+
+            AddSection(ref y, "Shade");
+            AddSlider(ref y, "Shade", 0f, 1f, 2, () => WeatherState.SkyShade, v => WeatherState.SkyShade = v, 1f, null,
+                "How much walls and roofs keep the sky's light off.");
+            AddSlider(ref y, "Corner shade (x)", 0f, 3f, 2, () => WeatherState.CornerShade, v => WeatherState.CornerShade = v, 1f, null,
+                "How dark small corners and seams are, where surfaces meet, and grass at its foot. Over 1 deepens them indoors too. Needs the game's ambient occlusion on.");
+            AddSubtitle(ref y, "Under cloud");
+            AddSlider(ref y, "Cloud shadow", 0f, 1f, 2, () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 1f, null,
+                "How dark cloud shadows are.");
+            AddSlider(ref y, "Flat overcast light", 0f, 1f, 2, () => WeatherState.OvercastFlat, v => WeatherState.OvercastFlat = v, 1f, null,
+                "How soft and shadowless light under cloud is.");
+            AddSlider(ref y, "Overcast dims fill light", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 1f, null,
+                "How much thick cloud overhead dims the game's soft fill light near you. 0: not at all.");
             AddSlider(ref y, "Grey under cloud", 0f, 1f, 2, () => WeatherState.GreyUnderCloud, v => WeatherState.GreyUnderCloud = v, 0.85f, null,
                 "How colourless the light under cloud is.");
             AddSlider(ref y, "Bright under cloud", 0f, 3f, 2, () => WeatherState.BrightUnderCloud, v => WeatherState.BrightUnderCloud = v, 1f, null,
                 "How bright the light under cloud is.");
-
-            AddSection(ref y, "Local volume lighting");
-            AddSlider(ref y, "Near shadows (m)", 0f, 180f, 0, () => WeatherState.LocalShadowRange, v => WeatherState.LocalShadowRange = v, 120f, null,
-                "Finer shadows inside snow, rain and clouds near the camera. Zero keeps the previous 64 m snow shadows and disables the cloud interior effect.");
-            AddSlider(ref y, "Cloud interior depth (x)", 0f, 2f, 2, () => WeatherState.CloudInterior, v => WeatherState.CloudInterior = v, 1f, null,
-                "Dims the soft light in dense cloud pockets over the near shadow range. Zero keeps the original fill light.");
-
-            AddSection(ref y, "Cloud shadow on the world");
-            AddSlider(ref y, "Cloud shadow", 0f, 1f, 2, () => WeatherState.CloudGroundShadow, v => WeatherState.CloudGroundShadow = v, 1f, null,
-                "How dark cloud shadows are.");
-            AddSlider(ref y, "Overcast dims fill light", 0f, 1f, 2, () => WeatherState.CloudOvercast, v => WeatherState.CloudOvercast = v, 1f, null,
-                "How much thick cloud overhead dims the game's soft fill light near you. 0: not at all.");
             AddSlider(ref y, "Lightning shadows", 0f, 1f, 2, () => WeatherState.LightningShadows, v => WeatherState.LightningShadows = v, 1f, null,
                 "How dark the shadows of a lightning bolt are, from ships, bases, people, hills and cloud. Bolts you can see only, not flashes inside a cloud. 0: none, and no cost.");
 
-            AddSection(ref y, "Shadows by moonlight");
+            AddSection(ref y, "Night");
+            AddSlider(ref y, "Moonlight (x)", 0f, 5f, 2, () => WeatherState.MoonBright, v => WeatherState.MoonBright = v, 1f, null,
+                "How strongly moons light the night.");
+            AddSlider(ref y, "Starlight (x)", 0f, 5f, 2, () => WeatherState.StarBright, v => WeatherState.StarBright = v, 1f, null,
+                "Faint light of the stars at night. 0: black.");
+            AddSlider(ref y, "Starlight blue", 0f, 1f, 2, () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, null,
+                "0: grey. 1: strong blue.");
+            AddSlider(ref y, "Planet light (x)", 0f, 5f, 2, () => WeatherState.PlanetShine, v => WeatherState.PlanetShine = v, 1f, null,
+                "How strongly planets and moons light things.");
+            AddSlider(ref y, "Cloud at night (x)", 0f, 4f, 2, () => WeatherState.CloudNight, v => WeatherState.CloudNight = v, 1f, null,
+                "How brightly moons, stars and dusk light cloud once the sun is off it. Little of it reaches the ground.");
+            AddSlider(ref y, "Distant lightning", 0f, 2f, 2, () => WeatherState.LightningFar, v => WeatherState.LightningFar = v, 1f, null,
+                "How bright far storms flash, seen from the ground or from space. 0: only storms near you flash.");
             AddToggle(ref y, "Moon shadows", () => WeatherState.MoonShadows, v => WeatherState.MoonShadows = v,
                 "Shadows by the light of planets and moons.");
             AddSlider(ref y, "Moon shadow strength", 0f, 1f, 2, () => WeatherState.MoonShadowStrength, v => WeatherState.MoonShadowStrength = v, 1f, null,
@@ -873,58 +934,13 @@ namespace WeatherSurfaces
             _readouts.Add(new ReadoutBinding(moonLine, () => "Shadows by moonlight: " + MoonShadow.Status));
             y += 0.03f;
 
-            AddSection(ref y, "Light and shadow in the air");
+            AddSection(ref y, "Air");
             AddSlider(ref y, "Light shafts", 0f, 10f, 1, () => WeatherState.CloudRays, v => WeatherState.CloudRays = v, 1.4681f, null,
                 "Beams of sunlight in mist and dust.");
-
-            AddSection(ref y, "Light from the sky");
-            AddSlider(ref y, "Planet light (x)", 0f, 5f, 2, () => WeatherState.PlanetShine, v => WeatherState.PlanetShine = v, 1f, null,
-                "How strongly planets and moons light things.");
-            AddSlider(ref y, "Moonlight (x)", 0f, 5f, 2, () => WeatherState.MoonBright, v => WeatherState.MoonBright = v, 1f, null,
-                "How strongly moons light the night.");
-            AddSlider(ref y, "Distant lightning", 0f, 2f, 2, () => WeatherState.LightningFar, v => WeatherState.LightningFar = v, 1f, null,
-                "How bright far storms flash, seen from the ground or from space. 0: only storms near you flash.");
-            AddSlider(ref y, "Starlight (x)", 0f, 5f, 2, () => WeatherState.StarBright, v => WeatherState.StarBright = v, 1f, null,
-                "Faint light of the stars at night. 0: black.");
-            AddSlider(ref y, "Starlight blue", 0f, 1f, 2, () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, null,
-                "0: grey. 1: strong blue.");
-            AddSection(ref y, "Sun");
-            AddSlider(ref y, "Sun brightness", 0f, 4f, 2, () => WeatherState.SunBrightness, v => WeatherState.SunBrightness = v, 1f, null,
-                "Brightness of the solar disc. Zero leaves the original game disc.");
-            AddSlider(ref y, "Sun glare", 0f, 2f, 2, () => WeatherState.SunGlare, v => WeatherState.SunGlare = v, 1f, null,
-                "Intensity of the glow, rays and local loss of contrast. Zero restores the game's glow.");
-            AddSlider(ref y, "Glare spread", 0.25f, 2f, 2, () => WeatherState.SunSpread, v => WeatherState.SunSpread = v, 1f, null,
-                "Width of the glow and the veil around the visible sun.");
-            AddSlider(ref y, "Sun rays", 0f, 2f, 2, () => WeatherState.SunRays, v => WeatherState.SunRays = v, 0.65f, null,
-                "Fine rays from the exposed part of the sun. Zero removes them.");
-            AddSlider(ref y, "Silver lining intensity", 0f, 12f, 2, () => WeatherState.SilverLining, v => WeatherState.SilverLining = v, 1f, null,
-                "Brightens sunlit edges on all clouds, including cirrus. Thick cloud blocks the light. Zero turns off the extra rim light.");
-            AddSlider(ref y, "Silver lining spread (x)", 0.25f, 8f, 2, () => WeatherState.SilverSpread, v => WeatherState.SilverSpread = v, 1f, null,
-                "How far around the sun cloud rims brighten. 1 keeps the original angle. Higher values widen it without raising peak brightness.");
-            AddSection(ref y, "Sky lighting");
-            AddSlider(ref y, "Sky light on the world", 0f, 0.1f, 4, () => WeatherState.SkyLight, v => WeatherState.SkyLight = v, 0.0198f, null,
-                "Sets the sky light on surfaces when indoor lighting is off. With indoor lighting on, use Sky light (x) for brightness. Zero here disables sky light in both modes.");
-            AddToggle(ref y, "Light finds its way indoors", () => WeatherState.Lattice, v => WeatherState.Lattice = v,
-                "On: the light from all round is worked out for each place. Round every ship and base near you, and over the ground about you, lies a lattice of points, and each finds out how much of the sky it sees past walls, roofs, rock and trees, and what light comes to it off them, in their colours. So a hangar is light at its mouth and dark at its back, a room is lit by its window, the ground under a parked ship is dark, and the sky's own colour fills every shade as strongly as it truly does, which is far more than before. Windows let light through; opening a door lights the room behind it within a second. At a moon without air, a planet standing in its sky lights the ground from its side. Nothing is remembered from picture to picture, and a ship carries its own light along. Off (as built in, for now): one light from all round for everything, as before, with the two sliders below for indoors; and overcast keeps its sharp shadows. It takes some 200 megabytes of the card's memory while on. Needs the Shaders button (or a restart) once after this was added.", Faults.Lattice);
-            AddSlider(ref y, "Sky light (x)", 0f, 4f, 2, () => WeatherState.LatticeStrength, v => WeatherState.LatticeStrength = v, 1f, null,
-                "Controls soft light on surfaces while Light finds its way indoors is on. Lower values darken shadows.");
-            AddSlider(ref y, "Least light indoors", 0f, 0.02f, 4, () => WeatherState.LatticeFloor, v => WeatherState.LatticeFloor = v, 0.0005f, null,
-                "Light left in a room no light reaches.");
-            AddSlider(ref y, "Sunlight (x)", 0f, 3f, 2, () => WeatherState.SunOnWorld, v => WeatherState.SunOnWorld = v, 1f, null,
-                "How strong the sun is on the world.");
-            AddSlider(ref y, "Flat overcast light", 0f, 1f, 2, () => WeatherState.OvercastFlat, v => WeatherState.OvercastFlat = v, 1f, null,
-                "How soft and shadowless light under cloud is.");
-            AddSlider(ref y, "Shade", 0f, 1f, 2, () => WeatherState.SkyShade, v => WeatherState.SkyShade = v, 1f, null,
-                "How much walls and roofs keep the sky's light off.");
-            MyGuiControlLabel lattices = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
-            lattices.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
-            Add(lattices);
-            _readouts.Add(new ReadoutBinding(lattices, () => (Faults.Lattice.Stopped ? "Light by lattices: " + Faults.Brief(Faults.Lattice) : LightLattice.Status) + " " + (WeatherState.Lattice ? LightLand.Status : string.Empty), wide: WideSmall));
-            y += 0.04f;
-            AddSlider(ref y, "Sky mirror indoors", 0f, 1f, 2, () => WeatherState.SkyLightIndoors, v => WeatherState.SkyLightIndoors = v, 0.2755f, null,
-                "How much the sky shows in glossy floors indoors.");
-            AddSlider(ref y, "Game fill light", 0f, 1f, 2, () => WeatherState.SkyLightKeeps, v => WeatherState.SkyLightKeeps = v, 0f, null,
-                "How much of the game's flat light is kept.");
+            AddSlider(ref y, "Haze glow towards sun (x)", 0f, 3f, 2, () => WeatherState.HazeGlow, v => WeatherState.HazeGlow = v, 1f, null,
+                "How much haze and mist brighten around the sun. 0: evenly bright. Clean air and light shafts stay.");
+            AddSlider(ref y, "Near shadows (m)", 0f, 180f, 0, () => WeatherState.LocalShadowRange, v => WeatherState.LocalShadowRange = v, 120f, null,
+                "Finer shadows inside snow, rain and clouds near the camera. Zero keeps the previous 64 m snow shadows and disables the cloud interior effect.");
         }
 
         // Everything under SETTINGS: how the plugin runs, the switches for finding faults, and what it is doing now.

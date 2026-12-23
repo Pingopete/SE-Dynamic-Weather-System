@@ -29,6 +29,8 @@
         float towards = dot(dir, sun.xyz);
         float onward = 0.64 / pow(max(1.36 - 1.2 * towards, 0.05), 1.5);
         float phase = 0.7 + 0.3 * min(onward / 0.4, 6.0);
+        [flatten] if (airy.z != 0.0)                // ("Cloud glow towards sun"; asked first, so that the sum above keeps its last bit where nothing is set)
+            phase += (phase - 1.0) * airy.z;
         // Scaling squared chord distance widens the lining without changing its peak.
         float rimDistance = 0.0025 + 1.9 * max(1.0 - towards, 0.0) * tuneB.y;
         float rim = tuneB.x * min(0.00195 / pow(rimDistance, 1.5), 9.0);
@@ -314,6 +316,8 @@
                 float soft = 0.9 + 0.1 * phase + 0.12 * max(-towards, 0.0);
                 float thrown = 0.5 * exp(-0.35 * between) + 0.25 * exp(-0.12 * between) + 0.08 * exp(-0.04 * between);
                 float sunlight = (exp(-between) * (phase + rim * (icy ? 1.25 : 1.0)) * 0.5 + thrown * soft * 1.4) / 1.66;
+                [branch] if (ScatterSet())
+                    sunlight = ScatterSun(between, phase, soft, rim * (icy ? 1.25 : 1.0));
                 // (How much of the sun's thrown-about light an open crown has here, of what it has in full sun: 1 there, less the more cloud is in the sun's way,
                 // 0 in a crease and behind the ground. Where it is wanting is where the sky's fill goes: CloudSkyFill.hlsl.)
                 float sunKept = sunShows * open * thrown * (1.0 / 0.83);
@@ -348,6 +352,8 @@
                 // It is what there is to see by under a closed sky, and the reason that a fair heap has a light grey foot, a deck a darker one, and a storm the darkest. `over` is half of what light loses.
                 // `open` too: there is more cloud over what hangs down from a deck, and without it a deck's underside was one even grey, whatever its shape.)
                 sunlight += sunShows * saturate(dot(normalize(rel), sun.xyz) * 2.0) * 0.3 * (1.0 - exp(-0.3 * over)) / (1.0 + 0.22 * over) * (0.4 + 0.6 * open);
+                [branch] if (ScatterSet())
+                    sunlight += sunShows * saturate(dot(normalize(rel), sun.xyz) * 2.0) * 0.3 * (1.0 - exp(-0.3 * over)) * (ScatterMany() / (1.0 + 0.22 * ScatterIn(over)) - 1.0 / (1.0 + 0.22 * over)) * (0.4 + 0.6 * open);
                 // Ice has softer body lighting. Compensate only the rim above.
                 if (icy)
                     sunlight *= 0.8;

@@ -8,7 +8,7 @@
 // docs-research/refactor/light, papers 4, 6, 8, 9: the sums are those of their test benches.
 #include "LightLattice.hlsli"
 
-#define LL_WORDS 43         // of a point: 0 not known, 1 in the open, 2 inside something; then six sides of seven words: nine numbers for the sky, three for the sun off walls in colour, two for the colour of what the sky sends by way of walls, in half floats
+#define LL_WORDS 46         // of a point: 0 not known, 1 in the open, 2 inside something; then six sides of seven words: nine numbers for the sky, three for the sun off walls in colour, two for the colour of what the sky sends by way of walls, in half floats; and three words: for each side, how much of the first of its nine came straight, off no wall
 #define LL_SIDE 7
 #define LL_MORE 14
 
@@ -17,7 +17,8 @@ cbuffer LLRun : register(b13)
     uint4 job;          // x: the lattice; y: points a side of 64 to go over in this go, the first; z: how many; w: which sweep
     int4 boxLow;        // the box of points asked, from the lattice's first point; w: per mille of the new answer to mix in, 0: the plain mean of all sweeps
     uint4 boxMany;      // w: rays to a point
-    float4 lagOn;       // xyz: how far the camera has gone since the grids were placed, in the world's axes (LightLattice.Card.cs, Lay: the land's rows are laid from the camera, the grids' from where it was then)
+    float4 lagOn;       // xyz: how far the camera has gone since the grids were placed, in the world's axes (LightLattice.Card.cs, Lay: the land's rows are laid from the camera, the grids' from where it was then).
+                        // In 1 and 5 instead x: how strong bounce light is, y: how strong its colours are, each less 1 (LIGHTING page)
 };
 
 float3 LLAxis(uint k) { float s = (k & 1) ? -1.0 : 1.0; return k < 2 ? float3(s, 0, 0) : k < 4 ? float3(0, s, 0) : float3(0, 0, s); }
@@ -140,7 +141,7 @@ void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
     if (at < LL_SIDES)
     {
         uint who = at / 9, k = at % 9;
-        float3 sum = 0.0;
+        float3 sum = 0.0, more = 0.0;
         [branch] if (who == 0 || llLow[who - 1].w > 0.5)
         {
             [loop] for (y = 0; y < 32; y++)
@@ -152,6 +153,22 @@ void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
                     float3 l = dot(d, llUp.xyz) > llUp.w ? LLSkyFrom(d) + llDiscs.yzw : gGround.rgb;
                     sum += l * (n[k] * sqrt(max(1.0 - d.y * d.y, 0.0)));
                 }
+
+            // (Light off the open ground is bounce light: as strong as that is set. What walls throw on of it is made stronger by itself, LL_PART 5, and goes by it as it is.)
+            [branch] if (lagOn.x != 0.0)
+            {
+                float low = 0.0;
+                [loop] for (y = 0; y < 32; y++)
+                    [loop] for (x = 0; x < 64; x++)
+                    {
+                        float3 d = LLWay(uint2(x, y));
+                        float n[9];
+                        LLNine(who == 0 ? d : LLTurnInto(who - 1, d), n);
+                        low += dot(d, llUp.xyz) > llUp.w ? 0.0 : n[k] * sqrt(max(1.0 - d.y * d.y, 0.0));
+                    }
+
+                more = gGround.rgb * (low * lagOn.x * (2.0 * LL_PI / 64.0) * (LL_PI / 32.0));
+            }
 
             sum *= (2.0 * LL_PI / 64.0) * (LL_PI / 32.0);
             uint discs = min((uint)(llDiscs.x + 0.5), 8);
@@ -165,6 +182,11 @@ void main(uint3 i : SV_DispatchThreadID, uint at : SV_GroupIndex)
         }
 
         Sky[at] = float4(sum, 0.0);
+        [branch] if (lagOn.x != 0.0)
+        {
+            Sky[at] = float4(sum + more, 0.0);
+            Sky[LL_OWN + at] = float4(sum, 0.0);
+        }
     }
 
     if (at == LL_SIDES)
@@ -275,9 +297,11 @@ void main(uint3 i : SV_DispatchThreadID)
     }
 
     bool fresh = Points.Load(probe * LL_WORDS * 4) != 1;
-    float sum[84];
+    float sum[84], straight[6];
     for (j = 0; j < 84; j++)
         sum[j] = 0.0;
+    for (j = 0; j < 6; j++)
+        straight[j] = 0.0;
     uint rays = boxMany.w, near = (uint)(llSize[g].w + 0.5);
     float3 sunHere = LLTurnInto(g, llSun.xyz);
     float turn = frac(0.5 + sweep * 0.61803399);      // (a later sweep's rays go between the earlier ones' and are added to the mean: the answer grows finer, then stands still)
@@ -417,6 +441,13 @@ void main(uint3 i : SV_DispatchThreadID)
             sum[sy + j] += got[j] * w.y;
             sum[sz + j] += got[j] * w.z;
         }
+
+        if (!hit)
+        {
+            straight[sx / 14] += got[0] * w.x;
+            straight[sy / 14] += got[0] * w.y;
+            straight[sz / 14] += got[0] * w.z;
+        }
     }
 
     for (k = 0; k < 6; k++)
@@ -424,13 +455,18 @@ void main(uint3 i : SV_DispatchThreadID)
         float all = sum[k * 14];
         sum[k * 14 + 12] = all > 1e-6 ? sum[k * 14 + 12] / all : 1.0;
         sum[k * 14 + 13] = all > 1e-6 ? sum[k * 14 + 13] / all : 1.0;
+        straight[k] = all > 1e-6 ? saturate(straight[k] / all) : 1.0;
     }
 
     float mix1 = fresh ? 1.0 : boxLow.w > 0 ? boxLow.w / 1000.0 : sweep > 2 ? 1.0 / (sweep - 1.0) : 1.0;
-    for (k = 0; k < 42; k++)
+    for (k = 0; k < 45; k++)
     {
         uint at = (probe * LL_WORDS + 1 + k) * 4;
-        float2 v = float2(sum[k * 2], sum[k * 2 + 1]);
+        float2 v = 0.0;
+        [branch] if (k < 42)
+            v = float2(sum[k * 2], sum[k * 2 + 1]);
+        else
+            v = float2(straight[(k - 42) * 2], straight[(k - 42) * 2 + 1]);
         if (mix1 < 1.0)
         {
             uint had = Points.Load(at);
@@ -647,7 +683,27 @@ void main(uint3 i : SV_DispatchThreadID)
         float3 sum = 0.0;
         [unroll] for (j = 0; j < 9; j++)
             sum += v[j] * sky[j];
-        sum = max(sum, max(sky[0] * (v[0] * LLLeast), 0.0)) * float3(v[12], max(1.0 - 0.2126 * v[12] - 0.0722 * v[13], 0.0) / 0.7152, v[13]) + float3(v[9], v[10], v[11]) * beam;
+        [branch] if (!any(lagOn.xy))
+            sum = max(sum, max(sky[0] * (v[0] * LLLeast), 0.0)) * float3(v[12], max(1.0 - 0.2126 * v[12] - 0.0722 * v[13], 0.0) / 0.7152, v[13]) + float3(v[9], v[10], v[11]) * beam;
+        else
+        {
+            // ("Bounce light" and "Bounce colour": what came straight and what came by way of walls and ground apart. The first is known as a share of all there is; with it goes
+            // as much of the light, in the sky's own colours, and what is left, with the walls' colours in it, is the other. With both at 1 it comes to the sum above.)
+            uint w9 = Points.Load((probe * LL_WORDS + 43 + (k >> 1)) * 4);
+            float came = f16tof32((k & 1) ? w9 >> 16 : w9);
+            float3 own = 0.0, tint = float3(v[12], max(1.0 - 0.2126 * v[12] - 0.0722 * v[13], 0.0) / 0.7152, v[13]);
+            [branch] if (lagOn.x != 0.0)
+            {
+                [unroll] for (j = 0; j < 9; j++)
+                    own += v[j] * Sky[LL_OWN + g * 9 + j].rgb;
+                own = max(own, max(Sky[LL_OWN + g * 9].rgb * (v[0] * LLLeast), 0.0));
+            }
+            else
+                own = max(sum, max(sky[0] * (v[0] * LLLeast), 0.0));
+            float3 off = own * max(tint - came, 0.0) + float3(v[9], v[10], v[11]) * beam;
+            off = max(off + (off - LLLum(off)) * lagOn.y, 0.0);
+            sum = max(sum, max(sky[0] * (v[0] * LLLeast), 0.0)) * came + off * max(1.0 + lagOn.x, 0.0);
+        }
         Lit[at + uint3(k * (uint)(llPicture.w + 0.5), 0, 0)] = good ? max(sum, 0.0) * scale : 0.0;
     }
 }
