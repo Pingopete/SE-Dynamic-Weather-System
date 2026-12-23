@@ -173,6 +173,7 @@ namespace WeatherSurfaces
         private static bool Gather(Vector3D camera, Vector3D centre)
         {
             object body = Body(centre);
+            Trouble = body == null ? "the game has no body of ground for this planet" : null;
             if (body == null)
                 return false;
 
@@ -348,6 +349,7 @@ namespace WeatherSurfaces
             Kept.Clear();
             Spare.Clear();
             _body = null;
+            Trouble = null;
             _parts = null;
             _rowsDue = false;
             _rowsText = new float[0];
