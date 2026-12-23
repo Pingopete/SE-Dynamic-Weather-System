@@ -501,7 +501,7 @@ namespace WeatherSurfaces
                 now[i] = late[i] = -1f;
 
             int level = map / 3, axis = map % 3;
-            float reach = DropSim.Reach * DropSim.Scales[level], from = level == 0 ? -1f : DropSim.Reach * DropSim.Scales[level - 1] * 0.8f;     // (the shader goes over to the wider set of maps from there on)
+            float reach = DropSim.HalfSide(level), from = DropSim.ReadFrom(level);     // (the shader goes over to the wider set of maps from there on)
             for (int n = 0; n < _count; n++)
             {
                 ref Spot spot = ref _spots[n];
@@ -616,10 +616,9 @@ namespace WeatherSurfaces
                 uint texel = 0u;
                 if (spot.Known)
                 {
-                    int axis = spot.Key / (Side * Side * Side), level = 0;
+                    int axis = spot.Key / (Side * Side * Side);
                     float far = Furthest(_eye, spot), had = -1f;
-                    while (level < 2 && far > DropSim.Reach * DropSim.Scales[level])
-                        level++;
+                    int level = DropSim.LevelAt(far);
                     float[] late = _late[level * 3 + axis];
                     if (late != null)
                         had = late[Column(axis, spot.X, spot.Y, spot.Z)];

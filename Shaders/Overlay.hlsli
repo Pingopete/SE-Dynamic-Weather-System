@@ -115,6 +115,9 @@ cbuffer WS_Extra : register(b12)
     float4 ws_flat;             // x = the radius that the game flattens far ground towards (WS_HighAt); w = 1 when there is a record of the ground of the planet given above
     float4 ws_slopes;           // how steep ground can be that snow lies on (x, y) and dust (z, w): the cosine of the slope at which none does any more, and what brings the cosine from there to 1 where all of it does
     float4 ws_snowLight;        // light in lying snow (SnowLight.hlsli): x = how much of it in the snow we lay, y = in the planet's own, z = sparkle; w = 1 while any of the three is asked for, and only then is what is snow marked for the lighting
+    float4 ws_sets;             // the three sets of water maps (DropSim.Fill): xyz = how far each goes from the camera, metres (0 = there is none), w = where the last drops have faded out
+    float4 ws_setPixel;         // xyz = metres per map pixel of each, in its own lengths (those are the grid's metres divided by its scale and by the next); w = 1 / the metres over which drops fade out
+    float4 ws_setCoarser;       // xyz = how many times larger the drops of each are than its scale has them
 };
 
 // Bit 4 enables projected shelter. The low bits select optional comparisons.
@@ -133,7 +136,10 @@ Texture3D<float> WS_SealedMap : register(t40);
 
 // The rain drop simulation's water maps (DropSim.cs): one looking along each axis of the grid the
 // camera is in. Red = drops, green = where a drop has lately wiped, blue = the trails drops left.
+// There are up to three sets of them, one round the other, and each may have its own number of pixels: so each is a picture of its own.
 Texture2DArray<float4> WS_Water : register(t41);
+Texture2DArray<float4> WS_WaterMiddle : register(t102);
+Texture2DArray<float4> WS_WaterFar : register(t103);
 SamplerState WS_WaterSampler : register(s12);
 
 // How much of the rain reaches the glass near the camera, past whatever stands in its way (PaneShadow.cs): a net of cells of half a metre through the grid
@@ -1503,6 +1509,53 @@ float4 WS_PaneKept(float3 camRel, float3 n)
     return float4(saturate(sum.xy / max(sum.z, 1e-3)), known, saturate(sum.w / max(sum.z, 1e-3)));
 }
 
+// Maps whose pixels are wider than this, in their drops' own metres, are read softly: a drop there is hardly wider than two pixels, and read straight from one to the next it would be a lozenge that
+// changes as it slides. (Only some of the smaller sizes of the maps are: Shaped.Soft in DropSim.Size.cs, which gives the drops there the extent and height that suit this.)
+#define WS_SOFT_PIXEL 0.003
+#define WS_SOFT_STEEPER 1.6
+
+float4 WS_WaterOf(int set, float2 uv, float axis)
+{
+    [branch]
+    if (set == 0)
+        return WS_Water.SampleLevel(WS_WaterSampler, float3(uv, axis), 0);
+    [branch]
+    if (set == 1)
+        return WS_WaterMiddle.SampleLevel(WS_WaterSampler, float3(uv, axis), 0);
+    return WS_WaterFar.SampleLevel(WS_WaterSampler, float3(uv, axis), 0);
+}
+
+// The water at a place of one set's map, and a pixel of that map further on along each of its two ways.
+void WS_WaterAt(int set, float2 uv, float axis, float texel, bool softly, out float4 here, out float4 alongU, out float4 alongV)
+{
+    [branch]
+    if (softly)
+    {
+        // The mean of nine pixels, those nearest weighing most, with neither a corner nor a flat spot anywhere: four readings between pixels give it. Here and half a pixel on along each way.
+        here = alongU = alongV = 0.0;
+        [loop]
+        for (int n = 0; n < 12; n++)
+        {
+            float2 at = uv + float2((n >> 2) == 1, (n >> 2) == 2) * (0.5 * texel);
+            float2 part = frac(at / texel), apart = (part * (part - 1.0) + 0.5) * texel;
+            float4 one = 0.25 * WS_WaterOf(set, at + apart * float2((n & 1) * 2 - 1, (n & 2) - 1), axis);
+            if (n < 4) here += one;
+            else if (n < 8) alongU += one;
+            else alongV += one;
+        }
+
+        // (Twice for the half pixel. Water so softly read lies flatter than it is and bends the view less: WS_SOFT_STEEPER makes up for some of it. At 1 drops at a third and below were hardly seen against grass.)
+        alongU = here + (2.0 * WS_SOFT_STEEPER) * (alongU - here);
+        alongV = here + (2.0 * WS_SOFT_STEEPER) * (alongV - here);
+    }
+    else
+    {
+        here = WS_WaterOf(set, uv, axis);
+        alongU = WS_WaterOf(set, uv + float2(texel, 0), axis);
+        alongV = WS_WaterOf(set, uv + float2(0, texel), axis);
+    }
+}
+
 float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost, out float3 lean, out float4 extra)
 {
     lean = float3(0, 0, 0);
@@ -1634,13 +1687,20 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
             float3 off = abs(local - ws_sim.xyz);
             float furthest = max(off.x, max(off.y, off.z));
 
-            float scale = WS_SIM_SCALES.x, scaleNext = WS_SIM_SCALES.y, set = 0.0;
-            if (furthest >= ws_simInfo.y * WS_SIM_SCALES.x) { scale = WS_SIM_SCALES.y; scaleNext = WS_SIM_SCALES.z; set = 3.0; }
-            if (furthest >= ws_simInfo.y * WS_SIM_SCALES.y) { scale = WS_SIM_SCALES.z; scaleNext = 0.0; set = 6.0; }
-            float inside = saturate((ws_simInfo.y * scale - furthest) / (0.2 * scale));
+            // How far each set goes is in ws_sets (0 where there is none), and where the drops have faded out altogether. Mist and grain on the pane need no map: they go on as far as the
+            // third set does, whether it is there or not, so that past the drops a pane is still wet glass.
+            float scale = WS_SIM_SCALES.x, reaches = ws_sets.x;
+            int set = 0, next = ws_sets.y > 0.0 ? 1 : 2;
+            if (furthest >= ws_sets.x) { scale = WS_SIM_SCALES.y; reaches = ws_sets.y; set = 1; next = 2; }
+            if (furthest >= max(ws_sets.x, ws_sets.y)) { scale = WS_SIM_SCALES.z; reaches = ws_sets.z; set = 2; next = 3; }
+            float inside = saturate((reaches - furthest) / (0.2 * scale));
+            float insidePane = saturate((ws_simInfo.y * WS_SIM_SCALES.z - furthest) / (0.2 * WS_SIM_SCALES.z));
+            float closeDrops = saturate((ws_sets.w - dist) * ws_setPixel.w);
+            // (The shadowed face already includes the rain that got past its roof. forDrops divides out the map's own shadow. Grain needs the absolute exposure.)
+            paneShare = exposure * openDrops * insidePane * close * mapsStill;
 
             [branch]
-            if (inside > 0.0)
+            if (inside > 0.0 && closeDrops > 0.0)
             {
                 // A slight preference among the axes: a pane at exactly 45 degrees, the commonest slant,
                 // faces two maps equally, and without this it reads one or the other pixel by pixel.
@@ -1656,22 +1716,28 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 float rainShare = saturate(forDrops / max(WS_Meets(along), 1e-3));
                 float less = WS_RainLess(rainShare);
 
-                float2 uv = flat / (ws_simInfo.x * scale);
-                float texel = ws_simInfo.z / ws_simInfo.x;
-                float4 here = WS_Water.SampleLevel(WS_WaterSampler, float3(uv, set + axis), 0);
-                float4 alongU = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(texel, 0), set + axis), 0);
-                float4 alongV = WS_Water.SampleLevel(WS_WaterSampler, float3(uv + float2(0, texel), set + axis), 0);
+                float pixel = ws_setPixel[set], coarser = ws_setCoarser[set];
+                float4 here, alongU, alongV;
+                WS_WaterAt(set, flat / (ws_simInfo.x * scale), axis, pixel * coarser / ws_simInfo.x, pixel > WS_SOFT_PIXEL, here, alongU, alongV);
 
                 // Near the edge of this set of maps, pass over to the next one out. (Past the last
                 // there is nothing to pass to, and the water there has already faded with distance.)
                 [branch]
-                if (inside < 1.0 && scaleNext > 0.0)
+                if (inside < 1.0 && next < 3 && ws_sets[min(next, 2)] > 0.0)
                 {
-                    float2 uvNext = flat / (ws_simInfo.x * scaleNext);
-                    here = lerp(WS_Water.SampleLevel(WS_WaterSampler, float3(uvNext, set + 3.0 + axis), 0), here, inside);
-                    alongU = lerp(WS_Water.SampleLevel(WS_WaterSampler, float3(uvNext + float2(texel, 0), set + 3.0 + axis), 0), alongU, inside);
-                    alongV = lerp(WS_Water.SampleLevel(WS_WaterSampler, float3(uvNext + float2(0, texel), set + 3.0 + axis), 0), alongV, inside);
-                    inside = 1.0;
+                    float pixelNext = ws_setPixel[next], coarserNext = ws_setCoarser[next];
+                    float4 hereNext, alongUNext, alongVNext;
+                    WS_WaterAt(next, flat / (ws_simInfo.x * WS_SIM_SCALES[next]), axis, pixelNext * coarserNext / ws_simInfo.x, pixelNext > WS_SOFT_PIXEL, hereNext, alongUNext, alongVNext);
+                    // (Where its pixels are of another width, against its drops, what the water rises by over one of them is put into this set's.)
+                    if (pixelNext != pixel)
+                    {
+                        alongUNext = hereNext + (alongUNext - hereNext) * (pixel / pixelNext);
+                        alongVNext = hereNext + (alongVNext - hereNext) * (pixel / pixelNext);
+                    }
+                    here = lerp(hereNext, here, inside);
+                    alongU = lerp(alongUNext, alongU, inside);
+                    alongV = lerp(alongVNext, alongV, inside);
+                    inside = lerp(saturate((ws_sets[next] - furthest) / (0.2 * WS_SIM_SCALES[next])), 1.0, inside);
                 }
 
                 here.rba = max(here.rba - less, 0.0);
@@ -1680,16 +1746,16 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
 
                 // Red is the moving drops, alpha the sitting ones, blue the trails drops left. A trail does not stay a clean line
                 // as it dries: it parts into beads, sooner where the surface holds it less.
-                float grip = lerp(0.03, 0.14, WS_Noise2(flat * (110.0 / scale), 37.0));
+                float grip = lerp(0.03, 0.14, WS_Noise2(flat * (110.0 / (scale * coarser)), 37.0));
                 float fromDrops = smoothstep(0.02, 0.07, max(here.r, here.a));
                 float fromTrail = smoothstep(grip, grip + 0.05, here.b);
-                float mapped = max(fromDrops, fromTrail) * openDrops * smoothstep(0.0, 0.08, forDrops) * inside * close * mapsStill;
+                float mapped = max(fromDrops, fromTrail) * openDrops * smoothstep(0.0, 0.08, forDrops) * inside * closeDrops * mapsStill;
 
                 // The water's slope from how its height changes to the next pixel. A drop's height
                 // is drawn in proportion to its size, which makes the slope at its rim 1 for every size.
                 // (The wider sets hold larger drops of the same shape, so the same sum serves them.)
                 float height = max(max(here.r, here.b), here.a);
-                float2 rise = float2(max(max(alongU.r, alongU.b), alongU.a) - height, max(max(alongV.r, alongV.b), alongV.a) - height) / ws_simInfo.z;
+                float2 rise = float2(max(max(alongU.r, alongU.b), alongU.a) - height, max(max(alongV.r, alongV.b), alongV.a) - height) / pixel;
                 leanL = (mapU * rise.x + mapV * rise.y) * (-0.004 * mapped);
 
                 // That is in the axes of the grid the maps belong to; the rest here is in the axes of
@@ -1701,10 +1767,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 }
 
                 water = mapped;
-                // The shadowed face already includes the rain that got past its roof.
-                // forDrops divides out the map's own shadow. Grain needs the absolute exposure.
-                paneShare = exposure * openDrops * inside * close * mapsStill;
-                wiped = here.g * smoothstep(0.0, 0.5, rainShare) * inside * close * mapsStill;
+                wiped = here.g * smoothstep(0.0, 0.5, rainShare) * inside * closeDrops * mapsStill;
             }
         }
 

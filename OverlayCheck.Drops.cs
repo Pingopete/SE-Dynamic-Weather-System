@@ -53,7 +53,7 @@ namespace WeatherSurfaces
             {
                 said.AppendLine("the drops are as large as " + N(WeatherState.DropSizeNow, "0.00") + " of their usual size, bend " + N(WeatherState.RainBend, "0.00") + ", " + Wide + " x " + Tall + ", " + Card());
                 for (int step = 0; step <= last; step++)
-                    said.AppendLine("  " + PerfPage.DropMaps.Names[step].PadRight(12) + " windows " + DropSim.SizeAt(DropSim.Resolution, step) + ", visor " + DropSim.SizeAt(2048, step) + ": " + N(DropSim.BytesAt(step) / 1048576.0, "0.0") + " MB");
+                    said.AppendLine("  " + PerfPage.DropMaps.Names[step].PadRight(12) + " windows " + DropSim.SizeAt(DropSim.Resolution, step) + ", visor " + DropSim.VisorSizeAt(step) + ": " + N(DropSim.BytesAt(step) / 1048576.0, "0.0") + " MB");
 
                 var shots = new[]
                 {
@@ -188,7 +188,7 @@ namespace WeatherSurfaces
         {
             byte[] map = DropSim.ReadMapOf(slice, of);
             int side = (int)Math.Sqrt(map.Length / 4);
-            float texel = (of ?? DropSim.Main).Period / side;
+            float texel = (of ?? DropSim.Main).Sheets[slice / 3].Period / side;
             const int Rows = 1500;
             var sums = new double[Rows][];
             System.Threading.Tasks.Parallel.For(0, Rows, row =>
@@ -259,6 +259,8 @@ namespace WeatherSurfaces
             var labels = new List<string>();
             double[] first = null;
             said.AppendLine().AppendLine("visor in rain:");
+            int least = DropSim.VisorLast;
+            DropSim.VisorLast = PerfPage.DropMaps.Last;     // (also those it is not given, to see why)
             for (int step = 0; step <= PerfPage.DropMaps.Last; step++)
             {
                 DropSim.Reset();
@@ -268,12 +270,13 @@ namespace WeatherSurfaces
                 DrawOnly(overlay, test, view, true);        // (puts the numbers in the feed; the visor has no water yet)
                 Visor.RainFor(_device, matrix, lens, 25f, 1f, 0.8f);
                 shown.Add(DrawOnly(overlay, test, view, true));
-                labels.Add(PerfPage.DropMaps.Names[step] + ": " + DropSim.SizeAt(2048, step) + " x " + DropSim.SizeAt(2048, step));
+                labels.Add(PerfPage.DropMaps.Names[step] + (step > least ? " (not given)" : "") + ": " + DropSim.VisorSizeAt(step) + " x " + DropSim.VisorSizeAt(step));
                 double[] water = Water(2, DropSim.Visor);
                 if (first == null) first = water;
                 said.AppendLine("  " + PerfPage.DropMaps.Names[step].PadRight(12) + DropSim.Visor.DropCount + " drops; under water " + N(water[0] / first[0] * 100, "0") + "%, its slopes " + N(water[1] / first[1] * 100, "0") + "% of what they are at full");
             }
 
+            DropSim.VisorLast = least;
             if (folder != null)
                 Sheets(shown, labels, Path.Combine(folder, "visor"), 0.5f, 0.5f);
         }
@@ -288,7 +291,7 @@ namespace WeatherSurfaces
 
             // The same rain once at full all along, and once with the maps taken down and up again on the way.
             var maps = new byte[2][];
-            said.AppendLine().AppendLine("going over from one size to another, under water on the wall's nearest map and the sum of its slopes, against what they were before the change:");
+            said.AppendLine().AppendLine("going over from one size to another (down to half; the rest is in -Only drop-rows), under water on the wall's nearest map and the sum of its slopes, against what they were before the change:");
             for (int run = 0; run < 2; run++)
             {
                 DropSim.Reset();
@@ -430,7 +433,7 @@ namespace WeatherSurfaces
             long full = OnTheCard(), one = 4L * DropSim.Resolution * DropSim.Resolution * 9;
             bool ok = true;
             said.AppendLine().AppendLine("the card's memory by Windows' own count for this process, the windows' maps alone, MB less than at full (as counted from their sizes):");
-            foreach (int to in new[] { 1, 2, 3, 2, 0, 3, 0 })
+            foreach (int to in new[] { 1, 2, 3, 4, 5, 6, 2, 0, 3, 0 })
             {
                 WeatherState.PerfDropMaps = to;
                 for (int n = 0; n < 60; n++)

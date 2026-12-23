@@ -440,6 +440,7 @@ namespace WeatherSurfaces
         {
             GlassList[] lists = frame.Glass;
             int visible = 0;
+            _within = false;
             for (int map = 0; map < wanted.Length; map++)
                 Want[map] = false;
 
@@ -473,7 +474,8 @@ namespace WeatherSurfaces
                 }
             }
 
-            bool any = false;
+            // (With fewer sets of maps, or with drops seen less far off, glass may be near that reads none. It is glass in the rain all the same: its mist and grain go by nothing else.)
+            bool any = lists != null && sim >= 0 && sim < frame.Count && _within;
             hidden = 0;
             for (int map = 0; map < wanted.Length; map++)
             {
@@ -485,6 +487,7 @@ namespace WeatherSurfaces
         }
 
         private static readonly bool[] Want = new bool[9];
+        private static bool _within;        // there is glass that the furthest of three sets of maps would be there for
 
         /// <summary>The sum of it, for one grid's glass: marks in `want` the maps it is in; `had` are the ones wanted until now.</summary>
         internal static int GlassIn(GlassItem[] items, bool own, ref Matrix toSim, Vector3 eye, bool[] had, bool[] want, in GlassView view = default)
@@ -505,7 +508,8 @@ namespace WeatherSurfaces
                 // The range hysteresis can keep a previously used map in
                 // memory, but a sphere beyond the last rendered drop (15 m)
                 // cannot demand a simulation step.
-                float limit = 15f + radius; // WS_RAIN_RANGE (the square itself reaches 15.0035 m)
+                float limit = DropSim.EndsAt + radius; // (as far as it is set; at most WS_RAIN_RANGE, 15 m. The square itself reaches 15.0035 m)
+                _within |= far - radius < DropSim.FarReach * 1.15f;
                 bool seen = (centre - eye).LengthSquared() <= limit * limit && view.Sees(centre - eye, radius);
                 foreach (Vector3 face in items[i].Faces)
                 {
@@ -514,9 +518,11 @@ namespace WeatherSurfaces
                     float top = Math.Max(x, Math.Max(y, z)) * 0.9f;        // (a pane near the middle between two ways counts for both: curved glass is told by a few of its faces)
                     for (int level = 0; level < DropSim.Levels; level++)
                     {
-                        float reach = DropSim.Reach * DropSim.Scales[level];
+                        if (!DropSim.Here(level))
+                            continue;
+                        float reach = DropSim.HalfSide(level);
                         // The shader goes over from one set to the next over the last fifth of the inner one, and reads the outer one from there on only.
-                        float from = level == 0 ? -1f : DropSim.Reach * DropSim.Scales[level - 1] * 0.8f;
+                        float from = DropSim.ReadFrom(level);
                         for (int axis = 0; axis < 3; axis++)
                         {
                             if ((axis == 0 ? x : axis == 1 ? y : z) < top)

@@ -228,24 +228,78 @@ namespace WeatherSurfaces
 
         // ======== MEMORY ======== (no part of the slider: see Apart)
 
-        // ---- rain drop maps: the pictures that the drops on windows (nine maps) and on the visor (one) are drawn into. Value: how many pixels across the windows' are; the visor's go down by the same share (DropSim.Size.cs).
+        // ---- rain drop maps: the pictures that the drops on windows and on the visor are drawn into (DropSim.Size.cs, all four rows). Windows have three sets of three maps, one set within the other; the visor has one map.
+        // Value: how many pixels across the windows' are; the visor's go down by the same share, to a quarter.
         internal static readonly Control DropMaps = new Control("perfDropMaps", nameof(WeatherState.PerfDropMaps), () => WeatherState.PerfDropMaps, v => WeatherState.PerfDropMaps = v)
         {
             On = true,
-            Section = "Card memory",
+            Section = Drops,
             Label = "Rain drop map size",
-            Names = new[] { "full", "five sixths", "two thirds", "half" },
-            Values = new[] { 3072f, 2560f, 2048f, 1536f },
-            Says = step => step == 0 ? "uses " + Megabytes(DropSim.BytesAt(0)) : "saves " + Megabytes(DropSim.BytesAt(0) - DropSim.BytesAt(step)),
-            Hint = "How finely the drops on windows and visor are kept. Smaller saves the card's memory: "
-                + "104 MB at five sixths, 189 MB at two thirds, 255 MB at half; time hardly at all (0.1 to 0.2 ms). The drops stay as many and as large. A move shows at once, trails in four seconds. Lost at the left: close to a window drops are softer and trails break into beads.",
+            Names = new[] { "full", "five sixths", "two thirds", "half", "a third", "a quarter", "a sixth" },
+            Values = new[] { 3072f, 2560f, 2048f, 1536f, 1024f, 768f, 512f },
+            Says = step => Against(step, step == 0, DropSim.BytesAt(0, FarAt, SetsAt, FadeAt), DropSim.BytesAt(step, FarAt, SetsAt, FadeAt)),
+            Hint = "How finely the drops on windows and visor are kept. Smaller saves the card's memory and a little of its time. Down to half the drops stay as many and as large; they are softer close by and trails break into beads. "
+                + "From a third down the smallest are too small for the maps: windows show fewer and larger, softer drops, with about as much water. The visor stops at a quarter. A move shows at once, trails in four seconds.",
         };
+
+        // ---- the size of the two sets further out. Value: at most so many pixels across; never more than the row above gives.
+        internal static readonly Control DropFar = new Control("perfDropFar", nameof(WeatherState.PerfDropFar), () => WeatherState.PerfDropFar, v => WeatherState.PerfDropFar = v)
+        {
+            On = true,
+            Section = Drops,
+            Label = "Distant drop map size",
+            Names = new[] { "as near", "five sixths", "two thirds", "half", "a third", "a quarter", "a sixth", "an eighth" },
+            Values = new[] { 3072f, 2560f, 2048f, 1536f, 1024f, 768f, 512f, 384f },
+            Says = step => Against(step, step == 0, DropSim.BytesAt(MapsAt, 0, SetsAt, FadeAt), DropSim.BytesAt(MapsAt, step, SetsAt, FadeAt)),
+            Hint = "The same for the windows further off alone: the outer two of the three sets of maps, from about 2 metres on. They are never finer than the row above asks; at \"as near\" they follow it. "
+                + "Go lower here than there: a drop 5 metres off is hardly a pixel wide, so little is lost. From a third down, the drops further off are fewer, larger and softer.",
+        };
+
+        // ---- how many of the sets there are. Value: that many.
+        internal static readonly Control DropSets = new Control("perfDropSets", nameof(WeatherState.PerfDropSets), () => WeatherState.PerfDropSets, v => WeatherState.PerfDropSets = v)
+        {
+            On = true,
+            Section = Drops,
+            Label = "Sets of drop maps",
+            Names = new[] { "3 sets", "2 sets", "1 set" },
+            Values = new[] { 3f, 2f, 1f },
+            Says = step => Against(step, step == 0, DropSim.BytesAt(MapsAt, FarAt, 0, FadeAt), DropSim.BytesAt(MapsAt, FarAt, step, FadeAt)) + ReachSaid(step, FadeAt),
+            Hint = "How many sets of maps lie round you, one about the other. With 3, one goes to 2 metres, one to 5 and one to 15, each coarser than the last. With 2 the middle one is left out and the outer one, made finer, begins at 2 metres. "
+                + "With 1 there is a single one to 5 metres: drops end there, and right at a window they are too large. A set that is left out takes no memory and no work.",
+        };
+
+        // ---- from where on the drops fade out. Value: metres from the camera. (They are gone half as far again, at least a metre on.)
+        internal static readonly Control DropFade = new Control("perfDropFade", nameof(WeatherState.PerfDropFade), () => WeatherState.PerfDropFade, v => WeatherState.PerfDropFade = v)
+        {
+            On = true,
+            Section = Drops,
+            Label = "Drops fade from",
+            Names = new[] { "10 m", "9 m", "8 m", "7 m", "6 m", "5 m", "4 m", "3 m", "2 m", "1 m" },
+            Values = new[] { 10f, 9f, 8f, 7f, 6f, 5f, 4f, 3f, 2f, 1f },
+            Says = step => Gone(SetsAt, step) + (DropSim.BytesAt(MapsAt, FarAt, SetsAt, step) < DropSim.BytesAt(MapsAt, FarAt, SetsAt, 0) ? ", " + Against(step, false, DropSim.BytesAt(MapsAt, FarAt, SetsAt, 0), DropSim.BytesAt(MapsAt, FarAt, SetsAt, step)) : ""),
+            Hint = "How far off the drops on windows begin to fade out. They are gone half as far again; past that is plain wet glass, with its mist and grain. "
+                + "A set of maps that lies wholly beyond is let go of, with its memory and its work: the outer one from 4 metres down, the middle one as well at 1 metre.",
+        };
+
+        private const string Drops = "Rain drops on glass";
+        private static int MapsAt => AsSet(DropMaps);
+        private static int FarAt => AsSet(DropFar);
+        private static int SetsAt => AsSet(DropSets);
+        private static int FadeAt => AsSet(DropFade);
+
+        // What stands beside a row: what it saves with the others as they are.
+        private static string Against(int step, bool uses, long full, long now) => uses ? "uses " + Megabytes(now) : now >= full ? "saves nothing" : "saves " + Megabytes(full - now);
+
+        private static string Gone(int sets, int fade) => "gone at " + DropSim.PlanOf(0, 0, sets, fade).Ends.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " m";
+
+        // (Only where the sets end before the fade does.)
+        private static string ReachSaid(int sets, int fade) => DropSim.PlanOf(0, 0, sets, fade).Ends < DropSim.PlanOf(0, 0, 0, fade).Ends - 0.01f ? ", " + Gone(sets, fade) : "";
 
         // ======== the list ======== (in the order the page has them, each section's rows together)
         internal static readonly Control[] All = { Rain, Air, SkyLight, Bounce, WetPixels, CloudRefresh, RainFine, LightPixels, RainDeep, AirDeep, AirAcross, CloudCoarse, WetFar, Grids };
 
         // Rows that give up picture for the card's memory and hardly any time (0.1 to 0.2 ms, outside the game): the slider over the rest leaves them alone and `/ws perf levels` does not hold them, since that is too little for it to tell from noise.
         // (To put one under the slider: move it up into All and give it a Quality line and a Card line. Its figure beside it is then what the test measured, a time, in place of the megabytes.)
-        internal static readonly Control[] Apart = { DropMaps };
+        internal static readonly Control[] Apart = { DropMaps, DropFar, DropSets, DropFade };
     }
 }
