@@ -12,6 +12,9 @@
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\overlay-check.ps1 [-Out folder] [-Only rain] [-NoGame] [-Hardware]
 #
+# Without -Against the rain scenes differ from 18befa0 by all that the owner has approved since, and the last line is FAILED:
+# to check one change, give the commit before it (-Against d66414a). The numbers after the scenes' names say the same.
+#
 # On the processor all the scenes together take about four minutes, and one alone (-Only) a few seconds.
 #
 # Everything that builds shaders or draws runs on threads with deep stacks made by compiled code, and the game's assemblies
