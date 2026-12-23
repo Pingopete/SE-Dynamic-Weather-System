@@ -331,6 +331,19 @@ float SprayLong(float sine, float from)
     return (1.0 - exp(-from / sprayLook.x)) / max(sine, 1.0 / SprayLongest);
 }
 
+// And of a look that passes over it: `eye` and `high`: how high over the surface it sets out and ends, metres, `way`: how long it is. Under the layer's usual height that is taken as what a look down to the surface at its edge goes
+// through, less by how high it ends. A higher layer stands before whole walls and hulls, and there that differed from column to column by how far down the picture a surface was found: so it is the sum along the look itself.
+float SprayPast(float sine, float eye, float high, float way)
+{
+    float over = max(high, 0.0) / sprayLook.x, much = SprayLong(sine, eye) * exp(-over), tall = saturate(sprayLook.x / SprayBacks - 1.0);
+    [branch] if (tall > 0.001)
+    {
+        float from = eye / sprayLook.x, less = from - over;
+        much = lerp(much, min(way / sprayLook.x * (abs(less) > 0.01 ? (exp(-over) - exp(-from)) / less : exp(-over)), SprayLongest), tall);
+    }
+    return much;
+}
+
 // Which way is down on the picture at a place, in whole places along the longer of its two directions. (The camera may be on its side.)
 float2 SprayDown(int2 here)
 {
@@ -500,7 +513,7 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
                 float off = 1.0 / a.near, drop = a.sine * length(q), rises = dot(upIs, r - q);
                 float ends = min(drop > rises * 1.0001 ? off * drop / (drop - rises) : 1e6, min(solid, 2.0 * off + 2.0));
                 float high = dot(upIs, v - q) * ends - drop * (ends - off);
-                float there1 = a.deep * SprayLong(a.sine, a.sine * length(q) * off) * exp(-max(high, 0.0) / sprayLook.x) * saturate((46.0 - n) / 12.0);
+                float there1 = a.deep * SprayPast(a.sine, a.sine * length(q) * off, high, ends * slant) * saturate((46.0 - n) / 12.0);
                 if (there1 > bestMost)
                 {
                     bestMost = there1;
@@ -531,7 +544,7 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
             float high = dot(upIs, v - q) * ends - drop * (ends - off);
             float deep = SprayBack(there, q * off, q / length(q), upIs, a.deep, max(min(1.0 / a.sine, SprayLongest) * min(sprayLook.x, SprayBacks), 4.0));
             deep *= saturate((deep / max(a.deep, 1e-6) - 0.26) / 0.74);      // (the wind takes it off a small thing, a crate, a man's head, before there is a layer of it to stand over that: it takes some two metres of the way the look goes)
-            float over = deep * SprayLong(a.sine, a.sine * length(q) * off) * exp(-max(high, 0.0) / sprayLook.x) * saturate((46.0 - best) / 12.0);
+            float over = deep * SprayPast(a.sine, a.sine * length(q) * off, high, ends * slant) * saturate((46.0 - best) / 12.0);
             if (over > most)
             {
                 most = over;
