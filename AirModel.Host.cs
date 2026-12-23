@@ -37,7 +37,7 @@ namespace WeatherSurfaces
         /// </summary>
         public KeyValuePair<string, float[]>[] State()
         {
-            return new[]
+            var all = new[]
             {
                 new KeyValuePair<string, float[]>("new.warmKept", WarmKept), new KeyValuePair<string, float[]>("new.dampKept", DampKept), new KeyValuePair<string, float[]>("new.chillKept", ChillKept),
                 new KeyValuePair<string, float[]>("new.warmSince", WarmSince), new KeyValuePair<string, float[]>("new.dampSince", DampSince), new KeyValuePair<string, float[]>("new.chillSince", ChillSince),
@@ -46,6 +46,8 @@ namespace WeatherSurfaces
                 new KeyValuePair<string, float[]>("new.highDamp", HighDamp), new KeyValuePair<string, float[]>("new.highWarm", HighWarm), new KeyValuePair<string, float[]>("new.sunLag", SunLag), new KeyValuePair<string, float[]>("new.tide", Tide),
                 new KeyValuePair<string, float[]>("new.coarseHeat", CHeat), new KeyValuePair<string, float[]>("new.coarseShowers", CShow), new KeyValuePair<string, float[]>("new.coarseDamp", CDamp),
             };
+            if (AirRules.TryHeld > 0f) { Array.Resize(ref all, all.Length + 1); all[all.Length - 1] = new KeyValuePair<string, float[]>("new.raised", Raised); }      // (as in Carries: without it a hot reload let every raised layer fall)
+            return all;
         }
 
         /// <summary>The rest of the state: what the model is told, its clock, its chance.</summary>

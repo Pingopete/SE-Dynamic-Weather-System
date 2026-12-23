@@ -20,9 +20,12 @@ namespace WeatherSurfaces
         /// </summary>
         internal float[][] Carries(bool whole)
         {
-            return whole
+            float[][] all = whole
                 ? new[] { Warm, Damp, Chill, Heat, Mixed, Shade, Soil, HighDamp, HighWarm, SunLag, Tide, CHeat, CShow, CDamp, WarmKept, DampKept, ChillKept, WarmSince, DampSince, ChillSince }
                 : new[] { Warm, Damp, Chill, Heat, Mixed, Shade, Soil, HighDamp, HighWarm, SunLag, Tide, CHeat, CShow, CDamp };
+            // (How far the air is still raised: LOWS.md. Only while that is on, so that states of the design stay as they are; as the others of its trials it wants a version of its own when it is taken over.)
+            if (AirRules.TryHeld > 0f) { Array.Resize(ref all, all.Length + 1); all[all.Length - 1] = Raised; }
+            return all;
         }
 
         /// <summary>The state as it was when it was copied out. What follows from it is still to be worked out: Measure, and FindOut.</summary>
@@ -130,7 +133,7 @@ namespace WeatherSurfaces
         /// <summary>Whether it has all the fields of this build's model, in this build's sizes. (As AirModel.Carries has them: seven of the fine map, seven of the coarse, and six more of the fine one if it is whole.)</summary>
         public bool Fits()
         {
-            if (Fields.Length != (Whole ? 20 : 14) || Ground.Length != AirGround.Names.Length)
+            if (Fields.Length != (Whole ? 20 : 14) + (AirRules.TryHeld > 0f ? 1 : 0) || Ground.Length != AirGround.Names.Length)
                 return false;
             for (int n = 0; n < Fields.Length; n++)
                 if (Fields[n].Length != (n >= 7 && n < 14 ? CN : N))

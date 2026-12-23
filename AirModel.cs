@@ -143,7 +143,7 @@ namespace WeatherSurfaces
         public static float TryLevel = 0f;                          // radians: how far round waves even out the warmth of the air above where the planet turns the air little (TryWave: how fast they go)
         public static float TryRound = 0f;                          // m/s: air that meets high ground goes round it in a wind much weaker than this and over it in a stronger one (cold and still it can not climb): so the lift on slopes comes with the wind of lows and not from every steady breeze
         public static float TrySteadyWarms = 0f;                    // K a crossing that steady rain over the whole of a place would warm the air above
-        public static bool Trying => TryGust > 0f || TryRise > 0f || TryClimb > 0f || TryLid > 0f || TryStorms > 0f || TryEven > 0f || TryCools > 0f;
+        public static bool Trying => TryGust > 0f || TryRise > 0f || TryClimb > 0f || TryLid > 0f || TryStorms > 0f || TryEven > 0f || TryCools > 0f || TryGlide > 0f || TryGlideSinks > 0f || TryHeld > 0f || TryFine > 0f || TryLineCools > 0f;
     }
 
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it. (They come in by Take: AirControls.cs.)</summary>
@@ -383,7 +383,7 @@ namespace WeatherSurfaces
         public void Begin(ulong seed, double clock)
         {
             Chance = seed == 0 ? 0x9E3779B97F4A7C15UL : seed; for (int i = 0; i < 8; i++) Draw();
-            Clock = clock; Steps = 0; SinceKept = 0; LowCount = 0;
+            Clock = clock; Steps = 0; SinceKept = 0; LowCount = 0; Array.Clear(Raised, 0, N); Array.Clear(Loaded, 0, N); Array.Clear(LoadedRise, 0, N); Array.Clear(Gust, 0, N);
             // The low air is as full as the ground of the land round about keeps it in the long run (what it gives against what is lost): the wind mixes it that far.
             float holds = Holds, rains = Sat((Supply - 0.88f) * 10f);       // (rains: 0 on a planet with hardly any water, 1 on one like the stock planet)
             Mean(Land.Water, _scratchC); Smooth(_scratchC, CW, CH, CCos, 0.25f, 2); Spread(_scratchC, _scratch);
