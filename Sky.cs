@@ -1914,6 +1914,9 @@ Rained RainWalk(VOut i, float3 dir, float solid)
 // it lies on is drawn: the last few metres of each line of sight that ends on snowy ground.
 // How high a place (from the camera) is over the ground: the real ground, as the game has it, near the camera. A great
 // height where that is not known (further off than the square of ground that is kept, or not asked about yet).
+#ifdef SNOW_STANDS
+//@SnowStands.hlsli
+#endif
 float OverLayer(float3 q, bool powder, out float loose, out float gain, out float age)
 {
     loose = gain = age = 0.0;
@@ -1934,10 +1937,32 @@ float OverLayer(float3 q, bool powder, out float loose, out float gain, out floa
     loose = surface.y;
     gain = surface.z;
     float r = length(q - planet.xyz);
+#ifdef SNOW_STANDS
+    // Near the camera, where there is snow with a shape, by the snow's own height: the survey has one height for each 12.5 metres, which is out by a metre and more between them and knows of no drift. What hangs in
+    // the air over the ground there (the powder that has blown off a crest) hangs as high over the snow.
+    float over = farOff.y > 0.5 ? OverBase(q, r) - ((nearEast.w - planet.w) + high) : r - (nearEast.w + high);
+    standsWake = standsShare = 0.0;
+    float share, wake, local, real = SnowStandsOver(q, share, wake, local);
+    [branch] if (share > 0.0)
+    {
+        float hangs = 0.0;
+        [branch] if (powder && age > 0.0)       // (what has not been carried away from where it was lifted hangs over nothing)
+        {
+            float ground = NearGround.SampleLevel(Smooth, at + float2(0.0, 0.5), 0).x;
+            hangs = ground < -3000.0 ? 0.0 : max(high - ground, 0.0);
+        }
+        over = lerp(over, real - hangs, share);
+        gain += share * local;
+        standsShare = share * saturate(1.0 - hangs);
+        standsWake = standsShare * wake;
+    }
+    return over;
+#else
     // (On a large planet from the camera's own height: a layer of blown snow a few metres deep was cut into steps of six to twelve centimetres.)
     [branch] if (farOff.y > 0.5)
         return OverBase(q, r) - ((nearEast.w - planet.w) + high);
     return r - (nearEast.w + high);
+#endif
 }
 
 float OverLayer(float3 q, bool powder, out float loose, out float gain)
@@ -1986,6 +2011,23 @@ float Drift(float3 q, float over, float loose, float gain, float age)
     float lifts = lift * loose;
     if (lifts <= 0.01)
         return 0.0;
+#ifdef SNOW_STANDS
+    // Off a drift's crest it streams on level and comes down behind; under it, in the lee and in a deep print, there is little.
+    // And the lowest hand's breadth of it, where most of it goes: grains that hop along the surface, in streamers. It could not be drawn while the surface was not known to a metre. It leaves the snow at a crest.
+    // (As much of it as is in the whole step, not at its one place: a step that goes further up or down than the layer is thick now hit it and now did not.)
+    float low = 0.0, off = over - standsWake, thin = 0.14 + 0.3 * standsWake, thick = sqrt(thin * thin + 0.3 * standsSpan * standsSpan);
+    [branch] if (standsShare > 0.0 && abs(off) < 2.5 * thick && gustSmall.w > 0.0)
+    {
+        float3 d = set - herePos.xyz + gusty.xyz;
+        float streams = 0.55 * WsGustFast((gustSmall.xyz + d - gustUp.xyz * dot(d, gustUp.xyz) + dot(d, gustAlong.xyz) * (0.4 * gustUp.xyz - 0.55 * gustAlong.xyz)) / 2.0, 2048u) + 0.45 * wsPocket;
+        low = StandsLow * (thin / thick) * standsShare * lifts * saturate((streams - 0.38) * 3.5) * exp(-off * off / (thick * thick));
+    }
+    [flatten] if (standsWake > 0.0 && over > 0.0)
+    {
+        lifts *= lerp(0.25, 1.0, smoothstep(0.0, 1.0, over / standsWake));
+        over = max(over - standsWake, 0.0);
+    }
+#endif
     // Keep the launch edge and upper shape. Let older billows taper below
     // the advected surface too, using the same noise without a second lookup.
     float down, depth = DriftDepth(lift, loose, age, down);
@@ -1994,6 +2036,9 @@ float Drift(float3 q, float over, float loose, float gain, float age)
     if (high >= 1.0 || underside >= 1.0)
         return 0.0;
     float edge = smoothstep(-3.0 - down, -0.25, over) * (1.0 - smoothstep(0.85, 1.0, high));
+#ifdef SNOW_STANDS
+    return low + exp(-3.2 * high) * saturate((DriftBillow(set) - 0.28 - 0.36 * high) * 3.0) * lifts * edge;
+#endif
     return exp(-3.2 * high) * saturate((DriftBillow(set) - 0.28 - 0.36 * high) * 3.0) * lifts * edge;
 }
 
@@ -2038,6 +2083,10 @@ void DriftWalk(VOut i, float3 dir, float solid)
     float3 lighting = 0.0;
     float deepest = drifty.y * 1.55 * (1.0 + tuneB.z);
     float bottom = -3.0 - 0.5 * drifty.y * 1.55 * tuneB.z;
+#ifdef SNOW_STANDS
+    deepest += 1.0;     // (the wake of a crest: Snow3dStands.hlsl)
+    float steep = abs(dot(dir, aloft)) + 0.08;      // (and how the ground itself goes up and down)
+#endif
 
     // It is a real layer of the air, a few metres deep, lying on the real ground, and it is walked as one: all along the
     // line of sight, and wherever the line is within the layer's depth of the ground under it there is blown snow on
@@ -2060,17 +2109,30 @@ void DriftWalk(VOut i, float3 dir, float solid)
             float pace = unit * (2.0 * k + 1.0);
             float start = unit * k * k;
             float loose, gain;
+#ifdef SNOW_STANDS
+            float centreOver = SurveyOver(dir * (start + 0.5 * pace));
+            float margin = 0.8 * pace + (start < st_east.w ? 1.0 : 0.0);
+#else
             float centreOver = OverLayer(dir * (start + 0.5 * pace), true, loose, gain);
             float margin = 0.8 * pace;
+#endif
             if (centreOver > deepest + margin || centreOver < bottom - margin)
                 continue;
 
+#ifdef SNOW_STANDS
+            int parts = (int)clamp(ceil(pace / lerp(10.0, 3.2, LocalWeight(start))), 1.0, 4.0);     // (it pays for looking up the snow's height)
+#else
             int parts = (int)clamp(ceil(pace / lerp(10.0, 2.2, LocalWeight(start))), 1.0, 4.0);
+#endif
             float stepSize = pace / parts;
             [loop] for (int j = 0; j < parts && through > 0.005; ++j)
             {
                 float t = start + (j + 0.25 + 0.50 * frac(grain + (k + j) * 0.61803399)) * stepSize;
                 float3 q = dir * t;
+#ifdef SNOW_STANDS
+                standsDice = frac(grain + (k + j) * 0.41421356);
+                standsSpan = stepSize * steep;
+#endif
                 float age, over = OverLayer(q, true, loose, gain, age);
                 if (loose <= 0.05 || over > deepest || over < bottom) continue;
                 DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * stepSize, limit, through, gathered, middle, first, dir, lighting);
@@ -2081,17 +2143,33 @@ void DriftWalk(VOut i, float3 dir, float solid)
     // And the last of a line that comes down onto something: walked finely, since the layer is thin.
     if (fine > 0.0)
     {
+#ifdef SNOW_STANDS
+        int count = (int)clamp(ceil(0.6 * fine / lerp(8.0, 2.0, LocalWeight(last))), 4.0, 7.0);     // (fewer do as well, where they stand closer together towards the surface)
+#else
         int count = (int)clamp(ceil(fine / lerp(8.0, 2.0, LocalWeight(last))), 5.0, 12.0);
+#endif
         [loop] for (int n = 0; n < count && through > 0.005; n++)
         {
+#ifdef SNOW_STANDS
+            // (Closer together towards the surface, where the lowest streamers are.)
+            float left = 1.0 - (n + 0.05 + 0.9 * frac(grain + n * 0.61803399)) / count;
+            float t = last + fine * (1.0 - left * left), pace = 2.0 * left * fine / count;
+            standsDice = frac(grain + n * 0.41421356);
+            standsSpan = pace * steep;
+#else
             float t = last + fine * (n + 0.25 + 0.5 * frac(grain + n * 0.61803399)) / count;
+#endif
             float3 q = dir * t;
             float loose, gain;
             float age, over = OverLayer(q, true, loose, gain, age);
             if (loose <= 0.05 || over > deepest || over < bottom)
                 continue;
 
+#ifdef SNOW_STANDS
+            DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * pace, limit, through, gathered, middle, first, dir, lighting);
+#else
             DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * fine / count, limit, through, gathered, middle, first, dir, lighting);
+#endif
         }
     }
 
@@ -3227,6 +3305,9 @@ float4 PSRainMap(VOut i) : SV_Target
         else
             lifted = 0.0;
     }
+#ifdef SNOW_STANDS
+    over -= 0.6 * standsWake;       // (the flakes stream over a crest as the haze of them does)
+#endif
 
     return float4(falling, lifted, over, billows);
 }
@@ -5523,6 +5604,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.Rasterizer.State = _raster;
                 _context.OutputMerger.SetDepthStencilState(_noDepth);
 
+                // How high the 3D snow stands, for the snow blown over it (Sky.Stands.cs).
+                if (data.Drifty.X > 0f)
+                    StandsRun(device);
+
                 // The record of light: a piece more of its table if one is being made, and the table in use handed to everything below.
                 LightRun(device, _context, ref data, false);
                 GpuTime.Close(_context, "the table of light (only when the planet's air or the dusk's settings have changed)");
@@ -5692,7 +5777,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _context.OutputMerger.SetBlendState(null);
                     _context.OutputMerger.SetRenderTargets(_rainMapTarget);
                     _context.Rasterizer.SetViewport(0, 0, 384, 384);
-                    _context.PixelShader.Set(_rainMapShader);
+                    bool stands = data.Drifty.X > 0f && SnowDeepStands.Made && _rainMapStands != null;
+                    _context.PixelShader.Set(stands ? _rainMapStands : _rainMapShader);
+                    if (stands)
+                        SnowDeepStands.Bind(_context.PixelShader, true);
                     _context.PixelShader.SetShaderResource(0, _mapView);
                     _context.PixelShader.SetShaderResource(9, _liftView);
                     _context.PixelShader.SetShaderResource(26, _keptView);
@@ -5700,6 +5788,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _context.PixelShader.SetShaderResource(2, _puffView);
                     _context.PixelShader.SetShaderResource(10, _blueView);
                     _context.Draw(3, 0);
+                    if (stands)
+                        SnowDeepStands.Bind(_context.PixelShader, false);
                     _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
 
                     // And the most rain near each place of it, for the bricks of the field of drops (PSRainMost).
@@ -6582,16 +6672,25 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 return 0f;
             Vector3D radial = feet - Planets.Now.Sky.Centre;
             double height = radial.Length() - level - cell.X;
+            float thin = 1f;
+            if (WeatherState.Snow3D)
+            {
+                SnowDeepStands.Feet(feet);
+                height = StandsAbove(feet, (float)height, 0f, ref cell.Z, out thin);
+            }
+
             if (height < DriftBottom(Resolved.Now) || height > 1.55 * Resolved.Now.SnowDriftHeight * (1.0 + 0.01 * Resolved.Now.SnowDriftGrowth))
                 return 0f;
-            return Airborne(feet - Vector3D.Normalize(radial) * height, cell.Y, (float)height, cell.Z, cell.W);
+            return Airborne(feet - Vector3D.Normalize(radial) * height, cell.Y, (float)height, cell.Z, cell.W) * thin;
         }
 
         private static void NoteDrift(float seconds, float lying, float above, float gain, float ageMass)
         {
-            float now = 0f;
+            float now = 0f, thin = 1f;
+            if (WeatherState.Snow3D && lying > 0f)
+                above = StandsAbove(ShelterFeed.CameraNow, above, 0f, ref gain, out thin);
             if (above >= DriftBottom(Resolved.Now) && !WeatherState.IndoorsHere && WeatherState.WeatherAir > 0.05f)
-                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, above, gain, ageMass);
+                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, above, gain, ageMass) * thin;
             _driftHere += (now - _driftHere) * Math.Min(1f, seconds * 4f);
         }
 

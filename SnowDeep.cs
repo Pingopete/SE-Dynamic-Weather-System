@@ -194,6 +194,8 @@ namespace WeatherSurfaces
             _drawn = false;
             if (!WeatherState.Snow3D && !_held)
                 return;
+            if (_held && _device != null)
+                SnowDeepStands.Begin(_device.ImmediateContext);
             long started = Perf.Now();
             try
             {
@@ -622,6 +624,9 @@ namespace WeatherSurfaces
 
         // ---- shaders, letting go -----------------------------------------------------------------------------------
 
+        /// <summary>The picture of the snow's height for the effects over it (Sky.Stands.cs) failed: that stops the snow as any other part of it does.</summary>
+        internal static void StandsStopped(Exception ex) => Stopped(ex, "its height for the effects over it");
+
         /// <summary>Adds the shaders of all parts to the list of those that are built with the plugin (Sky.Shaders).</summary>
         internal static void Shaders(List<string[]> into)
         {
@@ -629,6 +634,8 @@ namespace WeatherSurfaces
             SnowDeepLies.Shaders(into);
             SnowDeepPrints.Shaders(into);
             SnowDeepDraw.Shaders(into);
+            SnowDeepStands.Shaders(into);
+            Sky.StandsShaders(into);
         }
 
         // (Built or fetched beside the game the first time it is switched on: a frame never waits for the compiler. After that each part finds its own ready made: ShaderBin.Compile.)
@@ -669,6 +676,8 @@ namespace WeatherSurfaces
             _held = false;
             _fade = _awake = 0f;
             _ticks = 0;
+            SnowDeepStands.Release();
+            Sky.StandsRelease();
             SnowDeepDraw.Release();
             SnowDeepPrints.Release();
             SnowDeepLies.Release();
