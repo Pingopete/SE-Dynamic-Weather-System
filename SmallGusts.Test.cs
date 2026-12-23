@@ -297,7 +297,7 @@ float4 PSLookPicture(VOut i) : SV_Target { float3 at = SmallPlace(i); return Lif
             // Tile by tile, 4 m a side, over 40 m of open ground: the sheet, what lands and what falls, each against the gust that the processor has for the tile.
             const int tiles = 10;
             const float step_ = 4f, height = 2f;
-            var gusts = new List<double>(); var without = new List<double>(); var falling = new List<double>(); var landing = new List<double>(); var speed = new List<double>(); var sheet = new List<double>();
+            var gusts = new List<double>(); var without = new List<double>(); var falling = new List<double>(); var landing = new List<double>(); var speed = new List<double>(); var sheet = new List<double>(); var glass = new List<double>(); var pushed = new List<double>();
             want.Lens = new Vector2(1f, 1f);
             using (var into = new YardPicture(device, 640, 640))
             {
@@ -331,12 +331,20 @@ float4 PSLookPicture(VOut i) : SV_Target { float3 at = SmallPlace(i); return Lif
                             was += Gusts.SignalWithout(Gusts.Wrapped(spot - Gusts.Travel(out _, out _), Gusts.Wrap)) / 16.0;
                         }
 
+                        // (And a window that stands there: what lands on it, and how hard the wind presses the drops on it, after the gust has stood over it for two seconds.)
+                        GlassGusts.Reset();
+                        for (int n = 0; n < 120; n++)
+                            GlassGusts.Step(place, 1f / 60f, 0.6f, sheets / 1.6f, Vector3.Zero, Gusts.Speed(1f, Gusts.At(place)));
+                        glass.Add(GlassGusts.Sheet);
+                        pushed.Add(Gusts.Speed(1f, Gusts.At(place)));
+                        GlassGusts.Reset();
                         gusts.Add(mean); without.Add(mean - was); falling.Add(fell); landing.Add(landed); speed.Add(fast / Math.Max(fell, 1.0)); sheet.Add(Math.Max(1.0 + sheets * mean, 0.0));
                     }
             }
 
             YardJudge(Follows(gusts, falling) > 0.85 && Follows(gusts, landing) > 0.85 && Follows(gusts, speed) > 0.7,
                 "100 tiles of 4 m: with the gust there go the number of falling drops by {0:0.00}, their speed by {1:0.00} and what lands by {2:0.00} (1: all the way; drops take half of the smallest size); {3:0} drops and {4:0} splashes", Follows(gusts, falling), Follows(gusts, speed), Follows(gusts, landing), falling.Sum(), landing.Sum());
+            YardJudge(Follows(glass, landing) > 0.8 && Follows(glass, falling) > 0.8 && Follows(pushed, landing) > 0.8, "a window in the middle of each tile: what lands on the glass goes with the splashes round it by {0:0.00} and with the drops that fall there by {1:0.00}, the wind on the glass with the splashes by {2:0.00}", Follows(glass, landing), Follows(glass, falling), Follows(pushed, landing));
             // (And with the smallest size alone, in the tiles where the larger ones have next to nothing to say.)
             var calm = Enumerable.Range(0, gusts.Count).Where(n => Math.Abs(gusts[n] - without[n] - Mean(gusts.Zip(without, (a, b) => a - b))) < 0.25).ToList();
             YardJudge(calm.Count < 12 || Follows(calm.Select(n => without[n]).ToList(), calm.Select(n => landing[n]).ToList()) > 0.6,
