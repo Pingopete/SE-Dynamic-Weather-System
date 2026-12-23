@@ -465,9 +465,12 @@ namespace WeatherSurfaces
             SnowDeepCarve.Make(job);
             double first = job.Ms;
             SnowDeepCarve.SkinJob again = SnowDeepCarve.JobFor(new List<SnowDeepCarve.SkinPiece>(pieces), turns ? Vector3.Zero : Vector3.Down, size, most);
+            AppDomain.MonitoringIsEnabled = true;
+            long before = AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize;
             SnowDeepCarve.Make(again);
+            long passing = AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize - before;
             Vector3 low = Vector3.Min(job.Low, again.Low), high = Vector3.Max(job.High, again.High);
-            _say(name + ": " + blocks + " blocks, " + pieces.Count + " pieces (" + dented + " dented), " + job.Of + " triangles; its underside " + job.Corners.Length / 3 + " triangles, " + job.Points.Length + " corners, " + F((job.Points.Length * 12 + job.Corners.Length * 4) / 1048576.0, "0.00") + " MB, joined over " + F(job.Joined * 100, "0.0") + " cm, " + F(high.X - low.X, "0.0") + " x " + F(high.Y - low.Y, "0.0") + " x " + F(high.Z - low.Z, "0.0") + " m; made in " + F(first, "0") + " ms, again " + F(again.Ms, "0") + " ms" + (missing == "" ? "" : "; not known: " + missing));
+            _say(name + ": " + blocks + " blocks, " + pieces.Count + " pieces (" + dented + " dented), " + job.Of + " triangles; its underside " + job.Corners.Length / 3 + " triangles, " + job.Points.Length + " corners, " + F((job.Points.Length * 12 + job.Corners.Length * 4) / 1048576.0, "0.00") + " MB, joined over " + F(job.Joined * 100, "0.0") + " cm, " + F(high.X - low.X, "0.0") + " x " + F(high.Y - low.Y, "0.0") + " x " + F(high.Z - low.Z, "0.0") + " m; made in " + F(first, "0") + " ms, again " + F(again.Ms, "0") + " ms, " + F(passing / 1048576.0, "0") + " MB of passing memory" + (missing == "" ? "" : "; not known: " + missing));
             Vector3 lows = new Vector3(1e9f), highs = new Vector3(-1e9f);
             var placed = new Vector3[pieces.Max(p => p.Model.Points.Length)];
             foreach (SnowDeepCarve.SkinPiece piece in pieces)
