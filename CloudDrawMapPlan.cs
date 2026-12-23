@@ -578,6 +578,8 @@ namespace WeatherSurfaces
             if (_v.Fine > 0) return;
             int leaves = BallLeaves + DirectionLeaves;
             double perSecond = work / dt, waits = perSecond > 0 ? _backlog / perSecond : 1e9;
+            // (Under full rate everything waits so many times as long, and is meant to: the places are not made wider for it.)
+            if (Longer > 1) waits /= Longer;
             double want = _fineAuto * Math.Sqrt(Math.Max(leaves / 900.0, Math.Min(waits / 0.33, 4)));
             // (Coarser than 2.8 only while leaves in view are given back to the near rays for want of photographs: see GivenBack.)
             bool givesBack = GivenBack > GiveBackMost && _v.Moving.LengthSquared() > FastFlight * FastFlight;
@@ -852,7 +854,8 @@ namespace WeatherSurfaces
             else slid = (h * across / t + wind) / s.G;
             // Taken when the map began much nearer than it does now (the camera has sped up since): it holds cloud that goes by too fast to be shown from a photograph. Laid on all
             // the same, the top of a deck close by went to pieces in level slabs for a second after a start (16 December). The near rays have it until it is taken again.
-            good = Math.Max(0, Math.Min(1, (MostSlide - slid) / (0.25 * MostSlide)));
+            // (Under full rate cloud is followed through the photograph and those beside it, CloudDrawMapLate.hlsl: it may slide so many times as far before the near rays must have it.)
+            good = Math.Max(0, Math.Min(1, ((Longer > 1 ? MostSlide * Longer : MostSlide) - slid) / (0.25 * MostSlide)));
             if (_v.Cut && good > 0)
             {
                 double s3, s1, began = 0;
@@ -904,7 +907,8 @@ namespace WeatherSurfaces
             // (How many times further the nearest cloud slides than the reckoned: never less than as reckoned.)
             double k = Math.Max(1, t * Math.Max(s.Nearest, NearestRound(s, n)));
             double ahead = Math.Max(Math.Abs(x) * k - s.LayX * Math.Sign(x), Math.Abs(y) * k - s.LayY * Math.Sign(y));
-            double edge = 32 * Math.Max(0, Math.Min(1, (ahead - 2.5) / 1.5));
+            // (Under full rate the photographs beside it stand in past its edge, and it is taken again only when its cloud has slid so much further.)
+            double edge = 32 * Math.Max(0, Math.Min(1, (ahead - (Longer > 1 ? 2.5 + Edge * (Longer - 1) : 2.5)) / 1.5));
             return Math.Min(was, Math.Max(left, edge));
         }
 

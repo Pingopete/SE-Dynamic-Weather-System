@@ -374,6 +374,10 @@ namespace WeatherSurfaces
             }
 
             private static double _mapLift = 1.0;
+
+            /// <summary>(Offline, TestRefreshTurns: the map begun anew, so that one flight leaves nothing to the next. And what it keeps to: the width of a place, and the plan's own time.)</summary>
+            internal static void TestForget() { _map?.Plan.Forget(); _mapLift = 1.0; NearEase = 1f; _nearWork = _mapWork = 0.0; _mapDearer = 1.3; }
+            internal static double TestFine => _map?.Plan.FineNow ?? 0.0;
             private static Vector3D _aheadWas;
 
             /// <summary>Pass 14: what the near rays' PSDraw reads besides what the sky's drawing always reads (on), and lets go of it again (off).</summary>
