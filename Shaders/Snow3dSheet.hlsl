@@ -78,6 +78,14 @@ float Snow(float2 p, float t)
     return max(lies + SnowPressed(p, t, lies), min(lies * 0.45, 0.024));
 }
 
+// The mean of the ground round about, and whether all of it is known. (The game's ground is flat pieces about a metre wide: thinly covered, their edges would show in low light.)
+float2 Around(float2 p, int k)
+{
+    float2 a = float2(0.42, 0.16), b = float2(-0.16, 0.42), c = float2(0.52, 0.73), d = float2(-0.73, 0.52);
+    float in_ = SnowGroundIn(p + a, k) + SnowGroundIn(p - a, k) + SnowGroundIn(p + b, k) + SnowGroundIn(p - b, k), out_ = SnowGroundIn(p + c, k) + SnowGroundIn(p - c, k) + SnowGroundIn(p + d, k) + SnowGroundIn(p - d, k);
+    return float2(0.14 * in_ + 0.11 * out_, min(min(SnowMarkIn(p + c, k).x, SnowMarkIn(p - c, k).x), min(SnowMarkIn(p + d, k).x, SnowMarkIn(p - d, k).x)));
+}
+
 RWTexture2DArray<float> TopTo : register(u0);
 [numthreads(8, 8, 1)] void CSSnowTop(uint3 id : SV_DispatchThreadID)
 {
@@ -86,12 +94,20 @@ RWTexture2DArray<float> TopTo : register(u0);
     float t = SNOW_FINEST * exp2((float)part.z), sure;
     float2 p = ((float2)cell + 0.5) * t;
     float mesh = SnowGround(p, sure), lies = sure > 0.0 ? Snow(p, t) * sure : 0.0;
-    // (Snow evens out the ground's own edges: the mean of the ground 40 cm round about, as far as snow lies to fill it. Where it runs out it dips under the ground, so that it ends in a ragged line and not in a step.)
+    // (Snow evens out the ground's own edges: the mean of the ground up to 90 cm round about, as far as snow lies to fill it. Where it runs out it dips under the ground, so that it ends in a ragged line and not in a step.)
     float bed = mesh;
     [branch] if (lies > 0.002)
     {
-        float s0, s1, s2, s3, even = SnowGroundHigh(p + float2(0.4, 0.15), s0) + SnowGroundHigh(p + float2(-0.15, 0.4), s1) + SnowGroundHigh(p - float2(0.4, 0.15), s2) + SnowGroundHigh(p - float2(-0.15, 0.4), s3);
-        if (min(min(s0, s1), min(s2, s3)) > 0.0) bed = lerp(mesh, max(0.25 * even, mesh - 0.6 * lies), saturate(lies / 0.045));
+        float next;
+        int k = SnowGroundSlice(p, 0.9, next);
+        [branch] if (k >= 0)
+        {
+            float2 even = Around(p, k);
+            [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5) even = lerp(even, Around(p, k + 1), next);
+            // (Never so low that the ground would look out, and no edge where that begins.)
+            float least = mesh - 0.65 * lies, over = even.x - least;
+            if (even.y > 0.99) bed = lerp(mesh, least + 0.5 * (over + sqrt(over * over + 0.16 * lies * lies)), saturate(lies / 0.045));
+        }
     }
     // (Where the ground is not known there is no telling: a place well under everything, which the sheet has gone down from long before.)
     if (sure <= 0.0) mesh = bed = mesh - 0.2;
