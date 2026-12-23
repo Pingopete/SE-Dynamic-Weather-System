@@ -1,4 +1,4 @@
-// The far picture while "Far cloud refresh" is under full rate (PerfPage.CloudRefresh): put after CloudDrawMap.hlsl, in a text of its own, so that the picture at full rate is drawn by the shader it always was.
+// The far picture of the leaves whose cloud has slid far (MapPlan.Slides), while "Far cloud refresh" is under full rate (PerfPage.CloudRefresh): put after CloudDrawMap.hlsl, in a text of its own, so that the picture at full rate is drawn by the shader it always was.
 //
 // PSFar looks a photograph up by the distance of the cloud it holds near the pixel's own place in it, and only inside its own tile, which has four places of edge. That is right as long as cloud has slid less than about
 // four places since the photograph was taken. A photograph kept two or four times as long has slid further: cloud that has come over the border from the leaf beside, or over more sky than the search saw, was then cut off
@@ -88,18 +88,6 @@ MapFarOut PSFarLate(MapV i)
         discard;
     float2 ray = MapPlace(l, dirs ? d : d * tb);
     float begins = MapEnds(l, ray).x;
-    [branch] if (asuint(l.spare) == 0u)
-    {
-        // (Little has slid here: as PSFar, word for word.)
-        bool any;
-        float2 near = ray - float2(l.layX, l.layY) + 4.0;
-        float s = MapMiddle(l, near, 0.0, any);
-        [branch] if (!any)
-            s = MapMiddle(l, near, 2.0, any);
-        [branch] if (any)
-            near = MapHere(l, d * (dirs ? s : tb - s) - l.blown);
-        return LateGive(l, near, i.at.xy, begins, dirs, tb, c, dirs ? s : tb - s, w);
-    }
     // Between which distances the line is in cloud at all: what the card told of the nearest and the furthest cloud of the photograph and those round it (`spare`: 1000/m, halves), else the weather's own two ends; and not before the map begins.
     float2 told = f16tof32(uint2(asuint(l.spare), asuint(l.spare) >> 16)) * 0.001;
     float most = told.x, least = told.y;

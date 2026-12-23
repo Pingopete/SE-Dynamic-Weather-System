@@ -407,6 +407,7 @@ namespace WeatherSurfaces
                 if (_shots.Count > 0) ForgetShots(false);
                 Live = true;
                 _lastTime = v.Time;
+                Followed = 0;
                 Count = ShotCount = BallLeaves = DirectionLeaves = NetLeaves = Walked = 0;
                 Asked = Took = Urgent = 0;
                 Empty = 1;
@@ -958,7 +959,7 @@ namespace WeatherSurfaces
             return n.Round = round;
         }
 
-        /// <summary>Under full rate (Longer): for each leaf in view the eight drawn beside it, their numbers + 1 (0: none), by which the picture finds cloud that has slid over a leaf's border (CloudDrawMapLate.hlsl).</summary>
+        /// <summary>Under full rate (Longer): for each leaf that must be followed the eight drawn beside it, their numbers + 1 (0: none), by which the picture finds cloud that has slid over a leaf's border (CloudDrawMapLate.hlsl).</summary>
         public readonly uint[] Beside = new uint[MostLeaves * 8];
         private readonly Node[] _drawnLeaf = new Node[MostLeaves];
         private readonly Shot[] _drawnShot = new Shot[MostLeaves];
@@ -966,8 +967,15 @@ namespace WeatherSurfaces
         // The next record's leaf, and the photograph it is drawn with.
         private void Drew(Node n, Shot s) { _drawnLeaf[Count] = n; _drawnShot[Count] = s; }
 
+        /// <summary>Under full rate: how many of the leaves in view must be followed (they stand first in Leaves then), and the rest once more, which are drawn as at full rate.</summary>
+        public int Followed;
+        public readonly MapLeaf[] Quiet = new MapLeaf[MostLeaves];
+        private readonly MapLeaf[] _inOrder = new MapLeaf[MostLeaves];
+        private readonly int[] _besideAt = new int[MostLeaves * 8], _placeOf = new int[MostLeaves];
+
         private void Besides()
         {
+            Followed = 0;
             for (int i = 0; i < Count; i++)
             {
                 Node n = _drawnLeaf[i];
@@ -977,24 +985,37 @@ namespace WeatherSurfaces
             }
             for (int i = 0; i < Count; i++)
             {
-                Node n = _drawnLeaf[i];
-                if (Leaves[i].Ripe <= 0) { for (int k = 0; k < 8; k++) Beside[8 * i + k] = 0; continue; }
-                Node[] round = RoundOf(n);
+                // (First by the nearest there can be cloud in the map at all: standing still or walking, that settles nearly every leaf.)
+                if (Leaves[i].Ripe <= 0 || !Slides(_drawnShot[i], false, 0, 0)) continue;
+                Node[] round = RoundOf(_drawnLeaf[i]);
                 double nearest = 0, furthest = double.MaxValue;
-                bool told = DirsOf(n.Key) && Limits(_drawnShot[i], ref nearest, ref furthest);
+                bool told = DirsOf(_drawnLeaf[i].Key) && Limits(_drawnShot[i], ref nearest, ref furthest);
                 for (int k = 0; k < 8; k++)
                 {
                     Node o = round[k];
                     for (int up = 0; o != null && up < 3 && o.DrawnFrame != _frame; up++) o = o.Parent;
                     bool drawn = o != null && o.DrawnFrame == _frame;
-                    Beside[8 * i + k] = drawn ? (uint)o.DrawnAt + 1 : 0;
+                    _besideAt[8 * i + k] = drawn ? o.DrawnAt : -1;
                     if (drawn && told) told = Limits(_drawnShot[o.DrawnAt], ref nearest, ref furthest);
                 }
-                // (Halves, a little wide: the camera has gone since they were told. Less than nothing for the second: followed, but between ends the picture finds for itself. 0: PSFar's own way will do.)
-                if (told && nearest <= 0) Leaves[i].Spare2 = 0;
-                else if (!Slides(_drawnShot[i], told, nearest, furthest)) Leaves[i].Spare2 = 0;
-                else Leaves[i].Spare2 = new Bits { U = told ? Halves((float)(1100 * nearest), Math.Max((float)(900 * furthest), 1e-4f)) : Halves(0f, -1f) }.F;
+                if (told && (nearest <= 0 || !Slides(_drawnShot[i], true, nearest, furthest))) continue;
+                // (Halves, a little wide: the camera has gone since they were told. Less than nothing for the second: the picture finds the ends for itself. Never 0, which says: not followed.)
+                Leaves[i].Spare2 = new Bits { U = told ? Halves((float)(1100 * nearest), Math.Max((float)(900 * furthest), 1e-4f)) : Halves(0f, -1f) }.F;
+                Followed++;
             }
+
+            int first = 0, then = Followed;
+            for (int i = 0; i < Count; i++)
+            {
+                int to = Leaves[i].Spare2 != 0 ? first++ : then++;
+                _placeOf[i] = to;
+                _inOrder[to] = Leaves[i];
+            }
+            for (int i = 0; i < Count; i++)
+                if (_placeOf[i] < Followed)
+                    for (int k = 0; k < 8; k++) Beside[8 * _placeOf[i] + k] = _besideAt[8 * i + k] < 0 ? 0 : (uint)_placeOf[_besideAt[8 * i + k]] + 1;
+            Array.Copy(_inOrder, Leaves, Count);
+            Array.Copy(_inOrder, Followed, Quiet, 0, Count - Followed);
         }
 
         // Whether the cloud of a photograph, or of those beside it, has slid so far that the picture must follow the line through them: by over a place and a half between the nearest of it and the furthest, or to

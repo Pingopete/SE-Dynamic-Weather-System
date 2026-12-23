@@ -41,8 +41,8 @@ namespace WeatherSurfaces
         private Device _device;
         private VertexShader _leaf, _tile;
         private PixelShader _cut, _far, _farLate, _shot, _copy;
-        private Buffer _leaves, _shots, _shotOut, _pass, _round;
-        private ShaderResourceView _leavesView, _shotsView, _shotOutView, _roundView;
+        private Buffer _leaves, _shots, _shotOut, _pass, _round, _quiet;
+        private ShaderResourceView _leavesView, _shotsView, _shotOutView, _roundView, _quietView;
         private UnorderedAccessView _shotOutInto;
         private Texture2D _light, _distance;
         private readonly RenderTargetView[] _lightInto = new RenderTargetView[Copies], _distanceInto = new RenderTargetView[Copies];
@@ -132,6 +132,8 @@ namespace WeatherSurfaces
             _leavesView = new ShaderResourceView(device, _leaves);
             _round = Structured(MapPlan.MostLeaves * 8, 4, BindFlags.ShaderResource);
             _roundView = new ShaderResourceView(device, _round);
+            _quiet = Structured(MapPlan.MostLeaves, 160, BindFlags.ShaderResource);
+            _quietView = new ShaderResourceView(device, _quiet);
             _shots = Structured(MapPlan.MostShots, 160, BindFlags.ShaderResource);
             _shotsView = new ShaderResourceView(device, _shots);
             _shotOut = Structured(ShotOutPlaces, 16, BindFlags.ShaderResource | BindFlags.UnorderedAccess);
@@ -209,7 +211,11 @@ namespace WeatherSurfaces
             if (Plan.Count == 0 && Plan.ShotCount == 0) return;
             Diag.Draw.At("CloudDrawMap.PlanFrame: handing the plan to the card");
             c.UpdateSubresource(Plan.Leaves, _leaves);
-            if (Plan.Longer > 1.0) c.UpdateSubresource(Plan.Beside, _round);
+            if (Follows)
+            {
+                c.UpdateSubresource(Plan.Beside, _round);
+                c.UpdateSubresource(Plan.Quiet, _quiet);
+            }
             for (int i = 0; i < Plan.ShotCount; i++) _shotRecords[i] = Plan.Shots[i].Record;
             c.UpdateSubresource(_shotRecords, _shots);
         }
@@ -287,6 +293,9 @@ namespace WeatherSurfaces
             }
         }
 
+        // Under full rate, and only while some leaf's cloud has slid far.
+        private bool Follows => Plan.Longer > 1.0 && Plan.Followed > 0;
+
         /// <summary>Pass 8: the far picture, cleared and laid at full size (the sky's constants at b0 and its samplers must be bound by the caller).</summary>
         internal void Lay(DeviceContext c)
         {
@@ -302,14 +311,21 @@ namespace WeatherSurfaces
             c.InputAssembler.InputLayout = null;
             c.VertexShader.Set(_leaf);
             c.VertexShader.SetShaderResource(SlotLeaves, _leavesView);
-            bool late = Plan.Longer > 1.0;
-            c.PixelShader.Set(late ? _farLate : _far);
-            if (late) c.PixelShader.SetShaderResource(SlotRound, _roundView);
-            c.PixelShader.SetShaderResource(SlotLeaves, _leavesView);
             c.PixelShader.SetShaderResource(SlotStoreLight, _lightAll);
             c.PixelShader.SetShaderResource(SlotStoreDistance, _distanceAll);
-            c.DrawInstanced(96, Plan.Count, 0, 0);
-            if (late) c.PixelShader.SetShaderResource(SlotRound, null);
+            if (Follows)
+            {
+                // (Those whose cloud has slid far, looked up along their lines; they stand first.)
+                c.PixelShader.Set(_farLate);
+                c.PixelShader.SetShaderResource(SlotLeaves, _leavesView);
+                c.PixelShader.SetShaderResource(SlotRound, _roundView);
+                c.DrawInstanced(96, Plan.Followed, 0, 0);
+                c.PixelShader.SetShaderResource(SlotRound, null);
+                c.VertexShader.SetShaderResource(SlotLeaves, _quietView);
+            }
+            c.PixelShader.Set(_far);
+            c.PixelShader.SetShaderResource(SlotLeaves, Follows ? _quietView : _leavesView);
+            c.DrawInstanced(96, Follows ? Plan.Count - Plan.Followed : Plan.Count, 0, 0);
             Leave(c);
         }
 
@@ -331,6 +347,8 @@ namespace WeatherSurfaces
             Utilities.Dispose(ref _farLate);
             Utilities.Dispose(ref _roundView);
             Utilities.Dispose(ref _round);
+            Utilities.Dispose(ref _quietView);
+            Utilities.Dispose(ref _quiet);
             Utilities.Dispose(ref _shot);
             Utilities.Dispose(ref _copy);
             Utilities.Dispose(ref _leavesView);
