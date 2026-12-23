@@ -993,12 +993,12 @@ namespace WeatherSurfaces
                 // (Halves, a little wide: the camera has gone since they were told. Less than nothing for the second: followed, but between ends the picture finds for itself. 0: PSFar's own way will do.)
                 if (told && nearest <= 0) Leaves[i].Spare2 = 0;
                 else if (!Slides(_drawnShot[i], told, nearest, furthest)) Leaves[i].Spare2 = 0;
-                else Leaves[i].Spare2 = new Bits { U = told ? Halves((float)(1100 * nearest), (float)(900 * furthest)) : Halves(0f, -1f) }.F;
+                else Leaves[i].Spare2 = new Bits { U = told ? Halves((float)(1100 * nearest), Math.Max((float)(900 * furthest), 1e-4f)) : Halves(0f, -1f) }.F;
             }
         }
 
         // Whether the cloud of a photograph, or of those beside it, has slid so far that the picture must follow the line through them: by over a place and a half between the nearest of it and the furthest, or to
-        // within a place of the tile's edge. (Following costs three to four times as much a pixel as looking up once; standing still, on foot and over cloud far below nearly no leaf wants it.)
+        // within a place of the tile's edge. (Following costs more a pixel than looking up once; standing still, on foot and over cloud far below nearly no leaf wants it.)
         private bool Slides(Shot s, bool told, double nearest, double furthest)
         {
             Node n = s.Node;
