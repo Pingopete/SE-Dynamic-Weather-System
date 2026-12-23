@@ -47,6 +47,60 @@ namespace WeatherSurfaces
             return new Vector2I(far, near);
         }
 
+        /// <summary>For the checks: in how many frames of so many seconds a bolt throws its shadow on what is round the camera (BoltShadow.cs: one with a full light, within its nine kilometres), and how
+        /// bright that is in each against its own most; and how often the hills are asked for.</summary>
+        internal static string TestShaded(Vector3D camera, double seconds)
+        {
+            Stop();
+            TestNow = 4000000000L;
+            FarDrawn = true;
+            using (ConditionsView view = Conditions.Take())
+                Conditions.HoldClock(view.Clock, TestRate);
+            int frames = (int)(seconds * 60.0), lit = 0, far = 0, bolts = 0, hills = 0, near = 0, nearFull = 0;
+            double[] over = { 0.005, 0.01, 0.02, 0.05, 0.1 };
+            var bright = new int[over.Length];
+            var most = new Dictionary<float, float>();
+            var into = new FarLight[FarMost];
+            var coming = new List<KeyValuePair<Vector4, Vector4>>();
+            for (int n = 0; n < frames; n++)
+            {
+                TestNow += System.Diagnostics.Stopwatch.Frequency / 60;
+                int was = _made;
+                Update(camera);
+                lock (Sync)
+                    if (_made != was && Flashes.Count > 0 && Flashes[Flashes.Count - 1].Bolt && Vector3D.Distance(Flashes[Flashes.Count - 1].To, camera) < 5000.0)
+                    {
+                        near++;
+                        nearFull += Flashes[Flashes.Count - 1].Full ? 1 : 0;
+                    }
+                Coming(camera, coming);
+                foreach (KeyValuePair<Vector4, Vector4> one in coming)
+                    if (!most.ContainsKey(one.Value.W) && one.Value.X * one.Value.X + one.Value.Y * one.Value.Y + one.Value.Z * one.Value.Z < 9000f * 9000f)
+                    {
+                        most.Add(one.Value.W, 0f);
+                        hills++;
+                    }
+                far += FarFill(camera, into) > 0 ? 1 : 0;
+                Fill(camera, out Vector4 at0, out Vector4 to0, out _, out Vector4 at1, out Vector4 to1, out _);
+                lit += at0.W > 0f ? 1 : 0;
+                double best = 0.0;
+                foreach (KeyValuePair<Vector4, Vector4> one in new[] { new KeyValuePair<Vector4, Vector4>(at0, to0), new KeyValuePair<Vector4, Vector4>(at1, to1) })
+                    if (one.Key.W > 0f && one.Value.W >= 0f && most.TryGetValue(one.Value.W, out float had))
+                    {
+                        most[one.Value.W] = had = Math.Max(had, one.Key.W);
+                        // (Its most is not known before it has struck: on its way down it has a fifteenth.)
+                        best = Math.Max(best, had < 0.15 * Resolved.Now.LightningLight ? 1.0 : one.Key.W / had);
+                    }
+
+                bolts += best > 0.0 ? 1 : 0;
+                for (int k = 0; k < over.Length; k++)
+                    bright[k] += best > over[k] ? 1 : 0;
+            }
+
+            return string.Format(CultureInfo.InvariantCulture, "\n  {0:0} s: a flash of the two full ones is lit in {1:0.0}% of the frames, one of the cheap ones in {2:0.0}%; a bolt throws its shadow in {3:0.0}%, hills {4:0.00} times a second; the frames in which that bolt gives more than 0.5, 1, 2, 5, 10% of its most: {5}; of {6} bolts within 5 km, {7} got one of the full lights", seconds,
+                100.0 * lit / frames, 100.0 * far / frames, 100.0 * bolts / frames, hills / seconds, string.Join(", ", bright.Select(v => (100.0 * v / frames).ToString("0.0", CultureInfo.InvariantCulture))), near, nearFull);
+        }
+
         /// <summary>For the checks: one update of a flight, a sixtieth of a second on, and what is lit then. Every flash is held to three things: what the two drawings have of its light together is what it gives
         /// itself, without a jump; it is not hidden whole by the planet; and it is over when it says it is.</summary>
         internal sealed class Flight
@@ -301,7 +355,8 @@ namespace WeatherSurfaces
         /// <summary>
         /// `asked`, name=value with ; between: state (a file a run has kept) or scene (ConditionScenes). way (latitude,longitude of what is under the camera; none: where on the dark side the most storms are in view).
         /// from (radii from the planet's middle) or high (metres over the low ground), and then storm (the camera stands so many metres along the ground from the fiercest storm there is there). moments (seconds, with , between, "none": without flashes).
-        /// path (.png; -1, -2, ... are put to it). lights (so many flashes, one in each of the storms in view, whatever the weather would make; bolts: with a channel). time (how often each is drawn, to be timed). sun (its height over the camera's foot, degrees).
+        /// path (.png; -1, -2, ... are put to it). lights (so many flashes, one in each of the storms in view, or of those within and beyond so many metres, whatever the weather would make; bolts: with a channel).
+        /// one (a flash so bright in the storm the camera stands by, besides those; full: by the full light; channel=1: with a bolt to the ground). time (how often each is drawn, to be timed). shade (so many seconds: in how many frames a bolt throws its shadow; no picture). sun (its height over the camera's foot, degrees).
         /// </summary>
         public static string FarLightning(string asked)
         {
@@ -451,6 +506,14 @@ namespace WeatherSurfaces
             if (plan.Number("fly", 0f) > 0f)
                 return "ok" + said + Fly(plan, centre, foot, low);
 
+            if (plan.Number("shade", 0f) > 0f)
+            {
+                string shaded = Lightning.TestShaded(camera, plan.Number("shade", 0f));
+                Lightning.Stop();
+                Lightning.TestNow = 0;
+                return "ok" + said + shaded;
+            }
+
             // The storms as they are found, and what looking for them costs.
             Lightning.Stop();
             Lightning.TestNow = 0;
@@ -479,7 +542,8 @@ namespace WeatherSurfaces
                         for (int n = 0; n < Math.Min(cells.A.Count[kind], cells.B.Count[kind]); n++)
                         {
                             Cell s = cells.At(kind, n, view.Clock);
-                            if (s.Height > 1500f && Lightning.OverTheEdge(Vector3.Dot(s.Way, foot), low + high, low, s.Base + s.Height - 1500f) && (plan.Number("within", 0f) <= 0f || Vector3D.Distance(centre + (Vector3D)s.Way * low, camera) < plan.Number("within", 0f)))
+                            if (s.Height > 1500f && Lightning.OverTheEdge(Vector3.Dot(s.Way, foot), low + high, low, s.Base + s.Height - 1500f) && (plan.Number("within", 0f) <= 0f || Vector3D.Distance(centre + (Vector3D)s.Way * low, camera) < plan.Number("within", 0f))
+                                && Vector3D.Distance(centre + (Vector3D)s.Way * low, camera) >= plan.Number("beyond", 0f))
                                 all.Add(s);
                         }
 
@@ -507,10 +571,12 @@ namespace WeatherSurfaces
                 put.Hue = new Vector4(0.9f, 0.95f, 1.3f, 1f);
                 float share = plan.Number("full", 0f) > 1f ? Lightning.FullShare(new Vector3(put.At.X, put.At.Y, put.At.Z).Length()) : full ? 1f : 0f;
                 put.At.W *= 1f - share;
-                Sky.TestFarLights = share > 0.998f ? new Lightning.FarLight[0] : new[] { put };
+                Lightning.FarLight[] others = Sky.TestFarLights ?? new Lightning.FarLight[0];
+                Sky.TestFarLights = share > 0.998f ? others : others.Concat(new[] { put }).ToArray();
                 Sky.TestFlash = share > 0.002f ? plan.Number("one", 1f) * share : 0f;
                 said.AppendFormat(c, "\n  the full light has {0:0.000} of it", share);
                 Sky.TestFlashAt = Sky.TestFlashAside = Sky.TestFlashBolt = Sky.TestFlashTwo = 0f;
+                Sky.TestFlashBolt = plan.Number("channel", 0f);
                 Sky.TestFlashFor = 1000f;
                 Sky.TestFlashFar = plan.Number("storm", 0f);
                 Sky.TestFlashHigh = beside.Base + 0.45f * beside.Height;

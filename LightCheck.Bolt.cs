@@ -747,6 +747,9 @@ namespace WeatherSurfaces
                     {
                         Buffer had = longer;
                         longer = null;
+                        Lit(asks);
+                        c.ClearState();
+                        Vector3[] bare = Read(device, target, wide, high);
                         Snowed(snowy, snowAsked);
                         c.ClearState();
                         Vector3[] lies = Read(device, target, wide, high);
@@ -758,7 +761,7 @@ namespace WeatherSurfaces
                         // (Where the shadow takes most of the light off without the snow's, it has to with it.)
                         long dark = 0, kept = 0;
                         for (int k = 0; k < both.Length; k++)
-                            if (Lum((Vector3D)after[k]) < 0.5 * Lum((Vector3D)before[k]))
+                            if (Lum((Vector3D)after[k]) < 0.5 * Lum((Vector3D)bare[k]))
                             {
                                 dark++;
                                 kept += Lum((Vector3D)both[k]) < 0.65 * Lum((Vector3D)lies[k]) ? 1 : 0;
@@ -872,7 +875,11 @@ namespace WeatherSurfaces
                     into.Normal[k] = (uint)Math.Min(Math.Max((v.X / q + 0.5) * 1023.0 + 0.5, 0), 1023) | (uint)Math.Min(Math.Max((v.Y / q + 0.5) * 1023.0 + 0.5, 0), 1023) << 10 | 1023u << 20 | (kind == 0 ? 3u << 30 : 0u);
                     into.More[k] = 90u << 8;
                     if (SnowAsked != null)
+                    {
+                        // (And as in a hollow, a good third of the light from round about kept off: without a sun or a moon in the sky that is all there is for the light in snow to change.)
                         SnowOn(into, k, strike.Eye + way * far, n, kind);
+                        into.Normal[k] = into.Normal[k] & ~(1023u << 20) | 640u << 20;
+                    }
                 }
             });
         }
