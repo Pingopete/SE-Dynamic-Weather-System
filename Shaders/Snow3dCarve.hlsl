@@ -135,7 +135,7 @@ float PSBone(Low i) : SV_Target
         float known, ground = SnowGroundHigh(p, known), lies = known > 0.5 ? Lies(p).x : 0.0;
         // (A centimetre under it: the snow must never lie on what goes through it.)
         float under = least - ground - 0.01;
-        if (lies > 0.004 && under < lies + OVER)
+        if (lies > 0.004 && under < lies + 0.3)
         {
             // (Where somebody wades the bottom is trodden: here more and there less.)
             left = max(under, max(leaves, 0.02) * lies * (wades > 0.5 ? 1.0 + 0.8 * SnowLumps(p / 0.33 + 7.0) : 1.0));
