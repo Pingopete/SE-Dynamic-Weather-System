@@ -6,7 +6,7 @@
 //   PSShade     its own shadow, and how much snow the light has to come through: for one pixel in four, into a picture of half the size.
 //   PSLay       that shadow, spread to every pixel by its depth, multiplied into the picture of where the sun (or the moon) reaches.
 //   PSThrough   the light through the snow, spread likewise, added to what is lit.
-// The one spare row: s_spare[1].x = the finest slice of the heights that is filled in (a fraction while a finer one comes in), yzw = the wind the shapes were cut by, as s_wind has it.
+// The one spare row: s_spare[1].x = the finest slice of the heights that is filled in (a fraction while a finer one comes in), yz = SnowFrame.Shift: the shapes in the open and the crust go by places so shifted, and lie as they lay when the frame of measure is laid anew.
 #include "SnowDeep.hlsli"
 #include "SnowPressed.hlsli"
 cbuffer Part : register(b1) { int4 part; int4 span_; };    // xy = first cell, z = slice; span_.xy: how many cells
@@ -50,27 +50,27 @@ float Snow(float2 p, float t)
     float2 drift = DriftEven(p);
     float deep = LiesEven(p);
     if (deep + drift.x < 0.0005) return 0.0;
-    float2 wind = s_spare[1].yz, w = float2(dot(p, wind), dot(p, float2(-wind.y, wind.x)));
-    float blows = s_spare[1].w;
-    // What fell, less where the wind has it away, and what it has carried up behind and before things.
-    float lies = deep * drift.y + min(drift.x, deep * 2.6);
+    float2 wind = dot(s_wind.xy, s_wind.xy) > 0.5 ? s_wind.xy : float2(1, 0), q = p + s_spare[1].yz, w = float2(dot(q, wind), dot(q, float2(-wind.y, wind.x)));
+    float blows = s_wind.z;
+    // What fell, less where the wind has it away, and what it has carried up behind and before things (which knows by itself how much there is to carry).
+    float lies = deep * drift.y + drift.x;
     float open = lies;
 
     // Drifts in the open: long tails down the wind with a sharper lee side.
     w.y += SnowLumps(w / 7.0) * 1.3;
     float a = SnowLumps(w / float2(11.0, 3.6) + 5.0), more = SnowLumps(w / float2(5.0, 1.7) + 17.0);
-    float shape = (1.0 - sqrt(a * a + 0.01)) * (0.6 + 0.4 * SnowLumps(p / 21.0)) - 0.42 + 0.2 * more;
+    float shape = (1.0 - sqrt(a * a + 0.01)) * (0.6 + 0.4 * SnowLumps(q / 21.0)) - 0.42 + 0.2 * more;
     lies += min(deep * 1.15, 0.42) * shape * blows * Holds(1.7, t);
 
     // Ripples cut by the wind, in some places; others are smooth.
-    float cuts = smoothstep(-0.25, 0.45, SnowLumps(p / 3.7 + 3.0) + 0.35 * more), thick = saturate(lies / 0.08);
+    float cuts = smoothstep(-0.25, 0.45, SnowLumps(q / 3.7 + 3.0) + 0.35 * more), thick = saturate(lies / 0.08);
     if (t < 0.12)
     {
         float cut = SnowLumps(w / float2(1.5, 0.33) + 31.0);
         lies += 0.030 * (1.0 - sqrt(cut * cut + 0.006) - 0.55) * cuts * thick * blows * Holds(0.33, t) * saturate(1.0 - drift.x / (deep + 0.05));
     }
     if (t < 0.02)
-        lies += (0.0032 * SnowLumps(w / float2(0.11, 0.05)) * lerp(0.35, 1.0, cuts) * Holds(0.05, t) + 0.0012 * SnowLumps(p / 0.021) * Holds(0.021, t)) * thick;
+        lies += (0.0032 * SnowLumps(w / float2(0.11, 0.05)) * lerp(0.35, 1.0, cuts) * Holds(0.05, t) + 0.0012 * SnowLumps(q / 0.021) * Holds(0.021, t)) * thick;
     // (Never less than nothing, no edge where it comes to that, and nothing of all this where next to nothing lies.)
     lies = lerp(open, lies, saturate(deep / 0.03));
     lies = 0.5 * (lies + sqrt(lies * lies + 0.0001)) - 0.005;
@@ -164,7 +164,7 @@ Kept PSSheet(Drawn i)
             n = normalize(lerp(n, lies, ends));
         }
     }
-    float3 crust = SnowNormal.Sample(SnowRound, i.p.xy / 2.0).xyz * 2.0 - 1.0;
+    float3 crust = SnowNormal.Sample(SnowRound, i.p.xy / 2.0 + frac(s_spare[1].yz / 2.0)).xyz * 2.0 - 1.0;
     n = normalize(n + float3(-crust.x, crust.y, 0.0) * (0.45 * (1.0 - ends)) / max(crust.z, 0.3));
     // What a hollow loses of the sky: how much higher it stands round about, at two distances.
     float shut = 0.0;

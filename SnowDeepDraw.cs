@@ -34,7 +34,7 @@ namespace WeatherSurfaces
     /// </summary>
     internal static partial class SnowDeepDraw
     {
-        private const int Cells = 1024, Slices = 8, Quads = 16, MostPatches = 2048;
+        private const int Cells = 1024, Slices = 8, Quads = 32, MostPatches = 2048;
         private const float Finest = 0.005f;
         private const float First = 2.4f;               // metres the first size of patch reaches; twice as far each next one
         private const float EndFrom = 70f, EndTo = 110f, EndMost = 170f;
@@ -84,7 +84,6 @@ namespace WeatherSurfaces
         private static int _laid = -1, _left;
         private static long _made, _madeLast;
         private static float _least = Slices - 1;       // the finest square that is used
-        private static Vector4 _wind;                   // what the shapes in the open were cut by: held while the frame of measure stands, or they would not fit from strip to strip
 
         internal static bool Ready { get; private set; }
 
@@ -130,7 +129,7 @@ namespace WeatherSurfaces
             numbers.Look = new Vector4(Math.Min(look.X, 1f), Math.Min(look.Y, 1f), Math.Min(look.Z, 1f), 0.26f);
             float far = Math.Min(EndTo * frame.Far, EndMost);
             numbers.Ends = new Vector4(far * (EndFrom / EndTo), far, Quads, First);
-            numbers.SpareDraw = new Vector4(_least, _wind.X, _wind.Y, _wind.Z);
+            numbers.SpareDraw = new Vector4(_least, frame.Shift.X, frame.Shift.Y, 0f);
         }
 
         private static bool _byMoon;
@@ -286,7 +285,7 @@ namespace WeatherSurfaces
             else
             {
                 Heights(context, frame);
-                if (Ready)
+                if (Ready && (_was == null || Pending.Count == 0))
                 {
                     if (_was != null)
                         _changed++;
@@ -315,7 +314,6 @@ namespace WeatherSurfaces
             Pending.Clear();
             _least = Slices - 1;
             Ready = false;
-            _wind.W = 0f;
         }
 
         private static Vector2I Floor(Vector2 v) => new Vector2I((int)Math.Floor(v.X), (int)Math.Floor(v.Y));
@@ -332,15 +330,6 @@ namespace WeatherSurfaces
         private static void Heights(DeviceContext context, SnowFrame frame)
         {
             _left = Budget;
-            // (Wind that turns would cut each new strip another way than its neighbours: it is taken once, when all is made anew.)
-            if (_wind.W == 0f)
-            {
-                SnowNumbers told = SnowDeep.Told(frame);
-                _wind = told.Wind.X * told.Wind.X + told.Wind.Y * told.Wind.Y > 0.5f ? new Vector4(told.Wind.X, told.Wind.Y, told.Wind.Z, 1f) : new Vector4(1f, 0f, 0f, 1f);
-                SnowNumbers with = SnowDeep.Told(frame);
-                context.UpdateSubresource(ref with, SnowDeep.Numbers);
-            }
-
             ComputeShaderStage card = context.ComputeShader;
             SnowDeep.Bind(card, _round, _clamped);
             card.SetConstantBuffer(1, _part);

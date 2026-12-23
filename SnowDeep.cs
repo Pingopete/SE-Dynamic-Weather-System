@@ -35,6 +35,7 @@ namespace WeatherSurfaces
         public Vector3D Middle;         // the planet's centre, in the world
         public Vector3D Origin;         // where the frame of measure begins, in the world, on the level of the ground
         public Vector3 East, North, Up; // its axes, in the world
+        public Vector2 Shift;           // what is added to a place in it for patterns that have to lie as they lay in the frame before (whose axes it goes on with, turned only as far as up has turned)
         public Vector3D Camera;         // in the world
         public Vector3 Eye;             // the same, in frame metres
         public float Seconds;           // since the frame before, 0.1 at most; 0 while the game stands still
@@ -316,7 +317,7 @@ namespace WeatherSurfaces
             };
             if (anew && planet != null)
             {
-                Lay(frame, planet.Key, planet.Centre, camera);
+                Lay(frame, planet.Key, planet.Centre, camera, jumped ? null : had);
                 if (jumped || _fade <= 0f || !SnowDeepDraw.Keep(_device, _device.ImmediateContext, had))
                 {
                     SnowDeepDraw.Drop();
@@ -325,7 +326,7 @@ namespace WeatherSurfaces
             }
             else
             {
-                frame.Laid = had.Laid; frame.Planet = had.Planet; frame.Middle = had.Middle; frame.Origin = had.Origin; frame.East = had.East; frame.North = had.North; frame.Up = had.Up;
+                frame.Laid = had.Laid; frame.Planet = had.Planet; frame.Middle = had.Middle; frame.Origin = had.Origin; frame.East = had.East; frame.North = had.North; frame.Up = had.Up; frame.Shift = had.Shift;
             }
 
             frame.Eye = frame.In(camera);
@@ -337,8 +338,8 @@ namespace WeatherSurfaces
             return frame;
         }
 
-        /// <summary>The frame of measure with its origin where the camera is: up is away from the planet's middle, north towards its pole. (The planet's own axes are the world's: the game's planets do not turn.)</summary>
-        internal static void Lay(SnowFrame frame, long planet, Vector3D middle, Vector3D camera)
+        /// <summary>The frame of measure with its origin where the camera is: up is away from the planet's middle, north towards its pole. After another (`had`) its axes go on from that one's, so that what is cut by them lies as it did. (The planet's own axes are the world's: the game's planets do not turn.)</summary>
+        internal static void Lay(SnowFrame frame, long planet, Vector3D middle, Vector3D camera, SnowFrame had = null)
         {
             Vector3 up = Vector3.Normalize((Vector3)(camera - middle)), pole = Math.Abs(up.Y) > 0.999f ? Vector3.Right : Vector3.Up;
             frame.Laid = ++_laid;
@@ -347,6 +348,17 @@ namespace WeatherSurfaces
             frame.Origin = camera;
             frame.Up = up;
             frame.East = Vector3.Normalize(Vector3.Cross(pole, up));
+            frame.Shift = Vector2.Zero;
+            if (had != null)
+            {
+                frame.East = Vector3.Normalize(had.East - up * Vector3.Dot(had.East, up));
+                Vector3 at = had.In(camera);
+                frame.Shift = had.Shift + new Vector2(at.X, at.Y);
+                // (Many kilometres on a number no longer tells a centimetre: once in a long flight the patterns begin anew.)
+                if (Math.Abs(frame.Shift.X) + Math.Abs(frame.Shift.Y) > 8000f)
+                    frame.Shift = Vector2.Zero;
+            }
+
             frame.North = Vector3.Cross(up, frame.East);
         }
 
