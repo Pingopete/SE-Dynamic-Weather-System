@@ -1,7 +1,9 @@
 # The splashes of rain, outside the game (Splashes.Test.cs): a made-up yard with a wall, a slope, a roof on posts, a room with windows and a slab of rock on level ground;
 # and (grass) a meadow round it, with bushes, trees and a patch of bare soil (Splashes.Meadow.cs).
-#   -What  count+place+maps+still+panes+leaves+angles+grass+time+pictures+look+facing, any of them, joined by +.   -Hardware  on the graphics card (never while the game runs; through card.ps1).
+#   -What  count+place+maps+still+panes+leaves+angles+grass+vary+gusts+numbers+time+cost+pictures+look+facing+spread+waves+field, any of them, joined by +.   -Hardware  on the graphics card (never while the game runs; through card.ps1).
 #   angles: how much of each splash is left by the angle its surface is seen at, against what the controls say.  facing: the same splashes at several settings of brightness, opacity and angle fade.
+#   vary: opacity and size variation keep the mean and stay the same through a life.  gusts: the splashes go by the gusts of Gusts.cs and are as many in all.  numbers: births and pictures as numbers, to hold against another text's.
+#   spread, waves (a film; Sky.TestSplashWay 0, 1, 2 for one of the three), field: pictures of those.  cost: what they take on the card, and the falling drops with it.
 #   -Text <file>  another text of Splashes.hlsl in place of the build's own, to hold two of them side by side
 #   -What same -Old <file>  the very same splashes drawn by another text of Splashes.hlsl and by the build's own, with the controls so that they change nothing: not one value may differ
 #   -Only yard+deck  only those pictures; -Wide pixels; -Tag on the end of their names; -Shown  how bright the picture is made (0: as bright as the day needs)
@@ -10,7 +12,7 @@ param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Out = "docs-splash",
-    [string]$What = "count+place+maps+still+panes+leaves+angles+grass",
+    [string]$What = "count+place+maps+still+panes+leaves+angles+grass+vary+gusts",
     [string]$Only = "",
     [string]$Tag = "",
     [float]$Wide = 1920,

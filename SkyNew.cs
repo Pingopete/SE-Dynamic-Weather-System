@@ -247,7 +247,7 @@ namespace WeatherSurfaces
             return true;
         }
 
-        // How strong the gusts' sheets are in what falls there, and from the place to where that comes down on the ground: there the gust is asked.
+        // How strong the gusts' sheets are in what falls there, and from the place to where that comes down on the ground: there the gust is asked for all of the curtain (RainSetsOut in CloudRain.hlsl, `landing`).
         private static float Ripples(Resolved use, ref Falling falls) =>
             Gusts.Strength * Materials.Seen(use, falls.Air.Snow, m => m.CurtainRipple);
 
@@ -333,6 +333,8 @@ namespace WeatherSurfaces
             public float Drops;                         // how large its drops are against the owner's setting; 0: nothing comes down
             public float Outflow;                       // 0 to 1: the edge of a storm's cold air is going over
             public Vector3 OutflowWay;                  // which way it blows
+            public Vector3 Foot;                        // from the camera, as it was then (`At`), to where the curtain of rain it is in meets the ground, metres
+            public Vector3D At;
         }
 
         private static HereNew _newHere;
@@ -368,6 +370,7 @@ namespace WeatherSurfaces
                         {
                             Rising = over.Air.Rising, Cover = over.Cover, Outflow = over.Outflow, OutflowWay = over.OutflowWay,
                             GroundRain = comes.Rain * ramp * SurvivingRain(use, ref falls),
+                            Foot = Landing(use, ref falls), At = camera,
                             Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle,
                             Drops = comes.Rain > 0.002f && ramp > 0f ? comes.Drops : 0f,
                         };

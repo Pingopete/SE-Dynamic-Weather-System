@@ -144,7 +144,7 @@ namespace WeatherSurfaces
             if (_facesNow == 0)
                 return 0;
             float all = _faces[_facesNow - 1].Upto;
-            _owed = Math.Min(_owed + (double)all * frame.Flow.W * seconds, 2.0 * LandMost);
+            _owed = Math.Min(_owed + (double)all * frame.Flow.W * seconds * ((1f + frame.Gust.W) * frame.Vary.Z), 2.0 * LandMost);
             int tries = (int)_owed, landed = 0;
             _owed -= tries;
             for (int n = 0; n < tries && landed < LandMost; n++)

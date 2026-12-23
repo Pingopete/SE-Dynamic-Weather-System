@@ -32,6 +32,7 @@ namespace WeatherSurfaces
 
             public readonly Group Near = new Group(), Far = new Group();
             public float GustError;
+            public Vector2 FootError;
             public int Storms;
             public double StormsOff;
             public readonly List<string> Lines = new List<string>();
@@ -68,6 +69,16 @@ FallsTold PSFallsCheck(VOut i)
     float fallen, dries, snow;
     float rate = RainSetsOut(at, 0.0, setOut, fallen, dries, snow, landing);
     o.two = float4(RainIn(at, 0.0, 1.0, float3(0.0, 0.0, 0.0)) / 1.2e-3, rate, length(setOut - at), s.level);
+    return o;
+}
+
+FallsTold PSFootCheck(VOut i)
+{
+    float3 at = FallsAt.Load(int3(int2(i.pos.xy), 0)).xyz, setOut, landing;
+    float fallen, dries, snow, rate = RainSetsOut(at, 0.0, setOut, fallen, dries, snow, landing);
+    FallsTold o;
+    o.one = float4(landing - at, rate);
+    o.two = 0.0;
     return o;
 }
 
@@ -189,6 +200,29 @@ FallsTold PSGustCheck(VOut i)
             }
         }
 
+        // How far the foot of a curtain of rain, as the processor has it for the splashes (Foot), is from where the shader has it, metres: on the mean and at the most.
+        private static Vector2 FootError(Device device, DeviceContext context, string text, Resolved use, Vector3[] places)
+        {
+            using (ShaderBin.Built built = ShaderBin.Compile(text, "PSFootCheck", "ps_5_0"))
+            using (var shader = new PixelShader(device, built.Bytecode))
+            {
+                float[] got = AskShaders(device, context, shader, places);
+                float sum = 0f, worst = 0f;
+                int many = 0;
+                for (int n = 0; n < places.Length; n++)
+                {
+                    if (got[n * 8] == 0f && got[n * 8 + 1] == 0f && got[n * 8 + 2] == 0f || !FallsFrom(use, (Vector3D)places[n], out Falling falls))
+                        continue;       // (over the cloud there is none)
+                    float off = (Landing(use, ref falls) - new Vector3(got[n * 8], got[n * 8 + 1], got[n * 8 + 2])).Length();
+                    sum += off;
+                    worst = Math.Max(worst, off);
+                    many++;
+                }
+
+                return many > 0 ? new Vector2(sum / many, worst) : new Vector2(-1f, -1f);
+            }
+        }
+
         // (Called by Picture once the maps are drawn.) `camera`: from the planet's middle, which is where the world's is here.
         private static string FallsRun(Device device, DeviceContext context, Vector3D camera, float low)
         {
@@ -251,6 +285,7 @@ FallsTold PSGustCheck(VOut i)
                 }
 
                 float[] card = AskShaders(device, context, shader, ways.Select(way => way * (low + 60f)).ToArray());
+                told.FootError = FootError(device, context, text, use, ways.Take(each).Select(way => way * (low + 60f)).ToArray());
                 string worst = "", worstAir = "";
                 double sumCard = 0.0, sumHere = 0.0, worstBy = 0.0, worstAirBy = 0.0;
                 for (int n = 0; n < many; n++)
