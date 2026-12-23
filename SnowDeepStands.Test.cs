@@ -201,7 +201,7 @@ float4 PSStandsTold(VOut i) : SV_Target
                 return SmallRead(_on, c, _told);
             }
 
-            /// <summary>What one frame of the walk takes on the card, by both ways, milliseconds: at as many places as the game walks it (a picture of 3840 x 2160: 960 x 540).</summary>
+            /// <summary>What one frame of the walk takes on the card, by both ways, milliseconds: at as many places as the game walks it (a picture of 3840 x 2160: 640 x 360 with "Rain volume detail" at its top, CloudDrawNear.RainSized).</summary>
             public (double Was, double Is, double Map) Times(DeviceContext c, SnowFrame snow, ShaderResourceView depth, float tanX, float tanY, float near, Vector3 windAlong, float speed, double seconds, float strength, float eyeOver, int w, int h)
             {
                 double Of(bool stands)
@@ -362,7 +362,7 @@ float4 PSStandsTold(VOut i) : SV_Target
                 }
                 else if (what == "blown-times")
                 {
-                    foreach (Vector2I at in new[] { new Vector2I(960, 540), new Vector2I(1440, 810) })
+                    foreach (Vector2I at in new[] { new Vector2I(640, 360), new Vector2I(1280, 720) })
                     {
                         var took = test.Times(c, snow, depthFrom, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver, at.X, at.Y);
                         say("  " + name + ", the walk at " + at.X + " x " + at.Y + ": before " + F(took.Was, "0.0000") + " ms, now " + F(took.Is, "0.0000") + "; the picture of the snow's height " + F(took.Map, "0.0000") + "; together more by " + F(took.Is - took.Was + took.Map, "0.0000"));

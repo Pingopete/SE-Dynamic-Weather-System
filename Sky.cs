@@ -1942,18 +1942,19 @@ float OverLayer(float3 q, bool powder, out float loose, out float gain, out floa
     // the air over the ground there (the powder that has blown off a crest) hangs as high over the snow.
     float over = farOff.y > 0.5 ? OverBase(q, r) - ((nearEast.w - planet.w) + high) : r - (nearEast.w + high);
     float share, wake, local, real = SnowStandsOver(q, share, wake, local);
-    standsWake = 0.0;
+    standsWake = standsShare = 0.0;
     [branch] if (share > 0.0)
     {
         float hangs = 0.0;
-        [branch] if (powder)
+        [branch] if (powder && age > 0.0)       // (what has not been carried away from where it was lifted hangs over nothing)
         {
             float ground = NearGround.SampleLevel(Smooth, at + float2(0.0, 0.5), 0).x;
             hangs = ground < -3000.0 ? 0.0 : max(high - ground, 0.0);
         }
         over = lerp(over, real - hangs, share);
         gain += share * local;
-        standsWake = share * wake * saturate(1.0 - hangs);
+        standsShare = share * saturate(1.0 - hangs);
+        standsWake = standsShare * wake;
     }
     return over;
 #else
@@ -2012,6 +2013,14 @@ float Drift(float3 q, float over, float loose, float gain, float age)
         return 0.0;
 #ifdef SNOW_STANDS
     // Off a drift's crest it streams on level and comes down behind; under it, in the lee and in a deep print, there is little.
+    // And the lowest hand's breadth of it, where most of it goes: grains that hop along the surface, in streamers. It could not be drawn while the surface was not known to a metre. It leaves the snow at a crest.
+    float low = 0.0, off = over - standsWake, thick = 0.14 + 0.3 * standsWake;
+    [branch] if (standsShare > 0.0 && abs(off) < 2.5 * thick && gustSmall.w > 0.0)
+    {
+        float3 d = set - herePos.xyz + gusty.xyz;
+        float streams = 0.55 * WsGustFast((gustSmall.xyz + d - gustUp.xyz * dot(d, gustUp.xyz) + dot(d, gustAlong.xyz) * (0.4 * gustUp.xyz - 0.55 * gustAlong.xyz)) / 2.0, 2048u) + 0.45 * wsPocket;
+        low = StandsLow * standsShare * lifts * saturate((streams - 0.38) * 3.5) * exp(-off * off / (thick * thick));
+    }
     [flatten] if (standsWake > 0.0 && over > 0.0)
     {
         lifts *= lerp(0.25, 1.0, smoothstep(0.0, 1.0, over / standsWake));
@@ -2026,6 +2035,9 @@ float Drift(float3 q, float over, float loose, float gain, float age)
     if (high >= 1.0 || underside >= 1.0)
         return 0.0;
     float edge = smoothstep(-3.0 - down, -0.25, over) * (1.0 - smoothstep(0.85, 1.0, high));
+#ifdef SNOW_STANDS
+    return low + exp(-3.2 * high) * saturate((DriftBillow(set) - 0.28 - 0.36 * high) * 3.0) * lifts * edge;
+#endif
     return exp(-3.2 * high) * saturate((DriftBillow(set) - 0.28 - 0.36 * high) * 3.0) * lifts * edge;
 }
 
@@ -2119,14 +2131,24 @@ void DriftWalk(VOut i, float3 dir, float solid)
         int count = (int)clamp(ceil(fine / lerp(8.0, 2.0, LocalWeight(last))), 5.0, 12.0);
         [loop] for (int n = 0; n < count && through > 0.005; n++)
         {
+#ifdef SNOW_STANDS
+            // (Closer together towards the surface, where the lowest streamers are.)
+            float left = 1.0 - (n + 0.05 + 0.9 * frac(grain + n * 0.61803399)) / count;
+            float t = last + fine * (1.0 - left * left), pace = 2.0 * left * fine / count;
+#else
             float t = last + fine * (n + 0.25 + 0.5 * frac(grain + n * 0.61803399)) / count;
+#endif
             float3 q = dir * t;
             float loose, gain;
             float age, over = OverLayer(q, true, loose, gain, age);
             if (loose <= 0.05 || over > deepest || over < bottom)
                 continue;
 
+#ifdef SNOW_STANDS
+            DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * pace, limit, through, gathered, middle, first, dir, lighting);
+#else
             DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * fine / count, limit, through, gathered, middle, first, dir, lighting);
+#endif
         }
     }
 

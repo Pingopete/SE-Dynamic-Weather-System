@@ -31,4 +31,5 @@ float SnowStandsOver(float3 q, out float share, out float wake, out float gain)
     gain = m.w;
     return d.z - m.x;
 }
-static float standsWake = 0.0;      // (of the place OverLayer was last asked for: Drift goes by it)
+static float standsWake = 0.0, standsShare = 0.0;      // (of the place OverLayer was last asked for: Drift goes by them)
+static const float StandsLow = 9.0;                    // how thick the lowest streamers are, against the blown snow over them
