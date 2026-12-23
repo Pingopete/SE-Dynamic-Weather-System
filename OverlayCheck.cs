@@ -1401,11 +1401,14 @@ namespace WeatherSurfaces
 
                 Overlay one_ = Keep(held, Make(now)), other = against != null ? Keep(held, Make(was)) : null, quiet = against != null ? Keep(held, Make(asWas)) : null;
                 if (other != null)
+                {
                     other.NoHeights = !against.Contains("ws_flat");
                     other.OneWater = !against.Contains("WS_WaterFar");
+                }
+
                 if (sizes)
                 {
-                    said.Append(only == DropRows ? LookAtDropRows(stub, settings, one_, held, folder, hardware) : LookAtDropSizes(settings, one_, held, folder, hardware));
+                    said.Append(only == DropRows ? LookAtDropRows(stub, settings, one_, other, held, folder, hardware) : LookAtDropSizes(settings, one_, held, folder, hardware));
                     passed = said.ToString().Contains(only == DropRows ? "DROP ROWS PASSED" : "DROP SIZES PASSED");
                     return said.ToString();
                 }

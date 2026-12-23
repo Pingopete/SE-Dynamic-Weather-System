@@ -1101,7 +1101,7 @@ float4 PSRub(DropOut i) : SV_Target
                 _trace = trace;
                 Moving = Sitting = Seeding = Arrivals = ContactTicks = 0;
                 ContactSamples = MovingSteps = 0;
-                _stampCount = 0;
+                _stampCount = _goneCount = 0;
             }
 
             internal void Run()
@@ -1163,6 +1163,8 @@ float4 PSRub(DropOut i) : SV_Target
                 if (shaped != null)
                     for (int i = FirstMoving[map]; i < _drawn - _sat; i++)
                         shaped.Run(ref instances[i]);
+                for (int i = 0; i < _goneCount && _drawn < MaxInstances; i++)
+                    instances[_drawn++ - _sat] = _gone[i];
                 OverEdges(FirstMoving[map]);
                 MovingDrawn[map] = _drawn - _sat - FirstMoving[map];
                 _surface = null;
@@ -1439,6 +1441,7 @@ float4 PSRub(DropOut i) : SV_Target
                             break;
 
                         d.R = Math.Min(_maxR, Cbrt(Cube(d.R) + Cube(plane.Sitting[hit].R)));
+                        if (_sheet.Shaped != null) Gone(ref plane.Sitting[hit], plane.Grip[hit]);
                         FreeSitting(plane, hit);
                     }
                     if (contactStart != 0)
@@ -1526,6 +1529,7 @@ float4 PSRub(DropOut i) : SV_Target
                             Stride = 0.015f + 0.06f * (float)Rng.NextDouble(),
                             Phase = (float)Rng.NextDouble(),
                         };
+                        if (_sheet.Shaped != null) Gone(ref plane.Sitting[i], plane.Grip[i]);
                         RemoveSitting(plane, i);
                         continue;
                     }

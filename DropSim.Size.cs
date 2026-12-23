@@ -262,7 +262,15 @@ namespace WeatherSurfaces
                 Sheet sheet = set.Sheets[level];
                 float reach = HalfSide(level);
                 if (made)
-                    reach = sheet.Maps == null || sheet.Shown <= 0f ? 0f : sheet.Shown >= 1f ? reach : MathHelper.Lerp(inner, reach, sheet.Shown);
+                {
+                    // (A level that comes in between two others, or goes from there, does so from a little further out than the edge of the inner one: from where it is in full at that edge. The overlay blends two sets at a
+                    // place and not three; nearer in, glass at the edge had less of this one than there was to blend, and nothing of the outer one: a dry ring for a tenth of a second.)
+                    float from = inner;
+                    for (int outer = level + 1; inner > 0f && outer < Levels; outer++)
+                        if (set.Sheets[outer].Maps != null && set.Sheets[outer].Shown > 0f) from = inner + 0.2f * Scales[level];
+                    reach = sheet.Maps == null || sheet.Shown <= 0f ? 0f : sheet.Shown >= 1f ? reach : MathHelper.Lerp(from, reach, sheet.Shown);
+                }
+
                 inner = Math.Max(inner, reach);
                 f[level] = reach;
                 f[4 + level] = sheet.Period / sheet.Resolution;
@@ -559,6 +567,26 @@ namespace WeatherSurfaces
 
         internal sealed partial class MapStep
         {
+            private Instance[] _gone;
+            private int _goneCount;
+
+            /// <summary>
+            /// A sitting drop that a running one has taken up, or that runs itself from now on. On the finer maps the running one, drawn, rubs it out as it goes. Where drops are drawn larger than they are and many running ones
+            /// not at all, that would leave it standing with nothing there until it had faded, six seconds: so it is rubbed out by itself.
+            /// </summary>
+            private void Gone(ref Bead bead, float grip)
+            {
+                float half = bead.R * _drawSize * _sheet.InversePeriod, height = 1f;
+                if (!_sheet.Shaped.Rubs(half, grip))
+                    return;
+                if (_gone == null) _gone = new Instance[256];
+                if (_goneCount == _gone.Length) Array.Resize(ref _gone, _goneCount * 2);
+                _sheet.Shaped.Sit(ref half, ref height);
+                float u = bead.X * _sheet.InversePeriod, v = bead.Y * _sheet.InversePeriod;
+                // (Below nothing: no water of its own, as the lanes in DropSim.Soak.cs. So little that it rubs, and hardly clears the mist.)
+                _gone[_goneCount++] = new Instance { U = u - FloorCell(u), V = v - FloorCell(v), AX = 1f, Long = half * 1.15f, Wide = half * 1.15f, LocX = 1.15f, LocY = 1.15f, Height = -0.045f, BackRatio = 1f, Pad = Shaped.AsItIs };
+            }
+
             /// <summary>
             /// The drops of a map whose level goes over to larger and fewer ones, or back: `by` is what a length on the glass is to be multiplied with. Those that stay are where they were on the glass. Of so many in each hand's breadth
             /// some are let go; or others come in beside them, of sizes that are there already.
@@ -719,7 +747,8 @@ float4 PSRubSmall(SmallOut i) : SV_Target
             // for as long as it lives (its grip says which). The overlay reads such a map more softly (WS_SOFT_PIXEL), so that a drop is round and slides from pixel to pixel without a step.
             internal const float Soft = 2.2f;
             private const float LeastSoft = 1f, LowestSoft = 0.55f, LineSoft = 0.9f;
-            private const float ShareSits = 0.75f, ShareRuns = 0.5f;     // (of the drops as large as a pixel, how many: tools\drop-soft-fit.js for the sitting ones; the running ones by overlay-check.ps1 -Only drop-rows)
+            private const float ShareSits = 0.75f, ShareRuns = 0.5f, Lifts = 1.8f;     // (of the drops as large as a pixel, how many: tools\drop-soft-fit.js for the sitting ones; the running ones by overlay-check.ps1 -Only drop-rows)
+            private const float LeastRuns = 0.5f, MoreRuns = 1.2f;       // (the narrowest running ones, most of what light rain has, fewer still: at a sixth they had 2.3 times the glass under water that there is at full)
             private readonly bool _soft;
 
             private readonly float _pixels, _less, _trail;
@@ -773,6 +802,11 @@ float4 PSRubSmall(SmallOut i) : SV_Target
                 return !_soft || Own(grip) < ShareSits * across * across;
             }
 
+            /// <summary>Whether it has to be rubbed out by itself when it goes (MapStep.Gone).</summary>
+            internal bool Rubs(float half, float grip) => _soft && Shows(half, grip);
+
+            internal static readonly float AsItIs = Hundredths(1f) + 256f * Hundredths(0.42f) + 65536f * Hundredths(1f);
+
             /// <summary>A sitting drop: its half-width in the map's own units, and its height.</summary>
             internal void Sit(ref float half, ref float height)
             {
@@ -794,7 +828,7 @@ float4 PSRubSmall(SmallOut i) : SV_Target
                 float across = Math.Max(o.Wide / o.LocY * _pixels, 0.05f), trail = across * 0.42f;
                 if (_soft)
                 {
-                    if (Own(o.Pad) >= ShareRuns * across)
+                    if (Own(o.Pad) >= Math.Max(ShareRuns * across * Math.Min(LeastRuns + MoreRuns * across, 1f), ShareSits * across * across))
                     {
                         o = new Instance { AX = 1f, LocX = 1f, LocY = 1f, BackRatio = 1f };      // (nothing)
                         return;
@@ -802,6 +836,9 @@ float4 PSRubSmall(SmallOut i) : SV_Target
 
                     float drawnAcross = Math.Max(across - 0.25f, LeastSoft), larger = drawnAcross / across;
                     o.Wide *= larger;
+                    // (A drop that the wind of a flight has pressed flat is all streak. So much wider than it is, that hardly bent the view: it is laid higher by as much as there is room for.)
+                    if (o.Trail > 0f && o.Height >= 0f)
+                        o.Trail = Math.Min(o.Trail * MathHelper.Lerp(1f, Lifts, MathHelper.Clamp((o.Trail / Math.Max(o.Height, 0.01f) - 0.8f) / 1.2f, 0f, 1f)), 1f);
                     if (o.Height > 0f)
                     {
                         o.Long = Math.Max(o.Long, 1.2f * drawnAcross / _pixels);

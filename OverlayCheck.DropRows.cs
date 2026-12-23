@@ -41,7 +41,7 @@ namespace WeatherSurfaces
             DropSim.TestFiner = mix.Finer;
         }
 
-        private static string LookAtDropRows(string stub, string settings, Overlay overlay, List<IDisposable> held, string folder, bool hardware)
+        private static string LookAtDropRows(string stub, string settings, Overlay overlay, Overlay was_, List<IDisposable> held, string folder, bool hardware)
         {
             var said = new StringBuilder();
             Settings.Restore(settings);
@@ -97,6 +97,22 @@ namespace WeatherSurfaces
                     Costs(said);
                 if (asked("starts") && hardware)
                     Starts(said);
+                if (asked("break"))
+                    ok &= Breaks(said);
+                if (wanted.Contains("film") && folder != null)
+                    Film(said, overlay, views[1], folder);
+                if (wanted.Contains("odd") && folder != null)
+                {
+                    _psPane = usual;
+                    var own = new View { Surfaces = new Target[6], Lens = views[0].Lens, Depth = Keep(held, new Target(_device, Format.R32_Float)) };
+                    for (int k = 0; k < 6; k++)
+                        own.Surfaces[k] = Keep(held, new Target(_device, Format.R32G32B32A32_Float));
+                    Look(own, new Vector3(-9.6f, 1.6f, 3.9f), new Vector3(-7.5f, 0f, 3.75f));
+                    DrawScene(own);
+                    Odd(said, overlay, views, own, folder);
+                }
+                if (asked("glass") && hardware)
+                    GlassTimes(said, overlay, was_, views);
                 said.AppendLine(ok ? "DROP ROWS PASSED" : "DROP ROWS FAILED");
                 return said.ToString();
             }
