@@ -398,7 +398,8 @@ namespace WeatherSurfaces
             // (Coarser at once if it must be, finer little by little.)
             float had = _least, to = Math.Min(filled, Slices - 1);
             _least = !Ready ? to : _least < to ? to : Math.Max(_least - 8f * Math.Max(frame.Seconds, 0.004f), to);
-            Ready = filled <= Math.Max(wanted, 0) || Ready && filled <= 5;
+            // (Without the picture of its crust there is no sheet: then there must be no shadow of it either.)
+            Ready = (_crust != null || TestCrust != null) && (filled <= Math.Max(wanted, 0) || Ready && filled <= 5);
             _made += _madeLast;
             if (_least != had)
             {
