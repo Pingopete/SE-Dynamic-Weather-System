@@ -552,9 +552,28 @@ void CSSplashTold(uint3 id : SV_DispatchThreadID)
             try
             {
                 using (var into = new YardPicture(device, 3840, 2160))
-                    foreach (var view in new[] { new { Name = "the whole yard", At = YardFrom(new Vector3(-2f, 1.75f, -14f), 0f, 8f) }, new { Name = "looking down at the deck", At = YardFrom(new Vector3(-3f, 1.75f, -10f), 0f, 55f) } })
+                    foreach (var view in new[]
                     {
-                        Gusts.Put(new Vector3D(100.0, 0.0, 700.0), TestSplashStrength);
+                        new { Name = "the whole yard in a gust", At = YardFrom(new Vector3(-2f, 1.75f, -14f), 0f, 8f), Gust = 1f }, new { Name = "the whole yard in a lull", At = YardFrom(new Vector3(-2f, 1.75f, -14f), 0f, 8f), Gust = -1f },
+                        new { Name = "looking down at the deck in a gust", At = YardFrom(new Vector3(-3f, 1.75f, -10f), 0f, 55f), Gust = 1f },
+                    })
+                    {
+                        // (Of three thousand places in the pattern the one with the fullest gust, or lull, over all of the ground in view: what they take goes by that.)
+                        var dice = new Random(3);
+                        Vector3D begins = Vector3D.Zero;
+                        float most = -9f;
+                        for (int go = 0; go < 3000; go++)
+                        {
+                            var start = new Vector3D(dice.NextDouble() * 4096.0, dice.NextDouble() * 4096.0, dice.NextDouble() * 4096.0);
+                            Gusts.Put(start, TestSplashStrength);
+                            float least = 9f;
+                            foreach (float ahead in new[] { 2f, 7f, 14f })
+                                foreach (float side in new[] { -0.8f, 0f, 0.8f })
+                                    least = Math.Min(least, view.Gust * Gusts.At(view.At.Camera + (Vector3D)YardWorld(new Vector3(side * ahead, -1.75f, ahead))));
+                            if (least > most) { most = least; begins = start; }
+                        }
+
+                        Gusts.Put(begins, TestSplashStrength);
                         YardSheets(device, context, use, view.At, 1f, sheets);
                         YardSee(context, into, view.At, want.Lens, false);
                         YardPaint(context, into, 0.1f, new Vector3(0.1f));
@@ -576,10 +595,11 @@ void CSSplashTold(uint3 id : SV_DispatchThreadID)
                         for (int round = 0; round < 5; round++)
                             foreach (bool blows in new[] { false, true })
                             {
-                                Gusts.Put(new Vector3D(100.0, 0.0, 700.0), blows ? TestSplashStrength : 0f);
+                                Gusts.Put(begins, blows ? TestSplashStrength : 0f);
                                 (blows ? blown : still).Add(YardTook(device, context, drops, drops).X);
                             }
                         still.Sort(); blown.Sort();
+                        YardSay("  {0}: the least of the gust in view {1:0.00}", view.Name, view.Gust * most);
                         YardSay("  {0}: the falling drops alone, no gusts {1:0.0000} ms ({2:0.0000} to {3:0.0000}), in gusts {4:0.0000} ({5:0.0000} to {6:0.0000})", view.Name, still[2], still[0], still[4], blown[2], blown[0], blown[4]);
 
                         for (int k = 0; k < ways.Length; k++)
