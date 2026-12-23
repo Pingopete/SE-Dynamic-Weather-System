@@ -362,14 +362,12 @@ namespace WeatherSurfaces
                 // (Up at once, down over half a second: a turn of the head comes in jerks.)
                 _mapLift = Math.Max(lift, _mapLift - 2.0 * seconds);
                 double work = DrawContract.MapWork(lid, _nearWork, filling, pixels, _mapLift);
-                // (The PERFORMANCE page's "Far cloud refresh": photographs are kept so many times as long, and so taking them again is given that much less a frame: MapPlan.Choose. Not while the map has yet to fill.)
+                // (The PERFORMANCE page's "Far cloud refresh": photographs are kept so many times as long, and so are given that much less a frame. Not while the map has yet to fill.)
                 double longer = PerfPage.Value(PerfPage.CloudRefresh);
                 if (plan != null)
-                {
                     plan.Longer = longer;
-                    plan.Sparing = !filling && !f.Jumped && longer > 1.0;
-                }
-
+                if (!filling && !f.Jumped && longer > 1.0)
+                    work /= longer;
                 if (PerfTrace.On)
                     PerfTrace.Put("map_share", "work,lift,turn_deg_s,urgent_s,urgent_work", work, _mapLift, turn, urgent, plan?.Urgent ?? 0.0);
                 return work;

@@ -158,5 +158,7 @@ MapFarOut PSFarLate(MapV i)
     }
     LateLook(i.n, l, d * clamp(t, 1.0 / most, 1.0 / least), at, here, off);
 
+    // (What the near rays have twice goes by where the photograph that is read begins, at the place that is read: the one beside may have been taken when the map began elsewhere.)
+    begins = MapEnds(at, here + float2(at.layX, at.layY) - 4.0).x;
     return LateGive(at, here, i.at.xy, begins, dirs, tb, c, t, w);
 }

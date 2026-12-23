@@ -36,10 +36,10 @@ namespace WeatherSurfaces
                 using (var last = new Query(device, new QueryDescription { Type = QueryType.Timestamp }))
                 using (var one0 = TestRefreshAwake(device))
                 using (var two0 = TestRefreshAwake(device))
-                    for (int turn = 0; turn < (int)TestRefreshTurns; turn++)
+                    for (int turn = -1; turn < (int)TestRefreshTurns; turn++)      // (the first round is not counted: the card, still cool, was up to 5 % quicker in it)
                         for (int go = 0; go < steps; go++)
                         {
-                            int n = (go + turn) % steps;
+                            int n = (go + turn + steps) % steps;
                             WeatherState.PerfCloudRefresh = n;
                             CloudDraw.TestForget();
                             double sum = 0.0;
@@ -72,7 +72,7 @@ namespace WeatherSurfaces
                                 long a, b;
                                 while (!context.GetData(first, AsynchronousFlags.None, out a)) device.DeviceRemovedReason.CheckError();
                                 while (!context.GetData(last, AsynchronousFlags.None, out b)) device.DeviceRemovedReason.CheckError();
-                                if (f < 240 || span.Disjoint) continue;
+                                if (turn < 0 || f < 240 || span.Disjoint) continue;
                                 sum += (b - a) * 1000.0 / span.Frequency;
                                 map[n] += TestSawMap;
                                 near[n] += TestSawNear;
@@ -81,7 +81,7 @@ namespace WeatherSurfaces
                                 counted++;
                             }
 
-                            ms[n].Add(sum / Math.Max(counted, 1));
+                            if (turn >= 0) ms[n].Add(sum / Math.Max(counted, 1));
                         }
             }
             finally

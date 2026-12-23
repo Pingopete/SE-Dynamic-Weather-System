@@ -199,10 +199,6 @@ namespace WeatherSurfaces
 
         /// <summary>How many times as long a photograph may stay before it is taken again ("Cloud refresh" of the PERFORMANCE page, PerfPage.CloudRefresh; 1: as ever). A leaf with no photograph of its own is asked for as ever.</summary>
         public double Longer = 1;
-        /// <summary>With it: leaves that have a photograph of their own share only so much less of the work (work / Longer). What has just come into view, or wants finer places than there are, has all of it as ever: held to
-        /// the same share, a flight over cloud gave half of its leaves back to the near rays, which cost more than was saved.</summary>
-        public bool Sparing;
-        public static bool TestNewAsEver;
         /// <summary>Nodes walked this frame, the level of the directions and of the net (for the menu line and the checks).</summary>
         public int Walked, DirectionLevel, NetLevel, BallLeaves, DirectionLeaves, NetLeaves;
         public double Rp => _rp;
@@ -214,7 +210,7 @@ namespace WeatherSurfaces
             _walkTicks * 1000.0 / Stopwatch.Frequency, _chooseTicks * 1000.0 / Stopwatch.Frequency, _recordsTicks * 1000.0 / Stopwatch.Frequency) + ChooseSplit;
 
         private struct Want { public long Key; public Node Node; public bool Dirs, Net; public double Share, Dist, C; public Shot Own; public double Good; }
-        private struct Cand { public long Key; public Node Node; public bool Dirs, New; public double Wrong, Order, Dist, Age; }
+        private struct Cand { public long Key; public Node Node; public bool Dirs; public double Wrong, Order, Dist, Age; }
 
         public MapPlan()
         {
@@ -582,7 +578,9 @@ namespace WeatherSurfaces
             }
             if (_v.Fine > 0) return;
             int leaves = BallLeaves + DirectionLeaves;
-            double perSecond = work / dt, waits = perSecond > 0 ? _backlog / perSecond : 1e9;      // (under full rate too by all the work: what is kept waits so many times as long and is meant to, and the places are not made wider for it)
+            double perSecond = work / dt, waits = perSecond > 0 ? _backlog / perSecond : 1e9;
+            // (Under full rate everything waits so many times as long, and is meant to: the places are not made wider for it.)
+            if (Longer > 1) waits /= Longer;
             double want = _fineAuto * Math.Sqrt(Math.Max(leaves / 900.0, Math.Min(waits / 0.33, 4)));
             // (Coarser than 2.8 only while leaves in view are given back to the near rays for want of photographs: see GivenBack.)
             bool givesBack = GivenBack > GiveBackMost && _v.Moving.LengthSquared() > FastFlight * FastFlight;
@@ -602,7 +600,7 @@ namespace WeatherSurfaces
             _fineAuto += Math.Max(-4 * step, Math.Min((givesBack ? 30 : 8) * step, want - _fineAuto));      // (three times as fast there: at 0.8 a second it took 3.5 s to come to 5.6)
         }
 
-        private double _fineAuto = 2.8, _backlog, _purse, _againPurse;
+        private double _fineAuto = 2.8, _backlog, _purse;
         /// <summary>How coarse the leaves may be made for want of time, pixels a place; and how many times that again while the camera flies so fast that
         /// leaves in view are given back to the near rays (GivenBack over GiveBackMost). In fast flight from high up (9 km at 600 m/s, at 4K) a third of
         /// the leaves were drawn from photographs two or more levels coarser, which are not ripe, so leaf-shaped patches of the picture went over to the
@@ -1129,7 +1127,7 @@ namespace WeatherSurfaces
                 if (up >= 2 && !w.Net && w.Node.Parent != null)
                 {
                     Node p = w.Node.Parent;
-                    Add(p.Key, p, w.Dirs, 64, share * 64, w.Dist, p.Shot != null ? _v.Time - p.Shot.Taken : 1e9, true);
+                    Add(p.Key, p, w.Dirs, 64, share * 64, w.Dist, p.Shot != null ? _v.Time - p.Shot.Taken : 1e9);
                     _backlog += Cost(w.Dist) / 4;
                     Urgent += Cost(w.Dist) / 4;
                 }
@@ -1140,7 +1138,7 @@ namespace WeatherSurfaces
                     // wrongness alone up to three times Wanted. Where the work is short of what is asked for, as under the measured share (CloudDraw.Govern), all of them
                     // are then late alike, and none at the window's edge many times over: one stood 7.5 s there where the rest had 1.4.)
                     if (!w.Net && w.Share > 0 && wrong > 1.5 * wanted) order = Math.Max(order, Math.Min(wrong, 3 * wanted));
-                    Add(w.Key, w.Node, w.Dirs, wrong, order, w.Dist, age, good <= 0 && !w.Net);
+                    Add(w.Key, w.Node, w.Dirs, wrong, order, w.Dist, age);
                     if (!w.Net) { _backlog += Cost(w.Dist); if (wrong > 2 * wanted) Urgent += Cost(w.Dist); }
                 }
             }
@@ -1168,27 +1166,18 @@ namespace WeatherSurfaces
             Took = 0;
             // What a frame leaves over is kept for the next, up to the dearest photograph: in a small window, or with little detail asked for, a frame's share is less than one
             // photograph, and none was ever taken.
-            double spared = work / Math.Max(Longer, 1);
             _purse = Math.Min(_purse + work, Math.Max(work, Cost(0)));
             work = _purse;
-            _againPurse = Sparing ? Math.Min(_againPurse + spared, Math.Max(spared, Cost(0))) : work;
-            double again = 0;
             for (int i = 0; i < nc; i++)
             {
                 if (ShotCount >= most) break;
                 Cand c = _cands[(int)(_sortKeys[i] & 4095)];
                 double cost = Cost(c.Dist);
                 if (Took + cost > work || Asks(c.Key)) continue;
-                if (Sparing && !(c.New && TestNewAsEver))
-                {
-                    if (again + cost > _againPurse) continue;
-                    again += cost;
-                }
                 Took += cost;
                 Take(c, cost);
             }
             _purse -= Took;
-            _againPurse -= again;
             long q3 = Stopwatch.GetTimestamp();
             _judgeTicks = q1 - q0;
             _sortTicks = q2 - q1;
@@ -1206,9 +1195,9 @@ namespace WeatherSurfaces
             return false;
         }
 
-        private void Add(long key, Node n, bool dirs, double wrong, double order, double dist, double age, bool fresh)
+        private void Add(long key, Node n, bool dirs, double wrong, double order, double dist, double age)
         {
-            _cands.Add(new Cand { Key = key, Node = n, Dirs = dirs, Wrong = wrong, Order = order, Dist = dist, Age = age, New = fresh });
+            _cands.Add(new Cand { Key = key, Node = n, Dirs = dirs, Wrong = wrong, Order = order, Dist = dist, Age = age });
         }
 
         /// <summary>The work of a photograph whose cloud is about t metres off: 5,184 rays of r(t) reads, 6.5 reads a look.</summary>
