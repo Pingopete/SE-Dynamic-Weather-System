@@ -45,6 +45,9 @@ namespace WeatherSurfaces
         /// <summary>Whether there are any of the smallest gusts.</summary>
         internal static bool SmallOn => Volatile.Read(ref _pockets).Ride > 0f;
 
+        /// <summary>How strong they are: 1 as usual (the slider at 1), 1.5 at the most.</summary>
+        internal static float SmallShare => Volatile.Read(ref _pockets).Ride / RideEach;
+
         /// <summary>For the shaders: gustSmall, gustAlong and gustUp.</summary>
         internal static Vector4 SmallHere { get { Pockets p = Volatile.Read(ref _pockets); return new Vector4(p.From, p.Ride); } }
         internal static Vector4 SmallAlong => new Vector4(Volatile.Read(ref _pockets).Along, 0f);

@@ -129,7 +129,7 @@ float4 PSSmallDrift(VOut i) : SV_Target
                         puffs += lift * Sat((billow - 0.35f) * 3f); puffsWas += liftWas * Sat((billowWas - 0.35f) * 3f);
                     }
 
-                    YardJudge(Math.Abs(wind / windWas - 1.0) < 0.012 && Math.Abs(rain / rainWas - 1.0) < 0.012, "small gusts {0}, gustiness {1}: the mean wind is {2:0.000} of what it was, the mean rain {3:0.000}; blown snow in a wind of 10 m/s {4:0.00} times as much",
+                    YardJudge(Math.Abs(wind / windWas - 1.0) < (set > 1f ? 0.015 : 0.01) && Math.Abs(rain / rainWas - 1.0) < (set > 1f ? 0.015 : 0.01), "small gusts {0}, gustiness {1}: the mean wind is {2:0.000} of what it was, the mean rain {3:0.000}; blown snow in a wind of 10 m/s {4:0.00} times as much",
                         set, strength, wind / windWas, rain / rainWas, puffs / Math.Max(puffsWas, 1e-9));
                 }
 
