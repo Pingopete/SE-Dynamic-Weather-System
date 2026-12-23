@@ -105,6 +105,22 @@ namespace WeatherSurfaces
                     break;
 
                 case "snow":
+                    if (option == "test")
+                    {
+                        Say(SnowDeep.Test());
+                        break;
+                    }
+
+                    if (option == "3d")
+                    {
+                        WeatherState.Snow3D = args.Length > 2 ? args[2].ToLowerInvariant() == "on" : !WeatherState.Snow3D;
+                        Say(SnowDeep.Status);
+                        break;
+                    }
+
+                    SetType(verb);
+                    break;
+
                 case "dust":
                 case "rain":
                     SetType(verb);

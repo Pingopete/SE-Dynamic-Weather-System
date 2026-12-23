@@ -603,6 +603,23 @@ namespace WeatherSurfaces
                     }
                 },
                 "Make this what falls now, whatever the warmth. Turns \"Rain or snow by warmth\" off.");
+            if (kind == KindSnow)
+            {
+                AddSection(ref y, "3D snow");
+                AddToggle(ref y, "3D snow", () => WeatherState.Snow3D, v => WeatherState.Snow3D = v,
+                    "Snow on the ground gets real depth: it rises as it falls, takes prints and drifts. Off: painted on, at no cost.", Faults.Snow3D, Faults.SnowPrints);
+                AddSlider(ref y, "Snow depth (x)", 0f, 3f, 2, () => WeatherState.Snow3DDepth, v => WeatherState.Snow3DDepth = v, 1f, null,
+                    "How deep the snow lies for what has fallen. 1: natural.");
+                AddSlider(ref y, "Footprints (x)", 0f, 2f, 2, () => WeatherState.Snow3DPrints, v => WeatherState.Snow3DPrints = v, 1f, null,
+                    "How deep feet, wheels and landing gear press into it. 1: natural. 0: no prints.");
+                AddSlider(ref y, "Drifts (x)", 0f, 2f, 2, () => WeatherState.Snow3DDrifts, v => WeatherState.Snow3DDrifts = v, 1f, null,
+                    "How much the wind piles snow up behind things and shapes it in the open. 1: natural. 0: it lies even.");
+                AddSlider(ref y, "Light through snow (x)", 0f, 2f, 2, () => WeatherState.Snow3DLight, v => WeatherState.Snow3DLight = v, 1f, null,
+                    "Sunlight that glows through thin edges and the rims of prints. 1: natural. 0: none.");
+                AddSlider(ref y, "3D snow distance (x)", 0.25f, 2f, 2, () => WeatherState.Snow3DFar, v => WeatherState.Snow3DFar = v, 1f, null,
+                    "How far off snow has real depth. Further away it is painted. Less costs less.");
+            }
+
             AddSection(ref y, material.BuildUpHeading);
             AddSlider(ref y, "Cover time (s)", 2f, 300f, 0, () => WeatherState.BuildOf(material), v => WeatherState.BuildSeconds = v, 59.3357f,
                 new AutoSwitch(() => WeatherState.BuildAuto, v => WeatherState.BuildAuto = v),
@@ -1669,6 +1686,7 @@ namespace WeatherSurfaces
             sb.AppendLine(LocalWeatherSound.Status);
             sb.AppendLine(Sky.FallsStatus);
             sb.AppendLine(EdgeDrips.Status);
+            sb.AppendLine(SnowDeep.Status);
             sb.AppendLine(Lightning.Status);
             sb.AppendLine(ShelterFeed.RoomStatus);
             sb.AppendLine(RainStops.Status);

@@ -72,6 +72,8 @@ namespace WeatherSurfaces
         public static readonly Part LightUnder = new Part(42, "Grey light under cloud", "air and rain under cloud are lit as they were, by a clear sky's light made less");
         public static readonly Part LightBodies = new Part(43, "Light of planets and moons in the sky", "a planet in the sky lights nothing but what the game lets it");
         public static readonly Part MoonShadow = new Part(51, "Shadows by moonlight", "moonlight goes through everything; the game's shadow maps are the sun's again");
+        public static readonly Part Snow3D = new Part(61, "3D snow", "snow on the ground is painted only");
+        public static readonly Part SnowPrints = new Part(62, "Prints and drifts in 3D snow", "3D snow lies even, without prints and drifts");
         public static readonly Part Borders = new Part(33, "View of where things end", "the view is not drawn");
 
         public static readonly Part GlassDrops = new Part(26, "Drops on glass", "no drops are seen on windows");
@@ -80,7 +82,7 @@ namespace WeatherSurfaces
         public static readonly Part VisorGlass = new Part(29, "Visor", "no visor is seen");
         public static readonly Part OverPicture = new Part(28, "What is laid over the finished picture", "no visor, and no cloud or rain of ours, is drawn");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, MoonShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Shadow, Drops, EdgeDrips, Splashes, Spray, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets, LightRecord, LightUnder, LightBodies, GlassDrops, GlassShadow, VisorDrops, VisorGlass, OverPicture, Lattice, Borders };
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, MoonShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Shadow, Drops, EdgeDrips, Splashes, Spray, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets, LightRecord, LightUnder, LightBodies, GlassDrops, GlassShadow, VisorDrops, VisorGlass, OverPicture, Lattice, Snow3D, SnowPrints, Borders };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;
