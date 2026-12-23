@@ -38,6 +38,8 @@ float LiesEven(float2 p)
         + (SnowLiesAt.SampleLevel(SnowRound, float3(lo.x, hi.y, 0), 0).x * w.x + SnowLiesAt.SampleLevel(SnowRound, float3(hi.x, hi.y, 0), 0).x * w.z) * w.w;
 }
 
+#define NONE -20000.0       // no ground is known there
+
 float Snow(float2 p, float t)
 {
     float2 drift = SnowDrift(p);      // (a cubic by itself)
@@ -102,8 +104,12 @@ RWTexture2DArray<float> TopTo : register(u0);
             if (even.y > 0.99) bed = lerp(mesh, least + 0.5 * (over + sqrt(over * over + 0.16 * lies * lies)), saturate(lies / 0.045));
         }
     }
-    // (Where the ground is not known there is no telling: a place well under everything, which the sheet has gone down from long before.)
-    if (sure <= 0.0) mesh = bed = mesh - 0.2;
+    // (Where the ground is not known there is no telling: a place far under everything, NONE, by which the sheet is cut off. It has gone down under the ground before that.)
+    [branch] if (sure <= 0.0)
+    {
+        float known, high = SnowGroundHigh(p, known);
+        bed = known > 0.5 ? high - 0.2 : NONE;
+    }
     TopTo[int3(cell & (SNOW_TOP_CELLS - 1), part.z)] = bed + lies - 0.03 * smoothstep(0.016, 0.0, lies);
 }
 
@@ -120,9 +126,10 @@ float Far(float2 p) { float2 d = p - s_eye.xy; return sqrt(dot(d, d) + max(s_eas
 
 // ---- drawn ------------------------------------------------------------------------------------
 struct Drawn { float4 at : SV_Position; float3 p : PLACE; };
+struct Cut { Drawn it; float cut : SV_ClipDistance0; };
 float Top(float2 p, float level) { return SnowTopIn(p, level); }
 
-Drawn VSSheet(uint id : SV_VertexID, uint which : SV_InstanceID)
+Cut VSSheet(uint id : SV_VertexID, uint which : SV_InstanceID)
 {
     uint many = (uint)s_ends.z + 1u;
     float4 patch_ = Patches[which];
@@ -133,11 +140,18 @@ Drawn VSSheet(uint id : SV_VertexID, uint which : SV_InstanceID)
     float high = lerp(Top(p, finer), Top(p, finer + 1.0), level - finer), far = Far(p), ends = EndAt(far), sure = 0.0, ground = 0.0;
     [branch] if (ends > 0.0) ground = SnowGroundHigh(p, sure);
     high = lerp(high, ground, ends * sure) - 0.06 * smoothstep(0.7, 1.0, ends);
-    // (An eye that lies in the snow has a hollow about it, or it would look at the sheet from beneath.)
-    high = min(high, s_eye.z - 0.12 + 0.4 * length(p - s_eye.xy));
-    Drawn o;
-    o.p = float3(p, high);
-    o.at = mul(float4(o.p - s_eye.xyz, 1.0), s_clip);
+    // (An eye that lies in the snow has a hollow about it, or it would look at the sheet from beneath: down to the ground at the most. One in a cave under the snow is not in it, nor one before a slope.)
+    float off = length(p - s_eye.xy), hollow = s_eye.z - 0.12 + 0.4 * off;
+    [branch] if (off < 4.0 && high > hollow)
+    {
+        float under, there, bed = SnowGroundHigh(s_eye.xy, under), here = SnowGroundHigh(p, there);
+        float lies = min(under, there) * step(bed - 0.1, s_eye.z) * smoothstep(0.35, 0.2, s_eye.z - Top(s_eye.xy, finer)) * smoothstep(4.0, 2.5, off);
+        high = lerp(high, max(min(high, hollow), min(high, here - 0.03)), lies);
+    }
+    Cut o;
+    o.it.p = float3(p, high);
+    o.it.at = mul(float4(o.it.p - s_eye.xyz, 1.0), s_clip);
+    o.cut = high < s_eye.z - 2000.0 ? -1.0 : 1.0;
     return o;
 }
 

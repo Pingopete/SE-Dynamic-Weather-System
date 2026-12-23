@@ -51,8 +51,8 @@ namespace WeatherSurfaces
         internal static bool DriftsWait;                    // something is still to be done
         private static bool _whole = true;                  // the first drifts by this frame of measure are laid (or it took too long)
         private static float _wholeBy;
-        /// <summary>False only while the first drifts by a new frame of measure are being made: the sheet waits for them, two seconds at the most. True when there are none to be made.</summary>
-        internal static bool Ready => _whole;
+        /// <summary>False only while the first drifts by a new frame of measure are being made, or its list of prints: the sheet waits for them, two seconds at the most. True when there are none to be made.</summary>
+        internal static bool Ready => _whole && ListReady;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Part

@@ -40,6 +40,7 @@ namespace WeatherSurfaces
         private const float EndFrom = 70f, EndTo = 110f, EndMost = 170f;
         private const float Known = 180f;               // metres each way that the ground part is sure to have (its last square, less what it may lag behind)
         private const float CloseBy = 28f;              // and that the drifts and the fine map of the depth reach: what was made from further off is made again when it comes so near
+        private const float PrintsBy = 57f;             // the same for the prints (their bins): only the squares of wheels and gear are wider than that
         private const int Budget = 3 << 20;             // heights a frame: about an eighth of a millisecond of the card
 
         // ---- what is kept on the card ------------------------------------------------------------------------------
@@ -75,7 +76,7 @@ namespace WeatherSurfaces
         // Of one square: cells from Low to High (without it) are right. `Close`: and those of them from here to there have been made with the maps that reach only so far.
         private struct Square
         {
-            public Vector2I Low, High, CloseLow, CloseHigh;
+            public Vector2I Low, High, CloseLow, CloseHigh, WideLow, WideHigh;
             public bool Empty => High.X <= Low.X || High.Y <= Low.Y;
         }
 
@@ -266,6 +267,7 @@ namespace WeatherSurfaces
             if (!ReferenceEquals(device, _device) || _tops == null)
                 Make(device);
             Crust(device);
+            bool prints = TestReady || SnowDeep.PrintsReady;       // (before what has been told is taken: what comes after that is told again)
             SnowDeep.TakeTouched(Touched);
             if (frame.Laid != _laid)
             {
@@ -285,7 +287,8 @@ namespace WeatherSurfaces
             else
             {
                 Heights(context, frame);
-                if (Ready && (_was == null || Pending.Count == 0))
+                // (Nor before the prints and the drifts lie in it too, or they would be gone for a moment.)
+                if (Ready && (_was == null || Pending.Count == 0 && prints))
                 {
                     if (_was != null)
                         _changed++;
@@ -422,7 +425,7 @@ namespace WeatherSurfaces
             {
                 s.Low = new Vector2I(low.X, at.Y);
                 s.High = new Vector2I(high.X, at.Y);
-                s.CloseLow = s.CloseHigh = at;
+                s.CloseLow = s.CloseHigh = s.WideLow = s.WideHigh = at;
             }
             else
             {
@@ -460,11 +463,16 @@ namespace WeatherSurfaces
             }
 
             // Of the coarser ones, what has come within reach of the maps that are only near by is made once more.
-            int close = (int)(CloseBy / t);
-            if (close < half && !s.Empty)
+            if (k == 5)
+                Nearer(PrintsBy, ref s.WideLow, ref s.WideHigh);
+            Nearer(CloseBy, ref s.CloseLow, ref s.CloseHigh);
+            void Nearer(float by, ref Vector2I wasLow, ref Vector2I wasHigh)
             {
+                int close = (int)(by / t);
+                if (close >= half || s.Empty)
+                    return;
                 Vector2I cl = Most(at - close, s.Low), ch = Least(at + close, s.High);
-                Vector2I wl = Most(s.CloseLow, cl), wh = Least(s.CloseHigh, ch);
+                Vector2I wl = Most(wasLow, cl), wh = Least(wasHigh, ch);
                 if (wh.X <= wl.X || wh.Y <= wl.Y)
                     Again(new Vector2I(cl.X, cl.Y), ch);
                 else
@@ -475,8 +483,8 @@ namespace WeatherSurfaces
                     Again(new Vector2I(wl.X, wh.Y), new Vector2I(wh.X, ch.Y));
                 }
 
-                s.CloseLow = cl;
-                s.CloseHigh = ch;
+                wasLow = cl;
+                wasHigh = ch;
                 void Again(Vector2I a, Vector2I b)
                 {
                     if (b.X > a.X && b.Y > a.Y)
@@ -515,7 +523,7 @@ namespace WeatherSurfaces
         private static void Patches(DeviceContext context, SnowFrame frame)
         {
             Vector3 eye = frame.Eye;
-            float over = Math.Max(SnowDeepLies.EyeHigh, 0.3f), end = Math.Min(EndTo * frame.Far, EndMost), ground = eye.Z - SnowDeepLies.EyeHigh, deep = 3f + 3f * SnowDeepLies.Most;
+            float over = Math.Max(SnowDeepLies.EyeHigh, 0.3f), end = Math.Min(EndTo * frame.Far, EndMost), ground = eye.Z - SnowDeepLies.EyeHigh, deep = 4f + 3f * SnowDeepLies.Most;
             VRageMath.Matrix v = frame.View;
             Vector3 right = frame.WayIn(new Vector3(v.M11, v.M21, v.M31)), above = frame.WayIn(new Vector3(v.M12, v.M22, v.M32)), ahead = -frame.WayIn(new Vector3(v.M13, v.M23, v.M33));
             float tx = 1f / Math.Abs(frame.Projection.M11), ty = 1f / Math.Abs(frame.Projection.M22);
@@ -532,8 +540,8 @@ namespace WeatherSurfaces
                 float dx = Math.Max(Math.Max(px - eye.X, eye.X - px - size), 0f), dy = Math.Max(Math.Max(py - eye.Y, eye.Y - py - size), 0f), far = (float)Math.Sqrt(dx * dx + dy * dy + over * over);
                 if (far > end || count >= MostPatches)
                     return;
-                // (How the ground lies is not known here: no steeper than snow holds on, on the whole.)
-                float most = 1.2f * ((float)Math.Sqrt(dx * dx + dy * dy) + 1.5f * size) + deep, lowest = ground - most, highest = ground + most;
+                // (How the ground lies is not known here: no steeper than snow holds on, on the whole; but from the edge of a cliff one looks down on what lies far under it.)
+                float across = (float)Math.Sqrt(dx * dx + dy * dy) + 1.5f * size, lowest = ground - 3f * across - deep, highest = ground + 1.5f * across + deep;
                 if (Out(s0, px, py, size, lowest, highest) || Out(s1, px, py, size, lowest, highest) || Out(s2, px, py, size, lowest, highest) || Out(s3, px, py, size, lowest, highest))
                     return;
                 if (level > 0 && far <= First * (1 << (level - 1)))

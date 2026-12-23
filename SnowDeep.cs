@@ -88,6 +88,7 @@ namespace WeatherSurfaces
         private const float HighMost = 160f;        // metres over the ground from which on no shape is seen any more
         private const double KeepSeconds = 30.0;    // the maps are held so long after the last snow
         private const float FadeSeconds = 0.6f;
+        private const float Looks = 1.5f;           // seconds that the blocks near by are given to be seen, before any snow stands
 
         private static readonly object Gate = new object();
         private static SnowFrame _now;              // the frame that is being drawn, or null: nothing of the snow runs
@@ -95,7 +96,7 @@ namespace WeatherSurfaces
         private static bool _drawn;                 // the sheet went into this frame's pictures
         private static long _number, _ticks, _wantedTicks;
         private static int _laid;
-        private static float _fade, _runs;
+        private static float _fade, _runs, _awake;
         private static Buffer _numbers;
         private static Device _device;
         private static Task _building;
@@ -330,7 +331,9 @@ namespace WeatherSurfaces
             }
 
             frame.Eye = frame.In(camera);
-            bool up = planet != null && (Ready || SnowDeepDraw.Holds);
+            // (When it has only just begun, what stands about has not been looked at yet: for a moment there would be snow in every room.)
+            _awake += seconds;
+            bool up = planet != null && (Ready && _awake > Looks || SnowDeepDraw.Holds);
             _fade = MathHelper.Clamp(_fade + (up ? seconds : -seconds) / FadeSeconds, 0f, 1f);
             frame.Fade = _fade * _fade * (3f - 2f * _fade);
             _runs = (_runs + frame.Seconds) % 1000f;
@@ -363,7 +366,8 @@ namespace WeatherSurfaces
         }
 
         // (All that the sheet cannot be without. Prints and drifts it can: it only waits a little for the first ones, so that none grow before one's eyes.)
-        private static bool Ready => SnowDeepGround.Ready && SnowDeepLies.Ready && SnowDeepDraw.Ready && (SnowDeepPrints.Ready || Faults.Holds(Faults.SnowPrints));
+        private static bool Ready => SnowDeepGround.Ready && SnowDeepLies.Ready && SnowDeepDraw.Ready && PrintsReady;
+        internal static bool PrintsReady => SnowDeepPrints.Ready || Faults.Holds(Faults.SnowPrints);
 
         private static bool Paused()
         {
@@ -423,7 +427,7 @@ namespace WeatherSurfaces
                 Right = new Vector4(right, 1f / Math.Abs(frame.Projection.M11)), Above = new Vector4(above, 1f / Math.Abs(frame.Projection.M22)), Ahead = new Vector4(-back, 1f),
                 East = new Vector4(frame.East, SnowDeepLies.EyeHigh), North = new Vector4(frame.North, 0f), Up = new Vector4(frame.Up, 0f),
                 Screen = new Vector4(frame.Wide, frame.Tall, 1f / Math.Max(frame.Wide, 1), 1f / Math.Max(frame.Tall, 1)),
-                Have = new Vector4(SnowDeepGround.Ready ? 1f : 0f, SnowDeepLies.View != null ? 1f : 0f, SnowDeepPrints.DriftView != null ? 1f : 0f, SnowDeepPrints.BinsView != null && SnowDeepPrints.ListView != null ? 1f : 0f),
+                Have = new Vector4(SnowDeepGround.Ready ? 1f : 0f, SnowDeepLies.View != null ? 1f : 0f, SnowDeepPrints.DriftView != null ? 1f : 0f, SnowDeepPrints.ListOf(frame) ? 1f : 0f),
                 Dials = new Vector4(frame.Prints, frame.Drifts, frame.Light, frame.Far),
                 Fade = new Vector4(frame.Fade, SnowDeepLies.Most, frame.Runs, 0f),
             };
@@ -653,7 +657,7 @@ namespace WeatherSurfaces
         {
             Volatile.Write(ref _now, null);
             _held = false;
-            _fade = 0f;
+            _fade = _awake = 0f;
             _ticks = 0;
             SnowDeepDraw.Release();
             SnowDeepPrints.Release();
