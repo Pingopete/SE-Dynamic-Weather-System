@@ -245,7 +245,7 @@ namespace WeatherSurfaces
                 off /= some;
                 float full = Math.Min(reach.X / off, 1f), close = Math.Min(reach.Z / off, 1f), drawn = Math.Min(Math.Max(full * full, reach.Y * close * close * close * close), 1f) * MathHelper.Clamp((reach.W - off) / (0.45f * reach.W), 0f, 1f);
                 float share = sum / some / SprayDeepest;
-                // (With the smallest gusts what is too thin to be seen goes out in the lulls first: there less may lie than the splashes leave, as long as nothing of it shows.)
+                // (What is too thin to be seen is left out, in the lulls of the gusts first: there less may lie than the splashes leave, as long as nothing of it shows. It is so just past the full number of splashes, 6 m with the built-in rain.)
                 if (hid / some > 0.002f || share > 1f - drawn)
                     worst = Math.Max(worst, Math.Abs(share - (1f - drawn)));
                 if (at < 4.9f) feet = Math.Max(feet, hid / some);
@@ -391,7 +391,6 @@ namespace WeatherSurfaces
                 }
 
             double goes = (points * sxy - sx * sy) / Math.Sqrt(Math.Max((points * sxx - sx * sx) * (points * syy - sy * sy), 1e-20)), mean1 = sy / Math.Max(points, 1), spread = Math.Sqrt(Math.Max(syy / Math.Max(points, 1) - mean1 * mean1, 0.0)) / Math.Max(mean1, 1e-9);
-            // (Asked of the two larger sizes of gusts. The haze has the smallest one on it as well, which takes 0.1 off.)
             SprayJudge(points > 500 && goes > 0.58 && spread > 0.25, "over a field with gusts it goes with the gust of the place: correlation {0:0.00} over {1} places, and differs by {2:0.00} of its mean from one to the next", goes, points, spread);
         }
 
