@@ -216,7 +216,7 @@ namespace WeatherSurfaces
             Array.Clear(Count, 0, Count.Length);
             for (int n = 0; n < _many; n++)
             {
-                int of = (_next - 1 - n) % KeptMost;
+                int of = (int)((_next - 1 - n) % KeptMost);
                 if (!Near(_kept[of], frame, bx, by, out Vector3 at, out Vector3 way, out float press, out int x0, out int y0, out int x1, out int y1))
                     continue;
                 if (near == _found.Length)
