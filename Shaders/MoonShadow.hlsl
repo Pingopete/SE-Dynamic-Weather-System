@@ -341,7 +341,8 @@ float4 PSMoonTile(VOut i) : SV_Target
     float4 o;
     // (Neither wholly lit nor wholly dark is an edge as well: nine that all found one eighth stood as a square of its own in the soft rim.)
     bool edge = hi - lo > 3.5 / 255.0 || (hi > 3.5 / 255.0 && lo < 251.5 / 255.0);
-    o.r = lo > hi ? MoonWhole : edge ? 1.0 : 0.5 * (lo + hi) * MoonWhole;
+    // (What is no edge is all of it or nothing. Given what the looks had found, a crack of light of one part in a hundred on a dark side, a pixel wide, stood there as a dotted row of whole squares.)
+    o.r = lo > hi ? MoonWhole : edge ? 1.0 : lo + hi > 1.0 ? MoonWhole : 0.0;
     o.b = moonHow.z > 0.5 ? (mine > 0.0 ? 1.0 : 0.0) : 1.0;
     o.g = moonHow.z > 0.5 ? o.b * sum / max(total, 1e-6) : 1.0;
     o.a = light - dark > 0.04 && far > near * 1.15 ? 1.0 : 0.0;

@@ -22,7 +22,17 @@ float4 PSMoonCloud(VOut i) : SV_Target
 {
     float stretch;
     float3 dir = Line(i.uv, stretch);
-    float drawn = Depth.SampleLevel(Exact, i.uv, 0), deep = drawn > 0.0 ? abs(lens.w / (drawn + lens.z)) : 0.0, off = deep * stretch;
+    float drawn = Depth.SampleLevel(Exact, i.uv, 0);
+    // (Sky in the middle of the square: then whatever is drawn elsewhere in it. A rail or a mast against the sky had no cloud over it wherever the middles of the squares passed it by,
+    // and stood there in dashes of full moonlight.)
+    [branch] if (drawn <= 0.0)
+    {
+        float2 one = 0.25 * shift.zw;
+        float4 any = max(max(Depth.GatherRed(Exact, i.uv - one), Depth.GatherRed(Exact, i.uv + one)), max(Depth.GatherRed(Exact, i.uv + float2(one.x, -one.y)), Depth.GatherRed(Exact, i.uv + float2(-one.x, one.y))));
+        drawn = max(max(any.x, any.y), max(any.z, any.w));
+    }
+
+    float deep = drawn > 0.0 ? abs(lens.w / (drawn + lens.z)) : 0.0, off = deep * stretch;
     int2 pixel = int2(i.pos.xy);
     float2 passes = 0.0;        // what the cloud lets through, and the hills
     float age = -1.0;           // (under 0: it is to be worked out)

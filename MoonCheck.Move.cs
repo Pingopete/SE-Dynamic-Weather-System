@@ -174,7 +174,7 @@ float4 PSClouds(F i) : SV_Target
     float3 p = (right.xyz * ((i.uv.x * 2 - 1) * lens.x) + up.xyz * ((1 - i.uv.y * 2) * lens.y) - back.xyz) * deep + from.xyz;
     float2 at = (p + moon.xyz * ((700 - p.y) / moon.y)).xz + float2(12, 5) * from.w;
     float thick = sin(at.x * 0.031 + 1.3 * sin(at.y * 0.017)) * sin(at.y * 0.027 + 1.1 * sin(at.x * 0.013)) + 0.35 * sin(at.x * 0.11) * sin(at.y * 0.093);
-    return float4(1 / (1 + 4 * smoothstep(0, 0.7, thick)), 1, size.w > 0.5 ? 1.0 : deep / 16, 0);
+    return float4(size.z < 0 ? -size.z : 1 / (1 + 4 * smoothstep(0, 0.7, thick)), 1, size.w > 0.5 ? 1.0 : deep / 16, 0);
 }
 ";
 
@@ -210,6 +210,7 @@ float4 PSClouds(F i) : SV_Target
             public bool Maps = true, Still;
             public float Over = 1f;     // how far the walk has gone over into the maps
             public float Open = 1.15f, Half = 0.02f;
+            public float Heavy = -1f;   // under an even cloud that lets so much through (under 0: the drifting patches)
             public Vector3 Moon = Vector3.Normalize(new Vector3(-0.60f, 0.52f, 0.42f));
         }
 
@@ -231,15 +232,27 @@ float4 PSClouds(F i) : SV_Target
             new View { Name = "base-wide-moon", Eye = t => new Vector3(-3f + 0.7f * t, 1.75f, 1f - 3f * t), To = t => Turned(14f, 0.07f), Half = 0.12f },
             new View { Name = "base-by-walk", Eye = t => new Vector3(-3f + 0.7f * t, 1.75f, 1f - 3f * t), To = t => Turned(14f, 0.07f), Maps = false },
             new View { Name = "base-handover", Eye = t => new Vector3(-3f + 0.7f * t, 1.75f, 1f - 3f * t), To = t => Turned(14f, 0.07f), Over = 0.5f },
+            // What the way of sharing it out could miss: thin things near and far, a head that begins and ends its turn, a slow turn, great speed, a moon close to the horizon, a narrow view, thin things
+            // against the sky under a cloud.
+            new View { Name = "rail-walk", Eye = t => new Vector3(10.2f, 9.2f, -23f - 3f * t), To = t => Turned(-8f, 0.42f) },
+            new View { Name = "rail-far", Eye = t => new Vector3(33f - 4f * t, 17f, 4f), To = t => Turned(-28f, 0.36f), Open = 0.9f },
+            new View { Name = "turn-ends", Eye = t => new Vector3(-3f, 1.75f, -6f), To = t => Turned(-40f + 90f * MathHelper.SmoothStep(0f, 1f, MathHelper.Clamp((t - 0.05f) / 0.2f, 0f, 1f)), 0.09f) },
+            new View { Name = "slow-turn", Eye = t => new Vector3(-3f, 1.75f, 1f), To = t => Turned(14f + 4f * t, 0.07f) },
+            new View { Name = "fly-fast", Eye = t => new Vector3(-6f, 11f, 110f - 180f * t), To = t => Turned(4f, 0.16f), Open = 1.25f },
+            new View { Name = "low-moon", Eye = t => new Vector3(-3f + 0.7f * t, 1.75f, 1f - 3f * t), To = t => Turned(14f, 0.07f), Moon = Vector3.Normalize(new Vector3(-0.80f, 0.055f, 0.60f)) },
+            new View { Name = "low-moon-land", Eye = t => new Vector3(-95f, 4f, 70f - 20f * t), To = t => Turned(-20f, 0.06f), Moon = Vector3.Normalize(new Vector3(-0.80f, 0.12f, 0.60f)) },
+            new View { Name = "zoomed", Eye = t => new Vector3(-10f + 2f * t, 4f, 60f), To = t => Turned(9f, 0.03f), Open = 0.22f },
+            new View { Name = "mast-sky", Eye = t => new Vector3(-3f + 1.5f * t, 1.75f, -12f), To = t => Turned(12f, -0.55f), Heavy = 0.12f },
+            new View { Name = "roof-sky", Eye = t => new Vector3(24f - 3f * t, 1.75f, 0f), To = t => Turned(-8f, -0.33f), Heavy = 0.12f, Open = 0.8f },
         };
 
         private static void Move(string what)
         {
             string[] words = what.Split(';');
             string folder = words[0];
-            bool card = words.Contains("card");
+            bool card = words.Contains("card"), clear = words.Contains("clear");      // (clear: no cloud, for what the looks into squares miss of the shadow itself)
             string Word(string name, string not) { return words.Where(w => w.StartsWith(name + "=")).Select(w => w.Substring(name.Length + 1)).FirstOrDefault() ?? not; }
-            int frames = int.Parse(Word("frames", "40")), wide = int.Parse(Word("wide", "3840")), tall = wide * 9 / 16, every = int.Parse(Word("every", "1"));
+            int frames = int.Parse(Word("frames", "40")), wide = int.Parse(Word("wide", "3840")), tall = int.Parse(Word("tall", (wide * 9 / 16).ToString())), every = int.Parse(Word("every", "1"));
             string[] only = Word("only", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
             int[] save = Word("save", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToArray();
             Directory.CreateDirectory(folder);
@@ -315,6 +328,10 @@ float4 PSClouds(F i) : SV_Target
                         continue;
                     var ours = new List<double>();
                     var theirs = new List<double>();
+                    var eachOurs = new List<double>();
+                    var eachTheirs = new List<double>();
+                    double threadOurs = 0, threadTheirs = 0;
+                    Motion motion = null;
                     double apart = 0, most = 0, some = 0, lots = 0, worked = 0, pixels = 0, rough = 0, roughSome = 0, roughLots = 0, sways = 0, swaysMost = 0, worstMean = 0, seenApart = 0;
                     float[] before = null;
                     int at = 0;
@@ -324,8 +341,8 @@ float4 PSClouds(F i) : SV_Target
                         Vector3 eye = view.Eye(t);
                         float tan = (float)Math.Tan(view.Open * 0.5);
                         Matrix viewAt0 = Matrix.CreateLookAt(Vector3.Zero, view.To(t), Vector3.Up);
-                        var projection = new Matrix(1f / tan, 0, 0, 0, 0, 16f / 9f / tan, 0, 0, 0, 0, 0, -1f, 0, 0, 0.05f, 0);
-                        Look(eye, viewAt0, Matrix.CreatePerspectiveFieldOfView(2f * (float)Math.Atan(tan * 9f / 16f), 16f / 9f, 0.05f, 20000f));
+                        var projection = new Matrix(1f / tan, 0, 0, 0, 0, (float)wide / tall / tan, 0, 0, 0, 0, 0, -1f, 0, 0, 0.05f, 0);
+                        Look(eye, viewAt0, Matrix.CreatePerspectiveFieldOfView(2f * (float)Math.Atan(tan * tall / wide), (float)wide / tall, 0.05f, 20000f));
                         SunIs(Vector3.Normalize(new Vector3(0.2f, 1f, 0.1f)));
                         MoonLight.Direction = view.Moon;
                         MoonLight.HalfWidth = view.Half;
@@ -380,10 +397,17 @@ float4 PSClouds(F i) : SV_Target
                             context.ClearState();
                         }
 
+                        if (view.Heavy >= 0f || clear)
+                        {
+                            seen.Size.Z = clear ? -1f : -view.Heavy;
+                            context.UpdateSubresource(ref seen, constants);
+                        }
+
                         Whole(quarterTarget, (wide + 3) / 4, (tall + 3) / 4, clouds, null, null, deepView);
                         seen.Size.W = 1f;
                         context.UpdateSubresource(ref seen, constants);
                         Whole(halfTarget, wide / 2, tall / 2, clouds, null, null, deepView);
+                        seen.Size.Z = 1f;
 
                         // The two ways. (The first takes 1 for "something is drawn there" in its blue.)
                         ShaderResourceView shade = null;
@@ -455,12 +479,24 @@ float4 PSClouds(F i) : SV_Target
                             double a = Clock(device, context, () => Other(first), 5), b = Clock(device, context, ourWay, 5);
                             theirs.Add(a);
                             ours.Add(b);
+
+                            // (And every run by itself, in turns, so that a lone dear one shows; and what the thread that records them pays.)
+                            for (int n = 0; n < 6; n++)
+                            {
+                                var watch = System.Diagnostics.Stopwatch.StartNew();
+                                eachTheirs.Add(Clock(device, context, () => { watch.Restart(); Other(first); watch.Stop(); }, 1));
+                                threadTheirs += watch.Elapsed.TotalMilliseconds;
+                                eachOurs.Add(Clock(device, context, () => { watch.Restart(); ourWay(); watch.Stop(); }, 1));
+                                threadOurs += watch.Elapsed.TotalMilliseconds;
+                            }
                         }
 
                         byte[] mine = Bytes(device, context, Ours<Texture2D>("_moon"), 1), squares = Bytes(device, context, Ours<Texture2D>("_tile"), 4);
                         Other(first);
                         byte[] old = Bytes(device, context, was, 1);
                         bool saves = save.Contains(f);
+                        motion = motion ?? new Motion(wide, tall);
+                        motion.Next(mine, old, squares, deep, device, context, seen, f + 1);
                         if (saves)
                         {
                             foreach (bool now in new[] { false, true })
@@ -478,6 +514,8 @@ float4 PSClouds(F i) : SV_Target
                         Other(second);
                         byte[] again = Bytes(device, context, was, 1);
                         float[] facing = Facing(device, context, normals, view.Moon, wide, tall);
+
+                        motion.Judge(facing);
 
                         // (Over what is drawn; "seen": by how much of the moon's light the surface takes as it faces, so what is turned away does not count.)
                         double sum = 0, there = 0, noise = 0, sway = 0;
@@ -530,6 +568,16 @@ float4 PSClouds(F i) : SV_Target
                     _said.Add("  " + view.Name + ": apart from the first way by " + N(apart / at, "0.0000") + " on average (worst frame " + N(worstMean, "0.0000") + "; as the surfaces face " + N(seenApart / at, "0.0000") + "), at most " + N(most, "0.00")
                         + "; " + N(100 * some / at, "0.000") + " % of the pixels by over 0.1, " + N(100 * lots / at, "0.0000") + " % by over 0.3. The first way from itself with other looks: " + N(rough / at, "0.0000") + ", " + N(100 * roughSome / at, "0.000") + " %, " + N(100 * roughLots / at, "0.0000") + " %. "
                         + (view.Still ? "From frame to frame the difference moves by " + N(sways / at, "0.00000") + " on average, " + N(swaysMost, "0.00000") + " in the worst. " : "") + N(100 * worked / at, "0.0") + " % of the squares have edges in them; " + N(100 * pixels / at, "0") + " % of the picture is drawn on");
+                    _said.Add("  " + view.Name + motion.Said());
+                    if (card)
+                    {
+                        eachOurs.Sort();
+                        eachTheirs.Sort();
+                        double High(List<double> of, double share) { return of[Math.Min((int)(of.Count * share), of.Count - 1)]; }
+                        _said.Add("  " + view.Name + ": each run by itself, " + eachOurs.Count + " of each in turns: as it was " + N(eachTheirs.Average(), "0.000") + " ms, 99 in 100 under " + N(High(eachTheirs, 0.99), "0.000") + ", the dearest " + N(eachTheirs.Last(), "0.000")
+                            + "; now " + N(eachOurs.Average(), "0.000") + ", " + N(High(eachOurs, 0.99), "0.000") + ", " + N(eachOurs.Last(), "0.000") + ". The thread that draws: " + N(threadTheirs / eachTheirs.Count, "0.000") + " ms, now " + N(threadOurs / eachOurs.Count, "0.000"));
+                    }
+
                     if (card)
                         _said.Add("  " + view.Name + ": card time, as it was " + N(theirs.Average(), "0.000") + " ms on average, " + N(theirs.Max(), "0.000") + " at most; now " + N(ours.Average(), "0.000") + ", " + N(ours.Max(), "0.000") + " at most (each frame's the middle of five)");
                 }
@@ -543,6 +591,146 @@ float4 PSClouds(F i) : SV_Target
             }
 
             Judge(true, "done");
+        }
+
+        // What the eye follows in a moving picture: each place on what is drawn, found again in the frame before by the camera's movement, and how much its light has changed since. The first way has changes too
+        // (the shadows move, and the pixels fall elsewhere): what counts is a change of ours where the first way has none. And what the looks into squares missed: pixels in a square that was given one
+        // answer where the first way has another.
+        private sealed class Motion
+        {
+            private readonly int _wide, _tall;
+            private byte[] _mine, _old, _mineWas, _oldWas, _squares;
+            private float[] _deep, _deepWas;
+            private Seen _seen, _seenWas;
+            private double _moves, _movesOld, _pops, _popsOld, _missed, _missedMuch, _worstPops, _worstMissed;
+            private int _times, _frame, _worstPopsAt, _worstMissedAt;
+
+            public Motion(int wide, int tall)
+            {
+                _wide = wide;
+                _tall = tall;
+            }
+
+            public void Next(byte[] mine, byte[] old, byte[] squares, Texture2D deep, Device device, DeviceContext context, Seen seen, int frame)
+            {
+                _mineWas = _mine;
+                _oldWas = _old;
+                _deepWas = _deep;
+                _seenWas = _seen;
+                _mine = mine;
+                _old = old;
+                _squares = squares;
+                _seen = seen;
+                _frame = frame - 1;
+                byte[] bytes = Bytes(device, context, deep, 4);
+                _deep = new float[_wide * _tall];
+                System.Buffer.BlockCopy(bytes, 0, _deep, 0, bytes.Length);
+                for (int n = 0; n < _deep.Length; n++)
+                    _deep[n] = _deep[n] <= 0f ? 0f : Math.Abs(seen.Lens.W / (_deep[n] + seen.Lens.Z));
+            }
+
+            private static float Between(byte[] of, int wide, int x, int y, float fx, float fy)
+            {
+                int n = y * wide + x;
+                return ((of[n] * (1f - fx) + of[n + 1] * fx) * (1f - fy) + (of[n + wide] * (1f - fx) + of[n + wide + 1] * fx) * fy) / 255f;
+            }
+
+            public void Judge(float[] facing)
+            {
+                double moves = 0, movesOld = 0;
+                long pops = 0, popsOld = 0, missed = 0, much = 0, count = 0, there = 0;
+                object gate = new object();
+                int squaresWide = (_wide + 3) / 4;
+                System.Threading.Tasks.Parallel.For(0, _tall, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 6 }, y =>
+                {
+                    double m = 0, o = 0;
+                    long p = 0, po = 0, mi = 0, mu = 0, c = 0, th = 0;
+                    for (int x = 0; x < _wide; x++)
+                    {
+                        int n = y * _wide + x;
+                        float takes = facing[n] < 0f ? -1f : Math.Min(facing[n] * 2f, 1f), d = _deep[n];
+                        if (takes < 0f)
+                            continue;
+                        th++;
+                        if (_squares[((y >> 2) * squaresWide + (x >> 2)) * 4] <= 252)
+                        {
+                            float off = Math.Abs(_mine[n] - _old[n]) / 255f * takes;
+                            mi += off > 0.1f ? 1 : 0;
+                            mu += off > 0.3f ? 1 : 0;
+                        }
+
+                        if (_mineWas == null || takes <= 0f)
+                            continue;
+                        Vector4 r = _seen.Right, u = _seen.Up, b = _seen.Back;
+                        float gx = ((x + 0.5f) / _wide * 2f - 1f) * _seen.Lens.X * d, gy = (1f - (y + 0.5f) / _tall * 2f) * _seen.Lens.Y * d;
+                        float px = r.X * gx + u.X * gy - b.X * d + _seen.From.X - _seenWas.From.X, py = r.Y * gx + u.Y * gy - b.Y * d + _seen.From.Y - _seenWas.From.Y, pz = r.Z * gx + u.Z * gy - b.Z * d + _seen.From.Z - _seenWas.From.Z;
+                        r = _seenWas.Right;
+                        u = _seenWas.Up;
+                        b = _seenWas.Back;
+                        float ahead = -(px * b.X + py * b.Y + pz * b.Z);
+                        if (ahead < 0.05f)
+                            continue;
+                        float atX = ((px * r.X + py * r.Y + pz * r.Z) / (ahead * _seenWas.Lens.X) * 0.5f + 0.5f) * _wide - 0.5f, atY = (0.5f - (px * u.X + py * u.Y + pz * u.Z) / (ahead * _seenWas.Lens.Y) * 0.5f) * _tall - 0.5f;
+                        int ix = (int)Math.Floor(atX), iy = (int)Math.Floor(atY);
+                        if (ix < 0 || iy < 0 || ix >= _wide - 1 || iy >= _tall - 1)
+                            continue;
+                        bool same = true;
+                        for (int k = 0; k < 4; k++)
+                            same &= Math.Abs(_deepWas[(iy + (k >> 1)) * _wide + ix + (k & 1)] - ahead) < 0.01f + 0.01f * ahead;
+                        if (!same)
+                            continue;
+                        c++;
+                        float a = Math.Abs(_mine[n] / 255f - Between(_mineWas, _wide, ix, iy, atX - ix, atY - iy)) * takes, e = Math.Abs(_old[n] / 255f - Between(_oldWas, _wide, ix, iy, atX - ix, atY - iy)) * takes;
+                        m += a;
+                        o += e;
+                        p += a > 0.15f && e < 0.05f ? 1 : 0;
+                        po += e > 0.15f && a < 0.05f ? 1 : 0;
+                    }
+
+                    lock (gate)
+                    {
+                        moves += m;
+                        movesOld += o;
+                        pops += p;
+                        popsOld += po;
+                        missed += mi;
+                        much += mu;
+                        count += c;
+                        there += th;
+                    }
+                });
+
+                double of = Math.Max(there, 1), found = Math.Max(count, 1);
+                _missed += missed / of;
+                _missedMuch += much / of;
+                if (much / of > _worstMissed)
+                {
+                    _worstMissed = much / of;
+                    _worstMissedAt = _frame;
+                }
+
+                if (_mineWas != null)
+                {
+                    _moves += moves / found;
+                    _movesOld += movesOld / found;
+                    _pops += pops / found;
+                    _popsOld += popsOld / found;
+                    if (pops / found > _worstPops)
+                    {
+                        _worstPops = pops / found;
+                        _worstPopsAt = _frame;
+                    }
+                }
+
+                _times++;
+            }
+
+            public string Said()
+            {
+                double t = Math.Max(_times - 1, 1);
+                return ": place by place from frame to frame the light changes by " + N(_moves / t, "0.00000") + ", the first way's by " + N(_movesOld / t, "0.00000") + "; it jumps where the first way's stays in " + N(100 * _pops / t, "0.0000") + " % (worst frame " + N(100 * _worstPops, "0.0000") + " %, number "
+                    + _worstPopsAt + "), the other way about in " + N(100 * _popsOld / t, "0.0000") + " %. In squares given one answer: off by over 0.1 " + N(100 * _missed / _times, "0.0000") + " %, by over 0.3 " + N(100 * _missedMuch / _times, "0.0000") + " % (worst frame " + N(100 * _worstMissed, "0.0000") + " %, number " + _worstMissedAt + ")";
+            }
         }
 
         private static double Clock(Device device, DeviceContext context, Action work, int times)
