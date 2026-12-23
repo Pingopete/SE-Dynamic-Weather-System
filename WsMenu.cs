@@ -1263,6 +1263,8 @@ namespace WeatherSurfaces
             AddSection(ref y, "Roof runoff");
             AddSlider(ref y, "Edge drips (x)", 0f, 4f, 2, () => WeatherState.EdgeDrips, v => WeatherState.EdgeDrips = v, 1f, null,
                 "Drops falling from roof and rock edges.");
+            AddSlider(ref y, "Drips in gusts", 0f, 2f, 2, () => WeatherState.DripsInGusts, v => WeatherState.DripsInGusts = v, 1f, null,
+                "A passing gust shakes a short flurry of drops off wet edges and carries them with the wind. After it the edges drip less for some seconds. 0: gusts change nothing. Needs Gusts above 0.");
         }
 
         // The rows of a material's tab on one page that the material table lays out (MaterialRows), each section under its heading, in the table's order.

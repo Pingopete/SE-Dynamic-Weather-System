@@ -178,6 +178,8 @@ namespace WeatherSurfaces
 
             Judge(quickest < 8.6f && Math.Abs(gone.X / -gone.Y - 3f / 8f) < 0.01f, "a drop goes no faster than " + N(quickest) + " m/s and leans as the rain does, " + N(gone.X / -gone.Y) + " along for each metre down");
 
+            DripsInGusts(found, state);
+
             // What it costs the processor, with as many places as there can be.
             EdgeDrips.Found full = EdgeDrips.Made(EdgeDrips.Find(state, null, Vector3.Up, 4f), state, falls);
             for (int n = 0; n < full.Edges.Length; n++)

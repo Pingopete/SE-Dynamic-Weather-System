@@ -6712,6 +6712,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // apart from that, from the lean as the rain map has it, and in a gust the two differed for a second or so.)
                 FallShadow.Give(RainDrops.Flow);
                 DripsWeather(bare, RainDrops.Flow, RainDrops.Speed, east, north, up, seconds);
+                EdgeDrips.Blow(Gusts.Travel(out _, out float gusts), WeatherState.WindDirection * WeatherState.WindSpeedLocal, Materials.Seen(use, _flakes, m => m.Pace), bare ? 0f : gusts);
 
 
                 _falls = new Vector4(_lean.X, _lean.Y, _fallsFollow ? 1f : 0f, _fallsShown);
