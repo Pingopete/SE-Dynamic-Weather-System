@@ -19,13 +19,13 @@ namespace WeatherSurfaces
     // "edges": pictures by a list, a line each ($env:WS_EDGE_SHOTS = that file; what a line can say: EdgeShot). "edgesteady": how much what one sees flickers from frame to frame, standing and walking.
     // $env:WS_EDGE_SHORE = another Shaders\PuddleShore.hlsli than the built one, for trying.
     // $env:WS_EDGE_DECK = the same for Shaders\PuddleDeck.hlsli, how water lies on metal. In a line of the list, look=0 to 4 says which of its looks (0: metal as if it were earth), metal= how much of its
-    // metalness the ground is drawn with (0.3).
+    // metalness the ground is drawn with (0.3); block= how wide its blocks are (2.5), yaw= how the ship is turned and lean= how it leans against what is level, degrees.
     internal static partial class LightCheck
     {
         [StructLayout(LayoutKind.Sequential)]
         private struct EdgePlace
         {
-            public Vector4 Eye, Right, Up, Back, Size, Sun, Water, Shift;
+            public Vector4 Eye, Right, Up, Back, Size, Sun, Water, Shift, Ship;
         }
 
         // One line of the list: its name and then word=number, as many as wanted; what is not said is as the last line that began with "def" had it.
@@ -90,6 +90,7 @@ namespace WeatherSurfaces
             private double _tanX, _tanY;
             private int _hour;
             private Vector3 _forWater, _air;
+            private Vector4 _ship;          // how wide its blocks are, how it is turned, how it leans
             private float _roof;            // 1: a dark roof over a part of the ground, that keeps no rain off (water that has run in there); 1.6: one that keeps three fifths of it off; 2: all
             public readonly int Wide, High;
 
@@ -250,6 +251,8 @@ namespace WeatherSurfaces
                 float goes = after / Math.Max(shot.Of("frames", 1f) / shot.Of("fps", 30f), 1e-3f), wet = MathHelper.Lerp(shot.Of("wet", 1f), shot.Of("wet1", shot.Of("wet", 1f)), goes);
                 _forWater = new Vector3(shot.Of("x", 0f), 0f, shot.Of("z", 0f));
                 _roof = shot.Of("roof", 0f);
+                double lies = shot.Of("yaw", 0f) * Math.PI / 180.0, leans = shot.Of("lean", 0f) * Math.PI / 180.0;
+                _ship = new Vector4(shot.Of("block", 2.5f), (float)Math.Cos(lies), (float)Math.Sin(lies), (float)Math.Sin(leans));
                 _air = new Vector3(shot.Of("wind", 0f), 0f, 0f);
                 _air = new Vector3(_air.X * 0.8f, 0f, _air.X * 0.6f);
                 var eye = new Vector3D(shot.Of("ex", 0f) + shot.Of("walkx", 0f) * after, shot.Of("eye", 1.7f), shot.Of("ez", 3.6f) + shot.Of("walkz", 0f) * after);
@@ -293,7 +296,7 @@ namespace WeatherSurfaces
                 var place = new EdgePlace
                 {
                     Eye = new Vector4((Vector3)eye, _hour), Right = new Vector4((Vector3)_look.Right, (float)_tanX), Up = new Vector4((Vector3)_look.Up, (float)_tanY), Back = new Vector4((Vector3)_look.Backward, (float)near),
-                    Size = new Vector4(Wide, High, land ? 1f : 0f, wide), Sun = new Vector4(Sun, Beam.X), Water = new Vector4(wet, open, lay, dark), Shift = new Vector4(_forWater + new Vector3(100f, 100f, 100f), _roof),
+                    Size = new Vector4(Wide, High, land ? 1f : 0f, wide), Sun = new Vector4(Sun, Beam.X), Water = new Vector4(wet, open, lay, dark), Shift = new Vector4(_forWater + new Vector3(100f, 100f, 100f), _roof), Ship = _ship,
                 };
                 _c.UpdateSubresource(ref place, _place);
                 _frame?.Dispose();

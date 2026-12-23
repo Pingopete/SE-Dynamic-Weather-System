@@ -131,7 +131,7 @@ void WS_Shore(float3 camRel, float3 geomN, float3 detailN, float3 up, bool terra
     WS_ShoreLies(at, up, ax, ay, az, which, q, s, t);
     float puddle, deep, shallow;
     [branch]
-    if (!terrain && WS_DECK_LOOK > 0 && ws_shore.x + ws_shore.y > 0.0 && WS_IsDeck(output.metalness))
+    if (!terrain && WS_DECK_LOOK > 0 && ws_shore.x + ws_shore.y > 0.0 && WS_IsDeck())
     {
         float plainly = smoothstep(fills, fills + 0.05, hollows) * level;
         [branch]

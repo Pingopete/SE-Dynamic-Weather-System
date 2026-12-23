@@ -12,16 +12,18 @@
 #define WS_DECK_LOOK 4      // for looking at: 0 as earth; 1 round pools, film and beads; 2 plate by plate; 3 by the metal's own gloss, grime and scratches; 4 the best of them together, the one in use
 #endif
 
-// How glossy the whole picture of a surface's own gloss is on the mean (its smallest size, one point for all of it): what calls WS_Shore puts it here, 0 where that is not known.
+// How glossy and how much of a metal the whole of a surface's own pictures are on the mean (their smallest size, one point for all of it): what calls WS_Shore puts it here, 0 where that is not known.
 #define WS_DECK_ASKS
-static float WS_ownGloss = 0.0;
+#define WS_DECK_GLOSS 0.36
+static float WS_ownGloss = 0.0, WS_ownMetal = 0.0;
 
-// Whether a surface is metal or painted smooth. By the mean, for a whole block must be the one or the other: asked of each pixel by itself, the panels of inner walls and the blocks of machines, which
-// have next to no metalness, went to and fro between the two and flickered as one walked. (The game's pictures: concrete 0.17 to 0.25 on the mean and a metalness of at most 0.02, wood up to 0.32;
-// the panels and machines 0.47; dull metal, rust and worn paint, has a metalness of 0.13 and more.)
-bool WS_IsDeck(float metal)
+// Whether a surface is metal or painted smooth. By the mean of both, for a whole block must be the one or the other: asked of each pixel by itself, the panels of inner walls and the blocks of machines,
+// which have next to no metalness, went to and fro between the two and flickered as one walked, and the rusty, mossy and striped skins, metal in flecks, had two kinds of shore mixed on one plate.
+// (The game's pictures, gloss and metalness on the mean: armour, panels and machines 0.4 and more, the one is enough; dull metal, rust and worn paint, 0.08 to 0.35 and 0.19 or more; concrete 0.19
+// and 0.00, wood 0.31 and 0.12 at most, moss 0.26 and 0.16, dust 0.29 and 0.01, stripes 0.19 and 0.04.)
+bool WS_IsDeck()
 {
-    return WS_ownGloss > 0.36 || metal > 0.05;
+    return WS_ownGloss > WS_DECK_GLOSS || WS_ownMetal > 0.18;
 }
 
 #if WS_DECK_LOOK == 1
@@ -48,9 +50,9 @@ bool WS_IsDeck(float metal)
 #else
 #define DECK_DISH 0.75
 #define DECK_LOBES 0.10
-#define DECK_OWN 0.10
+#define DECK_OWN 0.05
 #define DECK_SEAM 0.20
-#define DECK_FILM_OWN 0.7
+#define DECK_FILM_OWN 0.3
 #define DECK_DROPS 0.7
 #endif
 
@@ -82,7 +84,7 @@ bool WS_ShoreDeck(float3 at, float2 q, float3 s, float3 t, int which, float3 up,
     // (The most that all below can move it, so that what is kept for the next frame is never wrong; and the plain rule's puddle has a soft edge of its own.)
     float most = edge * (DECK_DISH * 1.05 + DECK_LOBES * 2.0 + DECK_OWN * 0.4 + DECK_SEAM);
     [branch]
-    if (shore < -most - max(reach * 1.4, 0.7 * edge) - soft - 0.05 * wide * (1.0 - by))
+    if (shore < -most - max(reach * 1.4, edge > 1e-3 ? 0.7 : 0.0) - soft - 0.05 * wide * (1.0 - by))
     {
         held = 0.0;
         return false;
