@@ -29,6 +29,12 @@ try {
     foreach ($one in $Seeds) {
     $null = $map.GetMethod('TurnBack', $static).Invoke($null, @())
     $plugin.GetType('WeatherSurfaces.WeatherState').GetField('SkySpeed').SetValue($null, [float]1)
+    # This one storm and its bounds were found under the plain full sky. With arms and broken tops another
+    # cell stands there: this one no longer drowns in the full sky as it goes, and can be seen all the way.
+    foreach ($name in 'ModelArms','ModelBreaks') {
+        $look = $plugin.GetType('WeatherSurfaces.WeatherState').GetField($name)
+        if ($look) { $look.SetValue($null, [float]0) }
+    }
     $null = $plugin.GetType('WeatherSurfaces.Resolved').GetMethod('Fresh').Invoke($null, @())
     $null = $plugin.GetType('WeatherSurfaces.Conditions').GetMethod('Clear').Invoke($null, @())
     $time = [Activator]::CreateInstance($map.GetNestedType('MadeUpTime', 'NonPublic'))
@@ -53,6 +59,8 @@ try {
         if ($view.Seed -ne $seed) { throw 'Wrong seed' }
         $key = [uint32](($seed -bxor ($seed -shr 32)) -band [uint32]::MaxValue)
         $rule = [Activator]::CreateInstance($ruleType, @($view.LowGround, $view.Depth, $key, [float]1, [float]1))
+        $plain = $ruleType.GetMethod('Raining')
+        if ($plain.GetParameters().Count -eq 2) { $rule = $plain.Invoke($rule, @([float]1, [float]0)) }
     } finally { $view.Dispose() }
 
     # Find places the large cells first. The smaller two kinds cannot affect them.

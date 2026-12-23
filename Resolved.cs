@@ -530,7 +530,7 @@ namespace WeatherSurfaces
 
         // The controls of the new weather (WeatherState.Model.cs).
         public float ModelMoisture, ModelRising, ModelLid, ModelInstability, ModelWind, ModelSpin, ModelLowsLikely, ModelLowsSize, ModelLowsStrength, ModelHigh, ModelRain, ModelHeat,
-            ModelDust;
+            ModelDust, ModelArms, ModelBreaks;
 
         // What lies on surfaces and on the ground.
         public float RainWashes, GroundDust;

@@ -246,7 +246,9 @@ float EdgeSeen(float away, float width) { return saturate(2.0 - away / (width * 
 void LooksAt(Place a, out float looks[EdgeLooks])
 {
     float ice = smoothstep(0.10, 0.30, (a.z - a.floor1.z) / nestH.x), left = 1.0 - ice;
-    float even = left * saturate(a.floor0.w * (1.0 - smoothstep(0.2, 0.5, a.what.y)));
+    // (The even sheet is a floor: what stands on it is a heap or a tower like any other, and has their edges.)
+    float stands = smoothstep(1.05, 1.6, a.z / max(a.floor0.y, 0.02 * nestH.x));
+    float even = left * saturate(a.floor0.w * (1.0 - smoothstep(0.2, 0.5, a.what.y)) * (1.0 - stands));
     left -= even;
     // (Never all of a look: a cloud that falls to scraps stands beside one that does not, and they are of one stuff.)
     // Only an ageing cell supplies decay. An empty texel at a live cloud's edge

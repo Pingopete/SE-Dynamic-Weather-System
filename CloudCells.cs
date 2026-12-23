@@ -107,8 +107,8 @@ namespace WeatherSurfaces
             }
 
             // (Other rain is the same cells raining otherwise: the next interval has it, and the sky stays.)
-            if (_rule.Rains != use.ModelRain)
-                _rule = _rule.Raining(use.ModelRain);
+            if (_rule.Rains != use.ModelRain || _rule.Breaks != use.ModelBreaks)
+                _rule = _rule.Raining(use.ModelRain, use.ModelBreaks);
             if (_rule.Storms != CellRule.StormsOf(use.ModelInstability))
                 _rule = _rule.Storming(CellRule.StormsOf(use.ModelInstability));
 

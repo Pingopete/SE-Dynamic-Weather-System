@@ -738,6 +738,10 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Low strength", 0f, 3f, 2, () => WeatherState.ModelLowsStrength, v => WeatherState.ModelLowsStrength = v, 1f, null,
                 "How deep each low is: the wind round it and the rain along its fronts.\n0: a third as strong. 3: over twice as strong.");
             Marked(SliderMarks.LowsStrength, nameof(WeatherState.ModelLowsStrength));
+            AddSlider(ref y, "Spiral arms (x)", 0f, 2f, 2, () => WeatherState.ModelArms, v => WeatherState.ModelArms = v, 1f, null,
+                "Winds the cloud of each low into arms that trail the way it turns, with gaps between them and a clearer middle. The rain stays under closed cloud. Over 1: plainer arms, but shorter spells of overcast. 0: no arms.");
+            AddSlider(ref y, "Broken tops (x)", 0f, 2f, 2, () => WeatherState.ModelBreaks, v => WeatherState.ModelBreaks = v, 1f, null,
+                "Breaks the top and sides of overcast into towers, turrets and steps, in lows and everywhere else. The underside stays whole. 0: one smooth slab.");
 
             AddSection(ref y, "Planet weather model");
             AddToggle(ref y, "Weather", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,

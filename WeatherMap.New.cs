@@ -454,7 +454,7 @@ namespace WeatherSurfaces
                 {
                     ice = Vector3.Lerp(history[i], ice, by);
                     c.High = ice.X;
-                    c.HighBase = Math.Max(ice.Y, c.Base + c.Deck);
+                    c.HighBase = Math.Max(ice.Y, Math.Min(c.HighBase, c.Base + c.Deck));
                     c.HighDeep = Math.Max(0f, Math.Min(ice.Z, c.Top - c.HighBase));
                 }
                 history[i] = ice;

@@ -305,11 +305,10 @@ namespace WeatherSurfaces
 
         public static bool Falls(WeatherKind kind) => kind >= WeatherKind.Drizzle && kind <= WeatherKind.Snow;
 
-        /// <summary>How high the even part of the low cloud stands, metres over the low ground: the lid, or the top of the deep layer where that is what there is.</summary>
+        /// <summary>How high the low cloud stands where it fills the sky, metres over the low ground, floor and towers together (CellRule.BodyTop).</summary>
         public static float SheetTop(ref Condition c)
         {
-            float lid = 0.86f * Math.Max(c.Lid - c.Base, 0f);
-            return c.Base + lid + (Math.Max(lid, 0.88f * c.Deck) - lid) * MathHelper.Clamp(c.Layered, 0f, 1f);
+            return c.Base + Math.Max(0.86f * Math.Max(c.Lid - c.Base, 0f), c.Deck);
         }
 
         /// <summary>How much of the sky the high sheet hides: a thin one lets the sun and the blue through and is hardly cloud to whoever stands under it.</summary>

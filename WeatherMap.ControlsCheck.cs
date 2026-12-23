@@ -406,7 +406,7 @@ namespace WeatherSurfaces
                 foreach (float rains in new[] { 1f, 0f, 0.5f, 2f })
                 {
                     var set = new CellSet();
-                    rule.Raining(rains).Find(air, foot, reach, set);
+                    rule.Raining(rains, 1f).Find(air, foot, reach, set);
                     int cells = 0, raining = 0, other = 0, wrong = 0;
                     double falls = 0.0;
                     for (int kind = 0; kind < 3; kind++)

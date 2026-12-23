@@ -131,7 +131,7 @@ namespace WeatherSurfaces
             string amount = low < KindLimit.Broken ? "Scattered" : full ? "Overcast" : "Broken";
             if (c.Layered >= 0.5f)
             {
-                string kind = c.Deck >= 0.3f * depth ? "deep layer of cloud" : "low sheet of cloud";
+                string kind = c.Deck >= 0.3f * depth || c.Steady > 0.05f ? "deep layer of cloud" : "low sheet of cloud";
                 return full ? "Overcast, a " + kind : low < KindLimit.Broken ? "Patches of a " + kind + high : "A broken " + kind + high;
             }
 
