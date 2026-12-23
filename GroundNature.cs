@@ -426,6 +426,17 @@ namespace WeatherSurfaces
             return said;
         }
 
+        /// <summary>How much of a surface is snow to look at, 0 to 1, by its name, and by the game's type label where the name says nothing at all. Ice is not snow, nor salt, though
+        /// makers of planets label both so; of a name with several things in it (snowy rock) snow is its part.</summary>
+        internal static float SnowShare(string name, string label)
+        {
+            Said said = Listen(name);
+            if (said.Things.Count + said.Like.Count == 0)
+                return string.Equals(label, "Snow", StringComparison.OrdinalIgnoreCase) ? 1f : 0f;
+            float snow = said.Things.Contains("snow") ? 1f : said.Like.Contains("snowy") ? 0.5f : 0f;
+            return snow / Math.Max(said.Things.Count + 0.5f * said.Like.Count, 1f);
+        }
+
         private static GroundNature Add(GroundNature to, GroundNature what, float weight)
         {
             to.Heats += what.Heats * weight;
