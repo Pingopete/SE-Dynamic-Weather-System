@@ -1133,10 +1133,6 @@ namespace WeatherSurfaces
             Add(volume);
             _readouts.Add(new ReadoutBinding(volume, () => "Light volume: " + (Faults.LightVolume.Stopped ? Faults.Brief(Faults.LightVolume) : Sky.VolumeStatus)));
             y += 0.03f;
-            AddSlider(ref y, "Air grid size", 64f, 320f, 0, () => WeatherState.AirGridWide, v => WeatherState.AirGridWide = v, 320f, null,
-                "Places across the grid of haze and light shafts. Lower: softer shafts, cheaper.");
-            AddSlider(ref y, "Air grid depth", 16f, 128f, 0, () => WeatherState.AirGridSheets, v => WeatherState.AirGridSheets = v, 128f, null,
-                "Sheets of that grid in depth. Lower: cheaper, and shafts blur along the view.");
             MyGuiControlLabel airLine = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             airLine.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(airLine);

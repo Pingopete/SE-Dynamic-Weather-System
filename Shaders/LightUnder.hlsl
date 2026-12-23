@@ -90,7 +90,7 @@ float4 LetsDown(float3 rel)
 }
 
 // The light from all round at a place in the air, cloud and all: on a sheet that looks up, on one that looks down, and twice the mean over all ways.
-float RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean)
+float RecUnder(float3 rel, float3 sunThere, out float3 down, out float3 up, out float3 mean)     // (`sunThere`: RecSun of the place)
 {
     float2 at = RecAt(rel);
     float daylight = RecAmbient(rel, at, down, up, mean);
@@ -98,7 +98,7 @@ float RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean)
     {
         float4 lets = LetsDown(rel);
         float high = max(at.y, 0.0);
-        float3 sunOn = RecSun(rel) * high, open = sunOn + down, under = sunOn * lets.g + down * lets.r;
+        float3 sunOn = sunThere * high, open = sunOn + down, under = sunOn * lets.g + down * lets.r;
         float covered = 1.0 - (lets.b * (0.2 + high) + lets.r * 0.2) / (0.4 + high);
         float3 tint = GreyedTint(down, at.y);
         float white = recGrey.x * covered, much = lerp(1.0, recGrey.y, covered);
@@ -111,6 +111,8 @@ float RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean)
     }
     return daylight;
 }
+
+float RecUnder(float3 rel, out float3 down, out float3 up, out float3 mean) { return RecUnder(rel, RecSun(rel), down, up, mean); }
 
 // How much of the sky there is to be seen from a place in the air: less down in a valley than over its ridges. From the weather model's map of the ground, taken
 // coarsely: how far the place is under the mean of the country round it, over some three and over some twelve kilometres. What walls hide of the sky they throw
@@ -130,19 +132,21 @@ float SkyOpen(float3 rel)
 
 // What lights the air itself from all round, in the measure its sums want it (four times the mean): with the record, what the cloud lets down; without it, the
 // light of a clear sky made less by how full the sky is.
-float3 AirLitEvenly(float3 rel, float cover)
+float3 AirLitEvenly(float3 rel, float3 sunThere, float cover)
 {
     float3 fromSky, fromGround;
     [branch] if (recOn.x > 0.5)
     {
         float3 mean;
-        RecUnder(rel, fromSky, fromGround, mean);
+        RecUnder(rel, sunThere, fromSky, fromGround, mean);
         return mean * (2.0 * SkyOpen(rel) * (recOn.w > 0.5 ? 1.0 : UnderCloud(rel, cover)));
     }
 
     AirAllRound(rel, fromSky, fromGround);
     return (fromSky + fromGround) * (2.0 * UnderCloud(rel, cover));
 }
+
+float3 AirLitEvenly(float3 rel, float cover) { return AirLitEvenly(rel, Sunlight(rel), cover); }
 
 // The same for what is in the air (rain, snow, dust): what comes down on it and what comes up, and `below`, how much is taken off that for the cloud over it
 // (`shade`: how much cloud is between it and the sun). With the record nothing more is to be taken off.
