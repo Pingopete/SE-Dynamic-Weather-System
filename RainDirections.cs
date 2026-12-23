@@ -24,7 +24,8 @@ namespace WeatherSurfaces
         private static readonly Vector4[] Sent = new Vector4[Rows.Length];
         // The surface's rows follow the camera and every ship under way, frame by frame. They are sent by themselves and are no part
         // of Rows and Sent: a map is drawn again only when its own direction or its blocks change.
-        private static readonly Vector4[] Seen = new Vector4[SeenEach * RainStops.Most];
+        // (After them a vector a grid: where it is kept how much of the rain of the last minutes has landed about its blocks, WetField.)
+        private static readonly Vector4[] Seen = new Vector4[(SeenEach + 1) * RainStops.Most];
         // Whose map lies where Sent says, slot by slot: the grid, its box and the very list of cells it was drawn from. A map is only ever
         // kept for the grid it was drawn of, as it was then, whatever slot that grid has come to since.
         private static readonly long[] BakedId = new long[RainStops.Most];
@@ -47,7 +48,7 @@ namespace WeatherSurfaces
             _seen = state;
         }
 
-        private sealed class Page : IDisposable
+        internal sealed class Page : IDisposable
         {
             internal int[] Cells;
             internal ShaderResourceView Read;
@@ -113,6 +114,13 @@ namespace WeatherSurfaces
         // by at most 1/16 of a sample over the entire depth of the box.
         private static int Project(int slot, Vector3I dims, Vector3 up, int scale, int start)
         {
+            int next = Project(Rows, slot, dims, up, scale, start, out long reserve);
+            return reserve <= Limit / (2 * RainStops.Most) ? start + (int)reserve : next;
+        }
+
+        // The two rows of one map, put into `rows`, and the first texel after it. `reserve`: the room it could want for any wind.
+        internal static int Project(Vector4[] rows, int slot, Vector3I dims, Vector3 up, int scale, int start, out long reserve)
+        {
             Vector3 a = Vector3.Abs(up);
             int z = a.X > a.Y && a.X > a.Z ? 0 : a.Y > a.Z ? 1 : 2;
             int x = (z + 1) % 3, y = (z + 2) % 3;
@@ -124,16 +132,16 @@ namespace WeatherSurfaces
             float sy = (float)Math.Round((y == 0 ? up.X : y == 1 ? up.Y : up.Z) / size * steps) / steps;
             int w = dims[x] * scale + 2 + (int)Math.Ceiling(depth * Math.Abs(sx));
             int h = dims[y] * scale + 2 + (int)Math.Ceiling(depth * Math.Abs(sy));
-            Rows[slot] = new Vector4(major < 0 ? -z - 1 : z + 1, scale, start, w);
-            Rows[slot + 1] = new Vector4(sx, sy, depth, h);
+            rows[slot] = new Vector4(major < 0 ? -z - 1 : z + 1, scale, start, w);
+            rows[slot + 1] = new Vector4(sx, sy, depth, h);
             // Reserve enough space for any wind angle on typical grids.
             // Otherwise a one-texel change to the first map's width shifts
             // every later map, forcing unrelated ships to project again.
             int longest = Math.Max(dims.X, Math.Max(dims.Y, dims.Z));
             int width = (dims.X + dims.Y + dims.Z - longest) * scale;
             long side = (long)longest * scale + 2;
-            long reserve = side * (side + width) + (long)width * width / 4;
-            return start + (reserve <= Limit / (2 * RainStops.Most) ? (int)reserve : w * h);
+            reserve = side * (side + width) + (long)width * width / 4;
+            return start + w * h;
         }
 
         private static int Layout(FallShadow.State state, int count)
@@ -167,6 +175,7 @@ namespace WeatherSurfaces
         private static void LaySeen(FallShadow.State state, int count)
         {
             Array.Clear(Seen, 0, Seen.Length);
+            WetField.Lay(state, count, Seen, SeenEach * RainStops.Most);
             var d = new double[4];
             var u = new double[4];
             var v = new double[4];
@@ -224,6 +233,7 @@ namespace WeatherSurfaces
         internal static void BindSeen(CommonShaderStage stage)
         {
             stage.SetConstantBuffer(SeenSlot, _seenRows);
+            WetField.Bind(stage);
         }
 
         internal static void Bind(CommonShaderStage stage)
@@ -383,6 +393,7 @@ namespace WeatherSurfaces
                 if (valid && (trial & Selector) != 0)
                 {
                     long before = trace ? Perf.Now() : 0;
+                    WetField.Frame(device, _seen, count);
                     jobs = Bake(device, _seen, count);
                     if (trace) PerfTrace.Put("cpu", "rain projection", PerfTrace.Ms(Perf.Now() - before));
                     Ready = jobs >= 0;
@@ -410,6 +421,7 @@ namespace WeatherSurfaces
 
         internal static void Release()
         {
+            WetField.Release();
             Ready = _failed = _tableKept = false;
             Array.Clear(BakedCells, 0, BakedCells.Length);
             _seen = null;

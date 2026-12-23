@@ -66,6 +66,7 @@
     <EmbeddedResource Include="Shaders\RainFaces.hlsl" LogicalName="RainFaces.hlsl" />
     <EmbeddedResource Include="Shaders\RainDirections.hlsl" LogicalName="RainDirections.hlsl" />
     <EmbeddedResource Include="Shaders\RainProject.hlsl" LogicalName="RainProject.hlsl" />
+    <EmbeddedResource Include="Shaders\WetField.hlsl" LogicalName="WetField.hlsl" />
     <EmbeddedResource Include="Shaders\RainPixels.hlsl" LogicalName="RainPixels.hlsl" />
     <EmbeddedResource Include="Shaders\Tour.hlsl" LogicalName="Tour.hlsl" />
     <EmbeddedResource Include="Shaders\LightLattice.hlsli" LogicalName="LightLattice.hlsli" />

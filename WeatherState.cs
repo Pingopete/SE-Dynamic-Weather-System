@@ -136,6 +136,10 @@ namespace WeatherSurfaces
         public static float WindSpeedSteady;        // regional wind carrying the gust pattern, m/s
         internal static float WindGain { get; private set; }
         public static float WindSpeedLocal => WindSpeedSteady * (1f + WindGain);
+
+        /// <summary>That, without its gusts, down on the ground under the camera however high over it the camera flies: what the wet on things goes by (FallShadow, Lasting).</summary>
+        public static float WindSpeedLand => _windLand * (1f + WindGain);
+        private static float _windLand;
         public static float Gustiness = 1.5559f;         // how gusty the wind near the camera is (0 = steady)
         public static float GrassBend = 1.0164f;         // how far the wind lays the grass over
         public static float SkySpeed = 1f;        // planet time against the player's (1: the weather goes at its real pace, on a planet of any size)
@@ -826,7 +830,7 @@ namespace WeatherSurfaces
             HeightOverGround(position);
             PerfTrace.Leg(ref step, "weather: overcast and ground");
             float angle = WindAngle;
-            float speed = WindSpeed;
+            float speed = WindSpeed, onLand = speed;
             if (driving)
             {
                 Vector3 wind = WeatherMap.HereWind;
@@ -843,6 +847,7 @@ namespace WeatherSurfaces
                     WindShareHere = Sky.SurfaceShare(OverGround);
                     WindAloft = length;
                     speed = length * WindShareHere;
+                    onLand = length * Sky.SurfaceShare(0f);
                 }
 
                 // (The edge of a storm's cold air is a wind of its own along the ground, on top of what the ground leaves of the weather's.)
@@ -853,12 +858,16 @@ namespace WeatherSurfaces
                     if (WindDirectionAuto && length > 0.05f)
                         angle = AngleFromDirection(both / length);
                     if (WindSpeedAuto)
+                    {
                         speed = length;
+                        onLand = (wind * Sky.SurfaceShare(0f) + _coldAir - Up * Vector3.Dot(_coldAir, Up)).Length();
+                    }
                 }
             }
             else if (WindDirectionAuto || WindSpeedAuto)
             {
                 ReadGameWeather(position, ref angle, ref speed);
+                onLand = speed;
             }
 
             speed = Blows(speed);
@@ -867,6 +876,7 @@ namespace WeatherSurfaces
             // in the lull after it (see Gusts). Everything near the camera goes by the gusty one.
             WindAngleNow = angle;
             WindSpeedSteady = Math.Max(0f, speed);
+            _windLand = Math.Max(0f, Blows(onLand));
             WindSpeedNow = Gusts.Speed(WindSpeedLocal, Gusts.Here);
             WindDirection = DirectionFromAngle(angle);
             GroundFlow = WindDirection * WindSpeedNow - Up * FallSpeedNow;

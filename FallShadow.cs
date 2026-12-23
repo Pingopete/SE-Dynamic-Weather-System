@@ -37,7 +37,10 @@ namespace WeatherSurfaces
         /// <summary>Maps of the ground: a fine and a coarse one for each way.</summary>
         public const int Maps = Ways * 2;
 
-        private const float Slowly = 45f;           // seconds in which the slow mean goes two thirds of the way to what the fall does now
+        private const float Slowly = 45f;           // seconds in which a slow mean goes two thirds of the way to what is now: of how a ship goes
+        // And that of the fall. It is of the wind without its gusts (Give): it was of the fall as it is at the camera, gusts and all, and the gusts take half a minute to go by, so the mean itself
+        // went up and down with every one of them. All that is wet lies by it: the edge of every dry place on wall and floor went to and fro along with it for as long as the wind was gusty.
+        private const float FallSlowly = 90f, FallSoonest = 5f;
 
         // ---- what it is made of -----------------------------------------------------------------------------------
 
@@ -156,13 +159,28 @@ namespace WeatherSurfaces
 
         // (Each counted east, north and up: in the world's own axes a mean over a minute would be off by as much as the camera has gone round the planet.)
         private static readonly Vector3[] Flows = { new Vector3(0f, 0f, -1f), new Vector3(0f, 0f, -1f), new Vector3(0f, 0f, -8f) };
+        private static Vector3 _steady;             // the way of it without the gusts
+        private static float _fallen;               // for how long it has been falling, seconds; it runs out again, slower, when nothing falls
+
+        /// <summary>For how long it has been falling, seconds, and whether it is.</summary>
+        internal static float Fallen => _fallen;
+        internal static bool FallsNow { get; private set; }
+
+        internal static float FallenAfter(float had, float seconds, bool falls)
+        {
+            return falls ? Math.Min(had + seconds, 600f) : Math.Max(had - 0.5f * seconds, 0f);
+        }
+
+        /// <summary>The seconds that a mean of a fall takes to go two thirds of the way: a fresh one goes by all there has been of it, so that a shower that comes from another side than the last has its own dry places at once.</summary>
+        internal static float SlowBy(float whole, float fallen) => MathHelper.Clamp(fallen, FallSoonest, whole);
         private static long _given, _easedAt;
         private static bool _lastingKnown;
 
-        /// <summary>How what is falling goes through the world, metres a second east, north and up, as it is drawn (Sky.NoteFalls, each frame).</summary>
-        public static void Give(Vector3 flow)
+        /// <summary>How what is falling goes through the world, metres a second east, north and up, as it is drawn (Sky.NoteFalls, each frame). `steady`: the same in the wind without its gusts.</summary>
+        public static void Give(Vector3 flow, Vector3 steady)
         {
             Flows[Falling] = flow;
+            _steady = steady;
             _given = Stopwatch.GetTimestamp();
         }
 
@@ -175,16 +193,20 @@ namespace WeatherSurfaces
             {
                 Vector3 through = WeatherState.GroundFlow;
                 Flows[Falling] = new Vector3(Vector3.Dot(through, east), Vector3.Dot(through, north), Vector3.Dot(through, up));
+                through = WeatherState.WindDirection * WeatherState.WindSpeedLand - up * WeatherState.FallSpeedNow;
+                _steady = new Vector3(Vector3.Dot(through, east), Vector3.Dot(through, north), Vector3.Dot(through, up));
             }
 
             float seconds = _easedAt == 0 ? 0f : (float)Math.Min((now - _easedAt) / (double)Stopwatch.Frequency, 1.0);
             _easedAt = now;
-            Flows[Lasting] = Eased(Flows[Lasting], Flows[Falling], seconds, falls, ref _lastingKnown);
+            FallsNow = falls;
+            _fallen = FallenAfter(_fallen, seconds, falls);
+            Flows[Lasting] = Eased(Flows[Lasting], _steady, seconds, falls, ref _lastingKnown, SlowBy(FallSlowly, _fallen));
             return seconds;
         }
 
         // The slow mean goes on only while something falls: what a fall has wetted stays where that fall could reach.
-        internal static Vector3 Eased(Vector3 had, Vector3 now, float seconds, bool falls, ref bool known)
+        internal static Vector3 Eased(Vector3 had, Vector3 now, float seconds, bool falls, ref bool known, float slowly = Slowly)
         {
             if (!known)
             {
@@ -192,7 +214,7 @@ namespace WeatherSurfaces
                 return now;
             }
 
-            return falls ? had + (now - had) * (1f - (float)Math.Exp(-seconds / Slowly)) : had;
+            return falls ? had + (now - had) * (1f - (float)Math.Exp(-seconds / slowly)) : had;
         }
 
         // ---- how long each grid has stood where it is ---------------------------------------------------------------

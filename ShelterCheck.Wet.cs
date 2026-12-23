@@ -137,6 +137,8 @@ WetMade PSWet(WetSeen i)
                 ship.Fill(new Vector3I(1, d.Y / 2, d.Z / 3), new Vector3I(d.X - 2, d.Y / 2, 2 * d.Z / 3), TopLayer());
                 made.Add(ship);
             }
+            if (_standing)
+                made = StandGrids();
             scene.Grids = made.ToArray();
 
             int wide = 0, tall = 1, deep = 1;
@@ -228,8 +230,8 @@ WetMade PSWet(WetSeen i)
             {
                 Made one = made[each.X];
                 int x = each.Y % one.Dims.X, y = each.Y / one.Dims.X % one.Dims.Y, z = each.Y / one.Dims.X / one.Dims.Y;
-                float shade = 0.25f + 0.5f * (float)random.NextDouble();
-                var colour = new Vector3(shade, shade * 0.95f, shade * (0.8f + 0.3f * (float)random.NextDouble()));
+                float shade = _standing ? 0.42f : 0.25f + 0.5f * (float)random.NextDouble();
+                var colour = new Vector3(shade, shade * 0.95f, shade * (_standing ? 0.95f : 0.8f + 0.3f * (float)random.NextDouble()));
                 bool flat = one.Cells[2 * each.Y] != ulong.MaxValue;
                 for (int side = 0; side < 6; side++)
                 {
@@ -336,6 +338,7 @@ WetMade PSWet(WetSeen i)
         private sealed class WetSet
         {
             public string Name;
+            public bool Old;                 // the wet by the maps of the fall, as before it was summed over time (WetField)
             public bool Moves, Fresh;        // Fresh: with nothing to go by from the frame before, as after a jump
             public int Mode = RainDirections.Selector, Every = 1, Grids = 6;
         }
@@ -373,7 +376,8 @@ WetMade PSWet(WetSeen i)
         {
             var c = CultureInfo.InvariantCulture;
             WetWeather(settings);
-            WetScene scene = MakeWetScene(triangles, !time);
+            _standing = only != null && only.StartsWith("stand", StringComparison.Ordinal);
+            WetScene scene = MakeWetScene(triangles, !time && !_standing);
             Say("What the rain does to blocks, by the steps of the PERFORMANCE page: a base and five ships, " + scene.Blocks / 3 + " triangles of blocks, " + wide + " x " + high + ", " + (hardware ? "on the card" : "on the processor"));
             if (!time)
                 WetPlaces();
@@ -454,6 +458,7 @@ WetMade PSWet(WetSeen i)
 
                 void Put(WetSet set)
                 {
+                    WetField.Off = set.Old;
                     int count = Math.Min(set.Grids, scene.State.Count);
                     scene.State.Count = count;
                     scene.State.Camera = scene.State.CameraThen = WetCamera + eye;
@@ -562,7 +567,18 @@ WetMade PSWet(WetSeen i)
                 FallShadow.State asMade = scene.State;
                 Vector3 lasting = asMade.Goes[FallShadow.Lasting];
                 _wetChanges = other => asMade.Goes[FallShadow.Lasting] = other ? new Vector3(-lasting.X, lasting.Y, lasting.Z) : lasting;
-                if (time && only == "light")
+                // (What has been summed of the rain, as it is after some minutes of it. Not where another overlay is held against this to the last byte.)
+                for (int n = 0; n < 60 && !_standing && (time || was == null); n++)
+                {
+                    FallShadow.Send(device, context, scene.State);
+                    for (int k = 0; k < 40; k++)
+                        WetField.Step(device, scene.State, scene.State.Count, 0.5f, true, 600f);
+                }
+                if (WetField.Count > 0)
+                    Say("  summed for " + WetField.Count + " grids, " + N(WetField.Bytes / 1048576.0, "0.0") + " MB");
+                if (_standing)
+                    WetStand(device, scene, Put, Draw, Read, now, nowLand, then, thenLand, folder, wide, high, only, by => eye = by, (a, b) => { yaw = a; pitch = b; });
+                else if (time && only == "light")
                 {
                     Put(WetTimed[0]);
                     WetLight(device, context, scene, vs, layout, corners, frameBuffer, depth, test, plain, linear, wide, high);
@@ -645,6 +661,7 @@ WetMade PSWet(WetSeen i)
         {
             new WetSet { Name = "full" },
             new WetSet { Name = "effects on objects off", Mode = 17 },
+            new WetSet { Name = "full, by the maps and not summed", Old = true },
             new WetSet { Name = "rain paths off", Mode = 18 },
             new WetSet { Name = "rain paths and room maps off", Mode = 19 },
             new WetSet { Name = "wet finish off", Mode = 20 },
@@ -1167,20 +1184,28 @@ Three PSThree(float4 at : SV_Position) { Three o; o.a = at.x / 64.0; o.b = 0.6; 
         {
             if (string.IsNullOrEmpty(folder))
                 return;
+            byte[] shown = WetShown(made, wide, high);
             var file = new byte[54 + wide * high * 4];
             using (var into = new BinaryWriter(new MemoryStream(file)))
             {
                 into.Write((ushort)0x4D42); into.Write(file.Length); into.Write(0); into.Write(54); into.Write(40); into.Write(wide); into.Write(-high);
                 into.Write((ushort)1); into.Write((ushort)32); into.Write(0); into.Write(wide * high * 4); into.Write(0L); into.Write(0L);
             }
+            System.Buffer.BlockCopy(shown, 0, file, 54, shown.Length);
+            File.WriteAllBytes(Path.Combine(folder, name + ".bmp"), file);
+        }
+
+        private static byte[] WetShown(byte[][] made, int wide, int high)
+        {
+            var shown = new byte[wide * high * 4];
             for (int n = 0; n < wide * high; n++)
             {
                 float up = made[1][n * 4 + 1] / 127.5f - 1f, side = made[1][n * 4] / 127.5f - 1f, gloss = made[1][n * 4 + 3] / 255f, ao = made[2][n * 4] / 255f;
                 float light = made[2][n * 4 + 3] == 0 ? 0f : (0.55f + 0.3f * up + 0.15f * side) * ao, shine = made[2][n * 4 + 3] == 0 ? 0.7f : gloss * gloss * (0.25f + 0.2f * up) * ao;
                 for (int k = 0; k < 3; k++)
-                    file[54 + n * 4 + 2 - k] = (byte)MathHelper.Clamp(255f * (float)Math.Sqrt(Math.Max(made[0][n * 4 + k] / 255f * light + shine, 0f)), 0f, 255f);
+                    shown[n * 4 + 2 - k] = (byte)MathHelper.Clamp(255f * (float)Math.Sqrt(Math.Max(made[0][n * 4 + k] / 255f * light + shine, 0f)), 0f, 255f);
             }
-            File.WriteAllBytes(Path.Combine(folder, name + ".bmp"), file);
+            return shown;
         }
     }
 }

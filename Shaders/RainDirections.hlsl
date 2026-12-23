@@ -19,6 +19,7 @@ Texture3D<uint> FallPaths : register(t86);      // (FallLeft.hlsl)
 cbuffer FallSeen : register(b9)
 {
     float4 fallSeen[54];
+    float4 fallKept[6];     // for each grid, where it is kept how much of the rain of the last minutes has landed at each place about its blocks (WetField.cs): x its first byte, y places to a cell each way (0: it is not kept), z bytes to a row, w to a layer
 };
 #define FALL_SEEN 9
 

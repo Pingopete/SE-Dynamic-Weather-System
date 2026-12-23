@@ -2,8 +2,9 @@
 // a surface is drawn, of the one shared shadow (FallShadow.hlsl, which this goes with): so the wetting of floors and ground, and the puddles,
 // end where the rain ends, along the same slant the drops are seen to fall by. Nothing is kept place by place: what lies there at all is
 // kept by object and by area as before (Deposit.cs, GroundRecord.cs), and this is the share of it that this one place had.
+// (But for the blocks of the grids near by: there the share itself is summed place by place over the last minutes, WetField.cs, and FallKeptHere below reads it.)
 //
-// What lies there has been falling for minutes. So it goes by FALL_LASTING, the mean of the fall over most of a minute, and not by the gust of the
+// What lies there has been falling for minutes. So it goes by FALL_LASTING, a slow mean of the fall in the wind without its gusts, and not by the gust of the
 // moment; by how each grid went over the same time; and what stands over a place counts by how long it has stood there. Its edge is soft, the
 // wider the further up the roof is, as no two drops fall alike, and ragged like the edge of anything that has been splashed on.
 //
@@ -495,3 +496,36 @@ float FallLeft(float3 place, float3 normal, bool lands, out bool knows)
 
     return past * blocks;
 }
+
+#ifdef FALL_BY_MAPS
+// How much of the rain of the last minutes landed at each place of the air about a grid's blocks (WetField.cs, WetField.hlsl): what a surface of that grid asks before anything of
+// the above. The number is a byte: nought, a block; one and up to 254 more, the share.
+Buffer<float> FallKeptShares : register(t99);
+
+// `e`: the grid the place is part of; one for which this is kept (fallKept[e].y over nought). Of the eight places of air round about, each by how near it is, those that are not taken
+// up by a block. So nothing of the far side of a wall comes through it, nor of what is over a roof. `own`: the place in the grid's own metres, for a pattern that goes with it.
+float FallKeptHere(int e, float3 place, float3 normal, out float3 own)
+{
+    float4 kept = fallKept[e];
+    float3 n = FallTurned(e, normal) / fallSpeed[e].w, cell = FallInCells(e, place), most = (fallBox[e].xyz + 2.0) * kept.y - 1.001;
+    own = cell / fallSpeed[e].w;
+    cell += n * 0.03125;
+    float sum = 0.0, weight = 0.0;
+    // (The part that a face lies in may be taken up by the very block that has the face: then a place further out, as FallProjectedExposure does.)
+    [loop] for (int go = 0; go < 3 && weight < 0.05; go++)
+    {
+        float3 at = clamp((cell + 1.0) * kept.y - 0.5, 0.0, most), low = floor(at), part = at - low;
+        uint first = (uint)kept.x + (uint)low.x + (uint)low.y * (uint)kept.z + (uint)low.z * (uint)kept.w, row = (uint)kept.z, layer = (uint)kept.w;
+        float4 a = float4(FallKeptShares[first], FallKeptShares[first + 1], FallKeptShares[first + row], FallKeptShares[first + row + 1]);
+        first += layer;
+        float4 b = float4(FallKeptShares[first], FallKeptShares[first + 1], FallKeptShares[first + row], FallKeptShares[first + row + 1]);
+        float4 flat = float4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
+        float4 wa = a > 0.0 ? flat * (1.0 - part.z) : 0.0, wb = b > 0.0 ? flat * part.z : 0.0;
+        weight = dot(wa, 1.0) + dot(wb, 1.0);
+        sum = dot(wa, a) + dot(wb, b);
+        cell += n * 0.1875;
+    }
+    // (With no air at all to be found the place is shut in: dry.)
+    return weight < 0.05 ? 0.0 : saturate((sum / weight * 255.0 - 1.0) / 254.0);
+}
+#endif
