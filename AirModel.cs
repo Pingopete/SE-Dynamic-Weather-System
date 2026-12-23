@@ -83,7 +83,7 @@ namespace WeatherSurfaces
         public static float TryBack = 1f;                           // how much of what flows across the lines of pressure low down comes back higher up and carries that air
         public static float TryEvery = 4f;                          // it is carried once in so many steps
         public static float TryHighFrom = 0.3f, TryHighFull = 1f;   // fullness from which there is high cloud, and where it closes
-        public static float TryHighLift = 4f, TryHighTo = 1.15f, TryHighRest = 0.1f, TryHighRain = 1.2f, TryHighSink = 0.8f;
+        public static float TryHighLift = 4f, TryHighTo = 1.15f, TryHighRest = 0.1f, TryHighRain = 1.2f, TryHighSink = 0.8f;      // (TryHighRest: at 0.25 air up there stood so near to the 0.3 where thin cloud begins that it hardly ever cleared)
         public static float TryRestBy = 0.6f;                       // what it dries towards goes by how full the planet's low air is on the mean, and is all of TryHighRest where that is so full
         public static float TryLevel = 0.3f, TryWave = 40f;         // radians: how far round waves even out its warmth where the planet turns the air little; and how fast those go, m/s on the stock radius (on another they go by the radius, as the winds' belts do)
         // the low water and the low sheets
@@ -108,7 +108,7 @@ namespace WeatherSurfaces
         // the storms and the air they stand on (AirModel.StormsTook)
         public static float TryClimb = 720f, TryRise = 600f;        // s, at the stock depth: how long the air of a tower is on its way up (a storm goes by the air that went into it then, not by the air of this moment); and the same for how strongly the air rises that the cells are told of
         public static float TryAloft = 1f;                          // share of the low air's water that a storm's downdraughts turn over which goes up into the air above, where it stands (it was lost before)
-        public static float TryRuns = 0.8f;                         // how fast air that runs together low down fills the air above it: as fast as air that sinks dries it (TryHighSink)
+        public static float TryRuns = 0.8f;                         // how fast air that runs together low down fills the air above it: as fast as air that sinks dries it (TryHighSink). It is what gives the equator its cloud (any cloud there 42 to 44 %, at 25 to 35 degrees 44 to 40)
         public static float TryShare = 1f;                          // broad lift fills the air by a share of what it holds (dry air stays dry), and not by the same everywhere
         public static float TryPool = 9f, TryDries = 0.3f;          // K of the cold air under a storm at the most, and the share of the low air's water that its downdraughts take
         public static float TryGust = 1.5f, TryGustEdge = 3f;       // rising air where that cold air pushes out under the warm, and how steeply it has to end for all of it (K a km, on planets up to the stock radius: Rims)
