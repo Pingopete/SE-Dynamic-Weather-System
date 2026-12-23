@@ -439,7 +439,10 @@ namespace WeatherSurfaces
                 Monitor.TryEnter(model.Stepping, 500, ref held);
                 byte[] state = held ? model.Pack() : null;
                 if (state != null)
+                {
                     ReloadRecord.Leave("model", state);
+                    model.LeaveHigh();
+                }
                 else if (held)
                     Plugin.Log("Weather model: the new weather had not begun yet; there is nothing to hand on.");
                 else
@@ -1218,6 +1221,7 @@ namespace WeatherSurfaces
                     kept = null;
                 }
 
+                kept?.TakeHighBack();
                 if (kept == null)
                     Plugin.Log("Weather model: the weather left by the copy of the plugin before is not taken up (" + why + "). It begins afresh.");
                 return kept;

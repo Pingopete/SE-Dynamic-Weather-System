@@ -47,6 +47,7 @@ namespace WeatherSurfaces
             public double Weather, World, Rate;     // the sun's clock beside the weather's (AirSun)
             public bool Told;                       // the conditions were given out after it,
             public bool Looked;                     // and they were told from what FindOut found, not from what the step itself did
+            public bool Eased;                      // (in a save) the high sheet in them went on from the step before (WeatherMap.KeepHigh.cs)
         }
 
         // A planet's new weather as it was seen at one moment. Nothing writes to it once it is made.
@@ -58,6 +59,7 @@ namespace WeatherSurfaces
             public double Shown, World;             // what the clock that is shown stood at, and the world's
             public AirState From;                   // the model's state some steps before that,
             public StepTaken[] Steps;               // and the steps from the one it was copied after to the newest that had been given out
+            public HighTold High;                   // the high sheet as it was shown at the first of those that are given out again (null: as the model has it)
 
             public void Write(BinaryWriter to)
             {
@@ -73,6 +75,7 @@ namespace WeatherSurfaces
                 }
 
                 From.Write(to);
+                WriteHighs(to, this);       // (last: a build from before it was kept does not look for it)
             }
 
             public static SeenWeather Read(BinaryReader from)
@@ -95,6 +98,7 @@ namespace WeatherSurfaces
                         Told = from.ReadBoolean(), Looked = from.ReadBoolean()
                     };
                 seen.From = AirState.Read(from);
+                ReadHighs(from, seen);
                 return seen;
             }
 
@@ -250,7 +254,7 @@ namespace WeatherSurfaces
                 return new SeenWeather
                 {
                     Key = _key, Seed = _seed, Radius = _radius, Span = _span, LowShare = _lowShare, LowGround = _lowGround, Ordinary = _ordinary,
-                    Shown = view.Clock, World = WorldNow, From = from, Steps = steps
+                    Shown = view.Clock, World = WorldNow, From = from, Steps = steps, High = HighOf(steps)
                 };
             }
         }
@@ -335,6 +339,7 @@ namespace WeatherSurfaces
             }
 
             // The steps since, each just as it was taken, and the conditions that were there to be shown.
+            TakeUpHigh(seen.High);
             var before = new List<Conditions>();
             int again = 0;
             bool alike = true;
@@ -365,6 +370,7 @@ namespace WeatherSurfaces
                     {
                         Conditions told = Conditions.Blank();
                         FillNew(told);
+                        EaseHigh(told.Cells, !step.Eased);
                         told.InOrder();
                         before.Add(told);
                         NoteTold();
@@ -376,6 +382,8 @@ namespace WeatherSurfaces
             lock (Stepping)
             {
                 _before = before;
+                if (seen.Steps.Length > 0 && !seen.Steps[seen.Steps.Length - 1].Eased)
+                    _cirrusTime = double.NaN;
                 _handedUse = Resolved.Now;
             }
 

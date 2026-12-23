@@ -1147,6 +1147,7 @@ static class StoreCheck
             string[] lines, back;
             string shown = WeatherMap.TestShown(), cells = WeatherMap.TestCells(place, out lines);
             double world = WeatherMap.TestWorld;
+            Condition[][] atSave = WeatherMap.TestShownCells();
             Say("         at the save it is shown at " + shown);
             Say("         round the stormiest place there are " + cells);
             Save(session, "1");
@@ -1186,7 +1187,7 @@ static class StoreCheck
                 Expect(times + "it goes on from it", goesOn && said != null);
                 if (said != null) Say("         log: " + said.Substring(said.IndexOf("Weather model", StringComparison.Ordinal)).Trim() + " (On the game's thread it is read out of the file in " + read.ToString("0", c) + " ms; it is there to be seen after " + took.ToString("0", c) + ".)");
                 Expect("   what is shown is the same to the bit: the clock, and the conditions of the steps on either side of it", again == shown);
-                if (again != shown) Say("         it is shown at " + again);
+                if (again != shown) Say("         it is shown at " + again + "; what is apart: " + WeatherMap.TestApart(atSave));
                 Expect("   there are the same cells round that place, each of them to the bit (" + cellsBack + ")", cellsBack == cells);
                 if (visit == 1) Two("the cells there that rain hardest:", lines, back, 4);
                 WeatherMap.TestPassTo(after);
@@ -1203,6 +1204,32 @@ static class StoreCheck
             Come(folder, "New weather", out session);
             WorldAt(world);
             Expect("loaded over the running world from the game's own menu: it stands as in the save, and not as it had come to stand", WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells && Same(File.ReadAllBytes(Ours(folder)), file));
+
+            // The same world saved by a build that did not keep the high sheet's past (before 22 December 2026): nothing is lost but that, and the next save has it.
+            string earlier = World("Saved before");
+            WeatherMap.TestWithoutHigh = true;
+            Come(earlier, "Saved before", out session);
+            WorldAt(world);
+            WeatherMap.TestLeave();
+            Load(folder, "New weather", 1.0);
+            WorldStore.Update();
+            WorldAt(world);
+            WeatherMap.TestCome();
+            CopyOf(MySession.Static, "2", "Saved before").Save(null, null, null);
+            WeatherMap.TestWithoutHigh = false;
+            byte[] less = FileOf(Ours(earlier)).Sections.First(one => one.Name == Air(earlier)).Unpacked(out why);
+            WorldFile.Section small = FileOf(Ours(earlier)).Sections.First(one => one.Name == Air(earlier));
+            Leave();
+            WeatherMap.TestLeave();
+            int asideWas = Aside();
+            Come(earlier, "Saved before", out session);
+            WorldAt(world);
+            Expect("saved without the high sheet's past, as builds before it did: it goes on from it, the clock and the cells the same, and nothing is set aside", WeatherMap.TestCome() && WeatherMap.TestShown().StartsWith(shown.Substring(0, shown.IndexOf(" between"))) && WeatherMap.TestCells(place, out back) == cells && Aside() == asideWas);
+            Say("         what is apart: " + WeatherMap.TestApart(atSave));
+            Say("         the high sheet's past is " + (plain.Length - less.Length) + " bytes of the " + plain.Length + ", and packed " + (section.Bytes.Length - small.Bytes.Length) + " of " + section.Bytes.Length);
+            Expect("   and what was saved without it is the beginning of what is saved with it, so that a build from before it reads that one as it reads its own", less.SequenceEqual(plain.Take(less.Length)));
+            WeatherMap.TestPassTo(after);
+            Expect("   40 steps on the model stands where it stood without the break", WeatherMap.TestState() == later);
 
             // Saved as another world, the moment it has been loaded.
             Leave();

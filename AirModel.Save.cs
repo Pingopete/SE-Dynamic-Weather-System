@@ -156,7 +156,7 @@ namespace WeatherSurfaces
         // bytes are put apart: all the lowest, then all the next. The file's own packing makes a third less of that than of
         // the numbers as they stand, and they come back to the last bit.
 
-        private static void Put(BinaryWriter to, float[] field)
+        internal static void Put(BinaryWriter to, float[] field)
         {
             int count = field.Length, was = 0;
             var bytes = new byte[count * 4];
@@ -182,7 +182,7 @@ namespace WeatherSurfaces
             to.Write(bytes);
         }
 
-        private static float[] Get(BinaryReader from)
+        internal static float[] Get(BinaryReader from)
         {
             int count = from.ReadInt32(), was = 0;
             if (count < 0 || count > 1 << 24)

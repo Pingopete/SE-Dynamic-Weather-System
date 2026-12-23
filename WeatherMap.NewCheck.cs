@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -360,6 +361,7 @@ namespace WeatherSurfaces
                 WeatherState.SkySpeed = 0f;
                 Thread.Sleep(700);
                 string stands = TestShown();
+                Condition[][] cells = TestShownCells();
                 var kept = (SeenWeather)CopySeen(here._key, here._seed);
                 var bytes = new MemoryStream();
                 kept.Write(new BinaryWriter(bytes));
@@ -374,9 +376,36 @@ namespace WeatherSurfaces
                 Task.Factory.StartNew(() => back.Run(again, back._seed, true), TaskCreationOptions.LongRunning);
                 there = Until(() => Told(back), 30.0);
                 took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
-                Line(there && TestShown() == stands, "a planet left and come back to is seen as it was, to the bit (" + (bytes.Length / 1048576.0).ToString("0.0", c) + " MB, " + kept.Steps.Length + " steps), after " + took.ToString("0.00", c) + " s");
+                bool same = there && TestShown() == stands;
+                if (!same)
+                    said.Append("         what is apart: " + TestApart(cells) + "\n");
+                Line(same, "a planet left and come back to is seen as it was, to the bit (" + (bytes.Length / 1048576.0).ToString("0.0", c) + " MB, " + kept.Steps.Length + " steps), after " + took.ToString("0.00", c) + " s");
                 using (ConditionsView now = Conditions.Take())
                     Line(now.Weather, "(" + Conditions.Keeps() + ")");
+
+                // A hot reload: the newest step is told again. The high sheet in it is still on its way to where the model has it, and goes on from there.
+                Vector3[] high = back._high.Ice;
+                Monitor.Enter(back.Stepping);
+                byte[] state = back.Pack();
+                back.LeaveHigh();
+                Monitor.Exit(back.Stepping);
+                _generation++;
+                ReloadRecord.Send();
+                ReloadRecord.Arrive();
+                WeatherMap next = Unpack(state, out string whyNot), bare = Unpack(state, out whyNot);
+                next._name = back._name;
+                next.TakeHighBack();
+                _now = next;
+                Conditions.Clear();
+                int third = _generation;
+                Task.Factory.StartNew(() => next.Run(third, next._seed, true), TaskCreationOptions.LongRunning);
+                there = Until(() => Told(next), 30.0);
+                double Way(Condition[] one) => Enumerable.Range(0, FN).Max(at => Math.Abs((double)one[at].High - high[at].X));
+                var had = Conditions.Blank();
+                bare.FillNew(had);
+                had.InOrder();
+                double gone = there ? Way(TestShownCells()[1]) : double.NaN, without = Way(had.Cells);
+                Line(gone == 0.0 && without > 0.0, "after a hot reload the high cloud of the newest step is as it was told, to the bit (" + gone.ToString("0.0000", c) + " apart at the most; without what was handed on for it, it would be " + without.ToString("0.0000", c) + " off)");
             }
             finally
             {
