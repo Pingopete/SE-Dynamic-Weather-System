@@ -119,7 +119,7 @@ MapFarOut PSFarLate(MapV i)
     }
     uint steps = (uint)clamp(ceil(slid * 0.5), 1.0, 12.0);
     float t = 1.0 / least, was = 0.0, wasT = 1.0 / most;
-    bool had = false, seen = false;
+    bool had = false, behind = false;
     [loop] for (uint k = 0u; k <= steps; k++)
     {
         float now = 1.0 / lerp(most, least, k / (float)steps);
@@ -136,27 +136,31 @@ MapFarOut PSFarLate(MapV i)
         float hides = StoreLight.SampleLevel(Smooth, uv, 1.0).a;
         [branch] if (hides > 0.01)
         {
-            seen = true;
             float stands = 1000.0 * StoreDistance.SampleLevel(Smooth, uv, 1.0).r / hides;
             float beyond = dirs ? off - stands : off + stands;           // over 0: the line is behind this cloud here
-            if (beyond >= 0.0)
+            // In the photograph beside: cloud that stands well before where the line was at the last look, and was not on it there, is come upon from behind. (Most of all at the first look: the photograph beside may begin
+            // nearer than the line does, and what it holds before that the near rays have. Taken for a hit it stood in lone white specks over clear ground.)
+            behind = beyond >= 0.0 && !had && tile != l.tile && (behind || now - beyond < 0.95 * wasT);
+            [branch] if (beyond >= 0.0 && !behind)
             {
                 // Between the last look, which was before the cloud, and this one; with nothing at the last one, at the cloud's own distance.
                 t = had ? lerp(wasT, now, saturate(was / min(was - beyond, -1e-3))) : max(wasT, now - beyond);
                 break;
             }
-            was = beyond;
-            had = true;
-            t = now - beyond;
+            [branch] if (!behind)
+            {
+                was = beyond;
+                had = true;
+                t = now - beyond;
+            }
         }
         else
         {
-            had = false;
+            had = behind = false;
         }
         wasT = now;
     }
-    // Nothing on the whole way: nothing is shown. (Looked up once more at its end all the same, a place that came to lie a hair over the tile's edge was read in the photograph beside, and lone white specks stood over clear ground.)
-    [branch] if (!seen)
+    [branch] if (behind)
     {
         MapFarOut none;
         none.light = 0.0;
