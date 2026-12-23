@@ -74,7 +74,8 @@ float Snow(float2 p, float t)
     // (Never less than nothing, no edge where it comes to that, and nothing of all this where next to nothing lies.)
     lies = lerp(open, lies, saturate(deep / 0.03));
     lies = 0.5 * (lies + sqrt(lies * lies + 0.0001)) - 0.005;
-    return lies + SnowPressed(p, t, lies);
+    // (Pressed snow stays snow: a thin hard layer is left under a foot, or the smooth painted ground would look out with an edge round it.)
+    return max(lies + SnowPressed(p, t, lies), min(lies * 0.35, 0.018));
 }
 
 RWTexture2DArray<float> TopTo : register(u0);
@@ -90,7 +91,7 @@ RWTexture2DArray<float> TopTo : register(u0);
     [branch] if (lies > 0.002)
     {
         float s0, s1, s2, s3, even = SnowGroundHigh(p + float2(0.4, 0.15), s0) + SnowGroundHigh(p + float2(-0.15, 0.4), s1) + SnowGroundHigh(p - float2(0.4, 0.15), s2) + SnowGroundHigh(p - float2(-0.15, 0.4), s3);
-        if (min(min(s0, s1), min(s2, s3)) > 0.0) bed = lerp(mesh, max(0.25 * even, mesh - 0.6 * lies), saturate(lies / 0.10));
+        if (min(min(s0, s1), min(s2, s3)) > 0.0) bed = lerp(mesh, max(0.25 * even, mesh - 0.6 * lies), saturate(lies / 0.045));
     }
     // (Where the ground is not known there is no telling: a place well under everything, which the sheet has gone down from long before.)
     if (sure <= 0.0) mesh = bed = mesh - 0.2;
@@ -142,7 +143,9 @@ float3 SnowWay(float2 p, float far, float2 dx, float2 dy)
     [unroll] for (int k = 0; k < 2; k++)
     {
         float l = whole + k, t = SNOW_FINEST * exp2(l);
-        slope += (k == 0 ? 1.0 - next : next) * float2(Top(p + float2(t, 0), l) - Top(p - float2(t, 0), l), Top(p + float2(0, t), l) - Top(p - float2(0, t), l)) / (2.0 * t);
+        // (One and a half cells to each side, where each look is the mean of two: with one a steep rim goes in teeth.)
+        float d = 1.5 * t;
+        slope += (k == 0 ? 1.0 - next : next) * float2(Top(p + float2(d, 0), l) - Top(p - float2(d, 0), l), Top(p + float2(0, d), l) - Top(p - float2(0, d), l)) / (2.0 * d);
     }
     return normalize(float3(-slope, 1.0));
 }
