@@ -108,7 +108,7 @@ namespace WeatherSurfaces
             // storms: on a front's line, in a low, on mountains, within one large patch and two hours of where another storm began
             double onFront = 0, inLow = 0, onHigh = 0, storms = 0, again = 0, begun = 0;
             var starts = new List<KeyValuePair<double, Vector3>>();
-            var known = new HashSet<long>();
+            var known = new HashSet<long>(); var equator = new double[2, 3]; var begins = new StringBuilder("clock,x,y,z,kind,patch,round,radius,gust\n");
             double budgetTime = 0;
             var daily = new List<double>();     // thunder heard at 0-10 day by day
             double lowCount = 0;
@@ -117,7 +117,7 @@ namespace WeatherSurfaces
             var means = new double[13]; double lowsSeen = 0, lowsFull = 0; var course = new StringBuilder("day damp warm soil highdamp highwarm cover highcover lows breaks>1.35 rises>2.9 damp0-15 damp15-35 damp35-90\n");
             for (int n = 1; n <= steps; n++)
             {
-                air.Tally = n % 2 == 0 ? tally : null;
+                air.Tally = n % 7 == 0 ? tally : null;       // (these steps go in the plain form, which takes three times as long; a day is 120 steps, so every hour of it comes round)
                 map.Followed(1, 1);
                 air.Tally = null;
                 {
@@ -145,6 +145,7 @@ namespace WeatherSurfaces
                     dayLooks++;
                     for (int i = 0; i < Globe.N; i++) { int ci = (i / Globe.W >> 2) * Globe.CW + (i % Globe.W >> 2); dayMean[ci] += told[i].Low; dayMean[Globe.CN + ci] += told[i].High; dayMean[2 * Globe.CN + ci] += told[i].Low > 0.5f && told[i].Layered > 0.5f || told[i].Low > 0.875f ? 1f : 0f; }
                     if (looks % 3 == 0) SatFields(air, told, places, count, sunNow);
+                    if (looks % 3 == 0) for (int i = 0; i < Globe.N; i++) { double la = Math.Abs(Globe.Lat[i / Globe.W]) * 57.29578; if (la >= 10) continue; double a = Globe.Cos[i / Globe.W]; int k = air.Arid[i] < 0.2f ? 0 : 1; equator[k, 0] += a; equator[k, 1] += a * (1.0 - (1.0 - told[i].Low) * (1.0 - told[i].High)); equator[k, 2] += a * told[i].Low; }
                     field.Make(view, air.Clock);
                     rule.Find(field, Vector3.Up, reach, set);
                     SatCellsOf(air, told, set, places, count, scale, sunNow);
@@ -175,6 +176,7 @@ namespace WeatherSurfaces
                             if (known.Add(key))
                             {
                                 Vector3 where = cell.Way;
+                                begins.Append(FormattableString.Invariant($"{air.Clock:0},{where.X:0.00000},{where.Y:0.00000},{where.Z:0.00000},{kind},{cell.Patch},{cell.Round},{cell.Radius:0},{air.Gust[at]:0.00}\n"));
                                 begun++;
                                 if (starts.Any(s => air.Clock - s.Key < 3600.0 && (s.Value - where).Length() * map._radius < 9000f)) again++;
                                 starts.Add(new KeyValuePair<double, Vector3>(air.Clock, cell.Way));
@@ -183,7 +185,19 @@ namespace WeatherSurfaces
                 }
             }
 
-            dayFile.Dispose();
+            dayFile.Dispose(); File.WriteAllText(Path.Combine(into, "begins.csv"), begins.ToString());
+            // How often a storm would begin beside another if storms had nothing to do with each other: the same storms, looked for among those that began at the same hour of other days.
+            double chance = 0; int chances = 0;
+            foreach (var one in starts)
+            {
+                double p = 0; int asked1 = 0;
+                for (int k = -(int)days; k <= (int)days; k++)
+                {
+                    double at = one.Key + k * day; if (k == 0 || at < starts[0].Key || at > starts[starts.Count - 1].Key) continue;
+                    asked1++; if (starts.Any(s => at - s.Key >= 0 && at - s.Key < 3600.0 && (s.Value - one.Value).Length() * map._radius < 9000f)) p++;
+                }
+                if (asked1 > 0) { chance += p / asked1; chances++; }
+            }
             string challenge = "\nchallenge: lows at the cap of size % " + (100 * lowsFull / Math.Max(lowsSeen, 1)).ToString("0.0", c) + "\n";
             var csv = new StringBuilder("run,place,what,value\n");
             var text = new StringBuilder();
@@ -202,14 +216,15 @@ namespace WeatherSurfaces
             Both("of 100 heaps dry", 100 * count.Dry / heaps); Both("of 100 heaps shower", 100 * count.Wet / heaps); Both("of 100 heaps thunder", 100 * count.Flash / heaps);
             Both("lightning lasts min", flashing.Life(one => true) / 60.0);
             Both("storms on fronts %", 100 * onFront / storms); Both("storms in lows %", 100 * inLow / storms); Both("storms on mountains %", 100 * onHigh / storms);
-            Both("storms begun within 9 km and an hour of another %", 100 * again / Math.Max(begun, 1)); Both("storms begun a day", begun / days); Both("lows at a time", lowCount / looks);
+            Both("storms begun within 9 km and an hour of another %", 100 * again / Math.Max(begun, 1)); Both("chance of that %", 100 * chance / Math.Max(chances, 1)); Both("any cloud at 0-10 off the desert %", 100 * equator[0, 1] / equator[0, 0]); Both("any cloud at 0-10 over desert %", 100 * equator[1, 1] / Math.Max(equator[1, 0], 1e-9)); Both("low cloud at 0-10 off the desert %", 100 * equator[0, 2] / equator[0, 0]); Both("desert at 0-10 %", 100 * equator[1, 0] / (equator[0, 0] + equator[1, 0]));
+            Both("storms begun a day", begun / days); Both("lows at a time", lowCount / looks);
             text.Append("storms at a time by hour: ").Append(string.Join(" ", hs.Select(v => (v / looks).ToString("0.00", c)))).Append('\n');
             for (int h = 0; h < 24; h++) Put("hour " + h, "storms at a time", hs[h] / looks);
-            foreach (int k in new[] { 9, 8, 10, 12, 13, 0, 3, 4, 5, 6 }) Both(SatShares[k] + " %", 100.0 * count.Share[0, k] / places.Area[0] / count.Looks);
+            foreach (int k in new[] { 9, 8, 10, 12, 13, 0, 1, 2, 3, 4, 5, 6 }) Both(SatShares[k] + " %", 100.0 * count.Share[0, k] / places.Area[0] / count.Looks);
             text.Append("\nany cloud % by 5 degrees: ").Append(string.Join(" ", Enumerable.Range(0, 18).Select(b => (100 * count.Narrow[b, 1] / count.Narrow[b, 0]).ToString("0", c))));
             text.Append("\nhigh cloud % by 5 degrees: ").Append(string.Join(" ", Enumerable.Range(0, 18).Select(b => (100 * count.Narrow[b, 2] / count.Narrow[b, 0]).ToString("0", c))));
             text.Append("\nstorms at a time by 5 degrees: ").Append(string.Join(" ", Enumerable.Range(0, 18).Select(b => (count.Narrow[b, 7] / looks).ToString("0.00", c)))).Append('\n');
-            for (int b = 0; b < 18; b++) { Put("lat " + 5 * b, "any cloud %", 100 * count.Narrow[b, 1] / count.Narrow[b, 0]); Put("lat " + 5 * b, "high cloud %", 100 * count.Narrow[b, 2] / count.Narrow[b, 0]); Put("lat " + 5 * b, "storms at a time", count.Narrow[b, 7] / looks); }
+            for (int b = 0; b < 18; b++) { Put("lat " + 5 * b, "any cloud %", 100 * count.Narrow[b, 1] / count.Narrow[b, 0]); Put("lat " + 5 * b, "high cloud %", 100 * count.Narrow[b, 2] / count.Narrow[b, 0]); Put("lat " + 5 * b, "low cloud %", 100 * count.Narrow[b, 8] / count.Narrow[b, 0]); Put("lat " + 5 * b, "storms at a time", count.Narrow[b, 7] / looks); }
             text.Append("\nstorms per 1000 km2, by scope: ").Append(string.Join("; ", Enumerable.Range(0, SatScopes).Where(k => k == 0 || k > SatBelts).Select(k => SatScopeName(k) + " " + (1000.0 * count.Cells[k, 4] / Math.Max(places.Area[k], 1e-6) / looks).ToString("0.000", c)))).Append('\n');
             foreach (int k in Enumerable.Range(1 + SatBelts + SatBelts / 2, SatHeights + SatGrounds)) { Put(SatScopeName(k), "storms per 1000 km2", 1000.0 * count.Cells[k, 4] / Math.Max(places.Area[k], 1e-6) / looks); Put(SatScopeName(k), "storms' share %", 100.0 * count.Cells[k, 4] / Math.Max(count.Cells[0, 4], 1e-6)); }
             text.Append("\nlarge cells by belt: all | strong enough for the lid % | air goes on % | both % | flashing %\n");
