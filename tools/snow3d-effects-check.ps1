@@ -2,6 +2,7 @@
 # by the survey's height as it was and by the snow's own.
 #   -What  pictures (without, before, now), told (what the walk takes for its ground at what is seen, and what the processor is told), times (at 3840 x 2160's share of rays), film, filmbefore
 #   -Views, -Skies, -Depths, -Size  as in snow3d-draw-check.ps1.   -Hardware  on the graphics card (through card.ps1)
+#   -Tried <file>  other texts of the walk to be timed beside it (SnowDeepStands.Test.cs)
 # The last line is SNOW EFFECTS CHECK PASSED or SNOW EFFECTS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -14,6 +15,7 @@ param(
     [string]$Size = "1920x1080",
     [string]$Settings = (Join-Path $PSScriptRoot "..\presets\baseline-2026-12-05.txt"),
     [string]$SettingsFile = "",
+    [string]$Tried = "",
     [string[]]$Set = @(),
     [switch]$Hardware, [switch]$Software
 )
@@ -81,6 +83,7 @@ $sky = $plugin.GetType("WeatherSurfaces.Sky")
 function Put($name, $value) { $sky.GetField($name, $all).SetValue($null, $value) }
 if ($sky.GetField("TestRain", $all).GetValue($null) -le 0) { Put "TestRain" ([float]1) }
 Put "TestStandsOn" ([float]1); Put "TestDropsTrue" ([float]1); Put "TestSplashOut" ([string](Resolve-Path $Folder).Path); Put "TestHardware" ([float]$(if ($Hardware) { 1 } else { 0 }))
+if ($Tried) { Put "TestStandsTried" ([IO.File]::ReadAllText((Resolve-Path $Tried).Path).Replace("`r`n", "`n").Trim()) }
 Put "TestStandsWhat" $What; Put "TestStandsViews" $Views; Put "TestStandsSkies" $Skies; Put "TestStandsDepths" $Depths; Put "TestStandsSize" $Size
 Put "TestStandsShaders" ([string](Resolve-Path (Join-Path $PSScriptRoot "..\Shaders")).Path); Put "TestStandsSettings" ([IO.File]::ReadAllText((Resolve-Path $Settings).Path))
 Put "TestStandsContent" ([string](Join-Path (Split-Path $GameBin) "Content"))

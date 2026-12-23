@@ -43,22 +43,3 @@ float SurveyOver(float3 q)
     return any(at < 0.01) || any(at > 0.99) || high < -3000.0 ? 1e6 : over;
 }
 static const float StandsLow = 9.0;                    // how thick the lowest streamers are, against the blown snow over them
-
-// The gust at a place, by the very sums of WsGustAll. Its two larger sizes (cells of 128 and 32 m) hardly change from one look to the next: a walk that takes three or more close together asks for them at its two ends
-// (standsLarge) and has what lies between from there. The noise is the dearest thing in the walk, and this pays for looking up the snow's height.
-static float2 standsLarge = 0.0;
-static bool standsJoined = false;
-float2 StandsLargeOf(float3 p) { return float2(WsGustFast(p / 128.0, 32u), WsGustFast(p / 32.0, 128u)); }
-float StandsGust(float3 p, float gain)
-{
-    float2 two = standsLarge;
-    [branch] if (!standsJoined)
-        two = StandsLargeOf(p);
-    float signal = clamp((0.6 * two.x + 0.4 * two.y + 0.8 * max(gain, 0.0) * (two.y - two.x) - 0.5) * 3.0, -1.0, 1.0);
-    [branch] if (gustSmall.w > 0.0)
-    {
-        wsPocket = WsGustPocket(p - herePos.xyz + gusty.xyz, gustSmall.xyz, gustAlong.xyz, gustUp.xyz);
-        signal = WsGustRide(signal, wsPocket, gustSmall.w);
-    }
-    return signal;
-}

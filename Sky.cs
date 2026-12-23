@@ -2007,11 +2007,7 @@ float DriftDepth(float lift, float loose, float age, out float down)
 float Drift(float3 q, float over, float loose, float gain, float age)
 {
     float3 set = q + herePos.xyz - gusty.xyz;
-#ifdef SNOW_STANDS
-    float lift = LiftFrom(drifty2.y * (1.0 + gain) * max(0.1, 1.0 + gusty.w * StandsGust(set, gain)));
-#else
     float lift = DriftLifts(set, gain);
-#endif
     float lifts = lift * loose;
     if (lifts <= 0.01)
         return 0.0;
@@ -2071,14 +2067,6 @@ void DriftGather(float t, float thick, float limit, inout float through, inout f
     through *= 1.0 - took;
 }
 
-#ifdef SNOW_STANDS
-// The larger gusts on the ground under a place of the walk.
-float2 StandsLargeAt(float3 q, float3 aloft)
-{
-    float over = SurveyOver(q);
-    return StandsLargeOf(q - aloft * (abs(over) < 50.0 ? over : 0.0) + herePos.xyz - gusty.xyz);
-}
-#endif
 void DriftWalk(VOut i, float3 dir, float solid)
 {
     // (Only round the camera. It was drawn on all the ground in sight, and on a mountain some kilometres off each of its
@@ -2114,10 +2102,6 @@ void DriftWalk(VOut i, float3 dir, float solid)
         // samples. At 570 m one stratum can be 43 m deep. One noisy sample
         // for its full thickness gave neighbouring rays very different mass.
         float unit = last / (26.0 * 26.0);
-#ifdef SNOW_STANDS
-        float2 large0 = 0.0, large1 = 0.0;
-        int had = -2;
-#endif
         [loop] for (int k = 0; k < 26 && through > 0.005; k++)
         {
             float pace = unit * (2.0 * k + 1.0);
@@ -2135,25 +2119,12 @@ void DriftWalk(VOut i, float3 dir, float solid)
 
             int parts = (int)clamp(ceil(pace / lerp(10.0, 2.2, LocalWeight(start))), 1.0, 4.0);
             float stepSize = pace / parts;
-#ifdef SNOW_STANDS
-            standsJoined = parts >= 3;
-            [branch] if (standsJoined)
-            {
-                large0 = large1;
-                [branch] if (had != k - 1) large0 = StandsLargeAt(dir * start, aloft);
-                large1 = StandsLargeAt(dir * (start + pace), aloft);
-                had = k;
-            }
-#endif
             [loop] for (int j = 0; j < parts && through > 0.005; ++j)
             {
                 float t = start + (j + 0.25 + 0.50 * frac(grain + (k + j) * 0.61803399)) * stepSize;
                 float3 q = dir * t;
                 float age, over = OverLayer(q, true, loose, gain, age);
                 if (loose <= 0.05 || over > deepest || over < bottom) continue;
-#ifdef SNOW_STANDS
-                standsLarge = lerp(large0, large1, (t - start) / pace);
-#endif
                 DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * stepSize, limit, through, gathered, middle, first, dir, lighting);
             }
         }
@@ -2166,15 +2137,6 @@ void DriftWalk(VOut i, float3 dir, float solid)
         int count = (int)clamp(ceil(0.6 * fine / lerp(8.0, 2.0, LocalWeight(last))), 4.0, 7.0);     // (fewer do as well, where they stand closer together towards the surface)
 #else
         int count = (int)clamp(ceil(fine / lerp(8.0, 2.0, LocalWeight(last))), 5.0, 12.0);
-#endif
-#ifdef SNOW_STANDS
-        float2 fine0 = 0.0, fine1 = 0.0;
-        standsJoined = fine < 16.0;
-        [branch] if (standsJoined)
-        {
-            fine0 = StandsLargeAt(dir * last, aloft);
-            fine1 = StandsLargeAt(dir * (last + fine), aloft);
-        }
 #endif
         [loop] for (int n = 0; n < count && through > 0.005; n++)
         {
@@ -2192,7 +2154,6 @@ void DriftWalk(VOut i, float3 dir, float solid)
                 continue;
 
 #ifdef SNOW_STANDS
-            standsLarge = lerp(fine0, fine1, (t - last) / fine);
             DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * pace, limit, through, gathered, middle, first, dir, lighting);
 #else
             DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * fine / count, limit, through, gathered, middle, first, dir, lighting);

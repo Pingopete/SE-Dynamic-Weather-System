@@ -49,6 +49,7 @@ float4 PSStandsTold(VOut i) : SV_Target
         internal sealed class StandsTest : IDisposable
         {
             private readonly Device _on;
+            private readonly List<(string Name, PixelShader With)> _tried = new List<(string, PixelShader)>();
             private readonly PixelShader _was, _is, _toldWas, _toldIs, _overIt;
             private readonly Buffer _light;
             private readonly BlendState _adds, _over;
@@ -64,6 +65,21 @@ float4 PSStandsTold(VOut i) : SV_Target
                 PixelShader Built(string text, string entry) { using (ShaderBin.Built one = ShaderBin.Compile(text, entry, "ps_5_0")) return new PixelShader(device, one.Bytecode); }
                 _was = Built(GustText + StandsTestText, "PSStandsBlown");
                 _is = Built(GustStandsText + StandsTestText, "PSStandsBlown");
+                // (For finding what the walk's time goes on: other texts of it, "name|this=>>that&&this=>>that;;name|...", timed beside it.)
+                foreach (string one in TestStandsTried.Split(new[] { ";;" }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string text = GustStandsText.Replace("\r\n", "\n");
+                    foreach (string edit in one.Substring(one.IndexOf('|') + 1).Split(new[] { "&&" }, StringSplitOptions.None))
+                    {
+                        string[] ab = edit.Split(new[] { "=>>" }, StringSplitOptions.None);
+                        if (!text.Contains(ab[0]))
+                            throw new InvalidOperationException("not in the text: " + ab[0]);
+                        text = text.Replace(ab[0], ab[1]);
+                    }
+
+                    _tried.Add((one.Substring(0, one.IndexOf('|')), Built(text + StandsTestText, "PSStandsBlown")));
+                }
+
                 _toldWas = Built(GustText + StandsTestText, "PSStandsTold");
                 _toldIs = Built(GustStandsText + StandsTestText, "PSStandsTold");
                 _overIt = Built(OverText, "PSOver");
@@ -204,14 +220,14 @@ float4 PSStandsTold(VOut i) : SV_Target
             /// <summary>What one frame of the walk takes on the card, by both ways, milliseconds: at as many places as the game walks it (a picture of 3840 x 2160: 640 x 360 with "Rain volume detail" at its top, CloudDrawNear.RainSized).</summary>
             public (double Was, double Is, double Map) Times(DeviceContext c, SnowFrame snow, ShaderResourceView depth, float tanX, float tanY, float near, Vector3 windAlong, float speed, double seconds, float strength, float eyeOver, int w, int h)
             {
-                double Of(bool stands)
+                double Of(bool stands, PixelShader by = null)
                 {
                     Sized(w, h);
                     Set(c, stands, depth, Numbers(snow, tanX, tanY, near, windAlong, speed, seconds, strength, eyeOver, 0), new StandsLight { Beam = new Vector4(1f, 1f, 1f, 1f) });
                     c.OutputMerger.SetBlendState(null);
                     c.OutputMerger.SetRenderTargets(_sumInto);
                     c.Rasterizer.SetViewport(0, 0, w, h);
-                    c.PixelShader.Set(stands ? _is : _was);
+                    c.PixelShader.Set(by ?? (stands ? _is : _was));
                     LightCheck.Timed(_on, 20, () => c.Draw(3, 0), null);
                     return LightCheck.Timed(_on, 120, () => c.Draw(3, 0), null);
                 }
@@ -226,6 +242,15 @@ float4 PSStandsTold(VOut i) : SV_Target
                     now.Add(Of(true));
                     c.ClearState();
                     map.Add(LightCheck.Timed(_on, 60, () => { SnowDeepStands.Begin(c); SnowDeepStands.Run(_on, c); }, null));
+                }
+
+                foreach ((string name, PixelShader with) in _tried)
+                {
+                    var one = new List<double>();
+                    for (int n = 0; n < 3; n++)
+                        one.Add(Of(true, with));
+                    one.Sort();
+                    TestSplashSaid += "    " + w + " wide, " + name + ": " + one[1].ToString("0.0000", CultureInfo.InvariantCulture) + "\n";
                 }
 
                 double Middle(List<double> of) { of.Sort(); return of[of.Count / 2]; }
@@ -262,7 +287,7 @@ float4 PSStandsTold(VOut i) : SV_Target
             finally { OverlayCheck.TestDevice = null; }
         }
 
-        public static string TestStandsContent = "";
+        public static string TestStandsContent = "", TestStandsTried = "";
     }
 
     internal static unsafe partial class OverlayCheck
@@ -362,7 +387,7 @@ float4 PSStandsTold(VOut i) : SV_Target
                 }
                 else if (what == "blown-times")
                 {
-                    foreach (Vector2I at in new[] { new Vector2I(640, 360), new Vector2I(1280, 720) })
+                    foreach (Vector2I at in new[] { new Vector2I(640, 360) })
                     {
                         var took = test.Times(c, snow, depthFrom, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver, at.X, at.Y);
                         say("  " + name + ", the walk at " + at.X + " x " + at.Y + ": before " + F(took.Was, "0.0000") + " ms, now " + F(took.Is, "0.0000") + "; the picture of the snow's height " + F(took.Map, "0.0000") + "; together more by " + F(took.Is - took.Was + took.Map, "0.0000"));
