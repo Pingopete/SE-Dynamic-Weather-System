@@ -4173,6 +4173,11 @@ Drawn PSDraw(VOut i)
                 float bolt = Bolt(dir, AsDrawn(flashAt[f].xyz), AsDrawn(flashTo[f].xyz), flashTo[f].w, flashHue[f].w, boltFar);
                 if (bolt > 0.002 && boltFar < solid)
                     added += lerp(flashHue[f].rgb, 1.0, 0.5) * (bolt * flashAt[f].w * 8.0 * ground.y * max(sunGives.r, max(sunGives.g, sunGives.b)) * air.a * (clouded && boltFar > cloudAt ? through : 1.0));
+#ifdef NEAR_STRUCK
+                // (Its glow goes on for ever, fainter and fainter. What it still is where it is cut off is taken from all of it, or a bolt near by stood in a pale band with hard sides.)
+                if (bolt > 0.002 && boltFar < solid)
+                    added -= lerp(flashHue[f].rgb, 1.0, 0.5) * (0.002 * flashAt[f].w * 8.0 * ground.y * max(sunGives.r, max(sunGives.g, sunGives.b)) * air.a * (clouded && boltFar > cloudAt ? through : 1.0));
+#endif
             }
         }
 
