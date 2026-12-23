@@ -18,6 +18,7 @@ namespace WeatherSurfaces
             ok &= Check(sb, "box with one wall block missing: nothing inside stays sealed", OpenBox());
             ok &= Check(sb, "sliced flood gives the same map as an unsliced one", SlicedMatchesWhole());
             ok &= Check(sb, "ground: the planet's snow is told by its name, and ice, salt and pale rock are not taken for it", SnowByName());
+            ok &= Check(sb, "ground: the game's table of ground materials takes that number, and nothing else of it changes", SnowGround.Test());
             ok &= Check(sb, "position-to-cell rows land on the right cell", RowsHitRightCell());
             ok &= Check(sb, "build-up: the side facing the flow fills, then drains after turning away", TurningObject());
             ok &= Check(sb, "build-up: still air fills only the top; wind adds the windward side", FlowDirections());

@@ -94,7 +94,7 @@ namespace WeatherSurfaces
         {
             _say("== every pixel by the lighting's own shader against the game's own, in every state of the lattices and under every sky (" + FewWide + " x " + FewHigh + ")");
             System.IO.Directory.CreateDirectory(folder);
-            const int wide = FewWide, high = FewHigh;
+            int wide = FewWide, high = FewHigh;
             const double near = 0.05;
             DeviceContext c = device.ImmediateContext;
             byte[] code = ShaderOverride.LightingAsPatched(vanilla, System.IO.Path.Combine(folder, "staging")), asking, fetching;
@@ -169,8 +169,10 @@ namespace WeatherSurfaces
 
                 Buffer frame = null;
                 // `left`: 0 nothing left out; 1 the lattices not handed over (FrameTest.LatticeRead); 2 the sky's light not (FrameTest.SkyLight); 3 the lit sky blank, so that its alpha is nought.
-                void Put(DeviceContext to, PixelShader with, Buffer by, int left, int sky, RenderTargetView on, int w = wide, int h = high)
+                void Put(DeviceContext to, PixelShader with, Buffer by, int left, int sky, RenderTargetView on, int w = 0, int h = 0)
                 {
+                    w = w > 0 ? w : wide;
+                    h = h > 0 ? h : high;
                     to.Rasterizer.SetViewport(0, 0, w, h);
                     to.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                     to.VertexShader.Set(whole);

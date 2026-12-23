@@ -1780,14 +1780,14 @@ float2 WS_SnowFace(float3 camRel)
 // What of a pixel is snow, for the lighting (SnowLight.hlsli): in the one number of the game's picture of surfaces that nothing reads without several samples to a pixel (where it is
 // 1, or 0 for what is cut out by a mask). Four bits each: the lower, one more than how much snow of ours lies here, 0 to 14; the upper, how much of the planet's own snow is to be
 // seen, 0 to 15, or, on anything but the ground, 15 for a character. Only while the lighting is asked for it: else the number is left as the game has it, to the bit.
-static float wsLaidSnow = 0.0;
+static float wsLaidSnow = 0.0, wsLaidOver = 0.0;       // (our snow; and all we lay, dust too, which hides the planet's snow)
 
 void WS_MarkSnow(inout MaterialOutputInterface output, float own, float planets, bool terrain)
 {
 #ifndef MS_SAMPLE_COUNT
     [branch]
     if (ws_snowLight.w > 0.5 && max(own, planets) > 0.02)
-        output.coverage = 1 + (uint)(saturate(own) * 14.0 + 0.5) + 16 * (terrain ? (uint)(saturate(planets * (1.0 - own)) * 15.0 + 0.5) : WS_SKINNED ? 15 : 0);
+        output.coverage = 1 + (uint)(saturate(own) * 14.0 + 0.5) + 16 * (terrain ? (uint)(saturate(planets) * 15.0 + 0.5) : WS_SKINNED ? 15 : 0);
 #endif
 }
 
@@ -1984,6 +1984,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             float layerGloss;
             float opacity = WS_Layer(camRel, n, lies, loose, wet, shelter, crevice, snowFace, layerColor, layerGloss);
 
+            wsLaidOver = opacity;
             wsLaidSnow = opacity * (1.0 - WS_DustShare(lies));
 
             output.base_color = lerp(output.base_color, layerColor, opacity);
@@ -2163,7 +2164,7 @@ void WS_ApplyOverlay(PixelInterface pixel, inout MaterialOutputInterface output,
 // have as well.)
 void WS_MarkGround(inout MaterialOutputInterface output, float snow)
 {
-    WS_MarkSnow(output, wsLaidSnow, snow, true);
+    WS_MarkSnow(output, wsLaidSnow, snow * (1.0 - wsLaidOver), true);
 }
 
 void WS_ApplyTerrain(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal)

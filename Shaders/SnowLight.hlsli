@@ -122,7 +122,7 @@ float3 WS_SnowCell(float2 at, float2 facing, uint side, float size, float2 u, fl
     return hue * (point_ * lit * bright);
 }
 
-float3 WS_SnowGlints(int2 at, float3 place, float3 camRel, float3 view, float3 light, float kind, bool own)
+float3 WS_SnowGlints(int2 at, float3 place, float3 camRel, float3 view, float3 light, float kind)
 {
     // Which way the surface lies, from the depths beside it: the normal has the small detail of the snow in it, by which cells would be cut up.
     float3 steps[2];
@@ -183,8 +183,9 @@ float3 WS_SnowGlints(int2 at, float3 place, float3 camRel, float3 view, float3 l
     float level = clamp(log2(4.0 / max(least, 1e-3)), -10.0, 4.0), whole = floor(level), part = level - whole;
     float size = exp2(whole + 1.0);
     // (The chance of a glint in a cell, so that there is one in some eleven hundred pixels.)
-    // (They are not spread as stars are: here a patch of fresh hoar, there none.)
-    float many = area * size * size * 0.0045 * (1.0 + 0.8 * sin(on.x * 7.3 + 2.0 * sin(on.y * 5.1)) * sin(on.y * 8.9 + 2.0 * sin(on.x * 4.3)));
+    // (They are not spread as stars are: here a patch of fresh hoar, there none. The waves are whole numbers of turns to the 256 m the place is counted in, or the patches would jump there.)
+    const float turn = 6.2831853 / 256.0;
+    float many = area * size * size * 0.0045 * (1.0 + 0.8 * sin(on.x * (297.0 * turn) + 2.0 * sin(on.y * (208.0 * turn))) * sin(on.y * (363.0 * turn) + 2.0 * sin(on.x * (175.0 * turn))));
     // (Cells that are all but edge on hold more than one crystal, of which one is drawn, and so stay under one in three.)
     float3 sum = WS_SnowCell(on, faces, thing, size, u, v, min(many, 0.33)) * (1.0 - part);
     [branch] if (part > 0.02)
@@ -260,7 +261,9 @@ float3 WS_SnowLit(float3 lit, SurfaceInterface input, float shadow, float lightA
             // (Fainter with the square of the distance, as a crystal takes up less and less of a pixel; brighter the flatter the light is mirrored, as ice is.)
             float slant = 1.0 - saturate(dot(normalize(input.V + way), way)), ice = 1.0 + 24.0 * slant * slant * slant * slant * slant;
             float near = saturate((60.0 - input.depth) / 25.0) / (1.0 + input.depth * input.depth / 200.0);
-            lit += light * WS_SnowGlints(at, place, input.position, input.V, way, kind, ours > planets) * (glints * only * facing * near * min(ice, 2.5) * 5.0);
+            // (Never more than some ten times as bright as the snow, however strong it is asked for: a single pixel far over white makes a halo in the game's bloom, which flashes as it comes and goes.)
+            float3 shines = WS_SnowGlints(at, place, input.position, input.V, way, kind) * (glints * only * facing * near * min(ice, 2.5) * 5.0);
+            lit += light * shines / (1.0 + 0.1 * max(shines.r, max(shines.g, shines.b)));
         }
     }
 

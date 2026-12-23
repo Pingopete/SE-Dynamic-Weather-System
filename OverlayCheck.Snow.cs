@@ -27,6 +27,7 @@ namespace WeatherSurfaces
             public string Name;
             public Vector3 Sun, Beam, Zenith, Horizon, Glow;       // which way it stands (east, north, up); the light of it on a white face square to it; the sky
             public bool Moon;
+            public Vector3 MoonWay, MoonBeam;                     // (a moon beside the sun)
             public float Key = 0.5f;                              // how bright the snow is to be shown in the picture without any of this
         }
 
@@ -37,6 +38,15 @@ namespace WeatherSurfaces
             new Snowy { Name = "low-sun-ahead", Sun = Way(14, 11), Beam = new Vector3(0.62f, 0.43f, 0.26f), Zenith = new Vector3(0.022f, 0.040f, 0.085f), Horizon = new Vector3(0.085f, 0.080f, 0.085f), Glow = new Vector3(0.4f, 0.24f, 0.1f), Key = 0.42f },
             new Snowy { Name = "overcast", Sun = Way(200, 42), Beam = Vector3.Zero, Zenith = new Vector3(0.21f, 0.215f, 0.22f), Horizon = new Vector3(0.10f, 0.103f, 0.107f), Key = 0.46f },
             new Snowy { Name = "moonlight", Sun = Way(28, 24), Beam = new Vector3(0.0030f, 0.0033f, 0.0038f), Zenith = new Vector3(0.00009f, 0.00012f, 0.00022f), Horizon = new Vector3(0.00020f, 0.00024f, 0.00034f), Moon = true, Key = 0.115f },
+            // (The sun going down with a moon up, in steps: it is the brighter light, then the moon is. And the sun straight overhead.)
+            Dusk("dusk", 1.2, 0.10f), Dusk("dusk-late", 0.6, 0.012f), Dusk("dusk-even", 0.4, 0.0036f), Dusk("dusk-gone", 0.3, 0.0009f),
+            new Snowy { Name = "overhead", Sun = Way(20, 84), Beam = new Vector3(1f, 0.97f, 0.92f), Zenith = new Vector3(0.035f, 0.080f, 0.215f), Horizon = new Vector3(0.125f, 0.185f, 0.29f), Glow = new Vector3(0.5f, 0.45f, 0.38f), Key = 0.60f },
+        };
+
+        private static Snowy Dusk(string name, double up, float beam) => new Snowy
+        {
+            Name = name, Sun = Way(14, up), Beam = new Vector3(beam, beam * 0.48f, beam * 0.2f), Zenith = new Vector3(0.0009f, 0.0013f, 0.0028f), Horizon = new Vector3(0.0035f, 0.0025f, 0.0022f), Glow = new Vector3(0.02f, 0.011f, 0.004f),
+            MoonWay = Way(320, 28), MoonBeam = new Vector3(0.0030f, 0.0033f, 0.0038f), Key = 0.25f,
         };
 
         private static Vector3 Way(double bearing, double high)
@@ -62,7 +72,12 @@ namespace WeatherSurfaces
             new Stand { Name = "side-by-side", Eye = new Vector3(0.3f, 16.5f, 0.15f), At = new Vector3(0.3f, 21.5f, -1.75f), Lens = 60f },
             new Stand { Name = "filled", Eye = new Vector3(0.1f, -2.6f, 0.12f), At = new Vector3(0.1f, 0.6f, -1.75f), Lens = 75f, NoBlocks = true },
             new Stand { Name = "bare", Eye = new Vector3(0.1f, -2.6f, 0.12f), At = new Vector3(0.1f, 0.6f, -1.75f), Lens = 75f, Bare = true, NoBlocks = true },
+            new Stand { Name = "low", Eye = new Vector3(2.6f, 3.2f, -1.25f), At = new Vector3(2.9f, 9.5f, -1.5f), Lens = 70f },
+            new Stand { Name = "high", Eye = new Vector3(-40f, -120f, 90f), At = new Vector3(20f, 120f, -4f), Lens = 70f },
+            new Stand { Name = "along", Eye = new Vector3(-2.6f, 3.0f, 0.2f), At = new Vector3(1.6f, 9.4f, -1.7f), Lens = 65f },
         };
+
+        private static Vector3 _walk;
 
         private static Vector3 World(Vector3 enu) => East * enu.X + North * enu.Y + Up * enu.Z;
 
@@ -108,11 +123,12 @@ namespace WeatherSurfaces
             cells[2 + 32] = new Vector4(1f, 1f, 1f, 0f);
             cells[3 + 32] = new Vector4(0f, Math.Max(WeatherState.SnowBright / 2.2f, 1f), 0f, 0f);
             cells[0 + 56] = new Vector4(0f, 0f, 0f, 0f);
-            cells[1 + 56] = new Vector4(1f, 1f, 1f, sky.Moon ? 1f : 0f);
-            if (sky.Moon)
+            bool beside = sky.MoonBeam != Vector3.Zero;
+            cells[1 + 56] = new Vector4(1f, 1f, 1f, sky.Moon || beside ? 1f : 0f);
+            if (sky.Moon || beside)
             {
-                cells[2 + 56] = new Vector4(way, 0.005f);
-                cells[3 + 56] = new Vector4(sky.Beam, 0.2f);
+                cells[2 + 56] = new Vector4(beside ? World(sky.MoonWay) : way, 0.005f);
+                cells[3 + 56] = new Vector4(beside ? sky.MoonBeam : sky.Beam, 0.2f);
             }
 
             return cells;
@@ -240,7 +256,8 @@ namespace WeatherSurfaces
                 _record = Keep(held, new ShaderResourceView(device, _recordPicture));
 
                 // (Nothing is coming down: it has snowed, and cleared. The same for the planet's side, with nothing lying on the ground.)
-                var fallen = new Case { Name = "snow lies", Falling = Materials.Snow, Snow = 1f, LandSnow = 1f };
+                float lying = float.Parse(Environment.GetEnvironmentVariable("WS_SNOW_LIES") ?? "1", plain);
+                var fallen = new Case { Name = "snow lies", Falling = Materials.Snow, Snow = lying, LandSnow = lying };
                 var bare = new Case { Name = "the planet's own", Falling = Materials.Snow, Snow = 1f, LandSnow = 0f };
                 SetWeather(fallen);
 
@@ -302,9 +319,11 @@ namespace WeatherSurfaces
                     Tiles(() => c.Draw(3, 0));
 
                     float[] at = LightCheck.Frame(look, view.TanX, view.TanY, near, wide, high);
-                    at[145] = Wrapped(view.Camera.X);
-                    at[146] = Wrapped(view.Camera.Y);
-                    at[147] = Wrapped(view.Camera.Z);
+                    // (WS_SNOW_WRAP=1: so that the place comes round to nothing between the second frame and the third, as it does every 256 m.)
+                    Vector3D turnsAt = Environment.GetEnvironmentVariable("WS_SNOW_WRAP") == "1" ? _base.Translation + (Vector3D)World(stand.Eye + _walk * 1.5f) : Vector3D.Zero;
+                    at[145] = Wrapped(view.Camera.X - turnsAt.X);
+                    at[146] = Wrapped(view.Camera.Y - turnsAt.Y);
+                    at[147] = Wrapped(view.Camera.Z - turnsAt.Z);
                     // (The sun's own colour: LightCheck lays its own there. A white face square to it shows Beam.)
                     for (int k = 0; k < 3; k++)
                     {
@@ -399,6 +418,7 @@ namespace WeatherSurfaces
                         Surfaces(stand, sky, Vector3.Zero, 0f);
                         float[] depth = ReadDepth();
                         float bright = 0f;
+                        Vector3[] plainly = null;
                         for (int level = 0; level < asked.Length; level++)
                         {
                             Overlaid(asked[level]);
@@ -406,6 +426,27 @@ namespace WeatherSurfaces
                             Vector3[] seen = LightCheck.Read(device, lit.Picture, wide, high);
                             if (bright == 0f)
                                 bright = Exposure(seen, depth, sky.Key);
+                            if (level == 0)
+                                plainly = seen;
+                            else
+                            {
+                                // (What it does to the picture in numbers: nothing out of range, and how much brighter or darker at the most.)
+                                int broken = 0, black = 0;
+                                double most = 0.0, sum = 0.0, was0 = 0.0;
+                                for (int k = 0; k < seen.Length; k++)
+                                {
+                                    float l = Level(seen[k]), l0 = Level(plainly[k]);
+                                    broken += float.IsNaN(l) || float.IsInfinity(l) || l < 0f ? 1 : 0;
+                                    black += l < 0.3f * l0 ? 1 : 0;
+                                    most = Math.Max(most, l * bright);
+                                    sum += l;
+                                    was0 += l0;
+                                }
+
+                                right &= broken == 0;
+                                say("    at " + string.Join(":", asked[level].Select(v => f(v, "0.##"))) + ": " + broken + " pixels out of range, " + black + " less than a third as bright as off, the brightest " + f(most, "0.0") + " times white, all together " + f(100.0 * (sum / was0 - 1.0), "+0.0;-0.0") + "%");
+                            }
+
                             string name = Path.Combine(folder, stand.Name + "-" + sky.Name + "-" + level + ".png");
                             Shown(seen, depth, sky, look, view, near, bright, wide, high, name);
                             say("  " + name);
@@ -560,12 +601,14 @@ namespace WeatherSurfaces
                 walk = new Vector3(v[0], v[1], v[2]);
             }
 
+            _walk = walk;
             float turn = float.Parse(Environment.GetEnvironmentVariable("WS_SNOW_TURN") ?? "0", plain);
             var before = new Vector3[asked.Length][];
             float[] depthBefore = null;
             Vector3D cameraBefore = Vector3D.Zero;
             MatrixD lookBefore = MatrixD.Identity;
             var mean = new double[asked.Length];
+            var each = new List<string>[asked.Length];
             var spikes = new double[asked.Length, 3];
             long counted = 0;
             float bright = 0f;
@@ -633,6 +676,7 @@ namespace WeatherSurfaces
                             }
                         });
                         mean[a] += sum;
+                        (each[a] = each[a] ?? new List<string>()).Add((100.0 * sum / Math.Max(some, 1)).ToString("0.000", plain));
                         spikes[a, 0] += s1;
                         spikes[a, 1] += s2;
                         spikes[a, 2] += s3;
@@ -649,7 +693,7 @@ namespace WeatherSurfaces
 
             for (int a = 0; a < asked.Length; a++)
                 say("  " + stand.Name + ", " + sky.Name + ", " + string.Join(":", asked[a].Select(v => v.ToString("0.##", plain))) + ": over " + (frames - 1) + " steps a place changes by " + (100.0 * mean[a] / counted).ToString("0.0000", plain)
-                    + "% of white on average; by over 2% " + (1e6 * spikes[a, 0] / counted).ToString("0.0", plain) + " places in a million, over 5% " + (1e6 * spikes[a, 1] / counted).ToString("0.0", plain) + ", over 15% " + (1e6 * spikes[a, 2] / counted).ToString("0.0", plain));
+                    + "% of white on average; by over 2% " + (1e6 * spikes[a, 0] / counted).ToString("0.0", plain) + " places in a million, over 5% " + (1e6 * spikes[a, 1] / counted).ToString("0.0", plain) + ", over 15% " + (1e6 * spikes[a, 2] / counted).ToString("0.0", plain) + "; step by step " + string.Join(" ", each[a]));
         }
 
         private static float Level(Vector3 v) => 0.2126f * v.X + 0.7152f * v.Y + 0.0722f * v.Z;
