@@ -164,6 +164,9 @@ namespace WeatherSurfaces
                     continue;
                 Chosen bolt = Of(camera, at, to);
                 bolt.LitAt = now;
+                // (One too far off to throw a shadow here does not take it from one that does: a storm twelve kilometres away put out the shadows of a bolt close by between its strokes.)
+                if ((camera - bolt.Light).LengthSquared() >= 9000.0 * 9000.0)
+                    continue;
                 float light = at.W * Resolved.Now.LightningGround * 0.65f * Resolved.Now.WxCloudBright / (1f + (at.X * at.X + at.Y * at.Y + at.Z * at.Z) / 6250000f);
                 // (On its way down it has a fifteenth of its light: Lightning.Bright.)
                 bolt.Peak = Math.Max(bolt.Peak, hue.W < 1f ? light / 0.065f : light);
@@ -275,7 +278,15 @@ namespace WeatherSurfaces
                     lock (Gate)
                         _on = _shows = false;
                 if (Lightning.Near && _shader == null && Setting > 0f && device != null && !_failed)
-                    Ready(device);          // (made off to the side while the storm comes, so that the first bolt has it)
+                    try
+                    {
+                        Ready(device);      // (made off to the side while the storm comes, so that the first bolt has it)
+                    }
+                    catch (Exception ex)
+                    {
+                        // (Thrown on from here it took the sun's light on surfaces and the cloud's shadow with it, in every frame until the storm was gone.)
+                        Stopped(ex);
+                    }
                 return;
             }
 
@@ -327,12 +338,17 @@ namespace WeatherSurfaces
                 }
                 catch (Exception ex)
                 {
-                    _failed = true;
-                    _on = _shows = false;
-                    try { _context?.ClearState(); _context?.FinishCommandList(false)?.Dispose(); } catch { }
-                    Plugin.Log("Shadows of lightning stopped: lightning lights the world without them until the plugin is loaded again. " + ex);
+                    Stopped(ex);
                 }
             }
+        }
+
+        private static void Stopped(Exception ex)
+        {
+            _failed = true;
+            _on = _shows = false;
+            try { _context?.ClearState(); _context?.FinishCommandList(false)?.Dispose(); } catch { }
+            Plugin.Log("Shadows of lightning stopped: lightning lights the world without them until the plugin is loaded again. " + ex);
         }
 
         private static void Work(Device device, DeviceContext game, ShaderResourceView depth, Vector3D camera, Matrix view, Matrix projection, int wide, int tall)

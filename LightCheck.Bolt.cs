@@ -19,7 +19,8 @@ namespace WeatherSurfaces
     // through the same place on the processor. And what it costs, and what is left of a far storm's light on the ground.
     internal static partial class LightCheck
     {
-        private const double BoltBall = 60000.0;
+        // (Metres from the planet's middle to its ground; $env:WS_LIGHT_BALL for another planet, whose storms are then as much smaller as Resolved.cs has it.)
+        private static readonly double BoltBall = double.TryParse(Environment.GetEnvironmentVariable("WS_LIGHT_BALL"), out double ball) && ball > 0.0 ? ball : 60000.0;
         private static double Bump(double x, double z, double at, double bt, double high, double wide)
         {
             double a = (x - at) / wide, b = (z - bt) / wide, d = a * a + b * b;
@@ -259,6 +260,11 @@ namespace WeatherSurfaces
                     return new Vector3D(way.X, BoltLand(way.X, way.Z), way.Z);
                 };
                 string only = Environment.GetEnvironmentVariable("WS_LIGHT_VIEW");
+                Resolved.Fresh();
+                if (BoltBall != 60000.0)
+                    _say("   a planet of " + F(BoltBall / 1000.0, "0.0") + " km to its ground: its weather is " + F(Resolved.Now.Planet.AirDepthLess, "0.00") + " as deep, storms are in reach to " + F(Resolved.Now.Planet.LightningReach / 1000.0, "0.0") + " km");
+                if (only == null || only.Split(',').Contains("breaks"))
+                    BoltBreaks(device);
                 if (only == null || only.Split(',').Contains("flicker"))
                 {
                     BoltFlicker(device, 2);
@@ -501,6 +507,183 @@ namespace WeatherSurfaces
             {
                 _failed = true;
                 _say("      WRONG");
+            }
+        }
+
+        // What may come in the middle of a flash: the slider put to nought and back, the plugin let go of and loaded again, a bolt that is flown towards, a second one far away that is the brighter here, and a shader that cannot be made.
+        private static void BoltBreaks(Device device)
+        {
+            Vector3D camera = Base.World.Translation + new Vector3D(0, 5, 0);
+            Matrix view = Matrix.Identity;
+            var projection = new Matrix(1f, 0, 0, 0, 0, 1f, 0, 0, 0, 0, 0, -1f, 0f, 0f, 0.05f, 0f);
+            Vector4 none = new Vector4(0, 0, 0, -1);
+            float had = WeatherState.LightningShadows;
+            bool nearWas = Lightning.Near;
+            void Hold(bool right, string what)
+            {
+                _failed |= !right;
+                _say("      " + (right ? "right" : "WRONG") + ": " + what);
+            }
+
+            using (var depth = new Texture2D(device, new Texture2DDescription { Width = 64, Height = 64, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource }))
+            using (var seen = new ShaderResourceView(device, depth))
+            {
+                DeviceContext c = device.ImmediateContext;
+                // The two flashes lit, each by where its foot is from the base; how strong the shadow is that the lighting is told of, and whether it is that of the second one.
+                float Cast(Vector3D eye, Vector3D foot0, float power0, Vector3D foot1, float power1, out bool second, out bool asks, out float light)
+                {
+                    Vector4 At(Vector3D foot, float power) => power <= 0f ? Vector4.Zero : new Vector4((Vector3)(Base.World.Translation + foot + new Vector3D(0, 1900, 0) - eye), power);
+                    Vector4 To(Vector3D foot, float power, float seed) => power <= 0f ? none : new Vector4((Vector3)(Base.World.Translation + foot - eye), seed);
+                    Vector4 at0 = At(foot0, power0), at1 = At(foot1, power1), to0 = To(foot0, power0, 11f), to1 = To(foot1, power1, 22f);
+                    BoltShadow.Coming.Clear();
+                    BoltShadow.Cast(device, c, seen, eye, view, projection, at0, to0, Vector4.One, at1, to1, Vector4.One);
+                    BoltShadow.Behind behind0 = BoltShadow.Planet(eye, at0), behind1 = BoltShadow.Planet(eye, at1);
+                    asks = BoltShadow.Tell(c, eye, at0, to0, Vector4.One, at1, to1, Vector4.One, behind0, behind1, 1f, out BoltShadow.ForLighting told);
+                    second = told.Here.W < 0f;
+                    light = Math.Abs(told.Here.W);
+                    return told.At.W;
+                }
+
+                void Slider(float to)
+                {
+                    WeatherState.LightningShadows = to;
+                    Resolved.Fresh();
+                }
+
+                Vector3D close = new Vector3D(900, -5, -700), away = new Vector3D(8000, -100, -9000);
+                Slider(1f);
+                BoltShadow.TestForget();
+                float whole = 0f;
+                bool two = false;
+                float Till(Func<float> cast)
+                {
+                    float it = 0f;
+                    for (int n = 0; n < 300 && !(it > 0f && BoltShadow.TestSkyWhole); n++)
+                    {
+                        it = cast();
+                        Thread.Sleep(5);
+                    }
+
+                    return it;
+                }
+
+                whole = Till(() => Cast(camera, close, 0.5f, default, 0f, out _, out _, out _));
+                Hold(whole > 0.99f, "a bolt 1.1 km off throws its whole shadow (" + F(whole) + ")");
+                Slider(0f);
+                int made = BoltShadow.Made;
+                float gone = Cast(camera, close, 0.5f, default, 0f, out _, out bool asked, out _);
+                for (int n = 0; n < 5; n++)
+                    Cast(camera, close, 0.5f, default, 0f, out _, out _, out _);
+                Hold(gone == 0f && BoltShadow.Made == made && !asked, "the slider at 0 in the middle of a flash: no shadow in the next frame, no picture of it, and the shader of every other frame");
+                Slider(1f);
+                float back = Cast(camera, close, 0.5f, default, 0f, out _, out _, out _);
+                Hold(back > 0.99f, "and back at 1 in the middle of it: the shadow is there in the next frame");
+
+                BoltShadow.Release();
+                float again = Till(() => Cast(camera, close, 0.5f, default, 0f, out _, out _, out _));
+                Hold(again > 0.99f && BoltShadow.TestSkyWhole, "let go of in the middle of a flash and begun again: the shadow comes back, with its hills");
+                // (While the drawing goes on, as at a hot reload.)
+                Exception fault = null;
+                int turns = 0;
+                using (var other = new ManualResetEvent(false))
+                {
+                    var lets = new Thread(() =>
+                    {
+                        try
+                        {
+                            for (int n = 0; n < 200; n++)
+                            {
+                                BoltShadow.Release();
+                                Thread.Sleep(1);
+                                turns++;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            fault = ex;
+                        }
+
+                        other.Set();
+                    });
+                    lets.Start();
+                    try
+                    {
+                        while (!other.WaitOne(0))
+                            Cast(camera, close, 0.5f, default, 0f, out _, out _, out _);
+                    }
+                    catch (Exception ex)
+                    {
+                        fault = ex;
+                    }
+
+                    lets.Join();
+                }
+
+                again = Till(() => Cast(camera, close, 0.5f, default, 0f, out _, out _, out _));
+                Hold(fault == null && again > 0.99f, "let go of " + turns + " times while another thread draws: no fault, and the shadow is there after it" + (fault == null ? "" : ": " + fault));
+
+                // Two at once: the near one as it blazes and as it dies away, beside one twelve kilometres off (seen, but too far off to throw a shadow here).
+                foreach (bool turned in new[] { false, true })
+                {
+                    BoltShadow.TestForget();
+                    float Both(float power, out float light) => turned ? Cast(camera, away, 1.2f, close, power, out two, out _, out light).Equals(0f) ? 0f : 1f : Cast(camera, close, power, away, 1.2f, out two, out _, out light);
+                    float throws = Till(() => Both(0.5f, out _));
+                    Hold(throws > 0.99f && (turned ? BoltShadow.TestSeed == 22f : BoltShadow.TestSeed == 11f) && two == turned, "a near bolt and one 12 km off, the near one " + (turned ? "second" : "first") + ": the shadow is the near one's, and the lighting is told which of the two it is");
+                    float last = 1f, lost = 0f;
+                    for (float power = 0.5f; power > 0.001f; power *= 0.8f)
+                    {
+                        float it = Both(power, out _);
+                        if (it < 0.99f && last > 0.99f)
+                            lost = power;
+                        last = it;
+                    }
+
+                    Hold(lost < 0.02f, "it dies away: " + (lost > 0f ? "its shadow goes when it has " + F(100.0 * lost / 0.5, "0.0") + "% of its light" : "its shadow stays to the end"));
+                }
+
+                // Begun far off and flown towards, 40 m from one frame to the next (two and a half kilometres a second): the shadow comes by degrees.
+                BoltShadow.TestForget();
+                float before = 0f, jump = 0f, first = 0f;
+                Vector3D from = new Vector3D(-7000, 1000, 8000);
+                double comes = (from - close).Length();
+                for (double off = comes; off > 1500.0; off -= 40.0)
+                {
+                    Vector3D eye = Base.World.Translation + close + (from - close) * (off / comes);
+                    float it = Cast(eye, close, 0.5f, default, 0f, out _, out _, out _);
+                    if (off == comes)
+                        first = it;
+                    jump = Math.Max(jump, Math.Abs(it - before));
+                    before = it;
+                    Thread.Sleep(3);
+                }
+
+                Hold(first == 0f && before > 0.99f && jump < 0.05f && BoltShadow.TestSkyReady, "a bolt that begins " + F(comes / 1000.0, "0.0") + " km off and is flown towards: none at first, whole at the end, with its hills, by steps of " + F(jump, "0.000") + " at the most");
+
+                // A shader that cannot be made (memory runs out while it is built): the frame goes on.
+                BoltShadow.Release();
+                FieldInfo making = typeof(BoltShadow).GetField("_making", All);
+                object makes = making.GetValue(null);
+                making.SetValue(null, Task.FromException<byte[]>(new OutOfMemoryException("made up by the check")));
+                fault = null;
+                try
+                {
+                    Lightning.Active = false;
+                    Lightning.Near = true;
+                    for (int n = 0; n < 3; n++)
+                        BoltShadow.Draw(device, c, seen, view, projection);
+                }
+                catch (Exception ex)
+                {
+                    fault = ex;
+                }
+
+                Lightning.Near = nearWas;
+                making.SetValue(null, makes);
+                BoltShadow.Release();
+                Hold(fault == null, "its shader cannot be made while the storm comes: the lighting goes on without it" + (fault == null ? "" : ", " + fault.GetType().Name + " thrown into it"));
+                Slider(had);
+                BoltShadow.TestForget();
+                c.ClearState();
             }
         }
 

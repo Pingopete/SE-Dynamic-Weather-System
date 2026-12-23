@@ -135,7 +135,7 @@ namespace WeatherSurfaces
                     LightLattice.BindLean(game.PixelShader, FrameTest.Skips(FrameTest.LatticeRead));
                 _with = 1 + (all ? Asks : Fetches);
                 // (Made while a storm that can flash is in reach. Until it is there the flash lights the world without shadow, by what the planet leaves of it at the camera.)
-                if ((Lightning.Near || Sky.FlashTold) && LightingReady(device, _with - 1 + (_snow ? Snow : 0) + Struck) && Sky.FlashTold)
+                if ((Lightning.Near || Sky.FlashTold) && StruckReady(device, _with - 1 + (_snow ? Snow : 0) + Struck) && Sky.FlashTold)
                     _with += Struck;
             }
             catch (Exception ex)
@@ -271,6 +271,24 @@ namespace WeatherSurfaces
             lock (Gate)
                 Lighting[which] = new PixelShader(device, Making[which].GetAwaiter().GetResult());
             return true;
+        }
+
+        // Should one of those for a flash not come to be, the others go on: a flash then lights the world without shadow, and nothing else is lost.
+        private static bool _struckFailed;
+        private static bool StruckReady(Device device, int which)
+        {
+            if (_struckFailed)
+                return false;
+            try
+            {
+                return LightingReady(device, which);
+            }
+            catch (Exception ex)
+            {
+                _struckFailed = true;
+                Plugin.Log("The lighting's shader for frames with a flash of lightning could not be made: lightning lights the world without shadows until the plugin is loaded again. " + ex.Message);
+                return false;
+            }
         }
 
         private static string ShadersOfTheGame()
