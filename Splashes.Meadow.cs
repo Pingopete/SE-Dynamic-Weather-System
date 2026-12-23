@@ -38,6 +38,7 @@ namespace WeatherSurfaces
             MadePlant(2, new Vector3(3.2f, YardGround, -18.6f), 0.14f, 2.6f, 1.5f, 420),    // a tree there
             MadePlant(3, new Vector3(-4.2f, YardGround, -33.2f), 0f, 0f, 0.75f, 170),       // the same two outside of it
             MadePlant(4, new Vector3(-0.8f, YardGround, -34.2f), 0.14f, 1.9f, 1.3f, 420),
+            MadePlant(5, new Vector3(-2.2f, YardGround, -31.6f), 0f, 0f, 0.7f, 170),        // a bush in the cell round that box, where the marks leave off (Scene.FloodBox) and what keeps the rain off (RainStops.Box) has not begun
         };
 
         private static Plant MadePlant(int seed, Vector3 foot, float trunk, float high, float round, int cards)
@@ -178,7 +179,8 @@ namespace WeatherSurfaces
             return new Half4(hue.X * white, hue.Y * white, hue.Z * white, 1f);
         }
 
-        private static bool MeadowBoxed(Vector3 at) => Math.Abs(at.X) < YardDims.X * 1.25f && Math.Abs(at.Z) < YardDims.Z * 1.25f && at.Y > -2.5f;
+        // (What the surface effects count as the grid's: its box and one cell more each way, Scene.FloodBox.)
+        private static bool MeadowBoxed(Vector3 at) => Math.Abs(at.X) < YardDims.X * 1.25f + 2.5f && Math.Abs(at.Z) < YardDims.Z * 1.25f + 2.5f && at.Y > -5f;
 
         // A pixel of the game's pictures of the surfaces: which way it looks, packed as the game does it, and the mark (GBuffer1); and whether it is cut out of a sheet (GBuffer2, how much of the pixel is covered).
         private static uint YardLies(YardMoment now, Vector3 way, in YardHit hit, out uint cut)
@@ -283,6 +285,13 @@ namespace WeatherSurfaces
                                 said.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "; {0} {1:0.0%}", kinds[what], light[1, what] / light[0, what]);
                         YardJudge(light[1, 4] <= 0.002 * light[0, 4], "{0}: of their light there is left, on{1}", view.Name, said);
                     }
+
+                if (only == null || Array.IndexOf(only, "walk") >= 0)
+                    MeadowWalk(device, context, want, falls);
+                _yardMeadow = false;
+                _yardPanes = true;
+                if (only == null || Array.IndexOf(only, "window") >= 0)
+                    MeadowWindow(device, context, want, falls);
             }
             finally
             {
@@ -290,6 +299,93 @@ namespace WeatherSurfaces
                 _yardTold = true;
                 _yardPanes = had;
             }
+        }
+
+        // Going by the bush and the tree at a walk, looking about: nothing on what grows in any frame, though places seen a moment ago are behind other blades now.
+        private static void MeadowWalk(Device device, DeviceContext context, RainDrops.Wanted want, Vector3 falls)
+        {
+            const float dt = 1f / 30f;
+            const int frames = 45;
+            var born = new int[2, 7];
+            var light = new double[2, 7];
+            using (var into = new YardPicture(device, 1280, 720))
+                for (int told = 0; told < 2; told++)
+                {
+                    _yardTold = told == 1;
+                    Splashes.ReleaseStorage();
+                    float white = 0f;
+                    for (int n = 0; n < frames; n++)
+                    {
+                        float t = n * dt;
+                        YardMoment now = YardFrom(new Vector3(-3.6f + 1.6f * t, 0.5f + 0.03f * (float)Math.Sin(t * 12f), -37.2f + 2.2f * t), 5f + 25f * (float)Math.Sin(t * 2.5f), 14f + 6f * (float)Math.Sin(t * 1.7f));
+                        YardSee(context, into, now, want.Lens, false);
+                        context.ClearRenderTargetView(into.Target, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f));
+                        YardFrame(device, context, into, now, want, falls, dt, false, true, null);
+                        foreach (Landed one in YardLanded(device, context, now, dt))
+                            born[told, MeadowAt(into, now, want.Lens, one.At) == MeadowTrunk + 1 ? 3 : MeadowAt(into, now, want.Lens, one.At)]++;
+                        if (n == 9)
+                            white = YardWhite(YardLanded(device, context, now, dt, true));
+                        if (n < 10)
+                            continue;
+                        float[] seen = YardRead(device, context, into);
+                        for (int k = 0; k < into.What.Length; k++)
+                            light[told, into.What[k]] += seen[k * 3 + 1];
+                        if (n % 5 != 0)
+                            continue;
+                        YardPaint(context, into, white, new Vector3(0.55f, 0.6f, 0.68f) * white);
+                        YardFrame(device, context, into, now, want, falls, 1e-4f, false, true, null);
+                        YardSave(YardRead(device, context, into), into.Wide, into.Tall, TestSplashShown > 0f ? TestSplashShown : 1f / Math.Max(white, 1e-6f),
+                            Path.Combine(TestSplashOut, "walk-" + n.ToString("00") + (told == 1 ? "-after" : "-before") + TestSplashTag + ".png"));
+                    }
+                }
+
+            _yardTold = true;       // (One or two may be of the frame before, on ground that a leaf is in front of by now.)
+            YardJudge(born[1, 4] + born[1, 5] <= 0.005 * born[1, 2], "walk, landed on grass {0} as it was, {1} now; on leaves {2}, {3}; on bare ground {4}, {5}", born[0, 4], born[1, 4], born[0, 5], born[1, 5], born[0, 2], born[1, 2]);
+            YardJudge(light[1, 4] + light[1, 5] <= 0.005 * (light[0, 4] + light[0, 5]), "walk, of their light there is left on grass {0:0.00%}, on leaves {1:0.00%}, on bare ground {2:0%}", light[1, 4] / light[0, 4], light[1, 5] / light[0, 5], light[1, 2] / light[0, 2]);
+        }
+
+        // A window with grass behind it: glass is in none of the game's pictures of the surfaces, so there the grass is what they say. The splashes are on the pane however close it stands.
+        private static void MeadowWindow(Device device, DeviceContext context, RainDrops.Wanted want, Vector3 falls)
+        {
+            const float dt = 1f / 60f;
+            YardMoment now = YardFrom(new Vector3(0.8f, 1.7f, -5f), 90f, 0f);
+            var light = new double[2];
+            using (var into = new YardPicture(device, 1280, 720))
+                for (int close = 0; close < 2; close++)
+                {
+                    YardSee(context, into, now, want.Lens, false);
+                    var lies = new uint[into.Wide * into.Tall];
+                    for (int y = 0; y < into.Tall; y++)
+                        for (int x = 0; x < into.Wide; x++)
+                        {
+                            int n = x + y * into.Wide;
+                            Vector3 way = now.Ahead + now.Right * (((x + 0.5f) / into.Wide * 2f - 1f) * want.Lens.X) + now.Up * ((1f - (y + 0.5f) / into.Tall * 2f) * want.Lens.Y);
+                            if (into.Glass[n] && YardPanes[0].Intersects(new Ray(now.Eye, way)) is float far)
+                            {
+                                into.Ahead[n] = 1f / (far + (close == 1 ? 0.3f : 1.5f));
+                                lies[n] = 1u << 30;
+                            }
+                        }
+
+                    fixed (float* from = into.Ahead)
+                        context.UpdateSubresource(new SharpDX.DataBox((IntPtr)from, into.Wide * 4, 0), into.Depth, 0);
+                    fixed (uint* from = lies)
+                        context.UpdateSubresource(new SharpDX.DataBox((IntPtr)from, into.Wide * 4, 0), into.Lies, 0);
+                    _yardNet = null;
+                    Splashes.ReleaseStorage();
+                    for (int n = 0; n < 90; n++)
+                    {
+                        context.ClearRenderTargetView(into.Target, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f));
+                        YardFrame(device, context, into, now, want, falls, dt, false, true, null);
+                        if (n < 30 || n % 5 != 0)
+                            continue;
+                        float[] seen = YardRead(device, context, into);
+                        for (int k = 0; k < into.Glass.Length; k++)
+                            light[close] += into.Glass[k] ? seen[k * 3 + 1] : 0.0;
+                    }
+                }
+
+            YardJudge(light[0] > 0.0 && light[1] > 0.9 * light[0], "a window with grass 0.3 m behind it has {0:0%} of the light of its splashes that it has with the grass 1.5 m behind", light[1] / Math.Max(light[0], 1e-12));
         }
 
         // What the picture shows where a place in the yard is.

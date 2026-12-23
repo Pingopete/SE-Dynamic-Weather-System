@@ -190,14 +190,14 @@ void CSSplash(uint3 id : SV_DispatchThreadID)
     // On a grid? Then the rain goes past it as it is under way.
     float3 goes = splashFlow.xyz;
     int rides = -1, count = (int)(fallHead.x + 0.5);
-    bool within = false;        // in the box of a grid
+    bool within = false;        // in what the surface effects count as a grid's: its box and one cell more each way (Scene.FloodBox)
     float3 clear = at;          // (a place just off the surface, clear of the part of a block that has the face)
     [loop] for (int e = 0; e < count && rides < 0; e++)
     {
         float3 cell = FallInCells(e, at);
+        within = within || all(cell > -1.02) && all(cell < fallBox[e].xyz + 1.02);
         [branch] if (all(cell > -0.4) && all(cell < fallBox[e].xyz + 0.4))
         {
-            within = true;
             // (Its box reaches over ground too, and that does not ride with it: there has to be something of its own at the place.)
             float3 leaves = FallTurned(e, normal) / max(fallSpeed[e].w, 1e-3), open = cell + leaves * 0.03125;
             if (FallLevelAt(e, open) + FallLevelAt(e, cell - leaves * 0.03125) + FallLevelAt(e, cell - leaves * 0.15625) + FallLevelAt(e, cell - leaves * 0.28125) == 0)
@@ -214,7 +214,7 @@ void CSSplash(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    // (In the box of a grid leaves are not marked, for all in it counts as the grid's: what is cut out of a sheet there, and is on none of its blocks, is taken for leaves.)
+    // (There leaves are not marked, for all in it counts as the grid's: what is cut out of a sheet there, and is on none of its blocks, is taken for leaves.)
     [branch] if (within && rides < 0 && splashFrom[1].w > 0.5 && what < 0.15 && SplashCut.Load(int3(pixel, 0)).a < 0.002)
         return;
 
@@ -362,8 +362,8 @@ float4 PSSplash(SplashSeen i) : SV_Target
     // Hidden by what is in front of it. (Its middle has been looked at already: this cuts it off along the edge of a near thing.)
     float solid = DropSolid(i.pos.xy * dropSway.zw), t = i.how.x, fades = 1.0 - t;
     clip(solid - i.on.z + 0.06 + 0.02 * i.on.z);
-    // (And nothing of it over grass that it lies among: what lands between two blades is not to be seen on them.)
-    [branch] if (solid < i.on.z + 0.5 && SplashGrows(SplashWhat((int2)i.pos.xy)))
+    // (And nothing of it over grass that it lies among: what lands between two blades is not to be seen on them. A window is not among what stands behind it.)
+    [branch] if (solid < i.on.z + 0.5 && i.own.z < 1e8 && SplashGrows(SplashWhat((int2)i.pos.xy)))
         discard;
     float soft = max(i.own.y, 0.05);
 
