@@ -9,6 +9,16 @@
 //   the picture itself shows close to the place, and, from the sky's own pass (MoonCloud.hlsl), past the hills.
 // The shadow of the cloud comes from that pass too, for both.
 //
+// HOW IT IS SHARED OUT. Nearly all of a picture lies wholly in the moon's light or wholly out of it, and only the edges of shadows need every pixel looked at. So
+// 1. PSMoonProbe looks at one pixel in each square of four by four, wherever the depths in the square are those of one plane, and at three where they are not (the nearest
+//    thing, the furthest, and one between);
+// 2. PSMoonTile asks of each square whether it and the eight round it all found the same. Then that is its answer. If not, its pixels are to be worked out. It joins the
+//    cloud's small picture as well, once a square and not once a pixel;
+// 3. PSMoonRaw works out half the pixels of those squares, as on a chessboard, each with its own share of the moon's disc;
+// 4. PSMoonLay joins them, eight to a pixel, and lays the cloud over it.
+// Nothing of the shadow is kept from one frame to the next, so nothing of it can lag, smear or be left behind: a door, a rotor or a ship going by throws the shadow of
+// this very frame. Only the cloud and the far hills are carried on (MoonCloud.hlsl), and they hardly move.
+//
 // All places are metres from the camera along the axes of the world.
 
 struct VOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -38,8 +48,10 @@ cbuffer CSM : register(b4)
 };
 
 Texture2D<float> Depth : register(t1);
-Texture2D<float4> MoonCloud : register(t2);     // the sky's pass, half as wide: r what the cloud lets through, g what the hills do, b 1 where anything is drawn
-Texture2D<float> MoonRaw : register(t3);        // (PSMoonLay) what PSMoonRaw found
+Texture2D<float4> MoonCloud : register(t2);     // the sky's pass, a quarter as wide: r what the cloud lets through, g what the hills do, b how far off it is there along the camera's way, in 16 m (0 where nothing is drawn)
+Texture2D<float> MoonRaw : register(t3);        // (PSMoonLay) what PSMoonRaw found: half as wide, the pixels of a chessboard
+Texture2D<float4> MoonProbe : register(t4);     // (PSMoonTile) what PSMoonProbe found
+Texture2D<float4> MoonTile : register(t5);      // (PSMoonRaw, PSMoonLay) what PSMoonTile made of it
 Texture2DArray<float> Maps : register(t8);
 SamplerState Smooth : register(s0);
 SamplerState Exact : register(s1);
@@ -74,6 +86,11 @@ float3 MoonPlace(int2 at, float deep)
 float3 MoonFaces(int2 at, float deep, float3 p)
 {
     float l = MoonDeep(at - int2(1, 0)), r = MoonDeep(at + int2(1, 0)), a = MoonDeep(at - int2(0, 1)), b = MoonDeep(at + int2(0, 1));
+    // (There is no neighbour outside the picture: read as if the last pixel went on there, it was as near as could be, and the outermost row faced the wrong way.)
+    l = at.x < 1 ? -1e9 : l;
+    a = at.y < 1 ? -1e9 : a;
+    r = at.x > (int)moonSize.x - 2 ? -1e9 : r;
+    b = at.y > (int)moonSize.y - 2 ? -1e9 : b;
     float3 x = abs(l - deep) < abs(r - deep) ? p - MoonPlace(at - int2(1, 0), l) : MoonPlace(at + int2(1, 0), r) - p;
     float3 y = abs(a - deep) < abs(b - deep) ? p - MoonPlace(at - int2(0, 1), a) : MoonPlace(at + int2(0, 1), b) - p;
     float3 n = cross(y, x);
@@ -82,8 +99,8 @@ float3 MoonFaces(int2 at, float deep, float3 p)
     return dot(n, p) > 0.0 ? -n : n;
 }
 
-// Each of the sixteen pixels of a block of four by four has its own share of the moon's disc to look at, and the sixteen are joined when
-// the shadow is laid (PSMoonLay). The order keeps neighbours far apart on the disc.
+// Every pixel that is worked out has its own share of the moon's disc to look at, and those of a block of four by four are joined when the shadow is laid (PSMoonLay).
+// The order keeps neighbours far apart on the disc. The even squares of the chessboard have 0 to 7.
 static const float MoonOrder[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
 // A place on a round disc, the `k`th of `of`, spread evenly over it; `turned`: the whole set turned, 1 once round.
@@ -95,8 +112,9 @@ float2 MoonSpot(uint k, uint of, float turned)
     return at * r;
 }
 
-// Past everything in the game's shadow maps, while they are drawn towards the moon. 1 where none of them has the place.
-float MoonByMaps(float3 p, float3 n, float turned)
+// Past everything in the game's shadow maps, while they are drawn towards the moon. 1 where none of them has the place. `first`: in how many places it is asked how far off
+// what stands in the way is; `looks`: in how many whether anything does.
+float MoonByMaps(float3 p, float3 n, float turned, uint first, uint looks)
 {
     float3 l = moonTo.xyz;
     float faces = max(dot(n, l), 0.05), lit = 1.0, left = 1.0, wide = moonTo.w;
@@ -125,17 +143,20 @@ float MoonByMaps(float3 p, float3 n, float turned)
         ax /= across;
         ay /= length(ay);
 
+        // (A step on the disc or along the light, in the map's own measures: the map lies square to the light, so its places go by the one and its depth by the other.)
+        float3 mx = mul(ax, (float3x3)m), my = mul(ay, (float3x3)m), ml = mul(l, (float3x3)m);
+        float2 leans = -float2(dot(n, ax), dot(n, ay)) / faces;
+
         // How far off is what stands in the way? Looked for within the cone of lines that go from the place to the moon's disc.
         float off = 0.0, found = 0.0, reach = min(max(wide * 1500.0, texel * 1.5), most);
         float bias = texel * (1.0 + 1.5 * (1.0 - faces) / faces) + 0.0004 * length(p);
-        [loop] for (uint k = 0; k < 12; k++)
+        place += ml * bias;
+        [loop] for (uint k = 0; k < first; k++)
         {
-            float2 at = MoonSpot(k, 12, turned);
+            float2 at = MoonSpot(k, first, turned);
             at *= reach * dot(at, at);
             float out0 = length(at);
-            float3 o = ax * at.x + ay * at.y;
-            o += l * (clamp(-dot(n, o) / faces, -3.0 * out0, 3.0 * out0) + bias);
-            float3 q = mul(float4(p + o, 1.0), m).xyz;
+            float3 q = place + mx * at.x + my * at.y + ml * clamp(dot(leans, at), -3.0 * out0, 3.0 * out0);
             float before = (q.z - Maps.SampleLevel(Exact, float3(q.xy, c), 0)) / deep;
             if (before > 0.0 && before * wide + 1.5 * texel > out0)
             {
@@ -146,16 +167,14 @@ float MoonByMaps(float3 p, float3 n, float turned)
 
         // The edge's width is the moon's, seen from there; never narrower than the map can show.
         float r = clamp(found > 0.0 ? wide * off / found : 0.0, texel, most), here = 0.0;
-        [loop] for (uint j = 0; j < 16; j++)
+        [loop] for (uint j = 0; j < looks; j++)
         {
-            float2 at = MoonSpot(j, 16, turned) * r;
-            float3 o = ax * at.x + ay * at.y;
-            o += l * (clamp(-dot(n, o) / faces, -3.0 * r, 3.0 * r) + bias);
-            float3 q = mul(float4(p + o, 1.0), m).xyz;
+            float2 at = MoonSpot(j, looks, turned) * r;
+            float3 q = place + mx * at.x + my * at.y + ml * clamp(dot(leans, at), -3.0 * r, 3.0 * r);
             here += Maps.SampleCmpLevelZero(Nearer, float3(q.xy, c), q.z);
         }
 
-        lit -= left * counts * (1.0 - here / 16.0);
+        lit -= left * counts * (1.0 - here / looks);
         left *= 1.0 - counts;
     }
 
@@ -186,23 +205,18 @@ float MoonByPicture(float3 p, float3 n, float3 l, float turned)
     return 1.0;
 }
 
-float PSMoonRaw(VOut i) : SV_Target
+// How much of the moon's light reaches what one pixel shows. `turned`: which share of the moon's disc it looks at, 0 to 1, one of `shares`.
+float MoonReaches(int2 at, float deep, float turned, uint shares, uint first, uint looks)
 {
-    int2 at = (int2)i.pos.xy;
-    float deep = MoonDeep(at);
-    if (deep <= 0.0)
-        return 1.0;
     float3 p = MoonPlace(at, deep), n = MoonFaces(at, deep, p), l = moonTo.xyz;
-    float turned = (MoonOrder[(at.x & 3) + 4 * (at.y & 3)] + 0.5) / 16.0;
-
     float byMaps = 1.0, byWalk = 1.0, maps = moonSun.w > 0.5 ? moonHow.x : 0.0;
     [branch] if (maps > 0.0)
-        byMaps = MoonByMaps(p, n, turned);
+        byMaps = MoonByMaps(p, n, turned, first, looks);
     [branch] if (maps < 1.0)
     {
         // Each pixel of a block goes to a place of its own on the moon's disc: together they are its width.
         float3 side = normalize(cross(l, abs(l.x) < 0.7 ? float3(1, 0, 0) : float3(0, 1, 0)));
-        float2 spot = MoonSpot((uint)(turned * 16.0), 16, 0.0) * moonTo.w;
+        float2 spot = MoonSpot((uint)(turned * shares), shares, 0.0) * moonTo.w;
         float3 way = normalize(l + side * spot.x + cross(l, side) * spot.y);
         byWalk = MoonByPicture(p, n, way, frac(turned * 7.0 + 0.5));
         [branch] if (moonHow.w > 0.5 && byWalk > 0.0 && fallHead.x > 0.5)
@@ -212,11 +226,176 @@ float PSMoonRaw(VOut i) : SV_Target
     return lerp(byWalk, byMaps, maps);
 }
 
+// ---- 1. a look into each square of four by four pixels ----------------------------------------------------------------------------------
+
+// r, g: the least and the most that was found (r over g: nothing is drawn there); b: 1 if what is drawn there is not all in one plane.
+float4 PSMoonProbe(VOut i) : SV_Target
+{
+    int2 tile = (int2)i.pos.xy, base = tile * 4;
+    float drawn[16];
+    [unroll] for (int g = 0; g < 4; g++)
+    {
+        int2 q = int2(g & 1, g >> 1) * 2;
+        float4 four = Depth.GatherRed(Exact, (base + q + 1) * moonSize.zw);     // (their order: under left, under right, over right, over left)
+        drawn[q.x + 4 * q.y + 4] = four.x;
+        drawn[q.x + 4 * q.y + 5] = four.y;
+        drawn[q.x + 4 * q.y + 1] = four.z;
+        drawn[q.x + 4 * q.y] = four.w;
+    }
+
+    // (What the depth picture holds goes evenly across a plane: so the depths of one plane are a slope, found here by least squares, and what departs from it is another thing.)
+    float most = 0.0, least = 1e9, mean = 0.0;
+    float2 slope = 0.0;
+    int nearest = 0, furthest = 0;
+    [unroll] for (int k = 0; k < 16; k++)
+    {
+        float d = drawn[k];
+        mean += d / 16.0;
+        slope += d * (float2(k & 3, k >> 2) - 1.5) / 20.0;
+        if (d > most)
+        {
+            most = d;
+            nearest = k;
+        }
+
+        if (d > 0.0 && d < least)
+        {
+            least = d;
+            furthest = k;
+        }
+    }
+
+    [branch] if (most <= 0.0)
+        return float4(1.0, 0.0, 0.0, 1.0);
+    float off = 0.0;
+    [unroll] for (int j = 0; j < 16; j++)
+        off = max(off, abs(mean + dot(slope, float2(j & 3, j >> 2) - 1.5) - drawn[j]));
+    bool broken = off > 0.002 * most;
+
+    int turn = (tile.x & 3) + 4 * (tile.y & 3);
+    float turned = (MoonOrder[turn] + 0.5) / 16.0;
+    // (Another place in each of the sixteen squares round about, and any four in a row or a column look at every column and every row of theirs: a thin upright strip is
+    // not stepped over by all of them.)
+    int between = ((tile.x + tile.y) & 3) + 4 * ((tile.x + 2 * tile.y + 1) & 3);
+    int3 looks = int3(drawn[between] > 0.0 ? between : nearest, nearest, furthest);
+    float lo = 1.0, hi = 0.0;
+    int count = broken ? 3 : 1;
+    [loop] for (int c = 0; c < count; c++)
+    {
+        int at = looks[c];
+        int2 pixel = min(base + int2(at & 3, at >> 2), (int2)moonSize.xy - 1);
+        // (Fewer looks than for an edge: nine squares have a say in whether one is all alike.)
+        float found = MoonReaches(pixel, MoonDeep(pixel), frac(turned + c * 0.375), 16, 8, 8);
+        lo = min(lo, found);
+        hi = max(hi, found);
+    }
+
+    return float4(lo, hi, broken ? 1.0 : 0.0, 1.0);
+}
+
+// ---- 2. what each square has to do ------------------------------------------------------------------------------------------------------
+
+static const float MoonWhole = 250.0 / 255.0;       // (what "all of it" is kept as in MoonTile.r; 1 there: the pixels are to be worked out)
+
+// r: how much of the moon's light gets to all of this square, or 1: not the same everywhere; g: what cloud and hills let through, times b; b: 1 if that is known here;
+// a: 1 if things at very different distances meet here under a cloud's edge, and it must be taken from the squares that lie as far off as the pixel.
+float4 PSMoonTile(VOut i) : SV_Target
+{
+    int2 tile = (int2)i.pos.xy, last = (int2)((moonSize.xy + 3.0) * 0.25) - 1;
+    float lo = 1.0, hi = 0.0, mine = moonHow.z > 0.5 ? MoonCloud.Load(int3(tile, 0)).b : 0.0;
+    float sum = 0.0, total = 0.0, dark = 1.0, light = 0.0, near = 1e9, far = 0.0;
+    float maps = moonSun.w > 0.5 ? moonHow.x : 0.0;
+    [unroll] for (int k = 0; k < 9; k++)
+    {
+        int2 by = int2(k % 3, k / 3) - 1;
+        int3 at = int3(clamp(tile + by, 0, last), 0);
+        float2 found = MoonProbe.Load(at).rg;
+        if (found.x <= found.y)
+        {
+            lo = min(lo, found.x);
+            hi = max(hi, found.y);
+        }
+
+        [branch] if (moonHow.z > 0.5)
+        {
+            float4 cloud = MoonCloud.Load(at);
+            if (cloud.b > 0.0)
+            {
+                // (The game's maps have the hills in them, as far as they reach. The weights of three by three have each of the four turns of a block of two by two alike.)
+                float passes = cloud.r * lerp(cloud.g, 1.0, maps), other = (cloud.b - mine) / (0.0125 + 0.045 * mine);
+                float w = (by.x == 0 ? 2.0 : 1.0) * (by.y == 0 ? 2.0 : 1.0) / (1.0 + other * other);
+                sum += passes * w;
+                total += w;
+                dark = min(dark, passes);
+                light = max(light, passes);
+                near = min(near, cloud.b);
+                far = max(far, cloud.b);
+            }
+        }
+    }
+
+    float4 o;
+    o.r = lo > hi ? MoonWhole : hi - lo > 3.5 / 255.0 ? 1.0 : 0.5 * (lo + hi) * MoonWhole;
+    o.b = moonHow.z > 0.5 ? (mine > 0.0 ? 1.0 : 0.0) : 1.0;
+    o.g = moonHow.z > 0.5 ? o.b * sum / max(total, 1e-6) : 1.0;
+    o.a = light - dark > 0.04 && far > near * 1.15 ? 1.0 : 0.0;
+    return o;
+}
+
+// ---- 3. the edges -----------------------------------------------------------------------------------------------------------------------
+
+float PSMoonRaw(VOut i) : SV_Target
+{
+    int2 at = (int2)i.pos.xy;
+    at.x = min(at.x * 2 + (at.y & 1), (int)moonSize.x - 1);
+    float whole = MoonTile.Load(int3(at >> 2, 0)).r;
+    [branch] if (whole < 0.99)
+        return whole / MoonWhole;
+    float deep = MoonDeep(at);
+    [branch] if (deep <= 0.0)
+        return 1.0;
+    return MoonReaches(at, deep, (MoonOrder[(at.x & 3) + 4 * (at.y & 3)] + 0.5) / 8.0, 8, 12, 16);
+}
+
+// ---- 4. all of it laid ------------------------------------------------------------------------------------------------------------------
+
 struct MoonLaid
 {
     float moon : SV_Target0;    // how much of the moon's light gets there
     float sun : SV_Target1;     // (only while the maps are the moon's) how much of the sun's does: what the game's own picture of that should hold
 };
+
+// The eight of a block that were worked out joined, of those that lie on the same face.
+float MoonJoined(int2 at, float deep)
+{
+    float3 p = MoonPlace(at, deep), n = MoonFaces(at, deep, p);
+    // (How far each lies from the plane of this one: a line of sight goes evenly from pixel to pixel, so its share of the way out of the plane does too.)
+    float along = dot(p, n), one = along / deep, near = 0.004 * deep + 0.01;
+    float goesX = 2.0 * moonSize.z * lens.x * dot(right.xyz, n), goesY = -2.0 * moonSize.w * lens.y * dot(up.xyz, n);
+    float sum = 0.0, count = 0.0, least = 1e9, nearest = 1.0;
+    [unroll] for (int k = 0; k < 8; k++)
+    {
+        int y = (k >> 1) - 2, x = (k & 1) * 2 - 2;
+        x += (at.x + x + at.y + y) & 1;
+        int2 there = at + int2(x, y);
+        float d = MoonDeep(there), away = abs((one + x * goesX + y * goesY) * d - along);
+        int2 kept = clamp(there, 0, (int2)moonSize.xy - 1);
+        float found = MoonRaw.Load(int3(kept.x >> 1, kept.y, 0));
+        if (d > 0.0 && away < near)
+        {
+            sum += found;
+            count += 1.0;
+        }
+
+        if (d > 0.0 && away < least)
+        {
+            least = away;
+            nearest = found;
+        }
+    }
+
+    return count > 0.0 ? sum / count : nearest;
+}
 
 MoonLaid PSMoonLay(VOut i)
 {
@@ -225,49 +404,51 @@ MoonLaid PSMoonLay(VOut i)
     o.moon = 1.0;
     o.sun = 1.0;
     float deep = MoonDeep(at);
-    if (deep <= 0.0)
+    [branch] if (deep <= 0.0)
         return o;
-    float3 p = MoonPlace(at, deep), n = MoonFaces(at, deep, p);
 
-    // The sixteen of a block joined, of those that lie on the same face.
-    float sum = 0.0, count = 0.0, near = 0.004 * deep + 0.01;
-    [loop] for (int y = -2; y < 2; y++)
+    [branch] if (moonHow.y > 0.0)
     {
-        [loop] for (int x = -2; x < 2; x++)
+        float4 tile = MoonTile.Load(int3(at >> 2, 0));
+        float reaches = tile.r / MoonWhole;
+        [branch] if (tile.r > 0.99)
+            reaches = MoonJoined(at, deep);
+
+        // The cloud and the hills.
+        [branch] if (moonHow.z > 0.5 && reaches > 0.0)
         {
-            int2 there = at + int2(x, y);
-            float d = MoonDeep(there);
-            [branch] if (d > 0.0 && abs(dot(MoonPlace(there, d) - p, n)) < near)
+            float2 cloud = 0.0;
+            [branch] if (tile.a < 0.5)
+                cloud = MoonTile.SampleLevel(Smooth, i.uv, 0).gb;
+            else
             {
-                sum += MoonRaw.Load(int3(clamp(there, 0, (int2)moonSize.xy - 1), 0));
-                count += 1.0;
+                float2 size = floor((moonSize.xy + 3.0) * 0.25), spot = i.uv * size - 0.5, part = frac(spot);
+                float mine = deep / 16.0;
+                [unroll] for (int k = 0; k < 4; k++)
+                {
+                    int2 by = int2(k & 1, k >> 1);
+                    int3 from = int3(clamp((int2)floor(spot) + by, 0, (int2)size - 1), 0);
+                    float other = (MoonCloud.Load(from).b - mine) / (0.0125 + 0.045 * mine);
+                    cloud += MoonTile.Load(from).gb * (((by.x ? part.x : 1.0 - part.x) * (by.y ? part.y : 1.0 - part.y) + 0.01) / (1.0 + other * other));
+                }
             }
+
+            if (cloud.y > 1e-5)
+                reaches *= saturate(cloud.x / cloud.y);
         }
+
+        o.moon = lerp(1.0, saturate(reaches), moonHow.y);
     }
-
-    float reaches = count > 0.0 ? sum / count : MoonRaw.Load(int3(at, 0));
-
-    // The cloud and the hills, from the sky's smaller pass (as PSLay reads the sun's).
-    [branch] if (moonHow.z > 0.5)
-    {
-        float2 cell = moonSize.zw;
-        float4 all = MoonCloud.SampleLevel(Smooth, i.uv + cell, 0) + MoonCloud.SampleLevel(Smooth, i.uv - cell, 0)
-            + MoonCloud.SampleLevel(Smooth, i.uv + float2(cell.x, -cell.y), 0) + MoonCloud.SampleLevel(Smooth, i.uv + float2(-cell.x, cell.y), 0);
-        if (all.b > 0.01)
-        {
-            // (The game's maps have the hills in them, as far as they reach.)
-            float maps = moonSun.w > 0.5 ? moonHow.x : 0.0;
-            reaches *= all.r / all.b * lerp(all.g / all.b, 1.0, maps);
-        }
-    }
-
-    o.moon = lerp(1.0, saturate(reaches), moonHow.y);
 
     // While the maps are the moon's they say nothing of the sun. It is down for everything near by (that is when they are turned), and still
     // shines on a far peak or a ship high up: wherever the line to it clears the planet's low ground.
-    float3 rel = p - moonPlanet.xyz;
-    float along = dot(rel, moonSun.xyz);
-    if (moonPlanet.w > 0.0 && along < 0.0)
-        o.sun = smoothstep(moonPlanet.w, moonPlanet.w * 1.002, length(rel - along * moonSun.xyz));
+    [branch] if (moonPlanet.w > 0.0)
+    {
+        float3 rel = MoonPlace(at, deep) - moonPlanet.xyz;
+        float along = dot(rel, moonSun.xyz);
+        if (along < 0.0)
+            o.sun = smoothstep(moonPlanet.w, moonPlanet.w * 1.002, length(rel - along * moonSun.xyz));
+    }
+
     return o;
 }

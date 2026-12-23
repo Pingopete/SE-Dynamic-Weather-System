@@ -6332,7 +6332,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static string _tallySaid = "";
 
         // A half-sized number as the card keeps it, as an ordinary one.
-        private static float FromHalf(ushort h)
+        internal static float FromHalf(ushort h)
         {
             int e = (h >> 10) & 31, m = h & 1023;
             float v = e == 0 ? m / 1024f * (float)Math.Pow(2.0, -14.0) : e == 31 ? float.PositiveInfinity : (1f + m / 1024f) * (float)Math.Pow(2.0, e - 15);
@@ -8040,8 +8040,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static readonly Vector3D HillA = new Vector3D(0.36, 0.48, 0.80), HillB = new Vector3D(-0.60, 0.64, 0.48), HillC = new Vector3D(0.80, -0.36, 0.48);
         private static string _shadowSaid = "";
 
-        /// <summary>For the pictures outside the game, with TestShadow: the pass for cloud before a moon (SkyMoon.cs) is run too, with the sun for the moon, and held against the sun's.</summary>
+        /// <summary>For the pictures outside the game, with TestShadow: the pass for cloud before a moon (SkyMoon.cs) is run too, with the sun for the moon, and held against what it was at first.</summary>
         public static float TestMoonCloud = 0f;
+
+        private static string _moonCloudSaid = "";
         private static string _planetSaid = "";     // the made-up planet's record and the figures the picture took from it, for the picture's report
 
         /// <summary>
@@ -8261,6 +8263,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                 context.OutputMerger.SetBlendState(null);
                 float[] laid = ReadNumbers(device, context, mask, wide, tall);
+                if (TestMoonCloud > 0.5f)
+                    _moonCloudSaid += MoonCloudBeside(device, context, solidView, data, wide, tall, path != null);
 
                 if (path != null)
                 {
@@ -8313,8 +8317,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     SaveLight(stem + "-truth.png", truths[0], depths, wide, tall);
                     SaveLight(stem + "-real.png", truths[1], depths, wide, tall);
                     _shadowSaid = ShadowFigures(laid, truths[0], truths[1], depths, northOf, eastOf, area, farAt, wide * tall, fromVolume, (int)looks);
-                    if (TestMoonCloud > 0.5f)
-                        _shadowSaid += MoonCloudBeside(device, context, solidView, data, ReadPairs(device, context, small, smallWide, smallTall), smallWide, smallTall);
+                    _shadowSaid += _moonCloudSaid;
+                    _moonCloudSaid = "";
                 }
 
                 // (Left as the drawing that follows expects them.)
