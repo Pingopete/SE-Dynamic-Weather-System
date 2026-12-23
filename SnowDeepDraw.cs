@@ -32,6 +32,9 @@ namespace WeatherSurfaces
 
         internal static void Shaders(List<string[]> into)
         {
+            string text = ShaderText.Get("Snow3dSheet.hlsl");
+            foreach (string[] one in new[] { new[] { "CSSnowTop", "cs_5_0" }, new[] { "VSSheet", "vs_5_0" }, new[] { "PSSheet", "ps_5_0" }, new[] { "VSFull", "vs_5_0" }, new[] { "PSShade", "ps_5_0" }, new[] { "PSThrough", "ps_5_0" } })
+                into.Add(new[] { text, one[0], one[1] });
         }
 
         /// <summary>This part's own rows of the numbers.</summary>
