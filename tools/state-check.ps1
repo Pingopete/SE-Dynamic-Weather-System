@@ -81,7 +81,7 @@ if ($New) {
     # (The new weather keeps its carried fields every second step. Copied out just after that it has nothing put in since, and the check could not see that forgotten: so one step more, if it is not told how many.)
     if (-not $PSBoundParameters.ContainsKey("First")) { $First++ }
     # Includes the ground humidity, valley mist and dust checks.
-    $wanted = 46
+    $wanted = 48
     Write-Output "The NEW weather."
 }
 

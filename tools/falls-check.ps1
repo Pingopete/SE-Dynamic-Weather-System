@@ -5,7 +5,7 @@
 #   forecast  a heavy frame is announced to the light from all round when, and only when, domes of a fine square are drawn in it
 #   card      the processor finds the same rain as the shaders draw, at 200 places in each of six made-up weathers, out of the
 #             cloud and near the ground; and the showers stand where they are drawn
-#   map       the showers of the whole planet come to what the weather model has them come to, in three weathers
+#   map       the showers of the whole planet come to what the day count reckons of them, in three weathers
 #   ground    what lies on the ground is the same to the byte wherever the camera is, and wet where the showers are
 #   flashes   how often it flashes in nine kinds of weather at time speed 1 and 120
 #   often     and how often at places taken anywhere under the model's own weather

@@ -138,7 +138,7 @@ namespace WeatherSurfaces
 
         private static void TheMap()
         {
-            Say("The showers of the whole planet beside the model's own sum for them, in three weathers:");
+            Say("The showers of the whole planet beside what the day count reckons of them, in three weathers:");
             WeatherMap.SelfCheck(400, out _);
             double all = 0.0, allModel = 0.0;
             for (int n = 0; n < 3; n++)
@@ -183,11 +183,13 @@ namespace WeatherSurfaces
                         odds += CellOdds.Of(ref view.New.Cells[at], view.Depth).Rain * Area(at / Conditions.Wide);
                     Say("         the day count reckons rain over " + N(KindLimit.Shower, "0.00") + " over " + N(100 * odds / whole, "0.00") + " % (the cells " + N(100 * hard / whole, "0.00") + " %)");
 
-                    all += share / whole;
-                    allModel += meant / whole;
-                    double by = share / Math.Max(meant, 1e-9);
-                    Judge(by > 1 / 1.5 && by < 1.5, "weather " + (n + 1) + ": showers over " + N(100 * share / whole, "0.00") + " % of the ground (one time and another " + N(100 * least, "0.00") + " to " + N(100 * most, "0.00") + "), the model has " + N(100 * meant / whole, "0.00")
-                        + " % (" + N(by, "0.00") + " times); rain over " + N(KindLimit.Shower, "0.00") + " over " + N(100 * hard / whole, "0.00") + " %; " + cells / looks + " cells rain; mean rain " + N(mean / whole, "0.0000") + "; made in " + N(CloudShowers.TookMs, "0") + " ms (the first " + N(ms, "0") + ")");
+                    // (Beside the day count and not beside the model's own share (AirModel.Showers): that one is of the small heaps whose water the step itself takes out. What the large cells rain is
+                    // taken where they stand (WeatherMap.StormsTake), so the model has no other sum of them than the cells.)
+                    all += hard / whole;
+                    allModel += odds / whole;
+                    double by = hard / Math.Max(odds, 1e-9);
+                    Judge(by > 1 / 1.5 && by < 1.5, "weather " + (n + 1) + ": showers over " + N(100 * share / whole, "0.00") + " % of the ground (one time and another " + N(100 * least, "0.00") + " to " + N(100 * most, "0.00") + "), the model's own small ones " + N(100 * meant / whole, "0.00")
+                        + " %; rain over " + N(KindLimit.Shower, "0.00") + " over " + N(100 * hard / whole, "0.00") + " %, " + N(by, "0.00") + " times the day count's; " + cells / looks + " cells rain; mean rain " + N(mean / whole, "0.0000") + "; made in " + N(CloudShowers.TookMs, "0") + " ms (the first " + N(ms, "0") + ")");
 
                     // The same country asked of the drawn cells and of the map: the two are the same showers.
                     Vector3 foot = Vector3.Normalize(new Vector3(0.3f, 0.2f, 0.9f));
@@ -217,7 +219,7 @@ namespace WeatherSurfaces
                 }
             }
 
-            Judge(all / allModel > 1 / 1.5 && all / allModel < 1.5, "all three together " + N(all / allModel, "0.00") + " times the model's");
+            Judge(all / allModel > 1 / 1.5 && all / allModel < 1.5, "all three together " + N(all / allModel, "0.00") + " times the day count's");
         }
 
         // ---- what lies on the ground -------------------------------------------------------------------------------------

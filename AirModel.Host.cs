@@ -60,7 +60,7 @@ namespace WeatherSurfaces
         private const string NewsName = "new.raised";
 
         /// <summary>Whether the state is one of the weather before this one and has not been brought over yet. (For the checks.)</summary>
-        internal bool StateIsOlder => _older;
+        internal bool StateIsOlder { get { return _older; } set { _older = value; } }
 
         /// <summary>Before a kept state is read into the fields of State: which blocks there are, and so whether it is one of the older weather. (Measure then brings it over.)</summary>
         public void StateHas(Func<string, bool> block) { _older = !block(NewsName); }

@@ -1348,7 +1348,7 @@ static class StoreCheck
         var bad = new Dictionary<string, byte[]>
         {
             { "damaged", flipped }, { "cut short", good.Take(good.Length / 3).ToArray() }, { "its part cut short", with(section.Version, plain.Take(plain.Length / 2).ToArray()) },
-            { "of a newer build", with(section.Version + 1, plain) }, { "of an older layout", with(section.Version - 1, plain) }, { "of a planet two metres larger", good }
+            { "of a newer build", with(section.Version + 1, plain) }, { "of an older layout", with(0, plain) }, { "of a planet two metres larger", good }
         };
         foreach (KeyValuePair<string, byte[]> one in bad)
         {
