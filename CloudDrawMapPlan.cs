@@ -1166,10 +1166,10 @@ namespace WeatherSurfaces
             Took = 0;
             // What a frame leaves over is kept for the next, up to the dearest photograph: in a small window, or with little detail asked for, a frame's share is less than one
             // photograph, and none was ever taken.
-            double share = work / Math.Max(Longer, 1);
+            double spared = work / Math.Max(Longer, 1);
             _purse = Math.Min(_purse + work, Math.Max(work, Cost(0)));
             work = _purse;
-            _againPurse = Sparing ? Math.Min(_againPurse + share, Math.Max(share, Cost(0))) : work;
+            _againPurse = Sparing ? Math.Min(_againPurse + spared, Math.Max(spared, Cost(0))) : work;
             double again = 0;
             for (int i = 0; i < nc; i++)
             {
