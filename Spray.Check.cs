@@ -267,9 +267,7 @@ namespace WeatherSurfaces
                 off /= some;
                 float full = Math.Min(reach.X / off, 1f), close = Math.Min(reach.Z / off, 1f), drawn = Math.Min(Math.Max(full * full, reach.Y * close * close * close * close), 1f) * MathHelper.Clamp((reach.W - off) / (0.45f * reach.W), 0f, 1f);
                 float share = sum / some / SprayDeepest;
-                // (What is too thin to be seen is left out, in the lulls of the gusts first: there less may lie than the splashes leave, as long as nothing of it shows. It is so just past the full number of splashes, 6 m with the built-in rain.)
-                if (hid / some > 0.002f || share > 1f - drawn)
-                    worst = Math.Max(worst, Math.Abs(share - (1f - drawn)));
+                worst = Math.Max(worst, Math.Abs(share - (1f - drawn)));
                 if (at < 4.9f) feet = Math.Max(feet, hid / some);
                 most = Math.Max(most, hid / some);
                 grows &= hid / some >= before - 0.004f;
@@ -378,7 +376,7 @@ namespace WeatherSurfaces
             WeatherState.SplashHaze = 0.5f;
             Vector2 less = mean(1f);
             WeatherState.SplashHaze = 1f;
-            SprayJudge(Math.Abs(two.X / one.X - 2f) < 0.12f && Math.Abs(less.X / one.X - 0.5f) < 0.08f && two.Y > one.Y * 1.4f, "Splash haze at 2 and 0.5: {0:0.00} and {1:0.00} times as much, and it hides {2:0.00} and {3:0.00} times as much", two.X / one.X, less.X / one.X, two.Y / one.Y, less.Y / one.Y);
+            SprayJudge(Math.Abs(two.X / one.X - 2f) < 0.06f && Math.Abs(less.X / one.X - 0.5f) < 0.03f && two.Y > one.Y * 1.4f, "Splash haze at 2 and 0.5: {0:0.00} and {1:0.00} times as much, and it hides {2:0.00} and {3:0.00} times as much", two.X / one.X, less.X / one.X, two.Y / one.Y, less.Y / one.Y);
             // "Splash haze needs rain": the same in the hardest rain, more or less of it in lighter rain, none without. And as much by hand, where the rain is one figure for everywhere.
             var needs = new List<Vector4>();
             foreach (float way in new[] { 0.25f, 0.6f, 1f, 2f, 3f })
@@ -502,7 +500,7 @@ namespace WeatherSurfaces
                 }
 
             double goes = (points * sxy - sx * sy) / Math.Sqrt(Math.Max((points * sxx - sx * sx) * (points * syy - sy * sy), 1e-20)), mean1 = sy / Math.Max(points, 1), spread = Math.Sqrt(Math.Max(syy / Math.Max(points, 1) - mean1 * mean1, 0.0)) / Math.Max(mean1, 1e-9);
-            SprayJudge(points > 500 && goes > 0.58 && spread > 0.25, "over a field with gusts it goes with the gust of the place: correlation {0:0.00} over {1} places, and differs by {2:0.00} of its mean from one to the next", goes, points, spread);
+            SprayJudge(points > 500 && goes > 0.65 && spread > 0.25, "over a field with gusts it goes with the gust of the place: correlation {0:0.00} over {1} places, and differs by {2:0.00} of its mean from one to the next", goes, points, spread);
         }
 
         // Nothing of the haze behind a thing on the thing itself, no haze in the air before an edge or a railing, and no dark rim round them.
