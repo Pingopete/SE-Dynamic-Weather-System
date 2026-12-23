@@ -559,7 +559,7 @@ namespace WeatherSurfaces
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView, Lattice;
 
         // The rows of the PERFORMANCE page, as set. (What draws reads them through PerfPage.At, which also knows which controls are there and which one a test holds down.)
-        public int PerfRain, PerfRainFine, PerfRainDeep, PerfAir, PerfSkyLight, PerfCloudRefresh, PerfCloudCoarse, PerfBounce, PerfLightPixels, PerfWetPixels, PerfWetFar, PerfGrids, PerfDropMaps, PerfQuality, GameTextureMemory;
+        public int PerfRain, PerfRainFine, PerfRainDeep, PerfAir, PerfAirAcross, PerfAirDeep, PerfSkyLight, PerfCloudRefresh, PerfCloudCoarse, PerfBounce, PerfLightPixels, PerfWetPixels, PerfWetFar, PerfGrids, PerfDropMaps, PerfQuality, GameTextureMemory;
 
         // The choices: which of a list, counted from 0. (Type is what is falling: WeatherState.TypeSnow and the rest.)
         public int SkyShow, IceKind, Type;

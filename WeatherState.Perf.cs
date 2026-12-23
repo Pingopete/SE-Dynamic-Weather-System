@@ -17,6 +17,12 @@ namespace WeatherSurfaces
         /// <summary>How often haze and light shafts are worked out.</summary>
         public static int PerfAir;
 
+        /// <summary>How many places across the picture they are worked out for.</summary>
+        public static int PerfAirAcross;
+
+        /// <summary>And in how many sheets one behind the other.</summary>
+        public static int PerfAirDeep;
+
         /// <summary>How often the sky's light for the world is.</summary>
         public static int PerfSkyLight;
 

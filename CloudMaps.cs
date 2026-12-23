@@ -983,7 +983,7 @@ namespace WeatherSurfaces
         }
 
         /// <summary>Puts the maps where CloudShape.hlsl reads them, with the conditions' own. For the walk, the light volume, the shadow on the ground, the rain, the sky's light: everything that asks Cloud.</summary>
-        public static void Bind(PixelShaderStage stage)
+        public static void Bind(CommonShaderStage stage)
         {
             if (!_good)
                 return;
@@ -995,7 +995,7 @@ namespace WeatherSurfaces
             ConditionsCard.Bind(stage);
         }
 
-        public static void Unbind(PixelShaderStage stage)
+        public static void Unbind(CommonShaderStage stage)
         {
             stage.SetShaderResource(47, null);
             stage.SetShaderResource(48, null);

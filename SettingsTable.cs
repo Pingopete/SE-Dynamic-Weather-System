@@ -524,8 +524,8 @@ namespace WeatherSurfaces
             Switch("smoothOutlines", nameof(WeatherState.SmoothOutlines), () => WeatherState.SmoothOutlines, v => WeatherState.SmoothOutlines = v, true).Toggle(MenuPage.Settings, "Smooth cloud outlines");
             Number("pixelShare", nameof(WeatherState.PixelShare), () => WeatherState.PixelShare, v => WeatherState.PixelShare = v, 0f, 0f, 2f).Slider(MenuPage.Settings, "Pixel spread (px)", 0f, 2f, 2);
             Switch("airGrid", nameof(WeatherState.AirGrid), () => WeatherState.AirGrid, v => WeatherState.AirGrid = v, true);
-            Number("airGridWide", nameof(WeatherState.AirGridWide), () => WeatherState.AirGridWide, v => WeatherState.AirGridWide = v, 320f, 64f, 320f).Slider(MenuPage.Performance, "Air grid size", 64f, 320f, 0);
-            Number("airGridSheets", nameof(WeatherState.AirGridSheets), () => WeatherState.AirGridSheets, v => WeatherState.AirGridSheets = v, 128f, 16f, 128f).Slider(MenuPage.Performance, "Air grid depth", 16f, 128f, 0);
+            Number("airGridWide", nameof(WeatherState.AirGridWide), () => WeatherState.AirGridWide, v => WeatherState.AirGridWide = v, 320f, 64f, 320f);      // (the most there can be: the rows "Haze detail" and "Haze depth" of the PERFORMANCE page choose from there down)
+            Number("airGridSheets", nameof(WeatherState.AirGridSheets), () => WeatherState.AirGridSheets, v => WeatherState.AirGridSheets = v, 128f, 16f, 128f);
             Number("lightVolSide", nameof(WeatherState.LightVolSide), () => WeatherState.LightVolSide, v => WeatherState.LightVolSide = v, 384f, 64f, 384f).Slider(MenuPage.Performance, "Shadow grid size", 64f, 384f, 0);
             Number("lightVolLevels", nameof(WeatherState.LightVolLevels), () => WeatherState.LightVolLevels, v => WeatherState.LightVolLevels = v, 64f, 8f, 64f).Slider(MenuPage.Performance, "Shadow grid levels", 8f, 64f, 0);
             Number("lightVolFrames", nameof(WeatherState.LightVolFrames), () => WeatherState.LightVolFrames, v => WeatherState.LightVolFrames = v, 54.3852f, 1f, 64f).Slider(MenuPage.Performance, "Shadow grid frames", 1f, 64f, 0);

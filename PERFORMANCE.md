@@ -274,7 +274,9 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 | Rain volume refresh | every 2nd, 3rd, 4th, 6th, 8th | 0.08, 0.14, 0.18, 0.19, 0.19 in heavy rain; 0.15 to 0.28 in heavy snow; 0.01 to 0.03 with a shower far off; nothing without | a slight unrest where rain meets the ground while you move |
 | Rain volume detail | three quarters, half, three eighths | 0.05, 0.18, 0.20 in heavy rain; none, 0.03, 0.04 with a shower before you; while snow blows over the ground every step is as the first | small dark marks along the horizon and beside posts in rain, a shower's edge a little softer |
 | Rain volume depth | fine, medium, coarse | none, 0.03, 0.10 in heavy rain or snow; 0.02 to 0.04 with a shower far off | sheets of a curtain far off a shade lighter or darker in places, seen only side by side |
-| Air and haze | every 2nd, 3rd, 4th | 0.6, 0.8 (e), 1.2 (1.64 to 0.41 of the air grid's own time) | shafts beside moving ships come up to 0.1 s late |
+| Air and haze | every 2nd, 3rd, 4th | 0.21, 0.27, 0.31 of 0.41 on average; the frame that works it out costs as much as ever | shafts beside moving ships come up to 0.05 s late |
+| Haze depth | 96, 64, 48 sheets | 0.10, 0.20, 0.25 of 0.41 | haze a trace brighter, shafts near the camera a little softer: 1 to 2 steps of 255 |
+| Haze detail | 240, 160, 120 across | 0.06, 0.09, 0.10 of 0.41; it is there for the memory | narrow shafts a little softer: 1 step of 255 |
 | Wetness and rain shelter | every 2nd, 4th | 0.30, 0.45 (0.37 on the move) | thin lines along wet edges while moving |
 | Sky light updates | half rate, a quarter, an eighth | 0.14, 0.21, 0.25 (e) | the light follows drifting cloud in small steps |
 | Far cloud refresh | half rate, a quarter | 0.35, 0.5 in flight (e); nothing standing still | far cloud changes in slightly larger steps |
@@ -309,7 +311,14 @@ ask for the soft light by a quicker way, the same to the last bit: 0.38 to
 0.90 ms less (`tools/light-check.ps1 -What few,lean -Hardware`). That is why
 "half" is no step of that row any more: it saved 0.01 to 0.3 ms.
 
-Before the rain became cheaper (below), the owner's view at the base in
+Haze and light shafts as well: the same picture (at most a step of 255 off)
+now takes 0.41 to 0.45 ms where it took 1.57 to 1.61, and 70 MB of the card's
+memory where it took 112 (75 for 160 by Windows' figure), with a thunderstorm
+near 98 for 169. It is worked out by one go of the card for each line of sight
+in place of a draw for each of 128 sheets. The saving is there at every step,
+so the rows for haze have less left to save than they had.
+
+Before the haze and the rain (below) became cheaper, the owner's view at the base in
 heavy rain came to about 15.0 ms
 at "full" (from 15.8), 14.4 at "high", 13.2 at "good", 12.4 at "medium",
 12.0 at "low" and 11.6 at "fastest". These are sums of the table and not a
@@ -349,8 +358,9 @@ and 0.16 in heavy snow, 1.26 to 0.37 and 0.13 at night. In fair weather and
 from high up the grid costs 0.02 to 0.03 more than there was before.
 
 The lower steps keep pictures on the card. At 3840 x 2160, counted from the
-code: air and haze 177 MB, bounce and sky light at a quarter 27, wetness 66,
-rain volumes 11, so about 290 MB with all of them down. They are let go
+code: bounce and sky light at a quarter 27, wetness 66,
+rain volumes 11, so about 105 MB with all of them down. (Air and haze keeps
+nothing more, since 22 December 2026: it was 177.) They are let go
 within half a minute of going back to full quality, but for the rain's 11.
 The rain's coarse grid (10.5 MB) and the gusts' noise (4) are there at full too,
 the grid from the first rain on.

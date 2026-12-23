@@ -15,11 +15,11 @@ namespace WeatherSurfaces
         // for each of them, the row's own step there: it begins with 0, never goes back, and ends with the row's last step.
         //
         // The lines as they stand, 22 December 2026, by what was measured outside the game (3840 x 2160; what each row saves there is in PERFORMANCE.md): the least visible first.
-        //   high     what could not be told from full quality side by side: the updates of bounce light and the rain in the air every 2nd frame.
-        //   good     what is only seen on the move, if at all: the first step of wetness, air, sky light and far cloud.
-        //   medium   the same further down, and the first coarser picture: soft light for a quarter of the pixels.
-        //   low      every row at its last step but the two whose loss shows in a still picture as well.
-        //   fastest  those two: only two grids with light of their own, and the small steps at the rims of cloud.
+        //   high     what could not be told from full quality side by side: bounce light and haze every 2nd frame, rain volumes every 3rd, haze in 96 sheets.
+        //   good     what is only seen on the move, if at all: the first step of wetness, sky light and far cloud, haze in 64 sheets and 240 places across.
+        //   medium   the same further down, and the first coarser pictures: soft light for a quarter of the pixels, rain volumes at half their detail.
+        //   low      nearly every row at its last step or the one before it.
+        //   fastest  every row at its last step: only two grids with light of their own, and the small steps at the rims of cloud.
         private static readonly string[] LevelNames = { "full", "high", "good", "medium", "low", "fastest" };
 
         private const string Often = "Refreshed less often", Fewer = "Worked out for fewer pixels", Reach = "Reach and detail";
@@ -68,7 +68,7 @@ namespace WeatherSurfaces
             NearFarOnly = true,
         };
 
-        // ---- air and haze: the air grid. Value: worked out over so many frames, a share of it in each (Sky.cs, AirWork).
+        // ---- air and haze: the air grid. Value: worked out one frame in so many, all of it, and read from its own camera in between (SkyAir.cs, AirWork).
         internal static readonly Control Air = new Control("perfAir", nameof(WeatherState.PerfAir), () => WeatherState.PerfAir, v => WeatherState.PerfAir = v)
         {
             On = true,
@@ -76,8 +76,8 @@ namespace WeatherSurfaces
             Label = "Air and haze",
             Names = new[] { "every frame", "every 2nd", "every 3rd", "every 4th" },
             Values = new[] { 1f, 2f, 3f, 4f },
-            Hint = "Over how many frames haze and light shafts are worked out. The last ones are seen from where the camera is now, and a sudden turn or a flash is worked out at once. Lost at the left: shafts beside moving ships come up to a tenth of a second late. Takes 180 MB of the card's memory.",
-            Quality = new[] { 0, 0, 1, 2, 3, 3 },
+            Hint = "How often haze and light shafts are worked out. In between, the last ones are seen from where the camera is now, and a sudden turn or a flash is worked out at once. Lost at the left: shafts beside moving ships come up to a twentieth of a second late.",
+            Quality = new[] { 0, 1, 1, 2, 3, 3 },
             Card = FrameTest.OurSky,
         };
 
@@ -126,6 +126,33 @@ namespace WeatherSurfaces
             Card = FrameTest.OurSky,
             CatchUpMs = FrameTest.CatchUp,
             NearFarOnly = true,
+        };
+
+        // ---- the air grid's places across the picture, and its sheets one behind the other. Value: that many (SkyAir.cs, AirRun). The memory it takes goes with the two of them: 70 MB at the top of both, 28 more with a thunderstorm near.
+        // (What is let go of stays with the card's driver for a while, for the next picture of its kind: so in play a step down frees nothing at once.) The time is that of one line of sight, so it goes
+        // with the sheets (0.41 ms, 0.31, 0.21, 0.16) and hardly with the places across (0.41, 0.35, 0.32, 0.31).
+        internal static readonly Control AirAcross = new Control("perfAirAcross", nameof(WeatherState.PerfAirAcross), () => WeatherState.PerfAirAcross, v => WeatherState.PerfAirAcross = v)
+        {
+            On = true,
+            Section = Reach,
+            Label = "Haze detail",
+            Names = new[] { "320 across", "240 across", "160 across", "120 across" },
+            Values = new[] { 320f, 240f, 160f, 120f },
+            Hint = "At how many places across the picture haze and light shafts are worked out. For the card's memory: 70 MB down to 10, for certain from the next start of the game. It saves little time. Lost at the left: narrow shafts get a little softer.",
+            Quality = new[] { 0, 0, 1, 1, 2, 3 },
+            Card = FrameTest.OurSky,
+        };
+
+        internal static readonly Control AirDeep = new Control("perfAirDeep", nameof(WeatherState.PerfAirDeep), () => WeatherState.PerfAirDeep, v => WeatherState.PerfAirDeep = v)
+        {
+            On = true,
+            Section = Reach,
+            Label = "Haze depth",
+            Names = new[] { "128 sheets", "96 sheets", "64 sheets", "48 sheets" },
+            Values = new[] { 128f, 96f, 64f, 48f },
+            Hint = "In how many sheets, one behind the other, haze and light shafts are worked out. Saves time, and the card's memory from the next start of the game: 70 MB down to 26. Lost at the left: haze gets a trace brighter, and shafts near the camera a little softer.",
+            Quality = new[] { 0, 1, 2, 2, 3, 3 },
+            Card = FrameTest.OurSky,
         };
 
         // ======== LIGHT ======== (LightLattice*.cs, LightRead, SurfaceSky, SurfaceSun, the lighting patches of ShaderOverride.cs)
@@ -215,7 +242,7 @@ namespace WeatherSurfaces
         };
 
         // ======== the list ======== (in the order the page has them, each section's rows together)
-        internal static readonly Control[] All = { Rain, Air, SkyLight, Bounce, WetPixels, CloudRefresh, RainFine, LightPixels, RainDeep, CloudCoarse, WetFar, Grids };
+        internal static readonly Control[] All = { Rain, Air, SkyLight, Bounce, WetPixels, CloudRefresh, RainFine, LightPixels, RainDeep, AirDeep, AirAcross, CloudCoarse, WetFar, Grids };
 
         // Rows that give up picture for the card's memory and hardly any time (0.1 to 0.2 ms, outside the game): the slider over the rest leaves them alone and `/ws perf levels` does not hold them, since that is too little for it to tell from noise.
         // (To put one under the slider: move it up into All and give it a Quality line and a Card line. Its figure beside it is then what the test measured, a time, in place of the megabytes.)
