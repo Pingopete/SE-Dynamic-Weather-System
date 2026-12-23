@@ -468,6 +468,7 @@ namespace WeatherSurfaces
             Number("rainSoundDirection", nameof(WeatherState.RainSoundDirection), () => WeatherState.RainSoundDirection, v => WeatherState.RainSoundDirection = v, 1f, 0f, 2f).Slider(MenuPage.Player, "Rain sound direction", 0f, 2f, 2);
             Number("windVolume", nameof(WeatherState.WindVolume), () => WeatherState.WindVolume, v => WeatherState.WindVolume = v, 0.6f, 0f, 2f).Slider(MenuPage.Player, "Wind volume", 0f, 2f, 2);
             Number("gustiness", nameof(WeatherState.Gustiness), () => WeatherState.Gustiness, v => WeatherState.Gustiness = v, 1.5559f, 0f, 2f).Slider(MenuPage.Precipitation, "Gusts (x)", 0f, 2f, 2);
+            Number("smallGusts", nameof(WeatherState.SmallGusts), () => WeatherState.SmallGusts, v => WeatherState.SmallGusts = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Small gusts", 0f, 2f, 2);
             Number("grassBend", nameof(WeatherState.GrassBend), () => WeatherState.GrassBend, v => WeatherState.GrassBend = v, 1.0164f, 0f, 3f).Slider(MenuPage.Precipitation, "Grass bend (x)", 0f, 3f, 2);
             Number("skySpeed", nameof(WeatherState.SkySpeed), () => WeatherState.SkySpeed, v => WeatherState.SkySpeed = v, 1f, 0f, 5000f).RatioSlider(MenuPage.Global, "Time speed (x)", 2000f).In("x").ByPlanet(PlanetRule.Same);
             // (How many times as deep as suits the planet the weather is: the factors below are worked out with it, so it has none itself. 2026-12-14.)
@@ -688,6 +689,7 @@ namespace WeatherSurfaces
             Switch("glassAuto", nameof(WeatherState.GlassAuto), () => WeatherState.GlassAuto, v => WeatherState.GlassAuto = v, true);
             Number("glassHand", nameof(WeatherState.GlassHand), () => WeatherState.GlassHand, v => WeatherState.GlassHand = v, 1f, 0f, 1f).Slider(MenuPage.Settings, "Rain on glass (test)", 0f, 1f, 2).AutoBy(nameof(WeatherState.GlassAuto));
             Number("glassAmount", nameof(WeatherState.GlassAmount), () => WeatherState.GlassAmount, v => WeatherState.GlassAmount = v, 1f, 0f, 10f).Slider(MenuPage.Surface, "Drops on glass (x)", 0f, 10f, 2).In("x");
+            Number("glassBursts", nameof(WeatherState.GlassBursts), () => WeatherState.GlassBursts, v => WeatherState.GlassBursts = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Gust bursts on glass (x)", 0f, 2f, 2).In("x");
             Switch("glassShadow", nameof(WeatherState.GlassShadow), () => WeatherState.GlassShadow, v => WeatherState.GlassShadow = v, true);
             Switch("visorAuto", nameof(WeatherState.VisorAuto), () => WeatherState.VisorAuto, v => WeatherState.VisorAuto = v, true);
             Number("visorHand", nameof(WeatherState.VisorHand), () => WeatherState.VisorHand, v => WeatherState.VisorHand = v, 1f, 0f, 1f).Slider(MenuPage.Player, "Visor weather (test)", 0f, 1f, 2).AutoBy(nameof(WeatherState.VisorAuto));

@@ -159,6 +159,12 @@ cbuffer Sky : register(b0)
     float4 airUp;       // xyz = up, w = how far up it reaches
     float4 airBack;     // xyz = back
     float4 airFrom;     // xyz = where it stood, from where the camera is now, metres
+#ifdef SMALL_GUSTS
+    float4 gustSmall;   // the smallest gusts (GustsSmall.hlsli): xyz = where the camera is in their noise, metres, w = how much they add (0: there are none)
+    float4 gustAlong;   // xyz = which way the wind blows, level, length 1
+    float4 gustUp;      // xyz = up, as they have it
+    float4 gustFoot;    // xyz = from the camera to where the sheet of rain it is in meets the ground, as the weather has the ground, metres: a sheet takes its gust from where it passes the camera's height instead
+#endif
 };
 
 Texture2D<float4> Map : register(t0);
@@ -595,10 +601,24 @@ static float stepHere = 0.0;
 static const float CeilingAt = 0.93;
 
 //@Gusts.hlsli
+#ifdef SMALL_GUSTS
+//@GustsSmall.hlsli
+#endif
 
 // Fine detail belongs to the lifted material, independent of wind speed.
 float DriftBillow(float3 p)
 {
+#ifdef SMALL_GUSTS
+    // The larger billows are the small gusts themselves: snow and dust go up in puffs where the wind gets hold of them. (As the wind was asked for at this very place just before.)
+    [branch] if (gustSmall.w > 0.0)
+    {
+        float share = saturate(gustSmall.w / 0.475), large = wsPocket;
+        [branch] if (share < 1.0)
+            large = lerp(WsGustNoise(p / 16.0, 256u), wsPocket, share);
+        // (A little less of it: where the puffs stand in the gusts that raise them, more would fly on the whole than before.)
+        return 0.62 * (large - 0.08 * share) + 0.38 * WsGustNoise(p / 4.0, 1024u);
+    }
+#endif
     return 0.62 * WsGustNoise(p / 16.0, 256u) + 0.38 * WsGustNoise(p / 4.0, 1024u);
 }
 
@@ -1314,8 +1334,17 @@ float RainIn(float3 rel, float t, float pace, float3 along)
         float3 set = landing + planet.xyz + herePos.xyz - gusty.xyz;
         float3 up = normalize(rel);
         float3 across = along - up * dot(along, up);
+#ifdef SMALL_GUSTS
+        // (The smallest gusts where the looks are close enough to find them; their mean where they are not.)
+        [branch] if (gustSmall.w > 0.0)
+            set -= gustFoot.xyz;
+        float apart = length(across) / (9.0 * places), fine = exp(-apart * apart);
+        [loop] for (int g = 0; g < places; g++)
+            signal += WsGustSignal(set + across * ((g + 0.5) / places - 0.5), 0.0, fine);
+#else
         [loop] for (int s = 0; s < places; s++)
             signal += WsGustSignal(set + across * ((s + 0.5) / places - 0.5));
+#endif
         rain *= max(1.0 + ripples * 1.6 * signal / places, 0.0);
     }
 
@@ -4257,7 +4286,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         [StructLayout(LayoutKind.Sequential)]
         private struct Constants
         {
-            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, WeatherLook, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill, Scaled, MapFine, Scaled2, Scaled3, HereUp, FarOff, AirStops, AirTakes, AirOver, AirAlbedo, AirGives, AirMore, AirDust, AirMist, AirGlow, AirFar, RoomsLit, Dusty, Dusty2, LocalWeather, RidgeFlow, Dusty3, AirRight, AirUp, AirBack, AirFrom;
+            public Vector4 Planet, Ground, Sun, Lens, Right, Up, Back, More, WeatherLook, TuneB, TuneC, TuneD, Shift, WasRight, WasUp, WasBack, WasAt, TuneE, TuneF, TuneG, TuneH, SunGives, Rise, Reach, Form, Stormy, Stormy2, Airy, SunHere, Eyes, Hazy, Tall, Lasts, Gusty, HerePos, Falls, Falls2, Falls3, FallsSide, FallsNorth, FallsUp, FallsAt, RainWay, Rooms, RoomA0, RoomA1, RoomA2, RoomB0, RoomB1, RoomB2, RoomC0, RoomC1, RoomC2, RoomD0, RoomD1, RoomD2, BoxA, BoxB, BoxC, BoxD, Falls4, LampAt0, LampAt1, LampAt2, LampAt3, LampAt4, LampAt5, LampAt6, LampAt7, LampHue0, LampHue1, LampHue2, LampHue3, LampHue4, LampHue5, LampHue6, LampHue7, LampAim0, LampAim1, LampAim2, LampAim3, LampAim4, LampAim5, LampAim6, LampAim7, FlashAt0, FlashAt1, FlashTo0, FlashTo1, FlashHue0, FlashHue1, Trust, Trust2, Drifty, DriftMore, NearAt, NearEast, NearNorth, SnowLook, Snowy, VolUp, VolEast, VolNorth, Real, VolFill, Shape2, Drive, Cells, Cells2, CellFill, AirCells, TestWalk, Span, Mend, ShapeMid, ShapeEast, ShapeNorth, ShapeFill, Scaled, MapFine, Scaled2, Scaled3, HereUp, FarOff, AirStops, AirTakes, AirOver, AirAlbedo, AirGives, AirMore, AirDust, AirMist, AirGlow, AirFar, RoomsLit, Dusty, Dusty2, LocalWeather, RidgeFlow, Dusty3, AirRight, AirUp, AirBack, AirFrom, GustSmall, GustAlong, GustUp, GustFoot;
         }
 
         private const int PuffSide = 128;
@@ -4274,10 +4303,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 ShadersOf(one, into);
             LightShaders(into);
             AirShaders(into);               // (the air grid: SkyAir.cs)
-            into.Add(new[] { NewText, "PSRainDust", "ps_5_0" });      // (the dust in the air: DustAir.hlsl)
-            RainDrops.Shaders(NewText, into);
-            EdgeDrips.Shaders(NewText, into);
-            Splashes.Shaders(NewText, into);
+            into.Add(new[] { GustText, "PSRainDust", "ps_5_0" });      // (the dust in the air: DustAir.hlsl)
+            RainDrops.Shaders(GustText, into);
+            EdgeDrips.Shaders(GustText, into);
+            Splashes.Shaders(GustText, into);
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
@@ -4885,6 +4914,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Lasts = new Vector4(0f, Materials.Rain.CurtainSharp(use), Materials.Rain.CurtainRipple(use), Materials.Rain.CurtainDetail(use)),
                 Gusty = frame.Gusty,
                 HerePos = frame.HerePos,
+                GustSmall = Gusts.SmallHere, GustAlong = Gusts.SmallAlong, GustUp = Gusts.SmallUp, GustFoot = Gusts.SmallOn ? new Vector4(SheetFoot(), 0f) : Vector4.Zero,
                 Falls = frame.Falls,
                 Falls2 = frame.Falls2,
                 Falls3 = new Vector4(Materials.Seen(use, frame.Flakes, m => m.Size) * MathHelper.Lerp(frame.DropKind > 0f ? frame.DropKind : 1f, 1f, frame.Flakes), Materials.Seen(use, frame.Flakes, m => m.Shown),
@@ -6180,6 +6210,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestPerfTurns (with TestTime) so many rounds, in each of which every step up to TestPerf's is timed in its turn, so that other work on the card falls on all of them alike; the quickest and the middle one of each are said.
         //   TestRainFine, TestRainDeep   the steps of "Rain volume detail" and "Rain volume depth" with TestPerf.
         public static float TestRainFine = 0f, TestRainDeep = 0f;
+        //   TestSmallGusts  the gusts blow (TestSplashStrength), with so much of the smallest size of them; 0: only the two larger. Under 0: none at all, as before.
+        public static float TestSmallGusts = -1f;
         public static float TestPerf = -1f, TestPerfFrom = 0f, TestPerfTo = 1e6f, TestPerfTurns = 0f;
         //   TestFlash     how bright a flash of lightning is, three kilometres ahead and to the right, in the measured pictures TestFlashAt and the one after, and again half as bright three pictures on (0: none).
         //   TestWallBars  over 0: the wall (TestWall) is a railing of bars so many metres apart, each a tenth of that thick, and open between them.
@@ -6283,6 +6315,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static string _tallySaid = "";
 
         // A half-sized number as the card keeps it, as an ordinary one.
+        internal static float HalfOf(ushort h) => FromHalf(h);
         internal static float FromHalf(ushort h)
         {
             int e = (h >> 10) & 31, m = h & 1023;
@@ -6447,6 +6480,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static Vector4 _falls, _falls2, _rainWay, _fallsSide = new Vector4(1f, 0f, 0f, 0f), _fallsNorth = new Vector4(0f, 0f, 1f, 0f), _fallsUp = new Vector4(0f, 1f, 0f, 0f), _fallsAt;
         private static Vector3D _fallsCamera;
         private static Vector2 _lean;
+        private static float _fasterHere;
         private static bool _fallsHad;
 
         private static Vector4 LampAt(int n, Vector3D camera)
@@ -6644,7 +6678,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // The rain's own fall and the wind, with its gusts: how fast it comes down, and how far it is carried sideways for each metre of that.
                 // (By hand it may be another thing than the weather has falling: then by how fast that one falls.)
                 float fallingSpeed = byHand || powderAlone ? WeatherState.FallOf(_flakes < 0.5f ? Materials.Rain : Materials.Snow) : WeatherState.FallSpeedNow;
-                Vector3 through = WeatherState.WindDirection * Gusts.Speed(WeatherState.WindSpeedLocal, Gusts.Here) - up * fallingSpeed;
+                // (With the smallest gusts on, each drop goes with the gust where it is itself, and what they all share is the steady wind: RainDrops.Carried.)
+                bool each = Gusts.SmallOn && Gusts.Strength > 0f;
+                Vector3 through = WeatherState.WindDirection * (each ? WeatherState.WindSpeedLocal : Gusts.Speed(WeatherState.WindSpeedLocal, Gusts.Here)) - up * fallingSpeed;
                 float down = Math.Max(-Vector3.Dot(through, up), 0.5f);
                 var lean = new Vector2(Vector3.Dot(through, east) / down, Vector3.Dot(through, north) / down);
                 // (The lean that the rain is looked up by, in the map of the rain and in what stands over a place, is held to
@@ -6659,14 +6695,30 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Materials.Seen(use, _flakes, m => m.LampLit));
                 RainDrops.Move(new Vector3(Vector3.Dot(moved, east), Vector3.Dot(moved, north), Vector3.Dot(moved, up)),
                     new Vector3(leanWhole.X, leanWhole.Y, -1f) * (down * Materials.Seen(use, _flakes, m => m.Pace)), seconds, Materials.Seen(use, _flakes, m => m.Pace), use.RainStreakSlide,
-                WeatherState.FallOf(Materials.Snow) * use.SnowFlakeSpeed * use.SnowDriftFall);
+                WeatherState.FallOf(Materials.Snow) * use.SnowFlakeSpeed * use.SnowDriftFall,
+                each ? new RainDrops.Carried
+                {
+                    Wind = WeatherState.WindSpeedLocal * Materials.Seen(use, _flakes, m => m.Pace), Strength = Gusts.Strength, Gain = WeatherState.WindGain, Over = WeatherState.OverGround,
+                    Way = new Vector2(Vector3.Dot(WeatherState.WindDirection, east), Vector3.Dot(WeatherState.WindDirection, north)),
+                } : default);
                 // What keeps the drops off is found by going back up the very way they go, as they are moved (RainDrops.Flow, with its own
                 // easing into a gust): so the edge of a dry place slants as the drops at it slant, in a gust too. (It used to be put together
                 // apart from that, from the lean as the rain map has it, and in a gust the two differed for a second or so.)
+                // (That is asked of what stands near the camera: so it goes with the gust at the camera, as those drops do.)
+                Vector3 leans = RainDrops.Flow;
+                if (each)
+                {
+                    float faster = (Gusts.Speed(WeatherState.WindSpeedLocal, Gusts.Here) - WeatherState.WindSpeedLocal) * Materials.Seen(use, _flakes, m => m.Pace);
+                    _fasterHere += (faster - _fasterHere) * Math.Min(1f, seconds * 1.5f);
+                    leans += new Vector3(Vector3.Dot(WeatherState.WindDirection, east), Vector3.Dot(WeatherState.WindDirection, north), 0f) * _fasterHere;
+                }
+                else
+                    _fasterHere = 0f;
+                RainDrops.Leans = leans;
                 // (And what has been wetted goes by the wind without its gusts: FallShadow.Flow.)
                 Vector3 calm = WeatherState.WindDirection * WeatherState.WindSpeedLand - up * fallingSpeed;
-                FallShadow.Give(RainDrops.Flow, new Vector3(Vector3.Dot(calm, east), Vector3.Dot(calm, north), Vector3.Dot(calm, up)) * Materials.Seen(use, _flakes, m => m.Pace));
-                DripsWeather(bare, RainDrops.Flow, RainDrops.Speed, east, north, up, seconds);
+                FallShadow.Give(leans, new Vector3(Vector3.Dot(calm, east), Vector3.Dot(calm, north), Vector3.Dot(calm, up)) * Materials.Seen(use, _flakes, m => m.Pace));
+                DripsWeather(bare, leans, RainDrops.Speed, east, north, up, seconds);
                 EdgeDrips.Blow(Gusts.Travel(out _, out float gusts), WeatherState.WindDirection * WeatherState.WindSpeedLocal, Materials.Seen(use, _flakes, m => m.Pace), bare ? 0f : gusts);
 
 
@@ -7246,6 +7298,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 instead.DriftWhite = instead.DriftBright = null;
                             }
 
+                            if (TestSmallGusts >= 0f)
+                            {
+                                Gusts.Put(new Vector3D(700.0, 0.0, 300.0), TestSplashStrength);
+                                Gusts.PutSmall(Vector3D.Zero, east * 8f, out_, 0.0, TestSmallGusts);
+                                frame.Gusty = new Vector4(700f, 0f, 300f, TestSplashStrength);
+                                frame.HerePos = Vector4.Zero;
+                            }
                             if (TestDropsTrue > 0.5f)
                                 TestFalls(use, ref frame, instead);
                             Constants data = Pack(use, ref frame, instead);
@@ -8588,16 +8647,16 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             using (ShaderBin.Built vs = ShaderBin.Compile(text, "VS", "vs_5_0"))
             using (ShaderBin.Built walk = ShaderBin.Compile(text, "PSWalk", "ps_5_0"))
             using (ShaderBin.Built keep = ShaderBin.Compile(text, "PSKeep", "ps_5_0"))
-            using (ShaderBin.Built draw = ShaderBin.Compile(text, "PSDraw", "ps_5_0"))
+            using (ShaderBin.Built draw = ShaderBin.Compile(GustText, "PSDraw", "ps_5_0"))
             using (ShaderBin.Built shade = ShaderBin.Compile(text, "PSShade", "ps_5_0"))
             using (ShaderBin.Built lay = ShaderBin.Compile(text, "PSLay", "ps_5_0"))
             using (ShaderBin.Built probe = ShaderBin.Compile(text, "PSProbe", "ps_5_0"))
             using (ShaderBin.Built gather = ShaderBin.Compile(text, "PSGather", "ps_5_0"))
-            using (ShaderBin.Built here = ShaderBin.Compile(text, "PSHere", "ps_5_0"))
-            using (ShaderBin.Built rainMap = ShaderBin.Compile(text, "PSRainMap", "ps_5_0"))
+            using (ShaderBin.Built here = ShaderBin.Compile(GustText, "PSHere", "ps_5_0"))
+            using (ShaderBin.Built rainMap = ShaderBin.Compile(GustText, "PSRainMap", "ps_5_0"))
             using (ShaderBin.Built rainMost = ShaderBin.Compile(text, "PSRainMost", "ps_5_0"))
-            using (ShaderBin.Built rain = ShaderBin.Compile(text, "PSRain", "ps_5_0"))
-            using (ShaderBin.Built rainDust = ShaderBin.Compile(text, "PSRainDust", "ps_5_0"))
+            using (ShaderBin.Built rain = ShaderBin.Compile(GustText, "PSRain", "ps_5_0"))
+            using (ShaderBin.Built rainDust = ShaderBin.Compile(GustText, "PSRainDust", "ps_5_0"))
             using (ShaderBin.Built soft = ShaderBin.Compile(text, "PSSoft", "ps_5_0"))
             using (ShaderBin.Built volume = ShaderBin.Compile(text, "PSVolume", "ps_5_0"))
             using (ShaderBin.Built volumeCopy = ShaderBin.Compile(text, "PSVolumeCopy", "ps_5_0"))

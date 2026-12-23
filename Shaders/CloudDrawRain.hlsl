@@ -245,8 +245,26 @@ Rained RainAlong(VOut i, float3 dir, float solid)
             int places = (int)clamp(ceil(length1 / RainGust), 1.0, 6.0);
             float signal = 0.0;
             float3 set = p + lands.xyz + herePos.xyz - gusty.xyz, up = normalize(rel), along = dir * length1, across = along - up * dot(along, up);
+            // (The smallest gusts where the looks are close enough to find them, their mean where they are not, as in RainIn: asked for where the curtain passes the camera's height.)
+            float fine = 0.0;
+#ifdef SMALL_GUSTS
+            [branch] if (gustSmall.w > 0.0)
+            {
+                float apart = length(across) / (9.0 * places);
+                fine = exp(-apart * apart);
+                set -= gustFoot.xyz;
+            }
+#endif
             [loop] for (int s = 0; s < places; s++)
-                signal += GustAt(set + across * ((s + 0.5) / places - 0.5));
+            {
+                float3 seat = set + across * ((s + 0.5) / places - 0.5);
+                float one = GustAt(seat);
+#ifdef SMALL_GUSTS
+                [branch] if (fine > 0.004)
+                    one = lerp(one, WsGustRide(one, WsGustPocket(seat - herePos.xyz + gusty.xyz, gustSmall.xyz, gustAlong.xyz, gustUp.xyz), gustSmall.w), fine);
+#endif
+                signal += one;
+            }
             drops *= max(1.0 + ripples * 1.6 * signal / places, 0.0);
         }
         [branch] if (drops > 0.0)

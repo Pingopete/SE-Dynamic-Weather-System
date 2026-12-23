@@ -167,7 +167,7 @@ namespace WeatherSurfaces
                 if (!RainDrops.MadeFor(device))
                     DropsMake(device);
                 if (!EdgeDrips.MadeFor(device))
-                    EdgeDrips.Create(device, Text);
+                    EdgeDrips.Create(device, GustText);
                 return RainDrops.MadeFor(device);
             }
             catch (Exception ex)

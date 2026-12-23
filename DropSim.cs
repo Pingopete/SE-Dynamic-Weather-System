@@ -99,6 +99,7 @@ namespace WeatherSurfaces
             public float Seconds;           // time since the last step
             public float Level;             // how hard it is raining, 0 to 1
             public float Amount;            // the drop amount setting (1 = normal)
+            public float Burst;             // how much more than that lands at this moment, with a gust (GlassGusts.cs): 0 nothing, 1 twice as much, -1 none lands. What has built up goes by Amount alone.
             public float Size;              // the drop size setting (1 = normal): how large drops are drawn
             public float Slip;              // how easily drops slide (1 = normal)
             public float Wander;            // how much a running drop's heading drifts (1 = normal)
@@ -499,7 +500,7 @@ float4 PSRub(DropOut i) : SV_Target
                 into.Add(new[] { CarrySource, one.Split(':')[0], one.Split(':')[1] });
         }
 
-        private static float _falling, _wander, _vary, _boil, _dry, _maxR = 0.0048f, _smallGrip = 1f, _jag = 1f, _rain = 1f;
+        private static float _falling, _wander, _vary, _boil, _dry, _maxR = 0.0048f, _smallGrip = 1f, _jag = 1f, _rain = 1f, _lands = 1f;
         private static Vector3 _fall3;
         private static float _lee, _soaked;
         private static bool _even;
@@ -766,6 +767,7 @@ float4 PSRub(DropOut i) : SV_Target
             _soaked = input.Soaked;
             _smallGrip = input.SmallGrip;
             _rain = MathHelper.Clamp(input.Amount, 0f, 20f);
+            _lands = _rain * (1f + input.Burst);
             _jag = input.Jag;
             _wander = input.Wander;
             _vary = input.Vary;
@@ -1477,7 +1479,7 @@ float4 PSRub(DropOut i) : SV_Target
                 // the heaviest rain takes a newly landed drop to the size that lets go on a wall. This is
                 // the rain that falls straight onto the drop, so it goes with the rain rate too.
                 // (How much of that rain reaches this drop goes by the surface it is on: see Exposure.)
-                float swell = since * 0.003f * _maxR * _falling * _rain * _fewer;
+                float swell = since * 0.003f * _maxR * _falling * _lands * _fewer;
                 float loss = since * (_dry + _boil);
                 bool shaded = _shade != null && _shadeOpen < 0.9999f;
 
@@ -1761,7 +1763,7 @@ float4 PSRub(DropOut i) : SV_Target
                 // (It used to be a quota that was topped up, so rain stopped landing once the quota was
                 // full and fell fastest where most had just been swept away.)
                 float area = 4f * _sheet.Reach * _sheet.Reach;
-                plane.Landing += 30f * area * _falling * _rain * _seconds * _fewer;
+                plane.Landing += 30f * area * _falling * _lands * _seconds * _fewer;
                 int arrive = (int)plane.Landing;
                 plane.Landing -= arrive;
                 arrive = Math.Min(arrive, 6000);

@@ -1318,9 +1318,11 @@ namespace WeatherSurfaces
             passed = false;
             var held = new List<IDisposable>();
             bool sizes = only == DropSizes || only == DropRows;
-            _keepIn = sizes && folder != null ? folder : Environment.GetEnvironmentVariable("WS_KEEP_SHADERS");
+            _glassSmall = only == GlassGustsSmall;
+            bool gusts = (only == GlassGustsOnly || _glassSmall) && folder != null || only == GlassGustsTime;
+            _keepIn = (sizes || gusts) && folder != null ? folder : Environment.GetEnvironmentVariable("WS_KEEP_SHADERS");
             if (sizes && hardware) { Wide = 3840; Tall = 2160; }
-            else if (only == DropRows) { Wide = 1920; Tall = 1080; }
+            else if (only == DropRows || gusts) { Wide = 1920; Tall = 1080; }
             PuddleShore.TestFills = true;       // (its picture is made on the way, Reads)
             try
             {
@@ -1421,6 +1423,13 @@ namespace WeatherSurfaces
                 {
                     said.Append(only == DropRows ? LookAtDropRows(stub, settings, one_, other, held, folder, hardware) : LookAtDropSizes(settings, one_, held, folder, hardware));
                     passed = said.ToString().Contains(only == DropRows ? "DROP ROWS PASSED" : "DROP SIZES PASSED");
+                    return said.ToString();
+                }
+
+                if (gusts)
+                {
+                    said.Append(LookAtGlassGusts(settings, one_, held, only == GlassGustsTime ? null : folder));
+                    passed = said.ToString().Contains("GLASS GUSTS DRAWN");
                     return said.ToString();
                 }
 

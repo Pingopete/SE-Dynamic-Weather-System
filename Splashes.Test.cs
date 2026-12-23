@@ -420,7 +420,7 @@ namespace WeatherSurfaces
                 Foot = _yardFoot, Rain = _yardHard, Sheets = _yardMap ? _yardSheets : 0f };
             want.Wide = into.Wide;
             want.Tall = into.Tall;
-            RainDrops.Move((Vector3)(now.Camera - _yardWas), new Vector3(falls.X, falls.Z, falls.Y), Math.Max(seconds, 1e-4f), 1f, 1f, -falls.Y);
+            RainDrops.Move((Vector3)(now.Camera - _yardWas), new Vector3(falls.X, falls.Z, falls.Y), Math.Max(seconds, 1e-4f), 1f, 1f, -falls.Y, YardCarried(now));
             _yardWas = now.Camera;
             if (drops)
                 DropsRun(device, context, into.Target, ref want, into.DepthView, into.BehindView, null, null, null);
@@ -572,6 +572,11 @@ namespace WeatherSurfaces
                         case "numbers": YardNumbers(device, context, use, want, falls); break;
                         case "spread": YardSpread(device, context, use, want, falls * pace); break;
                         case "waves": YardWaves(device, context, use, want, falls * pace); break;
+                        case "small": SmallSame(device, context, use, want, falls); break;
+                        case "smallfield": SmallField(device, context, use, want); break;
+                        case "smallwaves": SmallWaves(device, context, use, want); break;
+                        case "smallsnow": SmallWaves(device, context, use, want); break;
+                        case "smallcost": SmallCost(device, context, use, want); break;
                         case "cost": YardCost(device, context, use, want, falls * pace); break;
                         case "field": YardField(device, context, use, want, falls); break;
                         case "look": YardLooks(device, context, use, want, falls * pace); break;

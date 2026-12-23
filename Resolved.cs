@@ -517,7 +517,7 @@ namespace WeatherSurfaces
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
             LightningBolts, LightningLight, LightningFar, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, LocalRainVolume, InteriorRainVolume, RainSoundDirection, WindVolume, SnowVolume, SnowSparkle, SunGlare,
             SunBrightness, SunSpread, SunRays, SilverLining, SilverSpread, SnowDriftFlakes, SnowDriftFall, SnowDriftLife, SnowDriftGrowth, SnowDriftFollow, SnowFlakeBright, HorizonPlumeKm, PlumeSize, PlumeTail, PlumeHeightOffset, LocalShadowRange, CloudInterior,
-            Gustiness, GrassBend, SkySpeed, WeatherDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, MoonShadowStrength, LightningShadows, CloudRays,
+            Gustiness, SmallGusts, GrassBend, SkySpeed, WeatherDepth, WxCellSize, WxCellLife, WxCloudSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, MoonShadowStrength, LightningShadows, CloudRays,
             AirBright, AirMist, AirDepth, AirHorizon, AirMistHeight, AirMistSharp, AirMistContrast, AirMistPatchy, OutlineSoftness, OutlineSharpness,
             PixelShare, AirGridWide, AirGridSheets, LightVolSide, LightVolLevels, LightVolFrames, CloudOvercast, CloudHaze, CloudSunset,
             SunsetWorld, CloudScale, CloudFrames, CloudAmbientColour, DuskLength, DuskBright, DuskColour, DuskPurple, CloudSkyLight, CloudSkyColour, CloudGroundLight, GreyUnderCloud, BrightUnderCloud, PlanetShine, StarBright, StarBlue, MoonBright,
@@ -552,7 +552,7 @@ namespace WeatherSurfaces
         public float DustInAir, DustHazeHigh, DustSheets, DustSheetDeep, DustSheetFar, DustBright;
 
         // The test controls and amounts of what falls and lands near the camera (WeatherState.Falls.cs).
-        public float RainFill, DropsFarLong, DripsInGusts, DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, VisorHand;
+        public float RainFill, DropsFarLong, DripsInGusts, DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, GlassBursts, VisorHand;
         public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView, GlassShadow;
 
         // The switches.

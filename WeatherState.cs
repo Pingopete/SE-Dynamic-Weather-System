@@ -141,6 +141,7 @@ namespace WeatherSurfaces
         public static float WindSpeedLand => _windLand * (1f + WindGain);
         private static float _windLand;
         public static float Gustiness = 1.5559f;         // how gusty the wind near the camera is (0 = steady)
+        public static float SmallGusts = 1f;            // how strong the smallest gusts are, pockets some ten metres wide that ride on the larger ones (0 = none)
         public static float GrassBend = 1.0164f;         // how far the wind lays the grass over
         public static float SkySpeed = 1f;        // planet time against the player's (1: the weather goes at its real pace, on a planet of any size)
         public static float WeatherDepth = 1f;      // how many times as deep as suits the planet its weather is (1: the planet's own depth, PlanetFactors.OwnDepth)

@@ -362,7 +362,7 @@ namespace WeatherSurfaces
             };
             _dripsCamera = fly;
             if (want.Drips && !EdgeDrips.MadeFor(device))
-                EdgeDrips.Create(device, Text);
+                EdgeDrips.Create(device, GustText);
 
             ShaderResourceView[] lines = KeptLines(kept);
             if (TestSplash > 0f)

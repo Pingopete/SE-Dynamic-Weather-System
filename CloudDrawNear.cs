@@ -53,7 +53,11 @@ namespace WeatherSurfaces
 
         // (What lays all of it over the world, and what makes the rain soft: with their part for cells of the rain wider than at full, RAIN_WIDE. By itself, or a word changed in that had the near rays' walk built again too.)
         private static readonly string[] _drawText = new string[2];
-        private static string DrawText(int struck) => _drawText[struck] ?? (_drawText[struck] = struck > 0 ? "#define NEAR_RAYS 1\n#define NEAR_STRUCK 1\n#define RAIN_WIDE 1\n" + AllText : "#define NEAR_RAYS 1\n#define RAIN_WIDE 1\n" + WithoutStruck(AllText));
+        private static string DrawText(int struck) => _drawText[struck] ?? (_drawText[struck] = struck > 0 ? "#define SMALL_GUSTS 1\n#define NEAR_RAYS 1\n#define NEAR_STRUCK 1\n#define RAIN_WIDE 1\n" + AllText : "#define SMALL_GUSTS 1\n#define NEAR_RAYS 1\n#define RAIN_WIDE 1\n" + WithoutStruck(AllText));
+
+        // (And with the smallest gusts, for those that ask for the wind at a place: GustText. The rain's grid asks for none, and is built without.)
+        private static string _nearGustText;
+        private static string NearGustText => _nearGustText ?? (_nearGustText = "#define SMALL_GUSTS 1\n#define NEAR_RAYS 1\n" + WithoutStruck(WithoutPart(AllText, "RAIN_WIDE")));
 
         // (The rain in the air, whole and for some of its cells a frame: what only it reads stands behind the text, or a word changed in it had the near rays' walk built again, a quarter of an hour's work.
         // Twice over: without the dust in the air and the snow blown over the ground, which are two thirds of it, and with them.)
@@ -61,7 +65,7 @@ namespace WeatherSurfaces
         private static readonly string[] RainEntries = { "PSOneRainAll", "PSOneRainPart", "PSOneRainCarry" };
         private static string _rainGridText;
         private static string RainGridText => _rainGridText ?? (_rainGridText = NearText + "\n#define RAIN_GRID 1\n" + ShaderText.Get("CloudDrawRain.hlsl"));
-        private static string RainText(int drifts) => _rainText[drifts] ?? (_rainText[drifts] = NearText + (drifts > 0 ? "\n#define RAIN_DRIFTS 1\n" : "\n") + ShaderText.Get("CloudDrawRain.hlsl") + "\n" + ShaderText.Get("CloudDrawRainPart.hlsl"));
+        private static string RainText(int drifts) => _rainText[drifts] ?? (_rainText[drifts] = NearGustText + (drifts > 0 ? "\n#define RAIN_DRIFTS 1\n" : "\n") + ShaderText.Get("CloudDrawRain.hlsl") + "\n" + ShaderText.Get("CloudDrawRainPart.hlsl"));
 
         // The most looks a near ray may have, and a place of the map's, at each step of "Cloud coarseness" (PerfPage.CloudCoarse). A lot of rays takes the card as long as its longest line, however many or
         // few there are of the rest: letting four times as much pass before a square is cut left a third of the near rays out and saved nothing that could be measured, and "Cloud detail" hardly moves the

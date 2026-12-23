@@ -10,14 +10,14 @@ namespace WeatherSurfaces
     // it blew there at that moment; and that follows from the one pattern of the gusts (Gusts.cs), which is a function of the place and of how far the air has gone. So what is noted is only how far the
     // air had gone, and how it blew, each fifth of a second back: a drop goes by the gust as it was when it let go, whatever the wind does afterwards, and none comes or goes while it is on its way.
     //
-    // The pattern is asked for boxes of eight metres (it changes over thirty and more), once for each fifth of a second: some dozens of looks a second, however many points there are.
+    // The pattern is asked for boxes of four metres (its smallest gusts are some ten across), once for each fifth of a second: some dozens of looks a second, however many points there are.
     internal static partial class EdgeDrips
     {
         private const double Beat = 0.2, BeatsEach = 5.0;   // seconds; and so many to a second
         private const int Beats = 64;                       // so many are known of (a power of two): over twelve seconds
         private const int Steps = 3, Looks = 6;             // a gust is held against how it blew that many beats before, so many times over: 3.6 s
-        private const double AirSide = 8.0;                 // metres
-        private const int AirsMost = 512;
+        private const double AirSide = 4.0;                 // metres: small beside the smallest gusts, which are some ten across
+        private const int AirsMost = 2048;
 
         // How much harder it has to press than it did in the last seconds, within 0.6 s, to shake off all that hangs there, as the square of metres a second: from 6 to 8 m/s, or from 10 to 11.3.
         private const float ShakesAll = 28f;
@@ -27,9 +27,8 @@ namespace WeatherSurfaces
 
         private struct Blew
         {
-            public Vector3D Gone;       // how far the air had been carried
+            public Gusts.Moment Field;  // the whole pattern as it was: how far the air had been carried, and the smallest gusts
             public Vector3 Wind;        // without its gusts, metres a second along the world's axes
-            public float Strength;      // of the gusts
             public float Much;          // how many are shaken off: the setting, or fewer where so many edges drip in sight that there would be no room for them
         }
 
@@ -88,8 +87,13 @@ namespace WeatherSurfaces
                 _beat = now - Beats;        // (not known how it was: as if it had blown as it does now)
             }
 
+            Gusts.Moment field = Gusts.Now();
+            field.Strength = strength;
             for (long beat = _beat + 1; beat <= now; beat++)
-                _blew[beat & (Beats - 1)] = new Blew { Gone = gone - (Vector3D)wind * (_clock - beat * Beat), Wind = wind, Strength = strength, Much = much };
+            {
+                field.Gone = gone - (Vector3D)wind * (_clock - beat * Beat);
+                _blew[beat & (Beats - 1)] = new Blew { Field = field, Wind = wind, Much = much };
+            }
             _beat = now;
         }
 
@@ -181,7 +185,7 @@ namespace WeatherSurfaces
         {
             AirAsked++;
             ref Blew blew = ref _blew[beat & (Beats - 1)];
-            return Math.Max(0.1f, 1f + blew.Strength * Gusts.Signal(Gusts.Wrapped(air.Middle - blew.Gone, Gusts.Wrap)));
+            return Math.Max(0.1f, 1f + blew.Field.Strength * Gusts.Then(blew.Field, air.Middle));
         }
 
         private static bool Knows(Air air, long beat) => beat >= air.First && beat <= air.Last;

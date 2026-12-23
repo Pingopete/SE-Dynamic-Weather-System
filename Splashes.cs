@@ -81,6 +81,8 @@ namespace WeatherSurfaces
 
         // The gusts' pattern, -1 to 1, cut into sixteen equal shares of all places: the middle of each on the upper side (the lower is the same below nought). Measured over 400,000 places.
         private static readonly float[] GustShares = { 0.033f, 0.100f, 0.168f, 0.241f, 0.322f, 0.416f, 0.539f, 0.765f };
+        // And with the smallest gusts as strong as usual: they stretch it a little.
+        private static readonly float[] GustSharesSmall = { 0.038f, 0.115f, 0.194f, 0.276f, 0.364f, 0.463f, 0.592f, 0.849f };
 
         // How many more fall on the whole for going with the gusts by `wave`. The pattern itself is as often above nought as below it: but the rain is thicker in the gusts already, and where there is more of
         // it to begin with, a share more is more than a share less in the lull. That is taken off again: these waves change where the splashes fall, not how many.
@@ -89,9 +91,13 @@ namespace WeatherSurfaces
             if (sheets <= 0f)
                 return 1f;
             double all = 0.0, along = 0.0;
+            float small = Gusts.SmallShare;
             for (int n = 0; n < 2 * GustShares.Length; n++)
             {
-                float gust = n < GustShares.Length ? GustShares[n] : -GustShares[n - GustShares.Length];
+                int at = n % GustShares.Length;
+                float gust = small > 0f ? GustShares[at] + (GustSharesSmall[at] - GustShares[at]) * small : GustShares[at];
+                if (n >= GustShares.Length)
+                    gust = -gust;
                 double there = MathHelper.Clamp((MathHelper.Clamp(rain * Math.Max(1f + sheets * gust, 0f), 0f, 1f) - 0.12f) / 0.88f, 0f, 1f), many = there * Math.Sqrt(there);      // (DropsFor in the shader)
                 all += many;
                 along += many * gust;
@@ -425,7 +431,7 @@ namespace WeatherSurfaces
             {
                 Faults.Trip(Faults.Splashes);
                 if (!Splashes.MadeFor(device))
-                    Splashes.Create(device, Text);
+                    Splashes.Create(device, GustText);
                 Splashes.Wanted now = _splashTest ?? SplashesNow(want);
                 _splashRuns++;
                 if (!Splashes.Find(context, want, now, _splashTest != null ? _testState : FallShadow.Said) || _splashesAlone == 1)
@@ -451,12 +457,12 @@ namespace WeatherSurfaces
         {
             double passed = Math.Max(RainDrops.Passed - _splashedAt, 0.0);      // (by the drops' own clock: they stand still when it does)
             _splashedAt = RainDrops.Passed;
-            Vector3 flow = RainDrops.Flow;
+            Vector3 flow = RainDrops.Leans;
             ShelterFeed.SceneSurfaces(out ShaderResourceView lies, out ShaderResourceView cut);
             HereNew here = NewHere;
             return new Splashes.Wanted {
                 Lies = lies, Cut = cut,
-                Foot = here == null ? Vector3.Zero : here.Foot - want.Up * (float)Vector3D.Dot(ShelterFeed.CameraNow - here.At, want.Up),
+                Foot = here == null || Gusts.SmallOn ? Vector3.Zero : here.Foot - want.Up * (float)Vector3D.Dot(ShelterFeed.CameraNow - here.At, want.Up),
                 Rain = here == null ? 1f : here.GroundRain, Sheets = _fallsFollow ? Gusts.Strength * Resolved.Now.PrecipRipple * 1.6f : 0f,
                 Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 1.0), Panes = PaneShadow.Main };
         }
