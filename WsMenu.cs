@@ -911,7 +911,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Planet light (x)", 0f, 5f, 2, () => WeatherState.PlanetShine, v => WeatherState.PlanetShine = v, 1f, null,
                 "How strongly planets and moons light things.");
             AddSlider(ref y, "Cloud at night (x)", 0f, 4f, 2, () => WeatherState.CloudNight, v => WeatherState.CloudNight = v, 1f, null,
-                "How brightly moons, stars and dusk light cloud once the sun is off it. The ground keeps its own night light.");
+                "How brightly moons, stars and dusk light cloud once the sun is off it. Little of it reaches the ground.");
             AddToggle(ref y, "Moon shadows", () => WeatherState.MoonShadows, v => WeatherState.MoonShadows = v,
                 "Shadows by the light of planets and moons.");
             AddSlider(ref y, "Moon shadow strength", 0f, 1f, 2, () => WeatherState.MoonShadowStrength, v => WeatherState.MoonShadowStrength = v, 1f, null,
