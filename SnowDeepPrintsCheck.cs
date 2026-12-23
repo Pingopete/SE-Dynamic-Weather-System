@@ -576,6 +576,19 @@ namespace WeatherSurfaces
 
                 _say("          wind " + speed + " m/s, along it past the hut from -9 to 12 m:" + line);
                 Expect("drifts are of a height snow can have", most < 1.0 && least > -0.3 && (speed == 0f || most > 0.12) && steepest < 2.0, F(least) + " to " + F(most) + " m, steepest " + F(steepest, "0.00"));
+                // The frame of measure laid anew: the sheet waits until the drifts are there again, and they are the same.
+                f = Camera(new Vector3(-1f, 2f, 1.7f), new Vector3(1f, 9f, 0f));
+                f.Laid++;
+                f.Seconds = 1f / 60f;
+                int waited = 0;
+                double worst = 0;
+                do Go(f, _about); while (!SnowDeepPrints.Ready && ++waited < 300);
+                Tops(f);
+                float[] again = Slice(3);
+                for (int k = 0; k < all.Length; k++)
+                    if (Math.Max(Math.Abs(Off(k % N, f.Eye.X / t3)), Math.Abs(Off(k / N, f.Eye.Y / t3))) <= 400)
+                        worst = Math.Max(worst, Math.Abs(again[k] - none[k] - (all[k] - none[k])));
+                Expect("the same drifts when the frame of measure is laid anew", worst < 0.03 && waited < 110, "after " + waited + " frames, at most " + F(worst) + " m otherwise");
                 string at = speed == 0f ? "calm" : "wind-10";
                 Shot("6-hut-lee-" + at, new Vector3(16f, 13f, 2.4f), new Vector3(8.5f, 11.5f, 0.2f), 150f, 20f);
                 Shot("7-hut-windward-" + at, new Vector3(-1.5f, 4.5f, 2f), new Vector3(6f, 11.5f, 0.2f), 150f, 20f);

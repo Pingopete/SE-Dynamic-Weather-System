@@ -42,13 +42,17 @@ namespace WeatherSurfaces
         private static float _clock;
         private static Texture2D _drift, _stands, _soft, _worked, _plain;
         private static ShaderResourceView _standsFrom, _softFrom;
-        private static UnorderedAccessView _standsInto, _softInto, _workedInto;
+        private static UnorderedAccessView _driftInto, _standsInto, _softInto, _workedInto;
         private static ComputeShader _csStands, _csSoft, _csDrift;
         private static Buffer _numbersNow, _part;
         private static SamplerState _round, _clamped;
         private static int _done;                           // tiles worked out since the start, for the test
         internal static int DriftsDone => _done;
         internal static bool DriftsWait;                    // something is still to be done
+        private static bool _whole = true;                  // the first drifts by this frame of measure are laid (or it took too long)
+        private static float _wholeBy;
+        /// <summary>False only while the first drifts by a new frame of measure are being made: the sheet waits for them, two seconds at the most. True when there are none to be made.</summary>
+        internal static bool Ready => _whole;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Part
@@ -318,6 +322,16 @@ namespace WeatherSurfaces
                 Array.Clear(Held, 0, Held.Length);
                 _standing.Clear();
                 _blocksThen = null;
+                // (What it held lies elsewhere by the new one.)
+                if (DriftView != null)
+                {
+                    context.ClearUnorderedAccessView(_driftInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 1f, 0f, 0f));
+                    context.ClearUnorderedAccessView(_standsInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 9f, 0f, 0f));
+                    context.ClearUnorderedAccessView(_softInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 0f, 0f, 0f));
+                }
+
+                _whole = false;
+                _wholeBy = _clock + 2f;
             }
 
             Look(frame, state);
@@ -325,8 +339,20 @@ namespace WeatherSurfaces
             if (fresh)
             {
                 if (_standing.Count == 0)
+                {
+                    _whole = true;
                     return;
+                }
+
                 Make(device, context);
+            }
+
+            // (By ground or snow that is not known yet they would only be made twice.)
+            if (!SnowDeepStubs.Squares_ && !(SnowDeepGround.Ready && SnowDeepLies.Ready))
+            {
+                _wholeBy = _clock + 2f;
+                DriftsWait = true;
+                return;
             }
 
             TakeUnder(frame.Laid);
@@ -451,7 +477,7 @@ namespace WeatherSurfaces
                     if (one.Empty || one.Steps <= 0)
                         continue;
                     waits = true;
-                    one.At1 |= frame.Fade <= 0f;        // (nobody sees it yet)
+                    one.At1 |= frame.Fade <= 0f || !_whole;     // (nobody sees it yet)
                     if (one.Next > _clock && !one.At1 || drifts >= DriftEach)
                         continue;
                     drifts++;
@@ -473,6 +499,7 @@ namespace WeatherSurfaces
                 }
 
             DriftsWait = waits || stands + soft > 0;
+            _whole |= !DriftsWait || _clock > _wholeBy;
             if (given)
             {
                 SnowDeep.Unbind(context.ComputeShader);
@@ -503,8 +530,8 @@ namespace WeatherSurfaces
             _stands = Map(Cells, "stands");
             _soft = Map(Cells, "soft");
             _worked = Map(TileCells, "worked");
-            using (var into = new UnorderedAccessView(device, _drift))
-                context.ClearUnorderedAccessView(into, new SharpDX.Mathematics.Interop.RawVector4(0f, 1f, 0f, 0f));
+            _driftInto = new UnorderedAccessView(device, _drift);
+            context.ClearUnorderedAccessView(_driftInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 1f, 0f, 0f));
             // Three tiles with nothing in them: nothing laid and all left, nothing that stands, and that evened out.
             var none = new uint[3][];
             var boxes = new SharpDX.DataBox[3];
@@ -552,10 +579,10 @@ namespace WeatherSurfaces
 
         private static void ReleaseDrifts()
         {
-            foreach (IDisposable one in new IDisposable[] { DriftView, _standsFrom, _softFrom, _standsInto, _softInto, _workedInto, _drift, _stands, _soft, _worked, _plain, _csStands, _csSoft, _csDrift, _numbersNow, _part, _round, _clamped })
+            foreach (IDisposable one in new IDisposable[] { DriftView, _standsFrom, _softFrom, _driftInto, _standsInto, _softInto, _workedInto, _drift, _stands, _soft, _worked, _plain, _csStands, _csSoft, _csDrift, _numbersNow, _part, _round, _clamped })
                 one?.Dispose();
             DriftView = _standsFrom = _softFrom = null;
-            _standsInto = _softInto = _workedInto = null;
+            _driftInto = _standsInto = _softInto = _workedInto = null;
             _drift = _stands = _soft = _worked = _plain = null;
             _csStands = _csSoft = _csDrift = null;
             _numbersNow = _part = null;
@@ -564,6 +591,7 @@ namespace WeatherSurfaces
             _standing.Clear();
             _blocksThen = null;
             _tilesLaid = -1;
+            _whole = true;
             lock (UnderChanged)
                 UnderChanged.Clear();
         }
