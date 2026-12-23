@@ -53,7 +53,7 @@ float Snow(float2 p, float t)
     float2 wind = s_spare[1].yz, w = float2(dot(p, wind), dot(p, float2(-wind.y, wind.x)));
     float blows = s_spare[1].w;
     // What fell, less where the wind has it away, and what it has carried up behind and before things.
-    float lies = deep * drift.y + min(drift.x, deep * 2.6);
+    float lies = deep * drift.y + drift.x;
     float open = lies;
 
     // Drifts in the open: long tails down the wind with a sharper lee side.

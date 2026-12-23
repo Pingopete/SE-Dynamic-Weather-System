@@ -550,6 +550,8 @@ namespace WeatherSurfaces
             SnowFrame frame = Now;
             if (frame == null || !(low.X <= high.X) || !(low.Y <= high.Y))
                 return;
+            if (last == 7)
+                SnowDeepPrints.Under(low, high, frame.Laid);        // (drifts go by the ground and by what lies on it)
             lock (Touches)
             {
                 // (Far too many: all of it, once.)

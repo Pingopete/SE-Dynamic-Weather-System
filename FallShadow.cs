@@ -288,6 +288,10 @@ namespace WeatherSurfaces
         private const int RowsAt = 1 + Ways, BoxesAt = RowsAt + RainStops.Most * 3, SpeedsAt = BoxesAt + RainStops.Most, MapsAt = SpeedsAt + RainStops.Most, LiesAt = MapsAt + Maps * 3, StandsAt = LiesAt + Maps, Vectors = StandsAt + RainStops.Most;
         private static readonly Vector4[] Numbers = new Vector4[Vectors];
         private static readonly State Mine = new State();
+        /// <summary>What was handed to the card for this frame. Drawing thread only, and not to be kept: it is filled anew each frame.</summary>
+        internal static State Drawn => Made ?? Mine;
+        /// <summary>For the checks outside the game: this one instead.</summary>
+        internal static State Made;
         private static Buffer _constants;
         private static Texture3D _blocks, _paths;
         private static ShaderResourceView _pathsView;
