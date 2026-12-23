@@ -18,7 +18,7 @@ namespace WeatherSurfaces
         private const int Cells = 512, TileCells = 32, Tiles = Cells / TileCells;
         private const float Cell = 0.125f, TileWide = Cell * TileCells, Out = Cells * Cell * 0.46f;
         private const float Reaches = 10f;                  // metres from a thing to where its drift ends
-        private const int StandsEach = 10, SoftEach = 10, DriftEach = 6, EmptyEach = 24;       // tiles a frame at the most, of one kind
+        private const int StandsEach = 6, SoftEach = 6, DriftEach = 2, EmptyEach = 24;         // tiles a frame at the most, of one kind (one of the last takes 0.04 ms, measured 23 Dec)
         private const float StepHigh = 0.012f, StepShare = 0.05f, Again = 0.8f;                 // one step of the snow towards its new shape, and the seconds between two
         private const int Steps = 45;
 
