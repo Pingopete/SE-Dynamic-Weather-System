@@ -1232,7 +1232,7 @@ namespace WeatherSurfaces
                 Tour.Now = one;
                 try
                 {
-                    string said = Sky.Picture(new byte[W * H * 2], to, 1);
+                    string said = Sky.Picture(new byte[W * H * 2], to, Sky.TestFlicker > 1.5f ? 5 : 1);
                     if (!said.StartsWith("ok"))
                         return said;
                 }
