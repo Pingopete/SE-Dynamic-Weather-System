@@ -1557,10 +1557,34 @@ Layers PSLayers(VOut i)
     float4 bends = 0.0;
     float2 lets = 0.0;
     float3 own = 0.0;
-    [loop]
-    for (int n = (int)blurStep.z * 2; n < (int)blurStep.w * 2; n++)
+
+    // (Most of the visor is dry. Four looks, which between them touch every place of the water's map that lies in this pixel,
+    // tell whether there is any water in it; where there is none, four places are enough for all else.)
+    int first = (int)blurStep.z * 2, end = (int)blurStep.w * 2, each = 1;
+    [branch]
+    if (end - first == 16)
     {
-        float2 uv = i.uv + (float2(n & 3, n >> 2) - 1.5) * pixel;
+        float most = 0.0;
+        [unroll]
+        for (int q = 0; q < 4; q++)
+        {
+            float3 somewhere;
+            float4 lies = Water.SampleLevel(Wrapped, float3(OnDome(i.uv + (float2(q & 1, q >> 1) * 2.0 - 1.0) * pixel, somewhere) / lens.w, more.y), 0);
+            most = max(most, max(max(lies.r, lies.b), lies.a));
+        }
+
+        [flatten]
+        if (most < 0.0005)
+        {
+            end = 4;
+            each = 4;
+        }
+    }
+
+    [loop]
+    for (int n = first; n < end; n++)
+    {
+        float2 uv = i.uv + (each > 1 ? float2(n & 1, n >> 1) * 2.0 - 1.0 : float2(n & 3, n >> 2) - 1.5) * pixel;
         float3 dir;
         float2 p = OnDome(uv, dir);
         Film film = FilmOf(haze, p);
@@ -1647,13 +1671,14 @@ Layers PSLayers(VOut i)
         own += light;
     }
 
+    own *= each;
     [branch]
     if (grime > 0.001)
         own += (VisorFinite(GrimeBloom(i.uv, whole), 0.0) * 0.37 + whole * 0.03) * tint * (grime * 2.0 * (blurStep.w - blurStep.z));
 
     Layers o;
-    o.bends = bends * 0.0625;
-    o.lets = lets * 0.0625;
+    o.bends = bends * (0.0625 * each);
+    o.lets = lets * (0.0625 * each);
     o.own = float4(clamp(VisorFinite(own * 0.0625, 0.0), 0.0, 60000.0), 1.0);
     return o;
 }

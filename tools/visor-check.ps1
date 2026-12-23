@@ -3,7 +3,8 @@
 #   -Night "x0,y0,x1,y1;..."   the same world by night, with what shines inside these boxes (in the picture's pixels) lit as lamps
 #   -Day               with -Night: by day, only the lamps in the boxes are as bright as lamps are (a screenshot holds them no brighter than white)
 #   -Jobs "name:film:blur[:shown],..."   what is on the visor, and "Visor blur". Each writes <name>.png; "-" for a name writes none.
-#       films: owner (rain as it falls, mist, grain, breath, by the settings), clean, wet, mist, grain, dim, drop, frosted, snowy, misted
+#       films: owner (rain as it falls, mist, grain, breath, by the settings), clean, wet, mist, grain, dim, drop, frosted, snowy, misted,
+#              rested (as owner, after two minutes with the visor out of view: its pictures were let go of and are made again)
 #   -Rain <0..1> -Seconds <n> -Built <0..1>   how hard it has rained, how long, and how far mist and grain have gathered
 #   -Edges             instead: how far the edges of things overshoot, for each job, on a made-up chart (no pictures)
 #   -Same <file>       writes (if it is not there) or compares the bits of each job's picture: <file>.<name>.bin
@@ -180,6 +181,7 @@ public static class VisorCheck
         foreach (string k in new[] { "_mist", "_frost" }) Put(_visor, k, _asSet[k]);
         Put(_visor, "_fog", _fogs); Put(_visor, "_ice", 0f); Put(_visor, "_snowAny", false); Put(_visor, "_waterStale", false);
         Array.Clear((float[])Get(_visor, "SnowAt"), 0, 384 * 384);
+        if (film == "rested") { Put(_visor, "_shown", false); Call(_visor, "RestPictures", 1000f); Put(_visor, "_shown", true); if (Get(_visor, "_copy") != null) throw new Exception("the visor's pictures were not let go of"); return; }
         if (film == "owner") return;
         // (All else: one thing at a time, on glass that has nothing else on it.)
         Put(_visor, "_waterStale", true); Put(_visor, "_fog", 0f); Put(_visor, "_mist", 0f); Put(_visor, "_frost", 0f);
