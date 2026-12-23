@@ -107,6 +107,10 @@ namespace WeatherSurfaces
         private static volatile bool _wanted;       // there is a character out in rain: keep the visor's water going
         private static volatile bool _shown;        // and the visor is down in first person: draw it
         private static volatile float _open = 1f;       // 1 = rain can reach the visor, 0 = something is in its way
+        private static volatile bool _down;         // the visor is down, whichever way the player is looked at
+        private static volatile bool _another;      // another character than before, or another world: its visor is a clean one (said once: GrowFilm takes it up)
+        private static long _whose;                 // which character it was, and in which world (0: none yet, as after a hot reload)
+        private static int _inWorld;
         private static Vector3 _velocity;
 
         /// <summary>How fast whatever carries the camera (the character, or the ship it is seated in) is moving, m/s.</summary>
@@ -240,6 +244,21 @@ namespace WeatherSurfaces
             _fog = _fogNow * strength;
         }
 
+        // Whose visor it is. A new character (after dying, say) and a world just loaded begin with a clean one; no character for a
+        // moment, and the same one again, is the same visor. Kept until the drawing thread has seen it, however short it was.
+        private static void NoteWearer(MySession session, MyCharacter character)
+        {
+            int world = session == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(session);
+            long who = character?.EntityId ?? 0;
+            if (world == 0 || _inWorld != 0 && world != _inWorld || who != 0 && _whose != 0 && who != _whose)
+                _another = true;
+            if (world != _inWorld)
+                _whose = 0;
+            _inWorld = world;
+            if (who != 0)
+                _whose = who;
+        }
+
         public static void UpdateGame()
         {
             try
@@ -247,10 +266,12 @@ namespace WeatherSurfaces
                 MySession session = MySession.Static;
                 var camera = MySector.MainCamera;
                 MyCharacter character = session?.LocalCharacter;
+                NoteWearer(session, character);
                 if (!WeatherState.RainVisor || camera == null || character == null)
                 {
                     _wanted = false;
                     _shown = false;
+                    _down = false;
                     Status = WeatherState.RainVisor ? "Visor: no character." : "Visor: off.";
                     return;
                 }
@@ -264,6 +285,7 @@ namespace WeatherSurfaces
                 // The visor itself (its frame, grime, glare, breath) shows whenever it is down, rain or not.
                 _wanted = WeatherState.FlakesAuto && WeatherState.WaterShare > 0f;
                 _shown = helmet && firstPerson;
+                _down = helmet;
 
                 MyEntity carried = (session.ControlledEntity?.Entity as MyEntity)?.GetTopMostParent() ?? character;
                 _velocity = carried.Physics != null ? carried.Physics.LinearVelocity : Vector3.Zero;
@@ -272,15 +294,18 @@ namespace WeatherSurfaces
 
                 // Can the rain reach the visor? Look back along the way the rain is coming, a few times
                 // a second. Anything solid within 40 m (a roof, the canopy of the cockpit the player is
-                // seated in, a cave) keeps it off.
+                // seated in, a cave) keeps it off. (In third person from the head, wherever that is, seated or crouched: the camera
+                // may stand under a roof, or out in the rain, by itself.)
                 if (++_tick % 12 == 0)
-                    _open = OpenAt(camera.Position) ? 1f : 0f;
+                    _open = OpenAt(firstPerson ? camera.Position : character.GetHeadMatrix(true, true, false, true).Translation) ? 1f : 0f;
 
                 // (For the menu alone: put together only while it is open, not at every update as it was. And the water
                 // is no longer kept going with the visor out of view, so it no longer says how many drops are kept.)
                 if (WsMenu.IsOpen)
                     Status = !helmet ? "Visor: helmet is open; its water is not kept going." : !firstPerson ? "Visor: not in first person; its water is not kept going." : _open < 0.5f ? "Visor: down, under cover; " + DropSim.Visor.DropCount + " drops."
                         : "Visor: down, in the rain; " + DropSim.Visor.DropCount + " drops, " + DropSim.Visor.MovingCount + " moving.";
+                if (WsMenu.IsOpen)
+                    Status += " Frost " + (int)(VisorFilm.Mist * 100f + 0.5f) + "%, grain " + (int)(VisorFilm.Grain * 100f + 0.5f) + "%.";
             }
             catch (Exception ex)
             {
@@ -558,6 +583,78 @@ namespace WeatherSurfaces
             _ice += MathHelper.Clamp(towards - _ice, -seconds / (takes * 0.4f), seconds / takes);
             _ice = MathHelper.Clamp(_ice, 0f, 1f);
         }
+        // The mist and grain that rain leaves on the visor (VisorFilm.cs): one step of it, and what the picture is to be drawn with.
+        private static float _mistThere, _frostThere, _hazeAir;     // how far each has gathered, for the shader to share out; and the air's thinning, eased
+        private static Vector3 _struckFrom;     // which way the rain has been travelling past the visor over the last while
+
+        private static void GrowFilm(float seconds, float level)
+        {
+            if (WeatherState.Held)
+                seconds = 0f;       // (the game is paused, and the weather with it: this is still called, and time still goes by)
+            if (_another)
+            {
+                _another = false;
+                VisorFilm.Now = VisorFilm.Bare;
+            }
+
+            bool air = WeatherState.WeatherAir > 0.05f, inside = WeatherState.IndoorsHere, known = WeatherMap.HereValid;
+            float warmth = known ? WeatherMap.HereWarmth : 10f, past = _easedAir.Length() / Math.Max(WeatherState.AirScale, 0.01f);
+            var here = new VisorFilm.Air { Past = past };
+            if (_down && air)
+            {
+                here.Rain = _wanted ? MathHelper.Clamp(level, 0f, 1f) * _open * MathHelper.Clamp(WeatherState.RainVisorAmount, 0f, 1f) : 0f;
+                if (known && WeatherState.VisorAuto && WeatherState.StrengthHere * WeatherState.WaterShare <= 0f)
+                    here.Rain *= MathHelper.Clamp(1f + warmth / 3f, 0f, 1f);        // (inside a cloud and no rain: in frost that goes to ice as well)
+
+                // Air near its fill mists the visor a little without any rain, more when it is cold; in frost it goes to ice
+                // instead (GrowIce). And breath, the harder and the damper: what it leaves between breaths. (Each breath's own
+                // mist is another thing, drawn over this: UpdateBreath.)
+                float damp = known && !inside ? MathHelper.Clamp((WeatherMap.HereDamp - 0.7f) / 0.28f, 0f, 1f) : 0f;
+                here.Keeps = damp * damp * (0.06f + 0.06f * MathHelper.Clamp(1f - warmth / 20f, 0f, 1f)) * MathHelper.Clamp(1f + warmth / 3f, 0f, 1f)
+                    + 0.06f * MathHelper.Clamp(_exertion, 0f, 1f) * MathHelper.Clamp(WeatherState.VisorBreathNow / 3f, 0f, 1f);
+            }
+
+            here.Dries = !air ? 3f : (inside ? 1.3f : 1f + 0.5f * MathHelper.Clamp((warmth - 18f) / 12f, 0f, 1f)) + MathHelper.Clamp((past - 10f) / 30f, 0f, 2f);
+            bool bare = VisorFilm.Now.Dose <= 0f;
+            VisorFilm.Step(ref VisorFilm.Now, seconds, here, WeatherState.VisorFrostBuild, WeatherState.VisorFrostFade);
+
+            // It is on the visor and stays where it is when the head turns: so the way the rain has come at it is taken over some
+            // seconds, not as it comes just now. (Shorter than 1 where it has come from all round: then it is shared out more evenly.)
+            Vector3 fall = _easedFall.LengthSquared() > 1e-6f ? Vector3.Normalize(_easedFall) : Vector3.Zero;
+            Vector3 struck = _struckFrom == Vector3.Zero ? fall : _struckFrom + (fall - _struckFrom) * (1f - (float)Math.Exp(-seconds / 6f));
+            if (struck.LengthSquared() > 0.0025f)
+                _struckFrom = struck;
+
+            float haze = ShelterFeed.AirHaze;
+            _hazeAir = bare ? haze : _hazeAir + MathHelper.Clamp(haze - _hazeAir, -seconds / 2f, seconds / 2f);
+            float strength = MathHelper.Clamp(WeatherState.VisorFrost, 0f, 2f) * _hazeAir;
+            _mistThere = VisorFilm.Mist;
+            _frostThere = VisorFilm.Grain;
+            _mist = strength * VisorFilm.FullMist * VisorFilm.Now.Thick * _mistThere;
+            _frost = strength * MathHelper.Clamp(WeatherState.VisorFrostGrain, 0f, 2f) * VisorFilm.FullGrain * VisorFilm.Now.Holds * _frostThere;
+        }
+
+        /// <summary>Across a hot reload (ReloadRecord.cs) the film goes on from where it was.</summary>
+        internal static void Leave()
+        {
+            VisorFilm.State film = VisorFilm.Now;
+            ReloadRecord.Leave("visor film", new[] { film.Dose, film.Wets, film.Thick, film.Holds, _hazeAir, _struckFrom.X, _struckFrom.Y, _struckFrom.Z });
+        }
+
+        internal static void Arrive()
+        {
+            if (!(ReloadRecord.Take("visor film", true) is float[] left) || left.Length != 8 || !Array.TrueForAll(left, v => v >= -1.01f && v <= VisorFilm.Most))
+                return;
+
+            VisorFilm.Now = new VisorFilm.State { Dose = Math.Max(left[0], 0f), Wets = MathHelper.Clamp(left[1], 0f, 1f), Thick = MathHelper.Clamp(left[2], 0f, 1f), Holds = MathHelper.Clamp(left[3], 0f, 1f) };
+            // (These two with it: without the first it would be gone and come back over two seconds, without the second lie differently for a frame.)
+            _hazeAir = MathHelper.Clamp(left[4], 0f, 1f);
+            _struckFrom = new Vector3(left[5], left[6], left[7]);
+        }
+
+        // A path a drop has wiped mists over again in about a fifth of the time the whole film takes.
+        private static float WipeSeconds => MathHelper.Clamp(WeatherState.VisorFrostBuild, 5f, 300f) * (9.4892f / 45f);
+
         private static Vector3 _easedAir, _easedFall;
         private static float _idleFor;      // seconds the visor has been down in rain weather with no rain reaching it and nothing left on it
         private static bool _waterStale;    // the water's picture on the graphics card is of water since thrown away: not to be shown
@@ -570,8 +667,8 @@ namespace WeatherSurfaces
 
         private static bool _drew;      // whether there was a visor to draw in the last frame
 
-        /// <summary>Once a frame, before anything is drawn. `level` is how hard it is raining (eased), `frost` how much frost has built up.</summary>
-        public static void Step(Device device, float seconds, float level, float frost)
+        /// <summary>Once a frame, before anything is drawn. `level` is how hard it is raining (eased).</summary>
+        public static void Step(Device device, float seconds, float level)
         {
             _draw = false;
             RestPictures(seconds);
@@ -579,6 +676,7 @@ namespace WeatherSurfaces
             {
                 GrowIce(Math.Min(seconds, 0.25f));
                 GrowSnow(Math.Min(seconds, 0.25f));
+                GrowFilm(Math.Min(seconds, 0.25f), level);
             }
             catch
             {
@@ -591,19 +689,24 @@ namespace WeatherSurfaces
             {
                 // The water is worked only while there is someone to see it and something for it to do. Not with the visor
                 // out of view (the helmet open, or third person). And not, the visor down, once the rain has stopped
-                // where the player is and the last of the water, its trails and the frost have been gone a quarter of a
-                // minute. (It used to be worked every frame for as long as the weather was rain, visor or no visor and
-                // however dry.) When it is taken up again it starts dry, as it does after the rain has stopped.
+                // where the player is and the last of the water, its trails and the film the rain left have been gone a quarter
+                // of a minute. (It used to be worked every frame for as long as the weather was rain, visor or no visor and
+                // however dry.) When it is taken up again it starts dry, as it does after the rain has stopped. The film is
+                // no part of this: it is kept all the time (GrowFilm), and drawn as it is whether the water is worked or not.
+                // (So the paths wiped through it have to have closed as well before the water rests, or they would close in one
+                // frame. And rain that turns to snow is rain that has stopped: what water there is dries off. It used to stop dead,
+                // and its last picture stayed on the visor for as long as it snowed.)
                 bool raining = _wanted, shown = _shown;
+                bool works = shown && (raining || _running);
                 bool idle = false;
-                if (raining && shown)
+                if (works)
                 {
-                    bool nothing = level <= 0f && WeatherState.RainFrost * frost < 0.004f && DropSim.Visor.DropCount == 0;
-                    _idleFor = nothing ? Math.Min(_idleFor + seconds, 60f) : 0f;
-                    idle = _idleFor >= 15f;
+                    bool nothing = (level <= 0f || !raining) && VisorFilm.Now.Dose < 0.2f && DropSim.Visor.DropCount == 0;
+                    _idleFor = nothing ? Math.Min(_idleFor + seconds, 120f) : 0f;
+                    idle = _idleFor >= Math.Max(15f, WipeSeconds);
                 }
 
-                if (!raining || !shown || idle)
+                if (!works || idle)
                 {
                     // No rain any more: next time it starts dry. The visor itself is still drawn.
                     if (_running)
@@ -612,18 +715,13 @@ namespace WeatherSurfaces
                         _generation++;
                         _exposure = 0f;
 
-                        // Left off while it still rains: what water there was is thrown away, and its picture on the
-                        // graphics card, which nothing wipes until the water is next worked, is not shown meanwhile
-                        // (see WorldFinished).
-                        if (raining)
-                        {
-                            DropSim.Visor.Clear();
-                            _waterStale = true;
-                        }
+                        // What water there was is thrown away, and its picture on the graphics card, which nothing wipes
+                        // until the water is next worked, is not shown meanwhile (see WorldFinished).
+                        DropSim.Visor.Clear();
+                        _waterStale = true;
                     }
 
                     if (_waterStale || !shown) DropSim.RestVisor(seconds);
-                    _mist = _frost = 0f;
                     EaseFlow(seconds);
                     UpdateGrime(seconds, 0f, false);
                     _draw = _shown;
@@ -632,7 +730,7 @@ namespace WeatherSurfaces
 
                 _running = true;
                 _waterStale = false;        // (stepped below, under a new number: the first thing that does is wipe its picture)
-                _exposure += MathHelper.Clamp(_open - _exposure, -seconds / 0.4f, seconds / 0.4f);
+                _exposure += MathHelper.Clamp((raining ? _open : 0f) - _exposure, -seconds / 0.4f, seconds / 0.4f);
 
                 Matrix view = _view();
                 Vector3 up = Vector3.TransformNormal(WeatherState.Up, view);
@@ -673,14 +771,12 @@ namespace WeatherSurfaces
                     SmallGrip = WeatherState.RainSmallGrip,
                     Jag = WeatherState.RainJag,
                     Surfaces = _dome,
-                    WipeSeconds = WeatherState.RainFrostSeconds,
+                    WipeSeconds = WipeSeconds,
                     Fall = _easedFall,
                     Lee = WeatherState.RainLee,
                     Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                 };
 
-                _mist = MathHelper.Clamp(WeatherState.RainMist, 0f, 1f) * ShelterFeed.MistBuilt * MathHelper.Clamp(rain * 3f, 0f, 1f) * (0.6f + 0.4f * MathHelper.Clamp(rain, 0f, 1f));
-                _frost = MathHelper.Clamp(WeatherState.RainFrost * frost, 0f, 1f) * _exposure * Math.Min(strength, 1f);
                 bool water = DropSim.Step(DropSim.Visor, device, ref input);
                 UpdateGrime(seconds, rain, water);
                 _draw = _shown;
@@ -833,7 +929,7 @@ cbuffer Visor : register(b0)
     float4 dirt;    // x = grime, y = scratches, z = breath fog now, w = how strongly the visor's own frame and tint show
     float4 focus;   // x = how far out of focus the visor is (0 = sharp); y, z = how far frost and mist have built up in full rain w = how much of the visor breath mists: 0 only in front of the mouth, 1 all of it
     float4 misc;    // x = seconds, for slow drift; y = which coarser copy of the wear suits this screen; z = metres one copy of the wear covers; w = colour fringing
-    float4 fall;    // xyz = which way the rain is travelling past the visor, in the view's frame (zero: evenly), w = the share that gets round as spray
+    float4 fall;    // xyz = which way the rain has lately been travelling past the visor, in the view's frame (zero: evenly), w = the share that gets round as spray
     float4 iceA;    // ice on the visor: x = which growth this is (a number it is all made from), y = metres from one crystal to the next, z = how much it clouds and whitens the view, w = how far it bends it
     float4 iceB;    // xyz = how much there is of each kind: ferns, plates, rime
     float4 iceWind; // xy = which way across the visor the air is coming from, its length how hard (0 to 1)
@@ -982,14 +1078,16 @@ float4 PS(VOut i) : SV_Target
     // They gather at the rate the rain reaches each part: a part that takes a share of the rain is
     // where a part in full rain would be after the same share of the time (see WS_Rain in the
     // overlay shader, which does the same for windows). A wiped path fills in again at that rate too.
+    // They come in patches: some places take them sooner, and run together as the film fills up.
     float hazeMist = 1.0, hazeFrost = 1.0, share = 1.0;
     if (dot(fall.xyz, fall.xyz) > 1e-4)
     {
         float facing = -dot(dir, fall.xyz);
         float fallsOn = max(facing, 0.0);
         share = max(saturate(fallsOn + fall.w * (0.35 + 0.325 * (facing + 1.0)) * (1.0 - fallsOn)), 0.02);
-        hazeFrost = saturate((1.0 - pow(1.0 - saturate(focus.y), share)) / max(focus.y, 1e-3));
-        hazeMist = saturate((1.0 - pow(1.0 - saturate(focus.z), share)) / max(focus.z, 1e-3));
+        float takes = (0.4 + 0.84 * Noise(p * 22.0) + 0.36 * Noise(p * 70.0)) * (0.67 + 0.67 * share);
+        hazeFrost = (1.0 - pow(1.0 - saturate(focus.y), takes)) / max(focus.y, 1e-3);
+        hazeMist = (1.0 - pow(1.0 - saturate(focus.z), takes)) / max(focus.z, 1e-3);
     }
 
     // Breath fogs a patch low on the visor at each breath out. It is part of the same mist as the
@@ -1862,12 +1960,12 @@ float4 PSBake(VOut i) : SV_Target
                         ? new Vector4(-_easedAir.X, -_easedAir.Y, 0f, 0f) * (MathHelper.Clamp(_easedAir.Length() / 14f, 0f, 1f) / _easedAir.Length())
                         : Vector4.Zero,
                     Dirt = new Vector4(MathHelper.Clamp(WeatherState.VisorGrime, 0f, 2f), MathHelper.Clamp(WeatherState.VisorGlare, 0f, 3f), _fog, MathHelper.Clamp(WeatherState.VisorFrame, 0f, 1.5f)),
-                    Focus = new Vector4(focus, ShelterFeed.FrostBuiltRaw, ShelterFeed.MistBuiltRaw, MathHelper.Clamp(WeatherState.VisorBreathSpread, 0f, 1f)),
+                    Focus = new Vector4(focus, _frostThere, _mistThere, MathHelper.Clamp(WeatherState.VisorBreathSpread, 0f, 1f)),
                     Misc = new Vector4((float)((System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency) % 4096.0),
                         // Which coarser copy of the wear matches one screen pixel: metres of dome a pixel covers, against metres a texel covers.
                         (float)Math.Max(0.0, Math.Log(Math.Max(2.0 / Math.Abs(projection.M22) * Radius / Math.Max(_height, 1) / (WearSpan / WearSide), 1.0), 2.0)),
                         WearSpan, MathHelper.Clamp(WeatherState.VisorFringe, 0f, 3f)),
-                    Fall = new Vector4(_easedFall.LengthSquared() > 1e-6f ? Vector3.Normalize(_easedFall) : Vector3.Zero, MathHelper.Clamp(WeatherState.RainLee, 0f, 1f)),
+                    Fall = new Vector4(_struckFrom, MathHelper.Clamp(WeatherState.RainLee, 0f, 1f)),
                     Look = new Vector4(1f / set.Resolution, set.Period / set.Resolution, WeatherState.RainVisorBend, _mist),
                     More = new Vector4(_frost, set.SliceOf(set.OnlyAxis), _coarse ? 1f : 0f, _dirtView != null ? 1f : 0f),
                 };

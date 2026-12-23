@@ -319,7 +319,7 @@ namespace WeatherSurfaces
                     RunDrops(device, camera, ahead);
                     Perf.Took("draw: window drops", tDrops, 12.0);
                     tDrops = Perf.Now();
-                    Visor.Step(device, _dropSeconds, _visorLevel, _frostBuilt * AirHaze);
+                    Visor.Step(device, _dropSeconds, _visorLevel);
                     Perf.Took("draw: visor drops", tDrops, 3.0);
                     DropSim.Fit(device);        // (the maps at the size that is set: before the numbers below, which say how large they are)
                 }
@@ -473,13 +473,6 @@ namespace WeatherSurfaces
         private static float _frostBuilt, _mistBuilt, _glassSupply;
         internal static float GlassGrainBuilt => Math.Min(_frostBuilt, _glassSupply);
         internal static float GlassMistBuilt => Math.Min(_mistBuilt, _glassSupply);
-
-        /// <summary>How much of the mist on glass has gathered, 0 to 1. Like frost it builds while it rains; unlike frost, wind does not take it.</summary>
-        internal static float MistBuilt => _mistBuilt * AirHaze;
-
-        /// <summary>How far frost and mist have built up on a surface in full rain, before the air's thinning: 0 to 1.</summary>
-        internal static float FrostBuiltRaw => _frostBuilt;
-        internal static float MistBuiltRaw => _mistBuilt;
 
         /// <summary>
         /// Mist and frost thin with the air, smoothly: all of them down to about a third of an

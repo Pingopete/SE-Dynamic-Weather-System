@@ -66,6 +66,7 @@ namespace WeatherSurfaces
                 WorldStore.Arrive();
                 Planets.Arrive();
                 Sky.Arrive();
+                Visor.Arrive();
                 GroundRecord.Arrive();
                 Scene.Arrive();
                 ShaderInstaller.Arrive();
@@ -315,6 +316,7 @@ namespace WeatherSurfaces
                 Faults.Leave();
                 Planets.Leave();
                 Sky.Leave();
+                Visor.Leave();
                 GroundRecord.Leave();
                 Scene.Leave();
                 ShaderInstaller.Leave();
