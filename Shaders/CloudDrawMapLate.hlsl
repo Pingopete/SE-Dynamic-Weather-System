@@ -1,7 +1,7 @@
 // The far picture of the leaves whose cloud has slid far (MapPlan.Slides), while "Far cloud refresh" is under full rate (PerfPage.CloudRefresh): put after CloudDrawMap.hlsl, in a text of its own, so that the picture at full rate is drawn by the shader it always was.
 //
 // PSFar looks a photograph up by the distance of the cloud it holds near the pixel's own place in it, and only inside its own tile, which has four places of edge. That is right as long as cloud has slid less than about
-// four places since the photograph was taken. A photograph kept two or four times as long has slid further: cloud that has come over the border from the leaf beside, or over more sky than the search saw, was then cut off
+// four places since the photograph was taken. A photograph kept twice as long has slid further: cloud that has come over the border from the leaf beside, or over more sky than the search saw, was then cut off
 // in steps of the search's four places, with only the near rays' share of it left standing beyond. Here the line of the pixel is followed through the photograph, from the nearest cloud there may be in it to the furthest,
 // to where it meets the cloud the photograph holds; and where the line leaves the tile it is followed in the photograph of the leaf beside (MapRound).
 
