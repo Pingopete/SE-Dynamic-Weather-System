@@ -21,7 +21,7 @@ RWStructuredBuffer<float> Told : register(u0);
 [numthreads(64, 1, 1)] void CSSunCheck(uint3 id : SV_DispatchThreadID) { Told[id.x] = VolumeSun(Asked[id.x].xyz, false); }";
             const double low = 60000;
             const int many = 64 * 512;
-            using (var device = new Device(DriverType.Warp, DeviceCreationFlags.None))
+            using (var device = new Device(Sky.TestHardware > 0.5f ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             using (ShaderBin.Built built = ShaderBin.Compile(Sky.NewText + ask, "CSSunCheck", "cs_5_0"))
             using (var shader = new ComputeShader(device, built.Bytecode))
             using (var exact = new SamplerState(device, new SamplerStateDescription { Filter = Filter.MinMagMipPoint, AddressU = TextureAddressMode.Clamp, AddressV = TextureAddressMode.Clamp, AddressW = TextureAddressMode.Clamp, ComparisonFunction = Comparison.Never, MaximumLod = float.MaxValue }))

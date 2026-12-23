@@ -19,8 +19,9 @@ param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PreviousPaths = "",  # optional previous Shaders/FallLeft.hlsl for a full comparison
-    [switch]$Hardware
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'

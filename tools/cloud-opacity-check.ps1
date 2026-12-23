@@ -1,9 +1,11 @@
-# Exercise the actual WasSharp shader on D3D11 WARP without creating the weather simulation.
+# Exercise the actual WasSharp shader without creating the weather simulation, on the graphics card inside a turn on it or with -Hardware, otherwise in software (tools\on-card.ps1).
 # A thin clear strip on a negative filter tap must never make transmitted light negative.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64'
+    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64',
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference='Stop'
 $libs = @('SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3DCompiler','VRage.Math') | ForEach-Object {
     $dll=Join-Path $GameBin "$_.dll"
@@ -62,7 +64,7 @@ void CS(uint3 id : SV_DispatchThreadID) {
         var target=desc;target.Width=N;target.Height=N;target.BindFlags=BindFlags.UnorderedAccess;
         var stage=target;stage.Usage=ResourceUsage.Staging;stage.BindFlags=BindFlags.None;stage.CpuAccessFlags=CpuAccessFlags.Read;
         var pixels=new float[N*N*4];
-        using(var d=new Device(SharpDX.Direct3D.DriverType.Warp,DeviceCreationFlags.None))
+        using(var d=new Device(Environment.GetEnvironmentVariable("WS_CHECK_CARD")=="1" ? SharpDX.Direct3D.DriverType.Hardware : SharpDX.Direct3D.DriverType.Warp,DeviceCreationFlags.None))
         using(var c=d.ImmediateContext)
         using(var bytecode=ShaderBytecode.Compile(hlsl,"CS","cs_5_0"))
         using(var shader=new ComputeShader(d,bytecode.Bytecode))

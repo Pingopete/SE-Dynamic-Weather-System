@@ -23,8 +23,9 @@ param(
     [string]$Sky = "",
     [int]$SkySteps = 1500,
     [string]$Clouds = "",
-    [switch]$Hardware       # the graphics card itself; without it the processor stands in for one
+    [switch]$Hardware, [switch]$Software       # the graphics card itself; without it the processor stands in for one
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 # No pop-up from Windows if this process dies (a stack overflow in it has put an error box on the screen before now, which

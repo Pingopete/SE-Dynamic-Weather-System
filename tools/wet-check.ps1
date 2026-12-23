@@ -10,8 +10,9 @@ param(
     [string]$Settings = (Join-Path $PSScriptRoot "..\presets\heavy-rain.txt"),
     [string]$Overlay = (Join-Path $PSScriptRoot "..\Shaders\Overlay.hlsli"), [string]$Was = "", [string]$Pictures = "", [string]$Only = "",
     [int]$Wide = 0, [int]$High = 0, [int]$Triangles = 6,
-    [switch]$Hardware, [switch]$Time
+    [switch]$Hardware, [switch]$Software, [switch]$Time
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference = "Stop"
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
 [WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null

@@ -27,9 +27,10 @@ param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$SettingsFile = "",    # the settings to start from (a copy of settings.txt); the owner's own file if not given. It is only read.
-    [switch]$Hardware,             # draw on the graphics card (far quicker than the processor standing in for one)
+    [switch]$Hardware, [switch]$Software,             # draw on the graphics card (far quicker than the processor standing in for one)
     [switch]$Keep                  # leave the scratch folder, with the pictures, afterwards
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 # No pop-up from Windows if this process dies (the same as tools\storm-check.ps1).

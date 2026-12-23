@@ -35,8 +35,9 @@ param(
     [string]$SettingsFile = "",    # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
     [switch]$NoPictures,
     [switch]$Each,
-    [switch]$Hardware              # the graphics card itself; without it the processor stands in for one
+    [switch]$Hardware, [switch]$Software              # the graphics card itself; without it the processor stands in for one
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 if ($Scene -eq "all") {

@@ -55,10 +55,13 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
             int lines = 0, wrong = 0;
             using (var turn = new System.Threading.Mutex(false, "WeatherSurfacesCard"))
             {
-                turn.WaitOne();
+                // (That turn is for programs that draw in software. On the card itself the turn is card.ps1's.)
+                bool software = Sky.TestHardware <= 0.5f;
+                if (software)
+                    turn.WaitOne();
                 try
                 {
-                    using (var device = new Device(DriverType.Warp, DeviceCreationFlags.None, FeatureLevel.Level_11_0))
+                    using (var device = new Device(Sky.TestHardware > 0.5f ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None, FeatureLevel.Level_11_0))
                     using (ShaderBin.Built built = ShaderBin.Compile(text, "CSCheck", "cs_5_0"))
                     using (var shader = new ComputeShader(device, built.Bytecode))
                     {
@@ -155,7 +158,8 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
                 }
                 finally
                 {
-                    turn.ReleaseMutex();
+                    if (software)
+                        turn.ReleaseMutex();
                 }
             }
 
