@@ -23,6 +23,18 @@ float2 LateHere(MapLeaf l, float3 x, out float off)
     return MapPlace(l, k * t - l.from) - float2(l.layX, l.layY) + 4.0;
 }
 
+// The second of the two alone.
+float LateOff(MapLeaf l, float3 x)
+{
+    float3 o = l.from + x;
+    float len = length(o);
+    [branch] if (MapDirs(l))
+        return len;
+    float3 mid = planet.xyz + l.from;
+    float along = dot(mid, o) / len, inside = along * along - dot(mid, mid) + l.rp * l.rp;
+    return len - (inside > 0.0 ? along - sqrt(inside) : along);
+}
+
 // Where the point x is looked up: in the leaf's own photograph, or, off its tile, in the one of the leaf beside.
 void LateLook(uint n, MapLeaf own, float3 x, out MapLeaf l, out float2 place, out float off)
 {
@@ -113,8 +125,16 @@ MapFarOut PSFarLate(MapV i)
     [loop] for (uint k = 0u; k <= steps; k++)
     {
         float now = 1.0 / lerp(most, least, k / (float)steps);
-        LateLook(i.n, l, d * now, at, here, off);
-        float2 uv = MapTileUv(at.tile, here, 1.0);
+        // (Between the two ends the place goes in a straight line, evenly by one over the distance, to a small part of a place: worked out in full only off the tile.)
+        uint tile = l.tile;
+        here = lerp(first, last, k / (float)steps);
+        off = LateOff(l, d * now - l.blown);
+        [branch] if (any(here < 0.5) || any(here > 71.5))
+        {
+            LateLook(i.n, l, d * now, at, here, off);
+            tile = at.tile;
+        }
+        float2 uv = MapTileUv(tile, here, 1.0);
         float hides = StoreLight.SampleLevel(Smooth, uv, 1.0).a;
         [branch] if (hides > 0.01)
         {
