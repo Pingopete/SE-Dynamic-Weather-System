@@ -36,7 +36,7 @@ namespace WeatherSurfaces
         private const float LargeFrom = 10f;
         private const int OnesMost = 64, PartsMost = 400;
         private const int SkinBytesMost = 6 << 20;
-        private const int HullMost = 40000, FarMost = 20000, ModelMost = 6000;      // triangles
+        private const int HullMost = 40000, FarMost = 20000, ModelMost = 8000;      // triangles
         private const float Ready_ = 25f;               // metres over the snow: from there on down the underside is made, so that it is there in time
         private static readonly double Tick = 1.0 / Stopwatch.Frequency;
 
@@ -242,7 +242,7 @@ namespace WeatherSurfaces
                 float size = model.BoundingBox.Size.Length() * thing.Scale;
                 if (solid.Any)
                 {
-                    mould.Job = JobFor(new List<SkinPiece> { new SkinPiece { Model = solid, At = Matrix.CreateScale(thing.Scale) } }, Vector3.Zero, size, ModelMost);
+                    mould.Job = JobFor(new List<SkinPiece> { new SkinPiece { Model = solid, At = Matrix.CreateScale(thing.Scale) } }, Vector3.Zero, size > 3f ? 2.5f : 0.5f, ModelMost);
                     Waiting.Add(mould);
                 }
                 else

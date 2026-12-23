@@ -15,7 +15,7 @@ namespace WeatherSurfaces
     // a millisecond an update, when a grid comes near the ground and when its blocks have changed; the triangles themselves are the worker's.
     internal static partial class SnowDeepCarve
     {
-        private const int BlocksMost = 60000;
+        private const int BlocksMost = 30000;
         private static One _surveying;
         private static IEnumerator<bool> _survey;
         private static long _until;
@@ -85,7 +85,8 @@ namespace WeatherSurfaces
                         SnowFrame frame = SnowDeep.Now;
                         if (frame == null || !one.Hull.Asked || !one.Hull.Ground || Lowest(frame, one.Hull, out _, out _, out _) - one.Hull.High > Ready_)
                             continue;
-                        Turned(one, frame.Up);
+                        if (!one.Single)
+                            Turned(one, frame.Up);
                     }
 
                     // (While it goes on changing, as when somebody welds: when it has been quiet for a third of a second, or after two seconds.)
@@ -108,6 +109,7 @@ namespace WeatherSurfaces
             {
                 if (_survey.MoveNext())
                     return;
+                _unread = 0;
             }
             catch (Exception)
             {
@@ -214,7 +216,20 @@ namespace WeatherSurfaces
                 return has;
             }
 
-            var pieces = new List<SkinPiece>(fixed_ ? 0 : blocks.Count * 2);
+            const int chunk = 512;
+            var pieces = new List<SkinPiece[]>();
+            int last = chunk;
+            void Piece(in SkinPiece piece)
+            {
+                if (last == chunk)
+                {
+                    pieces.Add(new SkinPiece[chunk]);
+                    last = 0;
+                }
+
+                pieces[pieces.Count - 1][last++] = piece;
+            }
+
             long print = 17;
             void Print(MyModel model, in Matrix at) => print = unchecked((print * 1000003 ^ model.UniqueId) * 1000003 ^ at.GetHashCode());
             foreach (MySlimBlock block in blocks)
@@ -232,7 +247,7 @@ namespace WeatherSurfaces
                         Matrix at = fat.PositionComp.LocalMatrixRef;
                         if (solid.Any)
                         {
-                            pieces.Add(new SkinPiece { Model = solid, At = at });
+                            Piece(new SkinPiece { Model = solid, At = at });
                             Print(model, at);
                         }
                     }
@@ -248,7 +263,7 @@ namespace WeatherSurfaces
                     if (!solid.Any)
                         continue;
                     SkinPiece piece = Tile(solid, tile.InstanceData);
-                    pieces.Add(piece);
+                    Piece(piece);
                     Print(tile.Model, piece.At);
                     if (piece.Dents > 0f)
                         for (int b = 0; b < 9; b++)
@@ -273,7 +288,9 @@ namespace WeatherSurfaces
             if (one.Hull.Mould != null && !one.Hull.Mould.Failed && one.Hull.Mould.Print == print && one.Hull.Mould.Side == one.Side)
                 yield break;
             var mould = new Mould { Print = print, Side = one.Side, Users = 1, Name = grid.DisplayName ?? "a grid" };
-            mould.Job = JobFor(pieces, one.Side, grid.GridSize, one.Off > NearMost ? FarMost : HullMost);
+            mould.Job = JobFor(null, one.Side, grid.GridSize, one.Off > NearMost ? FarMost : HullMost);
+            mould.Job.Read = pieces;
+            mould.Job.Last = last;
             one.Coming = mould;
             Waiting.Insert(0, mould);
         }
@@ -311,6 +328,28 @@ namespace WeatherSurfaces
 
             one.Parts.Clear();
             one.Parts.AddRange(parts);
+        }
+
+        /// <summary>(Outside the game only.) Reads a grid as it would be read, so many milliseconds at a time, and gives what the worker would get.</summary>
+        internal static SkinJob TestRead(MyCubeGrid grid, double slice, out double all, out double worst, out int slices, out int pieces)
+        {
+            var one = new One { Grid = grid, What = grid, Side = Vector3.Down };
+            all = worst = 0.0;
+            slices = 0;
+            IEnumerator<bool> reads = Read(one);
+            for (bool more = true; more; slices++)
+            {
+                long started = Stopwatch.GetTimestamp();
+                _until = started + (long)(slice / 1000.0 * Stopwatch.Frequency);
+                more = reads.MoveNext();
+                double took = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+                all += took;
+                worst = Math.Max(worst, took);
+            }
+
+            Waiting.Clear();
+            pieces = (one.Coming.Job.Read.Count - 1) * 512 + one.Coming.Job.Last;
+            return one.Coming.Job;
         }
     }
 }

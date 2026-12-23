@@ -13,6 +13,7 @@ using VRage;
 using VRage.Game;
 using VRage.Game.Models;
 using VRageMath;
+using VRageRender.Animations;
 
 namespace WeatherSurfaces
 {
@@ -67,6 +68,16 @@ namespace WeatherSurfaces
                 Blocks();
                 Grids(Environment.GetEnvironmentVariable("WS_PREFAB"), 60000);
             }
+
+            if (Asked("cost"))
+            {
+                Blocks();
+                Cost(@"Respawn\RespawnRover");
+                Cost(@"PlanetaryEncounters\P22_FrozenColonyShip");
+            }
+
+            if (Asked("life"))
+                SnowDeepCarve.TestLife(Expect);
 
             if (Asked("models"))
                 Models();
@@ -132,6 +143,50 @@ namespace WeatherSurfaces
             return one;
         }
 
+        // (As MySlimBlock.GetLocalMatrix.)
+        private static void Place(XElement one, Kind kind, out Vector3I min, out Vector3I max, out Matrix local, float size)
+        {
+            XElement at = one.Element("Min"), turned = one.Element("BlockOrientation");
+            min = at == null ? Vector3I.Zero : new Vector3I((int)Number(at, "x"), (int)Number(at, "y"), (int)Number(at, "z"));
+            MyBlockOrientation way = turned == null ? MyBlockOrientation.Identity : new MyBlockOrientation((Base6Directions.Direction)Enum.Parse(typeof(Base6Directions.Direction), turned.Attribute("Forward").Value), (Base6Directions.Direction)Enum.Parse(typeof(Base6Directions.Direction), turned.Attribute("Up").Value));
+            way.GetMatrix(out local);
+            max = min + Vector3I.Abs(Vector3I.Round(Vector3.TransformNormal((Vector3)kind.Size, local))) - Vector3I.One;
+            if (kind.Armour == null)
+                local.Translation = (min + max) * 0.5f * size + Vector3.TransformNormal(kind.Offset, local);
+        }
+
+        // (As MyCubeGrid.UpdatePartInstanceData.)
+        private static List<MyCubeInstanceData> Tiles(Kind kind, Vector3I min, Matrix local, float size, Dictionary<Vector3I, Vector3> bones, out List<string> models)
+        {
+            models = new List<string>();
+            var places = new List<MatrixD>();
+            var tiles = new List<MyCubeInstanceData>();
+            MyCubeGrid.GetCubeParts(kind.Armour, min, local, size, models, places, new List<Vector3>(), new List<Vector4UByte>(), true);
+            for (int n = 0; n < models.Count; n++)
+            {
+                MyModel model = MyModels.GetModelOnlyData(models[n]);
+                var tile = new MyCubeInstanceData();
+                tile.ResetBones();
+                tile.BoneRange = size;
+                tile.LocalMatrix = (Matrix)places[n];
+                bool bent = false;
+                if (model.BoneMapping != null && bones != null && bones.Count > 0)
+                    for (int b = 0; b < Math.Min(model.BoneMapping.Length, 9); b++)
+                    {
+                        Vector3I pos = Vector3I.Round(Vector3.Transform(model.BoneMapping[b] * 1f - Vector3.One, tile.LocalMatrix.GetOrientation()) + Vector3.One);
+                        bones.TryGetValue(min * 2 + pos, out Vector3 off);
+                        Vector3UByte packed = Vector3UByte.Normalize(off, size);
+                        bent |= !Vector3UByte.IsMiddle(packed);
+                        tile[b] = packed;
+                    }
+
+                tile.EnableSkinning = bent;
+                tiles.Add(tile);
+            }
+
+            return tiles;
+        }
+
         private static List<SnowDeepCarve.SkinPiece> Put(XElement grid, out float size, out int blocks, out int dented, out string missing)
         {
             size = grid.Element("GridSizeEnum")?.Value == "Small" ? 0.5f : 2.5f;
@@ -145,10 +200,6 @@ namespace WeatherSurfaces
             var pieces = new List<SnowDeepCarve.SkinPiece>();
             var lost = new SortedSet<string>();
             blocks = dented = 0;
-            List<string> models = new List<string>();
-            var places = new List<MatrixD>();
-            var normals = new List<Vector3>();
-            var patterns = new List<Vector4UByte>();
             foreach (XElement one in grid.Element("CubeBlocks").Elements())
             {
                 blocks++;
@@ -159,35 +210,14 @@ namespace WeatherSurfaces
                     continue;
                 }
 
-                XElement at = one.Element("Min"), turned = one.Element("BlockOrientation");
-                var min = at == null ? Vector3I.Zero : new Vector3I((int)Number(at, "x"), (int)Number(at, "y"), (int)Number(at, "z"));
-                MyBlockOrientation way = turned == null ? MyBlockOrientation.Identity : new MyBlockOrientation((Base6Directions.Direction)Enum.Parse(typeof(Base6Directions.Direction), turned.Attribute("Forward").Value), (Base6Directions.Direction)Enum.Parse(typeof(Base6Directions.Direction), turned.Attribute("Up").Value));
-                way.GetMatrix(out Matrix local);
+                Place(one, kind, out Vector3I min, out _, out Matrix local, size);
                 if (kind.Armour != null)
                 {
-                    MyCubeGrid.GetCubeParts(kind.Armour, min, local, size, models, places, normals, patterns, true);
-                    for (int n = 0; n < models.Count; n++)
+                    int n = 0;
+                    foreach (MyCubeInstanceData tile in Tiles(kind, min, local, size, bones, out List<string> models))
                     {
-                        // (As MyCubeGrid.UpdatePartInstanceData.)
-                        MyModel model = MyModels.GetModelOnlyData(models[n]);
-                        var tile = new MyCubeInstanceData();
-                        tile.ResetBones();
-                        tile.BoneRange = size;
-                        tile.LocalMatrix = (Matrix)places[n];
-                        bool bent = false;
-                        if (model.BoneMapping != null && bones.Count > 0)
-                            for (int b = 0; b < Math.Min(model.BoneMapping.Length, 9); b++)
-                            {
-                                Vector3I pos = Vector3I.Round(Vector3.Transform(model.BoneMapping[b] * 1f - Vector3.One, tile.LocalMatrix.GetOrientation()) + Vector3.One);
-                                bones.TryGetValue(min * 2 + pos, out Vector3 off);
-                                Vector3UByte packed = Vector3UByte.Normalize(off, size);
-                                bent |= !Vector3UByte.IsMiddle(packed);
-                                tile[b] = packed;
-                            }
-
-                        dented += bent ? 1 : 0;
-                        tile.EnableSkinning = bent;
-                        SnowDeepCarve.SkinPiece piece = SnowDeepCarve.Tile(ModelOf(models[n]), tile);
+                        dented += tile.EnableSkinning ? 1 : 0;
+                        SnowDeepCarve.SkinPiece piece = SnowDeepCarve.Tile(ModelOf(models[n++]), tile);
                         if (piece.Model.Any)
                             pieces.Add(piece);
                     }
@@ -197,8 +227,6 @@ namespace WeatherSurfaces
 
                 if (string.IsNullOrEmpty(kind.Model))
                     continue;
-                Vector3I turnedSize = Vector3I.Abs(Vector3I.Round(Vector3.TransformNormal((Vector3)kind.Size, local)));
-                local.Translation = (min + (min + turnedSize - Vector3I.One)) * 0.5f * size + Vector3.TransformNormal(kind.Offset, local);
                 SnowDeepCarve.SkinModel whole = ModelOf(kind.Model);
                 if (whole.Any)
                     pieces.Add(new SnowDeepCarve.SkinPiece { Model = whole, At = local });
@@ -222,9 +250,89 @@ namespace WeatherSurfaces
             }
         }
 
+        // ---- the reading itself, off a grid of the game's own classes -----------------------------------------------------
+
+        // The game's grid, blocks and tiles, as far as they can be put together with no world: what Read (SnowDeepCarve.Shapes.Grids.cs) goes through. Its underside must be the same as that of the list above.
+        private static void Cost(string prefab)
+        {
+            XElement from = XDocument.Load(Game + @"Data\Prefabs\" + prefab + ".sbc").Descendants("CubeGrid").First();
+            List<SnowDeepCarve.SkinPiece> pieces = Put(from, out float size, out int blocks, out _, out _);
+            const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+            void Set(object of, string name, object value)
+            {
+                for (Type t = of.GetType(); t != null; t = t.BaseType)
+                    if (t.GetField(name, any | System.Reflection.BindingFlags.DeclaredOnly) is System.Reflection.FieldInfo field)
+                    {
+                        field.SetValue(of, value);
+                        return;
+                    }
+
+                throw new MissingFieldException(of.GetType().Name, name);
+            }
+
+            var grid = (MyCubeGrid)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(MyCubeGrid));
+            var cubes = new System.Collections.Concurrent.ConcurrentDictionary<Vector3I, MyCube>(Vector3I.Comparer);
+            var set = new HashSet<Sandbox.Game.Entities.Cube.MySlimBlock>();
+            Set(grid, "m_cubes", cubes);
+            Set(grid, "m_cubeBlocks", set);
+            Set(grid, "<GridSize>k__BackingField", size);
+            Vector3I min = new Vector3I(int.MaxValue), max = new Vector3I(int.MinValue);
+            foreach (XElement one in from.Element("CubeBlocks").Elements())
+            {
+                string type = (one.Attributes().FirstOrDefault(a => a.Name.LocalName == "type")?.Value ?? "MyObjectBuilder_CubeBlock").Replace("MyObjectBuilder_", ""), subtype = one.Element("SubtypeName")?.Value ?? "";
+                if (!_kinds.TryGetValue(type + "/" + subtype, out Kind kind))
+                    continue;
+                var block = new Sandbox.Game.Entities.Cube.MySlimBlock { CubeGrid = grid, BlockDefinition = kind.Armour ?? new MyCubeBlockDefinition { Size = kind.Size } };
+                Place(one, kind, out block.Min, out block.Max, out Matrix local, size);
+                min = Vector3I.Min(min, block.Min);
+                max = Vector3I.Max(max, block.Max);
+                set.Add(block);
+                if (kind.Armour != null)
+                {
+                    Set(block, "<ShowParts>k__BackingField", true);
+                    var tiles = new List<MyCubePart>();
+                    foreach (MyCubeInstanceData tile in Tiles(kind, block.Min, local, size, null, out List<string> models))
+                    {
+                        var part = new MyCubePart { Model = MyModels.GetModelOnlyData(models[tiles.Count]) };
+                        part.InstanceData = tile;
+                        tiles.Add(part);
+                    }
+
+                    cubes[block.Min] = new MyCube { CubeBlock = block, Parts = tiles.ToArray() };
+                }
+                else if (!string.IsNullOrEmpty(kind.Model))
+                {
+                    var fat = new MyCubeBlock();
+                    fat.Render.ModelStorage = MyModels.GetModelOnlyData(kind.Model);
+                    fat.PositionComp.SetLocalMatrix(ref local);
+                    Set(block, "<FatBlock>k__BackingField", fat);
+                }
+            }
+
+            Set(grid, "m_min", min);
+            Set(grid, "m_max", max);
+            // (Several times: other programs run beside this. The middle one of the worst updates counts.)
+            var worsts = new List<double>();
+            SnowDeepCarve.SkinJob job = null;
+            double all = 0.0;
+            int slices = 0, many = 0;
+            for (int n = 0; n < 9; n++)
+            {
+                job = SnowDeepCarve.TestRead(grid, 0.12, out all, out double its, out slices, out many);
+                worsts.Add(its);
+            }
+
+            worsts.Sort();
+            double worst = worsts[4];
+            SnowDeepCarve.Make(job);
+            SnowDeepCarve.SkinJob like = SnowDeepCarve.JobFor(new List<SnowDeepCarve.SkinPiece>(pieces), Vector3.Down, size, 40000);
+            SnowDeepCarve.Make(like);
+            Expect("reading " + Path.GetFileName(prefab) + " off the game's own classes", Math.Abs(job.Corners.Length - like.Corners.Length) < 0.03 * like.Corners.Length + 300 && worst < 0.5, blocks + " blocks, " + many + " of " + pieces.Count + " pieces kept, " + F(all, "0.00") + " ms on the game's thread in " + slices + " updates, " + F(worst, "0.000") + " at the worst; its underside " + job.Corners.Length / 3 + " triangles, of the list " + like.Corners.Length / 3 + "; beside the game " + F(job.Ms, "0") + " ms");
+        }
+
         private static void Models()
         {
-            foreach (string name in new[] { @"Cubes\Large\Wheel5x5", @"Cubes\Small\Wheel3x3", @"Cubes\Small\OffroadWheel5x5", @"Cubes\Large\LandingGear" , @"Items\steel_plate_component", @"Items\angle_grinder", @"Cubes\Large\PistonTop"})
+            foreach (string name in new[] { @"Cubes\Large\Wheel5x5", @"Cubes\Small\Wheel3x3", @"Cubes\Small\OffroadWheel5x5", @"Cubes\Large\LandingGear" , @"Components\steel_plate_component", @"Cubes\Large\PistonTop"})
             {
                 if (!File.Exists(Game + @"Models\" + name + ".mwm"))
                 {
@@ -232,9 +340,11 @@ namespace WeatherSurfaces
                     continue;
                 }
 
-                Judge(Path.GetFileName(name), 1, 0, "", new List<SnowDeepCarve.SkinPiece> { new SnowDeepCarve.SkinPiece { Model = ModelOf(@"Models\" + name + ".mwm"), At = Matrix.Identity } }, name.Contains("Large") ? 2.5f : 0.5f, 6000, true);
+                Judge(Path.GetFileName(name), 1, 0, "", new List<SnowDeepCarve.SkinPiece> { new SnowDeepCarve.SkinPiece { Model = ModelOf(@"Models\" + name + ".mwm"), At = Matrix.Identity } }, name.Contains("Large") ? 2.5f : 0.5f, 8000, true);
             }
         }
+
+        // ---- somebody who walks ------------------------------------------------------------------------------------------
 
         private static void Bodies()
         {
@@ -243,27 +353,98 @@ namespace WeatherSurfaces
                 var model = new MyModel(file);
                 model.LoadData();
                 model.LoadAnimationData(true);
-                var bones = SnowDeepPrintsCheck.BonesOf(model);
-                var at = new Dictionary<int, List<Vector3>>();
-                for (int t = 0; t < model.GetTrianglesCount(); t++)
+                MyCharacterBone[] bones = SnowDeepPrintsCheck.BonesOf(model);
+                var plan = new SnowDeepCarve.Body.Plan(bones, new List<string[]>());
+                var stand = bones.Select(b => Matrix.Invert(b.GetAbsoluteRigTransform())).ToArray();
+                int many = model.GetTrianglesCount();
+                var corners = new int[many * 3];
+                var which = new Vector4UByte[model.GetVerticesCount()];
+                var much = new Vector4[which.Length];
+                for (int t = 0; t < many; t++)
                 {
-                    var w = model.GetBoneIndicesWeights(t);
-                    if (w == null) { _say("no weights"); break; }
-                    void One(int v, Vector4UByte i, Vector4 k)
-                    {
-                        int best = 0; for (int n = 1; n < 4; n++) if (k[n] > k[best]) best = n;
-                        if (!at.TryGetValue(i[best], out var l)) at.Add(i[best], l = new List<Vector3>());
-                        l.Add(model.GetVertex(v));
-                    }
-                    var tri = model.GetTriangle(t);
-                    One(tri.I0, w.Value.Vertex0.Indices, w.Value.Vertex0.Weights); One(tri.I1, w.Value.Vertex1.Indices, w.Value.Vertex1.Weights); One(tri.I2, w.Value.Vertex2.Indices, w.Value.Vertex2.Weights);
+                    MyTriangleVertexIndices c = model.GetTriangle(t);
+                    var w = model.GetBoneIndicesWeights(t).Value;
+                    corners[3 * t] = c.I0; which[c.I0] = w.Vertex0.Indices; much[c.I0] = w.Vertex0.Weights;
+                    corners[3 * t + 1] = c.I1; which[c.I1] = w.Vertex1.Indices; much[c.I1] = w.Vertex1.Weights;
+                    corners[3 * t + 2] = c.I2; which[c.I2] = w.Vertex2.Indices; much[c.I2] = w.Vertex2.Weights;
                 }
-                foreach (var b in bones)
+
+                string whose = file.Contains("Female") ? "her" : "him";
+                foreach ((string name, double at) in new[] { ("walk", 0.0), ("walk", 0.25), ("walk", 0.6), ("sprint", 0.3), ("crouchwalk", 0.4) })
                 {
-                    Vector3 p = b.GetAbsoluteRigTransform().Translation;
-                    string has = "";
-                    if (at.TryGetValue(b.Index, out var l)) { Vector3 lo = l[0], hi = l[0]; foreach (var v in l) { lo = Vector3.Min(lo, v); hi = Vector3.Max(hi, v); } has = l.Count + " from " + F(lo.X) + " " + F(lo.Y) + " " + F(lo.Z) + " to " + F(hi.X) + " " + F(hi.Y) + " " + F(hi.Z); }
-                    if (has != "" && !b.Name.Contains("RigR") && !b.Name.Contains("Index") && !b.Name.Contains("Ring") && !b.Name.Contains("Midd") && !b.Name.Contains("Litt")) _say(b.Index + " " + b.Name + " < " + b.Parent?.Name + " at " + F(p.X) + " " + F(p.Y) + " " + F(p.Z) + "   " + has);
+                    var moves = new MyModel(@"Models\Characters\Animations\" + name + ".mwm");
+                    moves.LoadAnimationData(true);
+                    MyAnimationClip clip = moves.Animations.Clips[0];
+                    foreach (MyCharacterBone bone in bones)
+                        bone.SetCompleteBindTransform();
+                    foreach (MyAnimationClip.Bone one in clip.Bones)
+                    {
+                        MyCharacterBone bone = bones.FirstOrDefault(b => b.Name == one.Name);
+                        if (bone == null || one.Keyframes.Length == 0)
+                            continue;
+                        MyAnimationClip.Keyframe key = one.Keyframes.OrderBy(k => Math.Abs(k.Time - at * clip.Duration)).First();
+                        bone.SetCompleteTransform(ref key.Translation, ref key.Rotation);
+                    }
+
+                    MyCharacterBone.ComputeAbsoluteTransforms(bones);
+                    var points = new Vector3[which.Length];
+                    Vector3 low = new Vector3(9f), high = new Vector3(-9f);
+                    for (int v = 0; v < points.Length; v++)
+                    {
+                        Vector3 from = model.GetVertex(v);
+                        for (int k = 0; k < 4; k++)
+                            if (much[v][k] > 0f)
+                                points[v] += much[v][k] * Vector3.Transform(Vector3.Transform(from, stand[which[v][k]]), bones[which[v][k]].AbsoluteTransform);
+                        low = Vector3.Min(low, points[v]);
+                        high = Vector3.Max(high, points[v]);
+                    }
+
+                    var bars = new CarveBone[plan.Many];
+                    plan.Now(bones, bars);
+                    low -= 0.1f;
+                    high += 0.1f;
+                    var full = new SnowDeepCarve.FromBelow(Vector3.Down, low, high, 0.01f, 4000000);
+                    full.Add(points, points.Length, corners, corners.Length, 0, low, high, true);
+                    var mine = new SnowDeepCarve.FromBelow(Vector3.Down, low, high, 0.01f, 4000000);
+                    foreach (CarveBone bar in bars)
+                        for (int y = 0; y < mine.Deep; y++)
+                            for (int x = 0; x < mine.Wide; x++)
+                            {
+                                Vector3 foot = mine.X * (mine.Left + (x + 0.5f) * mine.Cell) + mine.Y * (mine.Front + (y + 0.5f) * mine.Cell);
+                                for (int k = 0; k <= 24; k++)
+                                {
+                                    Vector3 c = Vector3.Lerp(bar.A, bar.B, k / 24f);
+                                    float away = new Vector2(c.X - foot.X, c.Z - foot.Z).LengthSquared();
+                                    if (away < bar.Radius * bar.Radius)
+                                        mine.High[x + y * mine.Wide] = Math.Min(mine.High[x + y * mine.Wide], c.Y - (float)Math.Sqrt(bar.Radius * bar.Radius - away));
+                                }
+                            }
+
+                    // How far the outline and the height go, up to 60 cm and up to 1 m of snow.
+                    float ground = -0.02f;
+                    string says = "";
+                    bool good = true;
+                    foreach (float deep in new[] { 0.6f, 1.0f, 1.4f })
+                    {
+                        int both = 0, less = 0, more = 0;
+                        double off = 0;
+                        for (int n = 0; n < full.Wide * full.Deep; n++)
+                        {
+                            bool a = full.High[n] < ground + deep, b = mine.High[n] < ground + deep;
+                            both += a && b ? 1 : 0;
+                            less += a && !b ? 1 : 0;
+                            more += b && !a ? 1 : 0;
+                            off += a && b ? Math.Abs(full.High[n] - mine.High[n]) : 0f;
+                        }
+
+                        double match = (double)both / (both + less + more);
+                        good &= match > 0.62;
+                        says += (says == "" ? "" : "; ") + "in " + F(deep * 100, "0") + " cm: " + F((both + less) / 1e4, "0.000") + " m2 of the body, " + F(100.0 * less / (both + less), "0") + " % of it not covered, " + F(100.0 * more / (both + less), "0") + " % more than it, height off by " + F(100 * off / Math.Max(both, 1), "0.0") + " cm";
+                    }
+
+                    Expect(plan.Many + " bars for " + whose + ", " + name + " at " + F(at, "0.00"), good, says + "; lowest " + F(100 * mine.High.Min(), "0.0") + " cm, the body " + F(100 * full.High.Min(), "0.0"));
+                    if (_pictures != null)
+                        Picture(Path.Combine(_pictures, "body-" + whose + "-" + name + F(at * 100, "0") + ".png"), full, mine, 0f);
                 }
             }
         }
@@ -383,6 +564,128 @@ namespace WeatherSurfaces
             float light = 0.25f + 0.75f * Math.Max(Vector3.Dot(n, Vector3.Normalize(new Vector3(-0.5f, 0.6f, 0.7f))), 0f), near = 1f / (1f + 0.35f * (h - bottom));
             int v = (int)MathHelper.Clamp(255f * light * (0.25f + 0.75f * near), 0f, 255f);
             return unchecked((int)0xff000000) | v << 16 | (int)(v * 0.95f) << 8 | (int)(v * (0.75f + 0.25f * (1f - near)));
+        }
+    }
+}
+
+namespace WeatherSurfaces
+{
+    internal static partial class SnowDeepCarve
+    {
+        /// <summary>(Outside the game only.) The road of the undersides with entities of the game's own kind: asked for, made, put on the card, given, named, let go of; and what an update costs.</summary>
+        internal static void TestLife(Action<string, bool, string> expect)
+        {
+            string F(double v, string how = "0.0000") => v.ToString(how, CultureInfo.InvariantCulture);
+            SnowFrame frame = SnowDeepCheck.Frame(new Vector3(0f, 0f, 1.7f));
+            MyModel wheel = MyModels.GetModelOnlyData(@"Models\Cubes\Small\Wheel3x3.mwm"), gear = MyModels.GetModelOnlyData(@"Models\Cubes\Large\LandingGear.mwm");
+            using (var device = new SharpDX.Direct3D11.Device(SharpDX.Direct3D.DriverType.Warp, SharpDX.Direct3D11.DeviceCreationFlags.None))
+            {
+                LeaveAll();
+                const int many = 100;
+                for (int n = 0; n < many; n++)
+                {
+                    var block = new MyCubeBlock();
+                    block.Render.ModelStorage = n % 2 == 0 ? wheel : gear;
+                    block.PositionComp.LocalAABB = (n % 2 == 0 ? wheel : gear).BoundingBox;
+                    Put(block, n, 0.0);
+                    var one = new One { What = block, Changed = false, Off = n };
+                    one.Hull.What = block;
+                    one.Hull.Id = one.Hull.Whose = 1000 + n;
+                    one.Hull.Leaves = 0.06f;
+                    one.Hull.Size = block.PositionComp.LocalAABB.Size.Length();
+                    OfModel(one.Hull, block);
+                    // (The last ten hang 9 m up.)
+                    one.Hull.Asked = one.Hull.Ground = true;
+                    one.Hull.High = n < 90 ? -0.5 : -9.0;
+                    one.Hull.AskedAt = block.PositionComp.WorldMatrixRef.Translation;
+                    one.Hull.Laid = frame.Laid;
+                    Ones.Add(one.Hull.Id, one);
+                }
+
+                void Put(MyCubeBlock block, int n, double along)
+                {
+                    MatrixD at = MatrixD.CreateWorld(frame.Out(new Vector3(n % 10 * 4f, n / 10 * 4f + (float)along, 0.5f)), frame.North, frame.Up);
+                    block.PositionComp.SetWorldMatrix(ref at);
+                }
+
+                expect("one underside for all that have the same model", Moulds.Count == 2 && Waiting.Count == 2, Moulds.Count + " for " + many + " things");
+                int looks = 0;
+                for (; looks < 4000 && _working != null | Waiting.Count > 0 | _card.Make.Count > 0 | looks == 0; looks++)
+                {
+                    Work();
+                    Room();
+                    Near_(frame, 0.5f);
+                    Give(frame);
+                    Shape(device, device.ImmediateContext, frame);
+                    System.Threading.Thread.Sleep(1);
+                }
+
+                Give(frame);
+                List<CarveBody> moved = Moved(frame);
+                expect("those that may be in the snow are given once their undersides are there", moved.Count == 90 && moved.TrueForAll(b => b.New && b.Skin.Vertices != null && b.Skin.Many > 300), moved.Count + " of " + many + ", after " + looks + " looks; " + _card.Held.Count + " undersides on the card, " + F(_skinBytes / 1048576.0, "0.00") + " MB");
+                foreach (CarveBody body in moved)
+                    Done(body);
+
+                // At rest nothing is given; when all move all are.
+                double Take(bool moves, out int given)
+                {
+                    int before = _sets;
+                    var took = new List<double>();
+                    for (int n = 0; n < 400; n++)
+                    {
+                        if (moves)
+                            foreach (One one in Order)
+                                Put((MyCubeBlock)one.What, (int)(one.Hull.Id - 1000), n * 0.02);
+                        long started = Stopwatch.GetTimestamp();
+                        Give(frame);
+                        took.Add((Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency);
+                    }
+
+                    given = _sets - before;
+                    took.Sort();
+                    return took[200];
+                }
+
+                Take(true, out _);
+                double rest = Take(false, out int still), goes = Take(true, out int going);
+                expect("what stands still is not given again", still <= 1 && going >= 399, still + " sets in 400 looks at rest, " + going + " while all move; " + F(rest) + " ms a look at rest, " + F(goes) + " while 90 things move");
+                foreach (CarveBody body in Moved(frame))
+                    Done(body);
+
+                // Another underside, nothing moved: carved again where it stands.
+                One first = Order[0];
+                var fresh = new Mould { Users = 1, Skin = first.Hull.Mould.Skin == null ? null : new CarveSkin { Vertices = first.Hull.Mould.Skin.Vertices, Indices = first.Hull.Mould.Skin.Indices, Many = first.Hull.Mould.Skin.Many, Low = first.Hull.Mould.Skin.Low, High = first.Hull.Mould.Skin.High }, OnCard = true };
+                first.Coming = fresh;
+                Give(frame);
+                moved = Moved(frame);
+                expect("another underside is carved where it stands", moved.Count == 1 && moved[0].Id == first.Hull.Id && !moved[0].New, moved.Count + " to carve");
+                foreach (CarveBody body in moved)
+                    Done(body);
+
+                // Half of them leave: the underside nobody has goes once no set names it.
+                foreach (One one in new List<One>(Order))
+                    if (one.What.Render.ModelStorage == gear)
+                    {
+                        Leave(one);
+                        Ones.Remove(one.Hull.Id);
+                    }
+
+                Room();
+                Near_(frame, 0.5f);
+                Shape(device, device.ImmediateContext, frame);
+                int named = _card.Held.Count;
+                Give(frame);
+                Shape(device, device.ImmediateContext, frame);
+                int between = _card.Held.Count;
+                Moved(frame);
+                Shape(device, device.ImmediateContext, frame);
+                expect("an underside nobody has is let go of when no set names it any more", named == 2 && between == 2 && _card.Held.Count == 1, named + ", " + between + ", then " + _card.Held.Count + " held");
+                ReleaseShapes();
+                expect("all is let go of", _card.Gone && _card.Held.Count == 0 && _set == null, _card.Held.Count + " held");
+                LeaveAll();
+                expect("and forgotten", Ones.Count == 0 && Moulds.Count == 0 && _skinBytes == 0, Ones.Count + " things");
+                Places.Clear();
+            }
         }
     }
 }

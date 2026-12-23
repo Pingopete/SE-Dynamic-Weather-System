@@ -141,7 +141,7 @@ namespace WeatherSurfaces
                     _weights = weights;
                 }
 
-                MyCubeInstanceData dents = piece.Bones;
+                MyCubeInstanceData dents = piece.Bones[0];
                 for (int n = 0; n < Points.Length; n++)
                 {
                     Vector3.Transform(ref Points[n], ref at, out into[n]);
@@ -156,7 +156,7 @@ namespace WeatherSurfaces
         {
             public SkinModel Model;
             public Matrix At;                       // from the model's metres to the thing's
-            public MyCubeInstanceData Bones;        // of a dented tile of armour
+            public MyCubeInstanceData[] Bones;      // of a dented tile of armour (one), or null
             public float Dents;                     // how far any of its points may be out of place, metres; 0: whole
         }
 
@@ -164,10 +164,13 @@ namespace WeatherSurfaces
         internal sealed class SkinJob
         {
             public List<SkinPiece> Pieces;
+            public List<SkinPiece[]> Read;          // or these, one after the other, the last of them filled up to `Last` (a list that grows would be copied on the game's thread)
+            public int Last;
             public Vector3 Down;                    // the way down in the thing's own axes that it is seen along; zero: from everywhere (what turns by itself)
             public float Cell = 0.03f;              // metres: how fine it is looked at
             public float Join = 0.02f;              // corners nearer than this become one
-            public int Most = 60000;                // triangles at the most: the corners are joined over more until it is so
+            public int Most = 60000;                // triangles there should be at the most: the corners are joined over more until it is so,
+            public float JoinMost = 0.05f;          // but over no more than this
             public volatile bool Cancelled;
 
             public Vector3[] Points;
@@ -184,7 +187,7 @@ namespace WeatherSurfaces
             var piece = new SkinPiece { Model = model, At = tile.LocalMatrix };
             if (tile.EnableSkinning)
             {
-                piece.Bones = tile;
+                piece.Bones = new[] { tile };
                 for (int n = 0; n < 9; n++)
                     piece.Dents = Math.Max(piece.Dents, tile.GetDenormalizedBone(n).AbsMax());
             }
@@ -192,7 +195,7 @@ namespace WeatherSurfaces
             return piece;
         }
 
-        internal static SkinJob JobFor(List<SkinPiece> pieces, Vector3 down, float size, int most) => new SkinJob { Pieces = pieces, Down = down, Most = most, Cell = size > 1f ? 0.05f : 0.025f, Join = size > 1f ? 0.04f : 0.02f };
+        internal static SkinJob JobFor(List<SkinPiece> pieces, Vector3 down, float size, int most) => new SkinJob { Pieces = pieces, Down = down, Most = most, Cell = size > 1f ? 0.05f : 0.025f, Join = size > 1f ? 0.04f : 0.02f, JoinMost = size > 1f ? 0.14f : 0.05f };
 
         // Ways it is looked at from below: straight, and leaning, so that it holds until the thing stands on another of its sides (half the way to the next: 55 degrees at a corner).
         private static readonly float[] Lean = { 0f, 25f, 25f, 25f, 25f, 50f, 50f, 50f, 50f };
@@ -347,7 +350,10 @@ namespace WeatherSurfaces
         internal static void Make(SkinJob job)
         {
             long started = Stopwatch.GetTimestamp();
-            List<SkinPiece> pieces = job.Pieces;
+            List<SkinPiece> pieces = job.Pieces ?? new List<SkinPiece>();
+            for (int n = 0; job.Read != null && n < job.Read.Count; n++)
+                pieces.AddRange(n + 1 < job.Read.Count ? job.Read[n] : new ArraySegment<SkinPiece>(job.Read[n], 0, job.Last));
+            job.Read = null;
             int many = pieces.Count, most = 0;
             var lows = new Vector3[many];
             var highs = new Vector3[many];
@@ -375,6 +381,7 @@ namespace WeatherSurfaces
             var keys = new float[many];
             float[] heights = null;
             int[] which = null;
+            job.Pieces = null;
             foreach (Vector3 down in Ways(job.Down))
             {
                 if (job.Cancelled)
@@ -411,7 +418,7 @@ namespace WeatherSurfaces
                     return;
                 Join(job, pieces, firsts, kept, placed, join, low);
                 job.Joined = join;
-                if (job.Corners.Length <= job.Most * 3 || tries >= 6)
+                if (job.Corners.Length <= job.Most * 3 || join * 1.5f > job.JoinMost)
                     break;
                 join *= 1.5f;
             }
@@ -424,7 +431,6 @@ namespace WeatherSurfaces
                 job.High = Vector3.Max(job.High, p);
             }
 
-            job.Pieces = null;
             job.Ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
         }
 
