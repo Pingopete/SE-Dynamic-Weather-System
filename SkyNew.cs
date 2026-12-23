@@ -237,7 +237,7 @@ namespace WeatherSurfaces
             snow = air.Snow;
             rate = NewRains(use, over, falls.From * falls.Low, falls.Wind, falls.Clock, air.Snow) * CloudFalls.Ramp(ref air, over.Swell, falls.Depth, falls.Over) * SurvivingRain(use, ref falls);
 
-            float ripples = Gusts.Strength * Materials.Seen(use, air.Snow, m => m.CurtainRipple);
+            float ripples = Gusts.Strength * Ripple(use, air.Snow);
             if (ripples > 0.001f && rate > 0f)
             {
                 rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)Foot(use, ref falls)), 0f));
@@ -247,7 +247,10 @@ namespace WeatherSurfaces
             return true;
         }
 
-        // From a place to where the curtain of rain it is in meets the ground, metres: there the gusts are asked for all of the curtain (RainSetsOut in CloudRain.hlsl, `landing`).
+        // How strong the gusts' sheets in the rain are, before how gusty it is.
+        private static float Ripple(Resolved use, float snow) => Materials.Seen(use, snow, m => m.CurtainRipple);
+
+        // From a place to where the curtain of rain it is in meets the ground, metres: there the gusts are asked for all of the curtain (RainSetsOut in CloudRain.hlsl, `landing`; the splashes and GlassGusts ask there too).
         private static Vector3 Foot(Resolved use, ref Falling falls)
         {
             float depth = falls.Air.Base - falls.Ground;
@@ -318,6 +321,7 @@ namespace WeatherSurfaces
             public Vector3 OutflowWay;                  // which way it blows
             public Vector3 Foot;                        // from the camera, as it was then (`At`), to where the curtain of rain it is in meets the ground, metres
             public Vector3D At;
+            public float Ripple;                        // how strong the gusts' sheets in what falls here are, before how gusty it is
         }
 
         private static HereNew _newHere;
@@ -356,6 +360,7 @@ namespace WeatherSurfaces
                             Foot = Foot(use, ref falls), At = camera,
                             Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle,
                             Drops = comes.Rain > 0.002f && ramp > 0f ? comes.Drops : 0f,
+                            Ripple = Ripple(use, falls.Air.Snow),
                         };
                     }
                 }

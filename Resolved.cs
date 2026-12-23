@@ -523,7 +523,7 @@ namespace WeatherSurfaces
             SunsetWorld, CloudScale, CloudFrames, CloudAmbientColour, DuskLength, DuskBright, DuskColour, DuskPurple, CloudSkyLight, CloudSkyColour, CloudGroundLight, GreyUnderCloud, BrightUnderCloud, PlanetShine, StarBright, StarBlue, MoonBright,
             StepNear, StepFar, StepFarAt, PrecipDensity, PrecipSharp, PrecipRipple, RainStreakBend, RainStreakLength,
             RainStreakSpeed, RainStreakWidth, RainStreakShow, RainStreaks, RainStreakLamp, RainStreakLight, SnowFlakes, SnowDrift, SnowDriftHeight,
-            SnowBright, SnowDriftBright, SnowDriftWhite, SnowDriftLikely, SnowDriftFar, SnowDriftWind, FarRedden, SnowFlakeSize, SnowFlakeGrow,
+            SnowBright, SnowLightOurs, SnowLightPlanet, SnowLightSparkle, SnowDriftBright, SnowDriftWhite, SnowDriftLikely, SnowDriftFar, SnowDriftWind, FarRedden, SnowFlakeSize, SnowFlakeGrow,
             SnowFlakeFar, PlanetSky, SnowFlakeSpeed, SnowFlakeShow, SnowFlakeLamp, SnowSharp, SnowDetail, SnowRipple, SnowFallSpeed, SnowDensity, IceOpacity, IceDistortion,
             IceCrystal, IcePatches, VisorSnow, VisorSnowDeep, VisorSnowSize, VisorSnowSharp, VisorSnowMelt, VisorIce, VisorIceSeconds, RainSoften, PrecipDetail,
             PrecipSlant;
@@ -549,7 +549,7 @@ namespace WeatherSurfaces
         public float DustInAir, DustHazeHigh, DustSheets, DustSheetDeep, DustSheetFar, DustBright;
 
         // The test controls and amounts of what falls and lands near the camera (WeatherState.Falls.cs).
-        public float RainFill, DropsFarLong, DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, VisorHand;
+        public float RainFill, DropsFarLong, DropsHand, DropsAmount, FlakesHand, FlakesAmount, GlassHand, GlassAmount, GlassBursts, VisorHand;
         public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView, GlassShadow;
 
         // The switches.
@@ -559,7 +559,7 @@ namespace WeatherSurfaces
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView, Lattice;
 
         // The rows of the PERFORMANCE page, as set. (What draws reads them through PerfPage.At, which also knows which controls are there and which one a test holds down.)
-        public int PerfRain, PerfAir, PerfSkyLight, PerfCloudRefresh, PerfCloudCoarse, PerfBounce, PerfLightPixels, PerfWetPixels, PerfWetFar, PerfGrids, PerfQuality, GameTextureMemory;
+        public int PerfRain, PerfAir, PerfSkyLight, PerfCloudRefresh, PerfCloudCoarse, PerfBounce, PerfLightPixels, PerfWetPixels, PerfWetFar, PerfGrids, PerfDropMaps, PerfQuality, GameTextureMemory;
 
         // The choices: which of a list, counted from 0. (Type is what is falling: WeatherState.TypeSnow and the rest.)
         public int SkyShow, IceKind, Type;

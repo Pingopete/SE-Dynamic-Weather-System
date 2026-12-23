@@ -658,8 +658,12 @@ static const bool wsLocalPlant = true;
             // The terrain normal is in the terrain object's own frame; the same matrix the game
             // uses for its shading normal turns it to world.
             source = source.Replace(TerrainLastLine, TerrainLastLine
-                + "\r\n\r\n    WS_ApplyTerrain(pixel, output, normalize(mul(triplanarInput.N, pixel.custom.world_matrix)));");
+                + "\r\n\r\n    WS_ApplyTerrain(pixel, output, normalize(mul(triplanarInput.N, pixel.custom.world_matrix)));\r\n    WS_MarkGround(output, triplanar.ext.z);");
             source = source.Insert(source.IndexOf(TerrainFunction, StringComparison.Ordinal), "#include <WeatherSurfaces/Overlay.hlsli>\r\n\r\n");
+
+            // How much of the ground is of a material that is snow: a number the game leaves unused in each material's constants (SnowGround.cs writes it), brought
+            // along in one that it leaves unused in what it reads of a material, so that its own mixing of up to three of them mixes this too.
+            source += "\r\n#define SampleTriplanarBranched(m, i, o) { SampleTriplanarBranched(m, i, o); o.ext.z = TILING_TYPE(m)._padding1; }\r\n";
 
             // The opaque terrain overlay knows which vertices the game flattens.
             // Preserve this distinction for LightDir in the unused alpha of its

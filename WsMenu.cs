@@ -636,6 +636,12 @@ namespace WeatherSurfaces
             {
                 AddSlider(ref y, "Ground snow brightness", 0.6f, 8f, 2, () => WeatherState.SnowBright, v => WeatherState.SnowBright = v, 8f, null,
                     "How bright snow on the ground is. 1: the game's own. ~2.2: white.");
+                AddSlider(ref y, "Light in fallen snow (x)", 0f, 2f, 2, () => WeatherState.SnowLightOurs, v => WeatherState.SnowLightOurs = v, 0f, null,
+                    "How far light sinks into the snow this mod lays, and glows out again: soft shade on small shapes, blue in hollows, brighter towards a low sun. 0: off. 1: as in real snow. Costs about 1 ms at 4K with snow filling the view, a little more above 1.");
+                AddSlider(ref y, "Light in planet snow (x)", 0f, 2f, 2, () => WeatherState.SnowLightPlanet, v => WeatherState.SnowLightPlanet = v, 0f, null,
+                    "The same for snow that is part of the planet's own ground, at the same cost. Ice is left as it is.");
+                AddSlider(ref y, "Snow sparkle (x)", 0f, 2f, 2, () => WeatherState.SnowLightSparkle, v => WeatherState.SnowLightSparkle = v, 0f, null,
+                    "Tiny glints from crystals on both kinds of snow, close by, in direct sun or moonlight. Less on thawing or wet snow. 0: off.");
             }
 
             // (A material's own rows that the table lays out: Materials.cs, MaterialRows.cs.)
@@ -667,6 +673,8 @@ namespace WeatherSurfaces
                     "How fast drops land on surfaces. AUTO: by how hard it rains.");
                 AddSlider(ref y, "Drops on glass (x)", 0f, 10f, 2, () => WeatherState.GlassAmount, v => WeatherState.GlassAmount = v, 1f, null,
                     "Extra scale on drops landing on glass. 1: as on other surfaces.");
+                AddSlider(ref y, "Gust bursts on glass (x)", 0f, 2f, 2, () => WeatherState.GlassBursts, v => WeatherState.GlassBursts = v, 1f, null,
+                    "How far windows and the visor follow each gust: a burst of drops as it hits, running drops blown aside, fewer after it. 0: hardly. 1: as the rain and wind outside.");
 
                 AddSlider(ref y, "Spray", 0f, 1f, 2, () => WeatherState.RainLee, v => WeatherState.RainLee = v, 0.1856f, null,
                     "Rain that still reaches surfaces facing away.");
@@ -1075,7 +1083,7 @@ namespace WeatherSurfaces
                 y += 0.016f;
 
                 string section = null;
-                foreach (PerfPage.Control one in PerfPage.All)
+                foreach (PerfPage.Control one in PerfPage.Every)
                 {
                     PerfPage.Control row = one;
                     if (!row.Shown)

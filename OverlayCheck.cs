@@ -36,7 +36,8 @@ namespace WeatherSurfaces
     /// </summary>
     internal static unsafe partial class OverlayCheck
     {
-        private const int Wide = 640, Tall = 360, Solids = 3, Glasses = 2;
+        private const int Solids = 3, Glasses = 2;
+        private static int Wide = 640, Tall = 360;
 
         // The most a number may differ where the two are to be the same but for the compiler having put a sum together in
         // another order: under a quarter of one step of the 8-bit surfaces the game keeps these in.
@@ -692,6 +693,13 @@ namespace WeatherSurfaces
                     var watch = Stopwatch.StartNew();
                     try
                     {
+                        string kept = KeptAs(stub, one);
+                        if (kept != null && File.Exists(kept))
+                        {
+                            one.Code = File.ReadAllBytes(kept);
+                            return;
+                        }
+
                         using (var include = new OverlayInclude { Text = one.Overlay })
                         using (CompilationResult result = ShaderBytecode.Compile(stub, one.Entry, one.Profile, ShaderFlags.None, EffectFlags.None, one.Macros ?? new ShaderMacro[0], include, "OverlayStub.hlsl"))
                         {
@@ -703,6 +711,8 @@ namespace WeatherSurfaces
 
                             one.Code = result.Bytecode.Data;
                             one.Seconds = watch.Elapsed.TotalSeconds;
+                            if (kept != null)
+                                File.WriteAllBytes(kept, one.Code);
                             using (var read = new ShaderReflection(result.Bytecode))
                                 one.Instructions = read.Description.InstructionCount;
                         }
@@ -1220,7 +1230,7 @@ namespace WeatherSurfaces
                 var input = new DropSim.Inputs
                 {
                     Grid = 102,
-                    Camera = Views[1].Eye,
+                    Camera = _rainEye ?? Views[1].Eye,
                     Up = up,
                     Air = air,
                     Seconds = 1f / 60f,
@@ -1274,6 +1284,11 @@ namespace WeatherSurfaces
             var said = new StringBuilder();
             passed = false;
             var held = new List<IDisposable>();
+            bool sizes = only == DropSizes;
+            bool gusts = only == GlassGustsOnly && folder != null || only == GlassGustsTime;
+            _keepIn = sizes || gusts ? folder : null;
+            if (sizes && hardware) { Wide = 3840; Tall = 2160; }
+            if (gusts) { Wide = 1920; Tall = 1080; }
             try
             {
                 // The shaders: what stands in for the game once, then each overlay for each kind of surface.
@@ -1365,6 +1380,20 @@ namespace WeatherSurfaces
                 Overlay one_ = Keep(held, Make(now)), other = against != null ? Keep(held, Make(was)) : null, quiet = against != null ? Keep(held, Make(asWas)) : null;
                 if (other != null)
                     other.NoHeights = !against.Contains("ws_flat");
+                if (sizes)
+                {
+                    said.Append(LookAtDropSizes(settings, one_, held, folder, hardware));
+                    passed = said.ToString().Contains("DROP SIZES PASSED");
+                    return said.ToString();
+                }
+
+                if (gusts)
+                {
+                    said.Append(LookAtGlassGusts(settings, one_, held, only == GlassGustsTime ? null : folder));
+                    passed = said.ToString().Contains("GLASS GUSTS DRAWN");
+                    return said.ToString();
+                }
+
                 bool oldDrops = other != null && !against.Contains("float WS_RainLess(");
                 foreach (View view in Views)
                 {
@@ -1563,6 +1592,9 @@ namespace WeatherSurfaces
             {
                 _net?.Release();
                 _net = null;
+                Wide = 640;
+                Tall = 360;
+                if (sizes) Visor.TestOver();
                 DropSim.Release();
                 // (What the last scene had put in the feed is taken out again: the plugin's own tests, run after this, go by what is in it.)
                 ShelterFeed.Pretend(-1, Vector3.Zero, Vector3.Zero, 0f, 0f, 0f, Vector3.Zero);

@@ -4,6 +4,7 @@
 #         measure: rain run through beside rain only added up, in figures.   blocks: every block of the game with glass, and whether it counts as a pane.
 #         list:<file>: every drop on a wall half under an overhang, in four winds, for a picture of it.
 #         shadow: the rain shadow on windows alone (it is in the whole check too).
+#         gusts: what the gusts bring in what lands on glass alone (in the whole check too); gusts:<file>: with tables of a minute beside a window, and the times of the drops' steps.
 # The last line is WINDOW CHECK PASSED or WINDOW CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

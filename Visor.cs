@@ -35,7 +35,7 @@ namespace WeatherSurfaces
     ///
     /// Nothing of the game's is changed: no model, no material, no texture.
     /// </summary>
-    internal static unsafe class Visor
+    internal static unsafe partial class Visor
     {
         /// <summary>The dome's radius, in the simulation's metres. Sets how large drops are seen and how many are in view: at 0.3 a 3 mm drop is a little over half a degree across.</summary>
         public static float Radius => 0.3f / MathHelper.Clamp(WeatherState.RainVisorScale, 0.55f, 3f);
@@ -559,6 +559,7 @@ namespace WeatherSurfaces
             _ice = MathHelper.Clamp(_ice, 0f, 1f);
         }
         private static Vector3 _easedAir, _easedFall;
+        private static GlassGusts.Sum _gustSum;
         private static float _idleFor;      // seconds the visor has been down in rain weather with no rain reaching it and nothing left on it
         private static bool _waterStale;    // the water's picture on the graphics card is of water since thrown away: not to be shown
 
@@ -657,15 +658,17 @@ namespace WeatherSurfaces
                 float lands = WeatherState.RainDropAmountNow;
                 if (!WeatherState.VisorAuto && WeatherState.RainDropAmountAuto)
                     lands = Math.Max(lands, WeatherState.AutoDropAmount(WeatherState.VisorHand) * MathHelper.Clamp(WeatherState.WeatherAir, 0f, 1f));
+                Vector3 gust = Vector3.TransformNormal(GlassGusts.Gust, view);
                 var input = new DropSim.Inputs
                 {
                     Grid = _generation,
                     Camera = Vector3.Zero,
                     Up = up,
-                    Air = _easedAir,
+                    Air = _easedAir + GlassGusts.Pushes(gust),
                     Seconds = seconds,
                     Level = rain,
                     Amount = lands * RateShare * strength,
+                    Burst = WeatherState.VisorAuto ? GlassGusts.Lands(ref _gustSum, fall, gust, seconds, level) : 0f,
                     Size = WeatherState.DropSizeNow,
                     Wander = WeatherState.RainWander,
                     Vary = WeatherState.RainVary,

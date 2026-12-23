@@ -580,6 +580,9 @@ namespace WeatherSurfaces
             Number("snowDriftFollow", nameof(WeatherState.SnowDriftFollow), () => WeatherState.SnowDriftFollow, v => WeatherState.SnowDriftFollow = v, 50f, 0f, 100f).Slider(MenuPage.Precipitation, "Terrain following (%)", 0f, 100f, 0);
             Number("snowDriftHeight", nameof(WeatherState.SnowDriftHeight), () => WeatherState.SnowDriftHeight, v => WeatherState.SnowDriftHeight = v, 5f, 0.5f, 40f).Slider(MenuPage.Precipitation, "Blowing snow depth (m)", 0.5f, 40f, 1).In("m").ByPlanet(PlanetRule.Same);
             Number("snowBright", nameof(WeatherState.SnowBright), () => WeatherState.SnowBright, v => WeatherState.SnowBright = v, 8f, 0.6f, 8f).Slider(MenuPage.Surface, "Ground snow brightness", 0.6f, 8f, 2);
+            Number("snowLightOurs", nameof(WeatherState.SnowLightOurs), () => WeatherState.SnowLightOurs, v => WeatherState.SnowLightOurs = v, 0f, 0f, 2f).Slider(MenuPage.Surface, "Light in fallen snow (x)", 0f, 2f, 2).In("x");
+            Number("snowLightPlanet", nameof(WeatherState.SnowLightPlanet), () => WeatherState.SnowLightPlanet, v => WeatherState.SnowLightPlanet = v, 0f, 0f, 2f).Slider(MenuPage.Surface, "Light in planet snow (x)", 0f, 2f, 2).In("x");
+            Number("snowLightSparkle", nameof(WeatherState.SnowLightSparkle), () => WeatherState.SnowLightSparkle, v => WeatherState.SnowLightSparkle = v, 0f, 0f, 2f).Slider(MenuPage.Surface, "Snow sparkle (x)", 0f, 2f, 2).In("x");
             Number("snowDriftFall", nameof(WeatherState.SnowDriftFall), () => WeatherState.SnowDriftFall, v => WeatherState.SnowDriftFall = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Blown flake fall (x)", 0f, 2f, 2).In("x");
             Number("snowDriftFlakes", nameof(WeatherState.SnowDriftFlakes), () => WeatherState.SnowDriftFlakes, v => WeatherState.SnowDriftFlakes = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Blown flakes (x)", 0f, 4f, 2).In("x");
             Number("horizonPlumeKm", nameof(WeatherState.HorizonPlumeKm), () => WeatherState.HorizonPlumeKm, v => WeatherState.HorizonPlumeKm = v, 0f, 0f, 100f).Slider(MenuPage.Precipitation, "Ridge plume range (km)", 0f, 100f, 1).In("km");
@@ -662,13 +665,14 @@ namespace WeatherSurfaces
             Switch("glassAuto", nameof(WeatherState.GlassAuto), () => WeatherState.GlassAuto, v => WeatherState.GlassAuto = v, true);
             Number("glassHand", nameof(WeatherState.GlassHand), () => WeatherState.GlassHand, v => WeatherState.GlassHand = v, 1f, 0f, 1f).Slider(MenuPage.Settings, "Rain on glass (test)", 0f, 1f, 2).AutoBy(nameof(WeatherState.GlassAuto));
             Number("glassAmount", nameof(WeatherState.GlassAmount), () => WeatherState.GlassAmount, v => WeatherState.GlassAmount = v, 1f, 0f, 10f).Slider(MenuPage.Surface, "Drops on glass (x)", 0f, 10f, 2).In("x");
+            Number("glassBursts", nameof(WeatherState.GlassBursts), () => WeatherState.GlassBursts, v => WeatherState.GlassBursts = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Gust bursts on glass (x)", 0f, 2f, 2).In("x");
             Switch("glassShadow", nameof(WeatherState.GlassShadow), () => WeatherState.GlassShadow, v => WeatherState.GlassShadow = v, true);
             Switch("visorAuto", nameof(WeatherState.VisorAuto), () => WeatherState.VisorAuto, v => WeatherState.VisorAuto = v, true);
             Number("visorHand", nameof(WeatherState.VisorHand), () => WeatherState.VisorHand, v => WeatherState.VisorHand = v, 1f, 0f, 1f).Slider(MenuPage.Player, "Visor weather (test)", 0f, 1f, 2).AutoBy(nameof(WeatherState.VisorAuto));
             Switch("shelterView", nameof(WeatherState.ShelterView), () => WeatherState.ShelterView, v => WeatherState.ShelterView = v, false).Toggle(MenuPage.Settings, "Shelter colours (test)");
 
             // The rows of the PERFORMANCE page that have steps (PerfPage.cs, the one list of them), the slider over them all, and what the owner had set before he moved it.
-            foreach (PerfPage.Control one in PerfPage.All)
+            foreach (PerfPage.Control one in PerfPage.Every)
             {
                 PerfPage.Control row = one;
                 Whole(row.Key, row.Field, row.Get, row.Set, 0, row.Last).Steps(MenuPage.Performance, row.Label, row.Names, () => row.Shown);
