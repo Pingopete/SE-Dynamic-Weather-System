@@ -1221,10 +1221,13 @@ namespace WeatherSurfaces
                 string to = Path.Combine(Path.GetDirectoryName(path), n.ToString("0000", CultureInfo.InvariantCulture) + ".png");
                 if (n % each != first || File.Exists(to))
                     continue;
-                int by = (int)Math.Round(steps * n / film) - gone;
+                // (Between two steps of the weather the moment lies between them, as in the game.)
+                double at = steps * n / film;
+                int by = (int)Math.Ceiling(at - 1e-6) - gone;
                 map.Followed(by, 1);
                 gone += by;
                 map.SatAsItIs();
+                map._clock -= Math.Max(gone - at, 0.0) * map._air.Dt;
                 Conditions.Clear();
                 Tour.Now = one;
                 try
