@@ -57,6 +57,7 @@ namespace WeatherSurfaces
             {
                 _on = device;
                 _c = device.ImmediateContext;
+                RingMirror.Test = Environment.GetEnvironmentVariable("WS_RING_SMALL") == "0" ? 0 : 1;       // (0: far puddles read the big picture, as when there is no small one)
                 Wide = wide;
                 High = high;
                 string text = ShaderText.Whole(File.ReadAllText(Environment.GetEnvironmentVariable("WS_PUDDLE_SHADER")).Replace("\r\n", "\n"));
@@ -197,7 +198,7 @@ namespace WeatherSurfaces
                 _c.PixelShader.SetShaderResource(ShaderOverride.SkyLightSlot, _cells);
                 _c.PixelShader.SetShaderResource(ShaderOverride.SkySeenSlot, _skySeen);
                 _c.PixelShader.SetShaderResource(ShaderOverride.SkyShownSlot, _shownSeen);
-                Mirror.Bind(_on, _c, High);
+                Mirror.Bind(_on, _c, _shownSeen, High);
                 _c.Draw(3, 0);
             }
 
@@ -229,7 +230,11 @@ namespace WeatherSurfaces
                 projection.M34 = -1.0;
                 projection.M43 = 0.05;
                 Mirror.Took((Matrix)MatrixD.Transpose(turn), (Matrix)projection);
+                Small();
             }
+
+            public void Small() => RingMirror.Take(_on, _c, _shownSeen, _laidSeen[3], Wide, High);
+            public void Seek() => RingMirror.Look(_c, _laidSeen[3], Wide, High);
 
             public void Copy() => _c.CopyResource(_final, _shown);
 
@@ -288,6 +293,8 @@ namespace WeatherSurfaces
                 for (int k = _owned.Count - 1; k >= 0; k--)
                     _owned[k].Dispose();
                 Mirror.Release();
+                RingMirror.Release();
+                RingMirror.Test = -1;
             }
         }
 
@@ -596,6 +603,55 @@ namespace WeatherSurfaces
             return t * t * (3.0 - 2.0 * t);
         }
 
+        // When the small copy for puddles in the rain is made, and when not (RingMirror.cs).
+        private static void RingCopy(Device device, string vanilla)
+        {
+            _say("== the small copy of the picture for puddles in the rain: when it is made");
+            using (var deck = new Deck(device, vanilla, 1920, 1080))
+            {
+                RingMirror.Test = -1;
+                void Go(string what, float rain, float none, int frames, bool made, bool holds)
+                {
+                    WeatherState.PuddleRipples = 1f;
+                    Ripples.TestRain = rain;
+                    deck.Rings = new Vector4(rain > 0f ? 1f : 0f, rain, 21.37f, 0f);
+                    deck.Roof = new Vector4(0f, none, 0f, 0f);
+                    deck.Look(new Vector3D(0.0, 1.75, 3.6), 0.0, 0.24, 78.0);
+                    int before = RingMirror.Made, first = -1;
+                    for (int n = 0; n < frames; n++)
+                    {
+                        deck.All();
+                        deck.Take();
+                        device.ImmediateContext.Flush();
+                        System.Threading.Thread.Sleep(2);
+                        if (first < 0 && RingMirror.Made > before)
+                            first = n + 1;
+                    }
+
+                    bool right = RingMirror.Shows == made && RingMirror.Holds == holds;
+                    _failed |= !right;
+                    _say("   " + what.PadRight(46) + (RingMirror.Made - before) + " of " + frames + " frames" + (first > 0 ? ", first in frame " + first : "") + "; at the end " + (RingMirror.Shows ? "it is read" : "it is not read") + (RingMirror.Holds ? ", its memory held" : ", no memory held") + (right ? "" : "   WRONG"));
+                }
+
+                deck.Hour(false);
+                Go("dry, a puddle in view", 0f, 0f, 30, false, false);
+                Go("rain, no puddle in view", 0.6f, 1f, 60, false, false);
+                Go("rain, a puddle in view", 0.6f, 0f, 60, true, true);
+                Go("rain, looked away for half a second", 0.6f, 1f, 30, true, true);
+                Go("rain, looked away for longer", 0.6f, 1f, 120, false, true);
+                Go("rain, the puddle again", 0.6f, 0f, 60, true, true);
+                Go("dry again", 0f, 0f, 2000, false, false);
+                Go("rain once more", 0.6f, 0f, 60, true, true);
+                RingMirror.Release();
+                bool gone = !RingMirror.Shows && !RingMirror.Holds && !RingMirror.Whole;
+                _failed |= !gone;
+                _say("   let go of, as at a hot reload: " + (gone ? "nothing left" : "SOMETHING IS LEFT"));
+            }
+
+            WeatherState.PuddleRipples = 0f;
+            Ripples.TestRain = 0f;
+        }
+
         // At 3840 x 2160, each against the other in turns.
         private static void PuddleCost(Device device, string vanilla)
         {
@@ -655,6 +711,15 @@ namespace WeatherSurfaces
                             deck.Was = false;
                         }
                     }
+                }
+
+                // (With nothing between them but themselves; the copy made once in the rain, the search one frame in eight.)
+                for (int round = 0; round < 5; round++)
+                {
+                    Rain(1f);
+                    deck.Settled(1);
+                    Note("the small copy made", deck.Small);
+                    Note("water looked for", deck.Seek);
                 }
 
                 foreach (KeyValuePair<string, List<double>> one in held)

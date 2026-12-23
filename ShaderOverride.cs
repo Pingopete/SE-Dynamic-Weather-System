@@ -53,7 +53,7 @@ namespace WeatherSurfaces
         public const int SkySeenSlot = 111;
         public const int SkyShownSlot = 112;
         public const int ShownFromSlot = 7;     // (constants: where that picture was seen from, Mirror.cs. The game's own b7 is for its forward passes alone.)
-        public const int SkyRoomsSlot = 113;
+        public const int SkyRoomsSlot = 113;     // (109: the small copy of the finished picture, RingMirror.cs)
         internal const string LightingShader = @"Lighting\LightDir.hlsl";
         private const string AmbientFunction = "float3 AmbientDiffuse(float3 N, float farFactor)";
 

@@ -74,6 +74,7 @@
     <EmbeddedResource Include="Shaders\FallShadow.hlsl" LogicalName="FallShadow.hlsl" />
     <EmbeddedResource Include="Shaders\FallLeft.hlsl" LogicalName="FallLeft.hlsl" />
     <EmbeddedResource Include="Shaders\Ripples.hlsli" LogicalName="Ripples.hlsli" />
+    <EmbeddedResource Include="Shaders\RingMirror.hlsl" LogicalName="RingMirror.hlsl" />
     <EmbeddedResource Include="Shaders\RainFaces.hlsl" LogicalName="RainFaces.hlsl" />
     <EmbeddedResource Include="Shaders\RainDirections.hlsl" LogicalName="RainDirections.hlsl" />
     <EmbeddedResource Include="Shaders\RainProject.hlsl" LogicalName="RainProject.hlsl" />

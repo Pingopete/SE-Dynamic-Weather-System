@@ -691,6 +691,8 @@ namespace WeatherSurfaces
                     Mirrors(device, hardware, vanilla, folder);
                 if (what.Contains("puddles"))
                     PuddlePictures(device, hardware, vanilla, folder);
+                if (what.Contains("ringcopy"))
+                    RingCopy(device, vanilla);
                 if (what.Contains("puddlecost"))
                     PuddleCost(device, vanilla);
                 LightLattice.Release();
