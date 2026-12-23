@@ -393,6 +393,8 @@ namespace WeatherSurfaces
         {
             var any = new Random(11);
             int frames = 0, wrong = 0, turns = 0, bare = 0, bareBright = 0, needed = 0;
+            double longest = 0.0;
+            BoltShadow.TestSkyWaited = 0.0;
             using (var depth = new Texture2D(device, new Texture2DDescription { Width = 64, Height = 64, ArraySize = 1, MipLevels = 1, Format = Format.R32_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource }))
             using (var seen = new ShaderResourceView(device, depth))
             {
@@ -431,19 +433,24 @@ namespace WeatherSurfaces
                     }
 
                     float had = 0f;
+                    double last = 0.0;
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     for (int f = 0; f < (bolts == 2 ? 60 : 100); f++)
                     {
                         double age = clock.Elapsed.TotalSeconds;
+                        longest = Math.Max(longest, age - last);
+                        last = age;
                         var at = new Vector4[bolts];
                         Vector4[] to = Enumerable.Repeat(new Vector4(0, 0, 0, -1), bolts).ToArray(), hue = Enumerable.Repeat(Vector4.One, bolts).ToArray();
                         double[] now = new double[bolts];
+                        BoltShadow.Coming.Clear();
                         for (int n = 0; n < bolts; n++)
                         {
                             double lit = Bright(age - begins[n], leader[n], strokes[n], power[n], seed[n]);
                             if (lit <= 0.002)
                                 continue;
                             Vector3D flash = foot[n] + new Vector3D(0, 1900, 0);
+                            BoltShadow.Coming.Add(new KeyValuePair<Vector4, Vector4>(new Vector4((Vector3)flash, 1f), new Vector4((Vector3)foot[n], (float)seed[n])));
                             at[n] = new Vector4((Vector3)flash, (float)lit);
                             to[n] = new Vector4((Vector3)foot[n], (float)seed[n]);
                             hue[n] = new Vector4(1f, 1f, 1f, age - begins[n] < leader[n] ? 0.5f : 1.5f);
@@ -472,15 +479,19 @@ namespace WeatherSurfaces
                             {
                                 bare++;
                                 bareBright += which >= 0 && now[which] > 0.15 ? 1 : 0;
+                                if (which >= 0 && now[which] > 0.15)
+                                    _say("      round " + go + ", frame " + f + ": bolt " + which + " blazes without its hills, " + F(1000.0 * (age - begins[which]), "0") + " ms after it began");
                             }
                         }
 
                         Thread.Sleep(15);
                     }
                 }
+
+                BoltShadow.Coming.Clear();
             }
 
-            _say("   " + (bolts == 2 ? "two bolts at once" : bolts + " bolts in a second and a half") + ", 12 times: " + frames + " frames; the shadow not of the brighter in " + wrong + "; it went over to the other " + turns + " times, " + needed + " of them because that was more than 1.5 times as bright; without its hills in " + bare + " frames, " + bareBright + " of them while it blazed");
+            _say("   " + (bolts == 2 ? "two bolts at once" : bolts + " bolts in a second and a half") + ", 12 times: " + frames + " frames; the shadow not of the brighter in " + wrong + "; it went over to the other " + turns + " times, " + needed + " of them because that was more than 1.5 times as bright; without its hills in " + bare + " frames, " + bareBright + " of them while it blazed; the longest wait for the hills of one " + F(BoltShadow.TestSkyWaited, "0") + " ms, the longest frame " + F(1000.0 * longest, "0"));
             if (wrong > 0 || turns != needed || bareBright > frames / 100)
             {
                 _failed = true;

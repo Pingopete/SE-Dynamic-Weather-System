@@ -628,6 +628,20 @@ namespace WeatherSurfaces
             Active = best0 > 0f;
         }
 
+        /// <summary>
+        /// Drawing thread: every flash with a bolt that is not over, as Fill gives one. Not two alone: with many at once a bolt stays behind two others until it strikes, and then the hills round it
+        /// have to be known already (BoltShadow.Hills.cs).
+        /// </summary>
+        internal static void Coming(Vector3D camera, List<KeyValuePair<Vector4, Vector4>> into)
+        {
+            into.Clear();
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            lock (Sync)
+                foreach (Flash flash in Flashes)
+                    if (flash.Bolt && Seconds(flash.Start, now) < flash.Lasts)
+                        into.Add(new KeyValuePair<Vector4, Vector4>(new Vector4((Vector3)(flash.At - camera), 1f), new Vector4((Vector3)(flash.To - camera), flash.Seed)));
+        }
+
         public static void Stop()
         {
             try

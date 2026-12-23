@@ -283,8 +283,14 @@ namespace WeatherSurfaces
                 return;
             Vector3D camera = ShelterFeed.CameraNow;
             Lightning.Fill(camera, out Vector4 at0, out Vector4 to0, out Vector4 hue0, out Vector4 at1, out Vector4 to1, out Vector4 hue1);
+            Coming.Clear();
+            if (Setting > 0f && (to0.W >= 0f || to1.W >= 0f))
+                Lightning.Coming(camera, Coming);
             Cast(device, game, depth, camera, view, projection, at0, to0, hue0, at1, to1, hue1);
         }
+
+        // All bolts that are not over, those not yet among the two brightest too (Lightning.Coming): only so that their hills are there when they strike.
+        internal static readonly List<KeyValuePair<Vector4, Vector4>> Coming = new List<KeyValuePair<Vector4, Vector4>>();
 
         /// <summary>The same for two flashes as they are handed over (and for the check: LightCheck.Bolt.cs).</summary>
         internal static void Cast(Device device, DeviceContext game, ShaderResourceView depth, Vector3D camera, Matrix view, Matrix projection, Vector4 at0, Vector4 to0, Vector4 hue0, Vector4 at1, Vector4 to1, Vector4 hue1)
@@ -295,6 +301,9 @@ namespace WeatherSurfaces
                 {
                     _shows = false;
                     Choose(camera, at0, to0, hue0, at1, to1, hue1);
+                    foreach (KeyValuePair<Vector4, Vector4> one in Coming)
+                        if (one.Value.W >= 0f)
+                            Of(camera, one.Key, one.Value).LitAt = Stopwatch.GetTimestamp();
                     foreach (Chosen one in Bolts)
                         Hills(one, camera);
                     if (!_on)

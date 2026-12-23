@@ -48,7 +48,7 @@ namespace WeatherSurfaces
         internal static Func<Vector3D, Vector3D> TestGround;
         internal static bool TestSkyReady => _sky != null && _sky.Seed == _bolt.Seed;
         internal static bool TestSkyWhole => TestSkyReady && !_sky.Rough;
-        internal static double TestSkyTook;
+        internal static double TestSkyTook, TestSkyWaited;  // milliseconds: the last one's work, and the longest wait from the asking to the rough one
 
         // Has it worked out for a bolt as soon as that begins, the one that throws no shadow as well: it may have it the next instant.
         private static void Hills(Chosen bolt, Vector3D camera)
@@ -70,10 +70,12 @@ namespace WeatherSurfaces
             bolt.Asked = true;
             Vector4[] high = Spare.Count > 0 ? Spare.Pop() : new Vector4[SkyWays * SkyRings];
             bolt.High = high;
+            long asked = System.Diagnostics.Stopwatch.GetTimestamp();
             Later(() =>
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 bolt.Sky = Work(bolt, high, centre, camera, ground, 4, 2);
+                TestSkyWaited = Math.Max(TestSkyWaited, (System.Diagnostics.Stopwatch.GetTimestamp() - asked) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
                 if (watch.Elapsed.TotalMilliseconds < SlowRough || TestGround != null)
                     Later(() =>
                     {
@@ -100,7 +102,8 @@ namespace WeatherSurfaces
                 else
                 {
                     _alive = true;
-                    new Thread(Go) { IsBackground = true, Name = "Weather Surfaces: hills round a bolt" }.Start();
+                    // (Before others: a few milliseconds of work that have to be done before the bolt strikes.)
+                    new Thread(Go) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = "Weather Surfaces: hills round a bolt" }.Start();
                 }
             }
         }
