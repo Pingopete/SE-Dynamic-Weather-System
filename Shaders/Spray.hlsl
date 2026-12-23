@@ -21,6 +21,7 @@ cbuffer SprayFrame : register(b2)
     float4 sprayReach;      // which of the drops are drawn as splashes: as splashReach (Splashes.hlsl)
     float4 sprayFoot;       // xyz: from the camera to where the curtain of rain it is in meets the ground, metres; w: how much more of it there is in a full gust, as a share
     float4 sprayMore;       // x: 1 when the game's pictures of the surfaces are to hand; y: 1 while any of the grids is under way; z: the sea's radius from the planet's middle, metres (0: none known); w: how hard it rains where the map of the rain says nothing, 0 to 1
+    float4 sprayDials;      // x: how light it is itself; y: how it goes with the rain (SprayRain); z: how much of the gusts' sheets is taken out of the rain it goes by, 0 to 1; w: what is left of it in a lull, as a share
 };
 
 #define SPRAY_CELL 4                // pixels to a place of the small pictures, each way
@@ -143,22 +144,35 @@ void CSSprayGusts(uint3 id : SV_DispatchThreadID)
     SprayGustyOut[id.xy] = WsGustSignal(fallsSide.xyz * q.x + fallsNorth.xyz * q.y + sprayFoot.xyz + herePos.xyz - gusty.xyz);
 }
 
+// How much of it there is with so much rain, 1: in the hardest. (sprayDials.y under 1: more of it in lighter rain, over 1: less. None without rain at any.)
+float SprayRain(float many)
+{
+    return sprayDials.y == 1.0 ? many * sqrt(many) : many > 0.0 ? pow(many, 1.5 * sprayDials.y) : 0.0;
+}
+
 // How deep the layer lies at a place (from the camera, along the world's axes) on a surface that faces `normal`. `what`: as SprayLies has it.
 float SprayDeep(float3 at, float3 normal, float sine, float away, float what, float deep)
 {
     // How hard it rains there. (A little more than in step with how many drops there are: in light rain they are small as well as few.)
     float3 p = float3(dot(at, fallsSide.xyz), dot(at, fallsNorth.xyz), dot(at, fallsUp.xyz));
     float many = falls.z > 0.5 ? DropsFor(DropFallen(p)) : sprayMore.w;
-    deep *= many * sqrt(many);
+    float2 q = p.xy - falls.xy * (p.z * 0.9 * rooms.z);
+    float gust = 0.0;
+    [branch] if (max(sprayFoot.w, sprayDials.z) > 0.001)
+        gust = SprayGusty.SampleLevel(Smooth, q / (SPRAY_GUSTS * SPRAY_GUSTS_WIDE) + 0.5, 0);
+    [branch] if (sprayDials.z > 0.001 && falls.z > 0.5)
+    {
+        // (Even, whatever the gusts do: the rain as it is without the sheets they make in it. As RainIn has those, in Sky.cs; where a lull has left next to none there is nothing to go by, and so it is.)
+        float rain = RainMap.SampleLevel(Smooth, saturate(0.5 + q / (2.0 * RainReach())), 0).r / max(tall.y, 0.01);
+        many = DropsFor(saturate(rain / lerp(1.0, max(1.0 + gusty.w * lasts.z * 1.6 * gust, 0.2), sprayDials.z)));
+    }
+    deep *= SprayRain(many);
     [branch] if (deep * (1.0 + sprayFoot.w) < SprayLeast * max(sine, 1.0 / SprayLongest))
         return 0.0;         // (too little to be seen in the fullest gust: near the camera, and from above)
 
     // With the gusts: that of the sheet of falling rain that lands there, as thickens the sheet in the air (RainIn in Sky.cs). So it is the same pattern, at the same place and moment.
     [branch] if (sprayFoot.w > 0.001)
-    {
-        float2 q = p.xy - falls.xy * (p.z * 0.9 * rooms.z);
-        deep *= max(1.0 + sprayFoot.w * SprayGusty.SampleLevel(Smooth, q / (SPRAY_GUSTS * SPRAY_GUSTS_WIDE) + 0.5, 0), 0.1);
-    }
+        deep *= max(1.0 + sprayFoot.w * gust, sprayDials.w);
     [branch] if (deep < SprayLeast * max(sine, 1.0 / SprayLongest))
         return 0.0;         // (too little to be seen: the shelter need not be asked)
 
@@ -404,7 +418,7 @@ float3 SprayLit(float3 at, float3 dir)
             lamps += lampHue[n].rgb * lights;
         }
     }
-    return (sunlight + sky) * sunGives.rgb * (tuneG.x * 0.25 / 1.1) + lamps * 0.7 + Flashes(at) * (0.5 * ground.y);
+    return sprayDials.x * (sunlight + sky) * sunGives.rgb * (tuneG.x * 0.25 / 1.1) + lamps * (0.7 * sprayDials.x) + Flashes(at) * (0.5 * ground.y * sprayDials.x);
 }
 
 // How deep the layer lies, on the mean, along a look through it that ends at `x` (as the camera has it), on a surface at that level where it is `deep`: parts of the way are looked at further back. Where the surface has

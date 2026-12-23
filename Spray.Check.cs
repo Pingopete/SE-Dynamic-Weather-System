@@ -133,9 +133,9 @@ namespace WeatherSurfaces
         private static void SprayChecks(Device device, DeviceContext context, Resolved use, RainDrops.Wanted want)
         {
             _spraySays = new StringBuilder();
-            float had = TestSpray, amount = WeatherState.SplashHaze, tall1 = WeatherState.SplashHazeHeight;
+            float had = TestSpray, amount = WeatherState.SplashHaze, tall1 = WeatherState.SplashHazeHeight, bright1 = WeatherState.SplashHazeBright, rain1 = WeatherState.SplashHazeRain, gusts1 = WeatherState.SplashHazeGusts, waves1 = WeatherState.SplashGusts;
             Constants data = _testData;
-            WeatherState.SplashHaze = WeatherState.SplashHazeHeight = 1f;
+            WeatherState.SplashHaze = WeatherState.SplashHazeHeight = WeatherState.SplashHazeBright = WeatherState.SplashHazeRain = WeatherState.SplashHazeGusts = 1f;
             try
             {
                 foreach (string what in TestSprayWhat.Split('+'))
@@ -170,6 +170,7 @@ namespace WeatherSurfaces
                 TestSpray = had;
                 WeatherState.SplashHaze = amount;
                 WeatherState.SplashHazeHeight = tall1;
+                WeatherState.SplashHazeBright = bright1; WeatherState.SplashHazeRain = rain1; WeatherState.SplashHazeGusts = gusts1; WeatherState.SplashGusts = waves1;
                 _spraySails = false;
                 _sprayStood = new Vector3(float.NaN);
                 _testData = data;
@@ -268,6 +269,26 @@ namespace WeatherSurfaces
             SprayJudge(level.Count > 1000 && level[level.Count / 2] < 0.035f, "from sixteen metres above, looking 47 degrees down, the open deck is hidden by {0:0.000} on the middle, {1:0.000} at the most", level[level.Count / 2], level[level.Count - 1]);
         }
 
+        // Over the open field between 40 and 120 metres off: how much the depth of the layer differs from place to place, as a share of its mean, the mean, and what share of the ground has next to none.
+        private static double SpraySpread(SprayStage stage, float[] deep, int wide, int tall, out double mean, out double clear)
+        {
+            double sum = 0.0, squares = 0.0;
+            int points = 0, none = 0;
+            for (int y = 0; y < tall; y++)
+                for (int x = 0; x < wide; x++)
+                {
+                    float away = (SprayPlace(stage, x, y) - _sprayEyeNow).Length();
+                    if (SprayKindAt(stage, x, y) != SprayKind.Ground || !(away > 40f && away < 120f))
+                        continue;
+                    sum += deep[x + y * wide]; squares += deep[x + y * wide] * (double)deep[x + y * wide]; points++;
+                    none += deep[x + y * wide] < 0.1f * SprayDeepest ? 1 : 0;
+                }
+
+            mean = sum / Math.Max(points, 1);
+            clear = (double)none / Math.Max(points, 1);
+            return Math.Sqrt(Math.Max(squares / Math.Max(points, 1) - mean * mean, 0.0)) / Math.Max(mean, 1e-9);
+        }
+
         private const float SprayDeepest = 0.0135f;     // (Spray.Deep)
 
         // None in the hangar, none on what faces down or sideways; and as much on the deck outside as ever.
@@ -311,7 +332,7 @@ namespace WeatherSurfaces
             _sprayStood = new Vector3(float.NaN);
         }
 
-        // With how hard it rains, the two controls, wet snow, and the gusts.
+        // With how hard it rains, its five controls, wet snow, and the gusts.
         private static void SprayRains(Device device, DeviceContext context, Resolved use, SprayStage stage)
         {
             SprayStand(device, context, stage, 2);
@@ -326,6 +347,7 @@ namespace WeatherSurfaces
                         if (SprayKindAt(stage, x, y) == SprayKind.Ground) { sum += deep[x + y * wide]; all += hides[x + y * wide]; many++; }
                 return new Vector2((float)(sum / Math.Max(many, 1)), (float)(all / Math.Max(many, 1)));
             };
+            float waves = WeatherState.SplashGusts;
             Vector2 one = mean(1f), half = mean(0.6f), light = mean(0.25f);
             SprayJudge(half.X < 0.55f * one.X && half.X > 0.05f * one.X && light.X < 0.06f * one.X, "it rains 0.6 and 0.25 times as hard: {0:0.00} and {1:0.000} times as much of it", half.X / one.X, light.X / one.X);
             WeatherState.SplashHaze = 2f;
@@ -334,6 +356,39 @@ namespace WeatherSurfaces
             Vector2 less = mean(1f);
             WeatherState.SplashHaze = 1f;
             SprayJudge(Math.Abs(two.X / one.X - 2f) < 0.06f && Math.Abs(less.X / one.X - 0.5f) < 0.03f && two.Y > one.Y * 1.4f, "Splash haze at 2 and 0.5: {0:0.00} and {1:0.00} times as much, and it hides {2:0.00} and {3:0.00} times as much", two.X / one.X, less.X / one.X, two.Y / one.Y, less.Y / one.Y);
+            // "Splash haze needs rain": the same in the hardest rain, more or less of it in lighter rain, none without. And as much by hand, where the rain is one figure for everywhere.
+            var needs = new List<Vector4>();
+            foreach (float way in new[] { 0.25f, 0.6f, 1f, 2f, 3f })
+            {
+                WeatherState.SplashHazeRain = way;
+                needs.Add(new Vector4(mean(1f).X, mean(0.6f).X, mean(0.25f).X, mean(0.05f).X) / one.X);
+            }
+            bool falls = true;
+            for (int n = 0; n < needs.Count; n++)
+                falls &= Math.Abs(needs[n].X - 1f) < 0.01f && needs[n].W == 0f && (n == 0 || needs[n].Y < needs[n - 1].Y && needs[n].Z <= needs[n - 1].Z);
+            SprayJudge(falls && needs[0].Z > 0.25f && needs[4].Y < 0.05f, "Splash haze needs rain at 0.25, 0.6, 1, 2 and 3: in the hardest rain {0:0.00} to {1:0.00} times as much; at 0.6 of it {2}; at 0.25 of it {3}; in a trace of it none",
+                needs[0].X, needs[4].X, string.Join(", ", needs.ConvertAll(v => v.Y.ToString("0.00", CultureInfo.InvariantCulture))), string.Join(", ", needs.ConvertAll(v => v.Z.ToString("0.000", CultureInfo.InvariantCulture))));
+            WeatherState.SplashHazeRain = 0.25f;
+            float byHand = Spray.Many(0.3f, 0f, true), byHandNone = Spray.Many(0f, 0f, true);
+            WeatherState.SplashHazeRain = 3f;
+            SprayJudge(byHand > 0.6f && byHand < 1f && byHandNone == 0f && Spray.Many(0.3f, 0f, true) < 0.05f && Spray.Many(1f, 0f, true) == 1f, "and with 0.3 of the rain by hand {0:0.00} and {1:0.000} times as much at 0.25 and 3", byHand, Spray.Many(0.3f, 0f, true));
+            WeatherState.SplashHazeRain = 1f;
+
+            // "Splash haze brightness": it hides as much, and is the lighter or darker.
+            Func<float, Vector2> lit = way =>
+            {
+                WeatherState.SplashHazeBright = way;
+                float hid = mean(1f).Y;
+                byte[] seen = SprayBytes(device, context, stage.Picture);
+                double sum = 0.0;
+                for (int n = 0; n < stage.Wide * stage.Tall; n++)
+                    if ((SprayKind)_spraySeen.Kinds[n] == SprayKind.Ground) { uint v = BitConverter.ToUInt32(seen, n * 4); int e = (int)(v >> 6 & 31), m = (int)(v & 63); sum += e == 0 ? m / 64.0 / 16384.0 : (1.0 + m / 64.0) * Math.Pow(2, e - 15); }
+                return new Vector2(hid, (float)sum);
+            };
+            Vector2 lit1 = lit(1f), dull = lit(0.3f), pale = lit(3f);
+            WeatherState.SplashHazeBright = 1f;
+            SprayJudge(dull.X == lit1.X && pale.X == lit1.X && dull.Y < lit1.Y && pale.Y > lit1.Y, "Splash haze brightness at 0.3 and 3: it hides {0:0.000} and {1:0.000} times as much; the ground seen through it is {2:0.00} and {3:0.00} times as light", dull.X / lit1.X, pale.X / lit1.X, dull.Y / lit1.Y, pale.Y / lit1.Y);
+
             stage.Want.Flakes = 0.5f;
             Vector2 wet = mean(1f);
             stage.Want.Flakes = 0f;
@@ -370,7 +425,27 @@ namespace WeatherSurfaces
             SprayStand(device, context, stage, 7, new Vector3(0f, 9f, 0f));
             WeatherState.SplashHaze = 1f;
             SprayGo(device, context, use, stage, -1f);
-            float[] with = (float[])Spray.Told(device, context, out float[] deepWith, out int w, out int t, out _).Clone();
+            Spray.Told(device, context, out float[] deepWith, out int w, out int t, out _);
+            deepWith = (float[])deepWith.Clone();
+            double sx1, spread1 = SpraySpread(stage, deepWith, w, t, out sx1, out _);
+            WeatherState.SplashGusts = 0f;
+            SprayGo(device, context, use, stage, -1f);
+            Spray.Told(device, context, out float[] deepNo, out _, out _, out _);
+            int others = 0;
+            for (int n = 0; n < deepNo.Length; n++)
+                others += deepNo[n] != deepWith[n] ? 1 : 0;
+            WeatherState.SplashGusts = waves;
+            SprayJudge(others == 0, "with Splash gust waves at 0 it is the same: {0} places are others", others);
+            WeatherState.SplashHazeGusts = 0f;
+            SprayGo(device, context, use, stage, -1f);
+            Spray.Told(device, context, out float[] deepEven, out _, out _, out _);
+            double evenMean, clearEven, spreadEven = SpraySpread(stage, deepEven, w, t, out evenMean, out clearEven);
+            WeatherState.SplashHazeGusts = 3f;
+            SprayGo(device, context, use, stage, -1f);
+            Spray.Told(device, context, out float[] deepBlown, out _, out _, out _);
+            double blownMean, clearBlown, spreadBlown = SpraySpread(stage, deepBlown, w, t, out blownMean, out clearBlown);
+            WeatherState.SplashHazeGusts = 1f;
+            SprayJudge(spreadEven < 0.35 * spread1 && spreadBlown > 1.4 * spread1 && clearBlown > 0.1, "Splash haze in gusts at 0, 1 and 3: it differs by {0:0.00}, {1:0.00} and {2:0.00} of its mean from place to place, the mean is {3:0.00}, 1 and {4:0.00}; at 3 {5:0.00} of the ground is clear", spreadEven, spread1, spreadBlown, evenMean / sx1, blownMean / sx1, clearBlown);
             double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
             int points = 0;
             for (int y = 0; y < t; y++)
