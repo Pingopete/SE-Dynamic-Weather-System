@@ -171,13 +171,14 @@ Kept PSSheet(Drawn i)
     float3 crust = SnowNormal.SampleBias(SnowRound, i.p.xy / 2.0 + frac(s_spare[1].yz / 2.0), 0.8).xyz * 2.0 - 1.0;
     n = normalize(n + float3(-crust.x, crust.y, 0.0) * ((1.0 - ends) * lerp(0.45, 0.2, saturate(far / 15.0))) / max(crust.z, 0.3));
     // What a hollow loses of the sky: how much higher it stands round about, at two distances.
+    // (By heights no coarser than 4 cm: feet are not in the next ones, and a trodden place would go dark at once where those begin.)
     float shut = 0.0;
     float near_ = LevelAt(far);
     [branch] if (near_ < 4.0)
     {
         [unroll] for (int r = 0; r < 2; r++)
         {
-            float away = (r == 0 ? 0.07 : 0.24) * exp2(max(near_ - 1.0, 0.0)), l = min(ceil(near_) + 1.0 + r, SNOW_TOP_SLICES - 1.0), up = 0.0;
+            float away = (r == 0 ? 0.07 : 0.24) * exp2(max(near_ - 1.0, 0.0)), l = min(floor(near_) + r, 3.0), up = 0.0;
             [unroll] for (int k = 0; k < 4; k++)
             {
                 float2 to = (k < 2 ? float2(0.92, 0.38) : float2(-0.38, 0.92)) * (k & 1 ? 1.0 : -1.0);
@@ -254,32 +255,32 @@ float4 PSShade(float4 at : SV_Position) : SV_Target
 }
 
 // From the one pixel in four to each: those round it that lie as far off as it does, by how near they are.
-float3 Spread(int2 pixel, out bool any_)
+float3 Spread(int2 pixel)
 {
-    float depth = DepthAt.Load(int3(pixel, 0));
-    any_ = depth > 0.0;
-    [branch] if (!any_) return float3(1, 0, 0);
     int2 b = pixel >> 1, odd = pixel & 1;
     float4 a0 = ShadeAt.Load(int3(b, 0));
     [branch] if (!any(odd)) return a0.xyz;
     int2 last = ((int2)s_screen.xy + 1) / 2 - 1;
-    float off = Off(PlaceAt(pixel + 0.5, depth));
     float4 a1 = ShadeAt.Load(int3(min(b + int2(odd.x, 0), last), 0)), a2 = ShadeAt.Load(int3(min(b + int2(0, odd.y), last), 0)), a3 = ShadeAt.Load(int3(min(b + odd, last), 0));
+    // (Where they are of one mind it is no matter which of them lies as far off.)
+    float3 apart = max(abs(a1.xyz - a0.xyz), max(abs(a2.xyz - a0.xyz), abs(a3.xyz - a0.xyz)));
+    [branch] if (max(apart.x, max(apart.y, apart.z)) < 0.03) return 0.25 * (a0.xyz + a1.xyz + a2.xyz + a3.xyz);
+    float depth = DepthAt.Load(int3(pixel, 0));
+    [branch] if (depth <= 0.0) return float3(1, 0, 0);
+    float off = Off(PlaceAt(pixel + 0.5, depth));
     float4 w = exp2(-abs(float4(a0.w, a1.w, a2.w, a3.w) - off) * 180.0) + 1e-6;
     return (a0.xyz * w.x + a1.xyz * w.y + a2.xyz * w.z + a3.xyz * w.w) / dot(w, 1.0);
 }
 float4 PSLay(float4 at : SV_Position) : SV_Target
 {
-    bool any_;
-    float lit = Spread((int2)at.xy, any_).x;
+    float lit = Spread((int2)at.xy).x;
     if (lit > 0.998) discard;
     return lit;
 }
 // (Its colour: the red goes first. Kept as one number, how much is left if 8 cm took all but the e-th part.)
 float4 PSThrough(float4 at : SV_Position) : SV_Target
 {
-    bool any_;
-    float3 shade = Spread((int2)at.xy, any_);
+    float3 shade = Spread((int2)at.xy);
     if (shade.y * shade.z < 0.01) discard;
     float3 left = pow(shade.y, 0.08 / float3(0.045, 0.054, 0.068));
     return float4(s_sunLight.rgb * left * (s_sunLight.w * shade.z * 1.5 * max(s_sun.z, 0.12)), 0.0);
