@@ -709,7 +709,7 @@ namespace WeatherSurfaces
                     Grid = entry.Id,
                     Camera = (Vector3)local,
                     Up = entry.UpLocal,
-                    Air = _easedAir + GlassGusts.Pushes(gust),
+                    Air = _easedAir + GlassGusts.Pushes(gust, _easedAir),
                     Seconds = seconds,
                     Level = _dropLevel,
                     Amount = amount,

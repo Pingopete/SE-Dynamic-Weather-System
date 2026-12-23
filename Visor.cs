@@ -664,7 +664,7 @@ namespace WeatherSurfaces
                     Grid = _generation,
                     Camera = Vector3.Zero,
                     Up = up,
-                    Air = _easedAir + GlassGusts.Pushes(gust),
+                    Air = _easedAir + GlassGusts.Pushes(gust, _easedAir),
                     Seconds = seconds,
                     Level = rain,
                     Amount = lands * RateShare * strength,

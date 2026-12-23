@@ -26,7 +26,8 @@ namespace WeatherSurfaces
     /// - The wind throws the rain at the glass: as many times faster as it comes, so many times more of it lands. (Which way it comes is in the drops already: Inputs.Fall.) Against how it
     ///   comes in the mean of the gusts. On a fast ship its own way is nearly all of that speed, and this comes to nothing by itself.
     /// - And the push of a gust on the drops that run. The air past the glass is held down for all of flight (Streak wind, WeatherState.AirScale), and with it the gusts of a storm moved a drop
-    ///   on a standing ship by nothing that could be seen. What a gust has over the mean wind is given to them whole.
+    ///   on a standing ship by nothing that could be seen. What a gust has over the mean wind is given to them whole, and less the faster the ship goes: there its own way blows the drops, and
+    ///   held down alike with the gusts it has the right slant with them already.
     ///
     /// Without gusts, and with the slider at 0, each of these is exactly nothing.
     /// </summary>
@@ -39,6 +40,7 @@ namespace WeatherSurfaces
         private const float Hardest = 1.8f;     // as many times the slow rain at most: only the heaviest rain comes there, and each drop more is work for the processor in that second
         private const float Most = 2.5f;        // and with the slider over 1
         private const float MostPush = 7f;      // m/s
+        private const float WholeTo = 12f, NoneFrom = 30f;      // m/s of air as the drops have it (half of the true speed): any storm on a ship that stands, and a ship at sixty metres a second. (Given whole at a hundred, the runs on a side window swung to and fro by up to eighteen degrees.)
 
         private static float _sheet = 1f, _eased = 1f, _follows = 1f, _slow = 1f;
         private static float _blows = 1f, _blowsMean = 1f;
@@ -113,12 +115,14 @@ namespace WeatherSurfaces
             return MathHelper.Clamp(by * (now * MathHelper.Clamp(sum.Without / Math.Max(sum.With, 1e-3f), 0.7f, 1.4f) - 1f), -1f, Most - 1f);
         }
 
-        /// <summary>What a gust adds to the air that pushes the drops along, in the axes `gust` is given in. In a lull nothing.</summary>
-        public static Vector3 Pushes(Vector3 gust)
+        /// <summary>What a gust adds to the air that pushes the drops along (`air`, as they have it), in the axes both are given in. In a lull nothing.</summary>
+        public static Vector3 Pushes(Vector3 gust, Vector3 air)
         {
             float by = WeatherState.GlassBursts;
             if (by <= 0f || _blows <= _blowsMean)
                 return Vector3.Zero;
+            float fast = MathHelper.Clamp((air.Length() - WholeTo) / (NoneFrom - WholeTo), 0f, 1f);
+            gust *= 1f - fast * fast * (3f - 2f * fast);
             float much = gust.Length() * by;
             return much > MostPush ? gust * (MostPush * by / much) : gust * by;
         }

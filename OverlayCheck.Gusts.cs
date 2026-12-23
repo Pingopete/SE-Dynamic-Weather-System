@@ -74,7 +74,7 @@ namespace WeatherSurfaces
                         Vector3 gust = GlassGusts.Gust;
                         var input = new DropSim.Inputs
                         {
-                            Grid = 102, Camera = view.Eye, Up = Turn(Up, ref inverse), Air = Turn(rain.Air + GlassGusts.Pushes(gust), ref inverse), Seconds = 1f / 60f, Level = rain.Level, Amount = rain.Amount, Burst = rain.Extra,
+                            Grid = 102, Camera = view.Eye, Up = Turn(Up, ref inverse), Air = Turn(rain.Air + GlassGusts.Pushes(gust, rain.Air), ref inverse), Seconds = 1f / 60f, Level = rain.Level, Amount = rain.Amount, Burst = rain.Extra,
                             Size = WeatherState.DropSizeNow, Wander = WeatherState.RainWander, Vary = WeatherState.RainVary, Spread = WeatherState.RainSpread, SmallGrip = WeatherState.RainSmallGrip, Jag = WeatherState.RainJag,
                             WipeSeconds = WeatherState.RainFrostSeconds, Fall = Turn(rain.Fall, ref inverse), Lee = WeatherState.RainLee, Even = true, Soaked = 2000f, Slip = 1f / Math.Max(WeatherState.RainFriction, 0.1f),
                         };

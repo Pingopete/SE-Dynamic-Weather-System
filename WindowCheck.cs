@@ -55,6 +55,12 @@ namespace WeatherSurfaces
                         return;
                     }
 
+                    if (what == "same")
+                    {
+                        Say(Drops(null));
+                        return;
+                    }
+
                     if (what == "blocks")
                     {
                         Blocks(true);

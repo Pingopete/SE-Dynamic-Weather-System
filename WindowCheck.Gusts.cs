@@ -137,17 +137,17 @@ namespace WeatherSurfaces
                 // Nothing without gusts, with the slider at nothing, or in the dry.
                 var calm = new Gusty(0.6f, 9f, 0f);
                 bool none = true;
-                for (int i = 0; i < 600; i++) { calm.Step(1f / 60f, 9f); none &= calm.Extra == 0f && GlassGusts.Pushes(GlassGusts.Gust) == Vector3.Zero; }
+                for (int i = 0; i < 600; i++) { calm.Step(1f / 60f, 9f); none &= calm.Extra == 0f && GlassGusts.Pushes(GlassGusts.Gust, Vector3.Zero) == Vector3.Zero; }
                 WeatherState.GlassBursts = 0f;
                 calm = new Gusty(0.6f, 9f, 1.2f);
-                for (int i = 0; i < 600; i++) { calm.Step(1f / 60f, 9f); none &= calm.Extra == 0f && GlassGusts.Pushes(GlassGusts.Gust) == Vector3.Zero; }
+                for (int i = 0; i < 600; i++) { calm.Step(1f / 60f, 9f); none &= calm.Extra == 0f && GlassGusts.Pushes(GlassGusts.Gust, Vector3.Zero) == Vector3.Zero; }
                 WeatherState.GlassBursts = 1f;
                 Judge(none, "no gusts, or the slider at 0: nothing at all is added or taken");
                 calm = new Gusty(0.6f, 9f, 1.2f);
                 for (int i = 0; i < 600; i++) calm.Step(1f / 60f, 9f);
                 for (int i = 0; i < 7200; i++) GlassGusts.Step(calm.At, 1f / 60f, 0.6f, 0f, Vector3.Zero, 1f);
                 var sum = new GlassGusts.Sum();
-                Judge(GlassGusts.More(ref sum, calm.Fall, GlassGusts.Gust, 1f / 60f, 0.6f) == 0f && GlassGusts.Pushes(GlassGusts.Gust) == Vector3.Zero, "two minutes after the gusts are over it is nothing to the bit again");
+                Judge(GlassGusts.More(ref sum, calm.Fall, GlassGusts.Gust, 1f / 60f, 0.6f) == 0f && GlassGusts.Pushes(GlassGusts.Gust, Vector3.Zero) == Vector3.Zero, "two minutes after the gusts are over it is nothing to the bit again");
 
                 DropSim.Inputs input = Owner(1f, Onto(8f));
                 DropSim.Main.Clear();
@@ -191,6 +191,7 @@ namespace WeatherSurfaces
                 Judge(dry[1] < open[1] * 0.02f && open[1] > open[0] * 1.6f, "three seconds of it beside an overhang: " + N(open[1], "0") + " drops to a square metre in the open (without it " + N(open[0], "0") + "), under the overhang " + N(dry[1], "0") + " (" + N(dry[0], "0") + ")");
                 DropSim.Main.Clear();
 
+                GustEdges();
                 if (table != null)
                     GustTable(table);
             }
@@ -228,7 +229,7 @@ namespace WeatherSurfaces
                     for (int i = 0; i < Steps; i++)
                     {
                         rain.Step(1f / 60f, way[1]);
-                        input.Air = rain.Air + GlassGusts.Pushes(GlassGusts.Gust);
+                        input.Air = rain.Air + GlassGusts.Pushes(GlassGusts.Gust, rain.Air);
                         input.Fall = rain.Fall;
                         input.Level = rain.Level;
                         input.Amount = rain.Amount;
@@ -288,7 +289,7 @@ namespace WeatherSurfaces
             float sum = 0f;
             var landed = new GlassGusts.Sum();
             var clock = Stopwatch.StartNew();
-            for (int i = 0; i < 200000; i++) { at.X += 0.01; GlassGusts.Step(at, 1e-3f, 0.6f, 0.6f, Vector3.Zero, Gusts.Speed(1f, Gusts.At(at))); sum += GlassGusts.More(ref landed, one.Fall, GlassGusts.Gust, 1e-3f, 0.6f) + GlassGusts.Pushes(GlassGusts.Gust).X; }
+            for (int i = 0; i < 200000; i++) { at.X += 0.01; GlassGusts.Step(at, 1e-3f, 0.6f, 0.6f, Vector3.Zero, Gusts.Speed(1f, Gusts.At(at))); sum += GlassGusts.More(ref landed, one.Fall, GlassGusts.Gust, 1e-3f, 0.6f) + GlassGusts.Pushes(GlassGusts.Gust, Vector3.Zero).X; }
             Say("  the gust itself, asked once a frame: " + N(clock.Elapsed.TotalMilliseconds / 200000 * 1000, "0.00") + " thousandths of a millisecond" + (sum == 1f ? " " : ""));
         }
 
