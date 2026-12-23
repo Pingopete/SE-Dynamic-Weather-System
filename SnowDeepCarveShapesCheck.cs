@@ -409,6 +409,14 @@ namespace WeatherSurfaces
 
                     var bars = new CarveBone[plan.Many];
                     plan.Now(bones, bars);
+                    if (name == "sprint")
+                    {
+                        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                        for (int n = 0; n < 1000; n++)
+                            plan.Now(bones, bars);
+                        _say("  (" + whose + ": the bars of one body are read in " + F((System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000.0 / System.Diagnostics.Stopwatch.Frequency, "0.0") + " thousandths of a millisecond)");
+                    }
+
                     low -= 0.1f;
                     high += 0.1f;
                     var full = new SnowDeepCarve.FromBelow(Vector3.Down, low, high, 0.01f, 4000000);
@@ -609,9 +617,8 @@ namespace WeatherSurfaces
                     OfModel(one.Hull, block);
                     // (The last ten hang 9 m up.)
                     one.Hull.Asked = one.Hull.Ground = true;
-                    one.Hull.High = n < 90 ? -0.5 : -9.0;
+                    one.Hull.Top = block.PositionComp.WorldMatrixRef.Translation - (Vector3D)frame.Up * (n < 90 ? 1.0 : 9.5);
                     one.Hull.AskedAt = block.PositionComp.WorldMatrixRef.Translation;
-                    one.Hull.Laid = frame.Laid;
                     Ones.Add(one.Hull.Id, one);
                 }
 
@@ -664,6 +671,49 @@ namespace WeatherSurfaces
                 expect("what stands still is not given again", still <= 1 && going >= 399, still + " sets in 400 looks at rest, " + going + " while all move; " + F(rest) + " ms a look at rest, " + F(goes) + " while 90 things move");
                 foreach (CarveBody body in Moved(frame))
                     Done(body);
+
+                // A new frame of measure: nothing drops out until the ground is asked for again.
+                var next = new SnowFrame { Number = 2, Eye = Vector3.Zero, Prints = 1f };
+                SnowDeep.Lay(next, frame.Planet, frame.Middle, frame.Out(new Vector3(30f, 20f, 0f)));
+                Near_(next, 0.5f);
+                expect("over a new frame of measure all stay in", _inSnow == 90, _inSnow + " of 90");
+                Near_(frame, 0.5f);
+
+                // Eight hulls of 1.4 MB on 6 MB: the far ones have none, and do not come and go.
+                var hulls = new List<One>();
+                for (int n = 0; n < 8; n++)
+                {
+                    var one = new One { What = Order[0].What, Off = 200.0 + 10 * n, Changed = false };
+                    one.Hull.Size = 4f;
+                    one.Hull.Mould = new Mould { Users = 1, Bytes = 1468006 };
+                    _skinBytes += 1468006;
+                    hulls.Add(one);
+                    Ones.Add(5000 + n, one);
+                }
+
+                Room();
+                int without = hulls.FindAll(o => o.NoRoom).Count, back = 0;
+                for (int n = 0; n < 10; n++)
+                {
+                    Room();
+                    back += hulls.FindAll(o => o.Changed).Count;
+                }
+
+                expect("undersides without room stay away until there is some", without == 4 && back == 0 && _skinBytes < SkinBytesMost, without + " of 8 without, " + back + " asked for again, " + F(_skinBytes / 1048576.0, "0.0") + " MB");
+                Free(hulls[0].Hull.Mould);
+                Free(hulls[1].Hull.Mould);
+                Ones.Remove(5000);
+                Ones.Remove(5001);
+                Room();
+                expect("and come back then", hulls.FindAll(o => o.Changed).Count >= 1, hulls.FindAll(o => o.Changed).Count + " asked for again");
+                for (int n = 2; n < 8; n++)
+                {
+                    Free(hulls[n].Hull.Mould);
+                    Ones.Remove(5000 + n);
+                }
+
+                Room();
+                Near_(frame, 0.5f);
 
                 // Another underside, nothing moved: carved again where it stands.
                 One first = Order[0];

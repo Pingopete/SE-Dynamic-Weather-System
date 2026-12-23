@@ -53,6 +53,7 @@ namespace WeatherSurfaces
             public volatile bool OnCard;
             public int Bytes, Users;
             public bool Failed;
+            public bool Shared;                         // by all that have the same model
             public long Print;                          // what it was made of, as a number
             public Vector3 Side;                        // the way down it was made for; zero: all
             public string Name;
@@ -81,9 +82,10 @@ namespace WeatherSurfaces
             public bool Placed, In;                     // In: may be in the snow
             // The ground under it, when it was last asked for.
             public bool Asked, Ground;                  // Ground: there was some
-            public double High;                         // how high that stands, along the frame's up, metres from the frame's origin
+            public Vector3D Top;                        // the highest of it that was found (in the world: it holds over a new frame of measure)
+            public double High(SnowFrame frame) => Vector3D.Dot(Top - frame.Origin, (Vector3D)frame.Up);
             public Vector3D AskedAt;
-            public int AskedTick, Laid = -1;
+            public int AskedTick;
         }
 
         /// <summary>Something on its own near by, with what moves on it.</summary>
@@ -98,6 +100,7 @@ namespace WeatherSurfaces
             public float Speed;                         // metres a second
             public bool Seen, Single, Hooked, NoRoom, Fixed;
             public volatile bool Changed = true;
+            public int Wants;                           // bytes its underside had when there was no room for it
             public bool Looked;                         // its blocks have been read once
             public int ChangedTick, LookedTick = -100000;
             public Action<MySlimBlock> OnBlock;
@@ -238,7 +241,7 @@ namespace WeatherSurfaces
             if (!Moulds.TryGetValue(key, out Mould mould))
             {
                 var solid = new SkinModel(model);
-                mould = new Mould { Name = System.IO.Path.GetFileNameWithoutExtension(model.AssetName) };
+                mould = new Mould { Shared = true, Name = System.IO.Path.GetFileNameWithoutExtension(model.AssetName) };
                 float size = model.BoundingBox.Size.Length() * thing.Scale;
                 if (solid.Any)
                 {
@@ -306,20 +309,21 @@ namespace WeatherSurfaces
                 bytes += one.Value.Bytes;
             foreach (One one in Order)
             {
-                int its = one.Single ? 0 : Math.Max(one.Hull.Mould?.Bytes ?? 0, one.Coming?.Bytes ?? 0);
-                bool room = bytes + (one.NoRoom ? 900000 : its) < SkinBytesMost;
+                int its = one.Hull.Mould != null && one.Hull.Mould.Shared ? 0 : Math.Max(one.Hull.Mould?.Bytes ?? 0, one.Coming?.Bytes ?? 0);        // (those are counted already)
+                bool room = bytes + (one.NoRoom ? one.Wants + SkinBytesMost / 10 : its) < SkinBytesMost;
                 if (room)
                 {
                     if (one.NoRoom)
                         one.Changed = true;
+                    bytes += one.NoRoom ? one.Wants : its;
                     one.NoRoom = false;
-                    bytes += its;
                     continue;
                 }
 
-                if (one.NoRoom || one.Single || its == 0)
+                if (one.NoRoom || its == 0)
                     continue;
                 one.NoRoom = true;
+                one.Wants = its;
                 Free(one.Hull.Mould);
                 Free(one.Coming);
                 one.Hull.Mould = one.Coming = null;
@@ -371,10 +375,9 @@ namespace WeatherSurfaces
                     {
                         part.Asked = true;
                         part.Ground = hull.Ground;
-                        part.High = hull.High;
+                        part.Top = hull.Top;
                         part.AskedAt = part.What.PositionComp.WorldMatrixRef.Translation;
                         part.AskedTick = _look;
-                        part.Laid = hull.Laid;
                     }
 
                     Judge(part, one.Speed);
@@ -384,12 +387,12 @@ namespace WeatherSurfaces
                 {
                     _things++;
                     double low = Lowest(frame, thing, out Vector3D middle, out float round, out _);
-                    bool asks = !thing.Asked || thing.Laid != frame.Laid || _look - thing.AskedTick > 1200 || (middle - thing.AskedAt).LengthSquared() > Math.Max(1.0, 0.04 * round * round);
+                    bool asks = !thing.Asked || _look - thing.AskedTick > 1200 || (middle - thing.AskedAt).LengthSquared() > Math.Max(1.0, 0.04 * round * round);
                     if (asks)
                         Asks.Add(thing);
                     bool was = thing.In;
                     // (Half a second at the speed it has: that is when it is looked at next.)
-                    thing.In = thing.Asked && thing.Laid == frame.Laid && thing.Ground && low - thing.High < most + 0.5 + speed * 0.6 + 0.2 * Math.Min(round, 6f);
+                    thing.In = thing.Asked && thing.Ground && low - thing.High(frame) < most + 0.5 + speed * 0.6 + 0.2 * Math.Min(round, 6f);
                     _anew |= was != thing.In;
                     // (The shape of a door or a drill is made once it comes near the snow.)
                     if (thing.In && thing.Mould == null && thing.Body == null && !ReferenceEquals(thing, one.Hull))
@@ -414,9 +417,8 @@ namespace WeatherSurfaces
                 thing.Asked = true;
                 thing.AskedAt = middle;
                 thing.AskedTick = _look;
-                thing.Laid = frame.Laid;
                 thing.Ground = false;
-                thing.High = double.MinValue;
+                double highest = double.MinValue;
                 Vector3D up = frame.Up, a = frame.East, b = frame.North;
                 int many = round > 4f ? 5 : 1;
                 for (int n = 0; n < many; n++)
@@ -430,8 +432,11 @@ namespace WeatherSurfaces
                     foreach (MyPhysics.HitInfo hit in Hits)
                         if (hit.HkHitInfo.GetHitEntity() is MyVoxelBase)
                         {
+                            double high = Vector3D.Dot(hit.Position - frame.Origin, up);
+                            if (high > highest)
+                                thing.Top = hit.Position;
+                            highest = Math.Max(highest, high);
                             thing.Ground = true;
-                            thing.High = Math.Max(thing.High, Vector3D.Dot(hit.Position - frame.Origin, up));
                         }
 
                     Hits.Clear();
@@ -542,17 +547,18 @@ namespace WeatherSurfaces
             bool wades = false;
             foreach (One one in Order)
             {
-                Into(one.Hull);
+                bool given_ = Into(one.Hull);
                 foreach (Thing part in one.Parts)
                     Into(part);
-                if (takes != null && one.Hull.Placed && one.Hull.Body == null)
+                if (takes != null && given_ && one.Hull.Body == null)
                     takes.Add(one.What.EntityId);
             }
 
-            void Into(Thing thing)
+            // (False: there was no room for it, or it is not in the snow.)
+            bool Into(Thing thing)
             {
                 if (!thing.Placed || set.Many >= ThingsMost)
-                    return;
+                    return false;
                 var given = new CarveThing { Id = thing.Id, Whose = thing.Whose, At = thing.At, Leaves = thing.Leaves };
                 if (thing.Scale != 1f)
                 {
@@ -565,7 +571,7 @@ namespace WeatherSurfaces
                 if (thing.Body != null)
                 {
                     if (set.BonesMany + thing.Body.Many > BonesMost)
-                        return;
+                        return false;
                     given.First = set.BonesMany;
                     given.Many = thing.Body.Many;
                     given.Wades = wades = true;
@@ -575,6 +581,7 @@ namespace WeatherSurfaces
                 else
                     given.Skin = thing.Mould.Skin;
                 set.Things[set.Many++] = given;
+                return true;
             }
 
             if (wades)
@@ -725,7 +732,7 @@ namespace WeatherSurfaces
                 if (frame == null || thing.What.Closed)
                     return;
                 double low = Lowest(frame, thing, out _, out _, out _);
-                into.AppendLine("  " + name + " " + thing.Id + ", " + N(one.Off, "0") + " m off, " + N(one.Speed, "0.0") + " m/s: " + (!thing.Asked ? "ground not asked for" : !thing.Ground ? "no ground under it" : N(low - thing.High, "0.00") + " m over the ground")
+                into.AppendLine("  " + name + " " + thing.Id + ", " + N(one.Off, "0") + " m off, " + N(one.Speed, "0.0") + " m/s: " + (!thing.Asked ? "ground not asked for" : !thing.Ground ? "no ground under it" : N(low - thing.High(frame), "0.00") + " m over the ground")
                     + (thing.In ? ", may be in the snow" : "") + ", " + (thing.Body != null ? thing.Body.Many + " bones" : thing.Mould == null ? "no underside" : thing.Mould.Failed ? "NO TRIANGLES (" + thing.Mould.Name + ")" : !thing.Mould.OnCard ? "underside not ready" : thing.Mould.Skin.Many / 3 + " triangles, " + thing.Mould.Name)
                     + (thing.Placed ? ", given" : ""));
             }

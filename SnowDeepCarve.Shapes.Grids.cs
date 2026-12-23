@@ -83,7 +83,7 @@ namespace WeatherSurfaces
                     {
                         // Only what comes down to the ground.
                         SnowFrame frame = SnowDeep.Now;
-                        if (frame == null || !one.Hull.Asked || !one.Hull.Ground || Lowest(frame, one.Hull, out _, out _, out _) - one.Hull.High > Ready_)
+                        if (frame == null || !one.Hull.Asked || !one.Hull.Ground || Lowest(frame, one.Hull, out _, out _, out _) - one.Hull.High(frame) > Ready_)
                             continue;
                         if (!one.Single)
                             Turned(one, frame.Up);
