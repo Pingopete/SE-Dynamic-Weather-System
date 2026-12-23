@@ -178,15 +178,18 @@ namespace WeatherSurfaces
                     c.Dispatch(x, y, z);
                 }
 
-                // The maps of the other parts, whole, as they lie round the eye.
+                // The maps of the other parts, whole, as they lie round the eye, for a frame of measure that begins at `begins`.
+                Vector2 begins = Vector2.Zero;
                 void Give0()
                 {
+                    Vector2 about = new Vector2(eyeNow.X, eyeNow.Y) - begins;
+                    int fx = BitConverter.ToInt32(BitConverter.GetBytes(begins.X), 0), fy = BitConverter.ToInt32(BitConverter.GetBytes(begins.Y), 0);
                     void Slices(ComputeShader with, UnorderedAccessView into, int n, int slices, Func<int, float> cell, bool steps)
                     {
                         for (int k = 0; k < slices; k++)
                         {
                             float t = cell(k), by = steps ? 32f : 1f;
-                            var at = new[] { (int)(Math.Round(eyeNow.X / t / by) * by) - n / 2, (int)(Math.Round(eyeNow.Y / t / by) * by) - n / 2, k, 0, n, n, 0, 0 };
+                            var at = new[] { (int)(Math.Round(about.X / t / by) * by) - n / 2, (int)(Math.Round(about.Y / t / by) * by) - n / 2, k, 0, fx, fy, 0, 0 };
                             if (steps)
                                 squares[k] = new Vector4(at[0], at[1], t, 1f);
                             c.UpdateSubresource(at, partNumbers);
@@ -581,6 +584,57 @@ namespace WeatherSurfaces
                                 filled = false;
                                 say("  " + stand.Name + ", " + sky.Name + ", " + F(100f * depth, "0") + " cm: " + SnowDeepDraw.PatchCount + " patches; the sheet " + F(drawn, "0.000") + " ms, its shadow " + F(shaded, "0.000") + " (of it for one pixel in four " + F(half, "0.000")
                                     + "), the light through " + F(through, "0.000") + ", together " + F(drawn + shaded + through, "0.000") + "; heights: standing " + F(still, "0.000") + ", walking " + F(walk, "0.000") + ", running " + F(run, "0.000") + ", at 60 m/s " + F(fly, "0.000") + "; all anew, frame by frame: " + string.Join(" ", anew));
+                            }
+                        else if (what == "change")
+                            // The frame of measure laid anew, as every kilometre: nothing may be seen of it. The camera stands still; each frame's picture against the first.
+                            foreach (float depth in asked)
+                            {
+                                Vector3 at = eye + new Vector3(0f, 0f, depth);
+                                Placed(stand, sky, depth, at, to);
+                                Drawn(stand, sky, depth);
+                                Lit(sky, depth);
+                                Vector3[] first = LightCheck.Read(device, lit.Picture, wide, high);
+                                float key = Exposure(first, ReadFloats(depthPicture, wide, high, Format.R32_Typeless), sky.Key);
+                                SnowFrame had = snow;
+                                begins = new Vector2(37.313f, -21.747f);
+                                filled = false;
+                                Vector3 moved = new Vector3(begins.X, begins.Y, 0f);
+                                if (!SnowDeepDraw.Keep(device, c, had))
+                                    throw new InvalidOperationException("what was drawn could not be kept");
+                                Give0();
+                                snow = new SnowFrame
+                                {
+                                    Number = ++count, Laid = ++laid, Planet = 1, Middle = had.Middle, Origin = had.Out(moved), East = had.East, North = had.North, Up = had.Up, Shift = begins, Camera = had.Camera, Eye = at - moved, Seconds = 1f / 90f, Runs = 1f, View = had.View, Projection = had.Projection,
+                                    Sun = had.Sun, Wide = wide, Tall = high, Fade = 1f, Depth = 1f, Prints = 1f, Drifts = 1f, Light = strong, Far = farDial,
+                                };
+                                SnowDeepStubs.Fill(device, c, snow, "p");
+                                var said = new List<string>();
+                                for (int n = 0; n < 8; n++)
+                                {
+                                    WeatherSurfaces.SnowDeep.StepDrawing(device, c, snow);
+                                    snow.Number = ++count;
+                                    Drawn(stand, sky, depth);
+                                    Lit(sky, depth);
+                                    Vector3[] seen = LightCheck.Read(device, lit.Picture, wide, high);
+                                    double sum = 0.0;
+                                    int over = 0;
+                                    for (int k = 0; k < seen.Length; k++)
+                                    {
+                                        float d = Math.Abs(Level(seen[k]) - Level(first[k])) * key;
+                                        sum += Math.Min(d, 1f);
+                                        over += d > 0.05f ? 1 : 0;
+                                    }
+
+                                    said.Add((SnowDeepDraw.Holds ? "old " : "new ") + F(100.0 * sum / seen.Length, "0.0000") + "% (" + F(1e6 * over / seen.Length, "0") + ")");
+                                    if (n == 0 || n == 7)
+                                        Shown(seen, ReadFloats(depthPicture, wide, high, Format.R32_Typeless), sky, look, view, near, key, wide, high, Path.Combine(folder, "change-" + stand.Name + "-" + n + ".png"));
+                                }
+
+                                begins = Vector2.Zero;
+                                filled = false;
+                                SnowDeepDraw.Release();
+                                SnowDeepStubs.LetGo();
+                                say("  " + stand.Name + ", " + sky.Name + ", " + F(100f * depth, "0") + " cm, the frame of measure laid anew: frame by frame what is drawn, its mean change against before in % of white (and places in a million that change by over 5%): " + string.Join(", ", said));
                             }
                         else
                         {

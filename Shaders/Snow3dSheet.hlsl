@@ -6,7 +6,7 @@
 //   PSShade     its own shadow, and how much snow the light has to come through: for one pixel in four, into a picture of half the size.
 //   PSLay       that shadow, spread to every pixel by its depth, multiplied into the picture of where the sun (or the moon) reaches.
 //   PSThrough   the light through the snow, spread likewise, added to what is lit.
-// The one spare row: s_spare[1].x = the finest slice of the heights that is filled in (a fraction while a finer one comes in), yzw = the wind the shapes were cut by, as s_wind has it.
+// The one spare row: s_spare[1].x = the finest slice of the heights that is filled in (a fraction while a finer one comes in), yz = SnowFrame.Shift: the shapes in the open and the crust go by places so shifted, and lie as they lay when the frame of measure is laid anew.
 #include "SnowDeep.hlsli"
 #include "SnowPressed.hlsli"
 cbuffer Part : register(b1) { int4 part; int4 span_; };    // xy = first cell, z = slice; span_.xy: how many cells
@@ -50,31 +50,32 @@ float Snow(float2 p, float t)
     float2 drift = DriftEven(p);
     float deep = LiesEven(p);
     if (deep + drift.x < 0.0005) return 0.0;
-    float2 wind = s_spare[1].yz, w = float2(dot(p, wind), dot(p, float2(-wind.y, wind.x)));
-    float blows = s_spare[1].w;
-    // What fell, less where the wind has it away, and what it has carried up behind and before things.
+    float2 wind = dot(s_wind.xy, s_wind.xy) > 0.5 ? s_wind.xy : float2(1, 0), q = p + s_spare[1].yz, w = float2(dot(q, wind), dot(q, float2(-wind.y, wind.x)));
+    float blows = s_wind.z;
+    // What fell, less where the wind has it away, and what it has carried up behind and before things (which knows by itself how much there is to carry).
     float lies = deep * drift.y + drift.x;
     float open = lies;
 
     // Drifts in the open: long tails down the wind with a sharper lee side.
     w.y += SnowLumps(w / 7.0) * 1.3;
     float a = SnowLumps(w / float2(11.0, 3.6) + 5.0), more = SnowLumps(w / float2(5.0, 1.7) + 17.0);
-    float shape = (1.0 - sqrt(a * a + 0.01)) * (0.6 + 0.4 * SnowLumps(p / 21.0)) - 0.42 + 0.2 * more;
+    float shape = (1.0 - sqrt(a * a + 0.01)) * (0.6 + 0.4 * SnowLumps(q / 21.0)) - 0.42 + 0.2 * more;
     lies += min(deep * 1.15, 0.42) * shape * blows * Holds(1.7, t);
 
     // Ripples cut by the wind, in some places; others are smooth.
-    float cuts = smoothstep(-0.25, 0.45, SnowLumps(p / 3.7 + 3.0) + 0.35 * more), thick = saturate(lies / 0.08);
+    float cuts = smoothstep(-0.25, 0.45, SnowLumps(q / 3.7 + 3.0) + 0.35 * more), thick = saturate(lies / 0.08);
     if (t < 0.12)
     {
         float cut = SnowLumps(w / float2(1.5, 0.33) + 31.0);
         lies += 0.030 * (1.0 - sqrt(cut * cut + 0.006) - 0.55) * cuts * thick * blows * Holds(0.33, t) * saturate(1.0 - drift.x / (deep + 0.05));
     }
     if (t < 0.02)
-        lies += (0.0032 * SnowLumps(w / float2(0.11, 0.05)) * lerp(0.35, 1.0, cuts) * Holds(0.05, t) + 0.0012 * SnowLumps(p / 0.021) * Holds(0.021, t)) * thick;
+        lies += (0.0032 * SnowLumps(w / float2(0.11, 0.05)) * lerp(0.35, 1.0, cuts) * Holds(0.05, t) + 0.0012 * SnowLumps(q / 0.021) * Holds(0.021, t)) * thick;
     // (Never less than nothing, no edge where it comes to that, and nothing of all this where next to nothing lies.)
     lies = lerp(open, lies, saturate(deep / 0.03));
     lies = 0.5 * (lies + sqrt(lies * lies + 0.0001)) - 0.005;
-    return lies + SnowPressed(p, t, lies);
+    // (Pressed snow stays snow: a thin hard layer is left under a foot, or the smooth painted ground would look out with an edge round it.)
+    return max(lies + SnowPressed(p, t, lies), min(lies * 0.35, 0.018));
 }
 
 RWTexture2DArray<float> TopTo : register(u0);
@@ -90,7 +91,7 @@ RWTexture2DArray<float> TopTo : register(u0);
     [branch] if (lies > 0.002)
     {
         float s0, s1, s2, s3, even = SnowGroundHigh(p + float2(0.4, 0.15), s0) + SnowGroundHigh(p + float2(-0.15, 0.4), s1) + SnowGroundHigh(p - float2(0.4, 0.15), s2) + SnowGroundHigh(p - float2(-0.15, 0.4), s3);
-        if (min(min(s0, s1), min(s2, s3)) > 0.0) bed = lerp(mesh, max(0.25 * even, mesh - 0.6 * lies), saturate(lies / 0.10));
+        if (min(min(s0, s1), min(s2, s3)) > 0.0) bed = lerp(mesh, max(0.25 * even, mesh - 0.6 * lies), saturate(lies / 0.045));
     }
     // (Where the ground is not known there is no telling: a place well under everything, which the sheet has gone down from long before.)
     if (sure <= 0.0) mesh = bed = mesh - 0.2;
@@ -142,7 +143,9 @@ float3 SnowWay(float2 p, float far, float2 dx, float2 dy)
     [unroll] for (int k = 0; k < 2; k++)
     {
         float l = whole + k, t = SNOW_FINEST * exp2(l);
-        slope += (k == 0 ? 1.0 - next : next) * float2(Top(p + float2(t, 0), l) - Top(p - float2(t, 0), l), Top(p + float2(0, t), l) - Top(p - float2(0, t), l)) / (2.0 * t);
+        // (One and a half cells to each side, where each look is the mean of two: with one a steep rim goes in teeth.)
+        float d = 1.5 * t;
+        slope += (k == 0 ? 1.0 - next : next) * float2(Top(p + float2(d, 0), l) - Top(p - float2(d, 0), l), Top(p + float2(0, d), l) - Top(p - float2(0, d), l)) / (2.0 * d);
     }
     return normalize(float3(-slope, 1.0));
 }
@@ -164,8 +167,9 @@ Kept PSSheet(Drawn i)
             n = normalize(lerp(n, lies, ends));
         }
     }
-    float3 crust = SnowNormal.Sample(SnowRound, i.p.xy / 2.0).xyz * 2.0 - 1.0;
-    n = normalize(n + float3(-crust.x, crust.y, 0.0) * (0.45 * (1.0 - ends)) / max(crust.z, 0.3));
+    // (Read somewhat softer than it could be, and the fainter the farther: at its sharpest it flickers under a camera that walks.)
+    float3 crust = SnowNormal.SampleBias(SnowRound, i.p.xy / 2.0 + frac(s_spare[1].yz / 2.0), 0.8).xyz * 2.0 - 1.0;
+    n = normalize(n + float3(-crust.x, crust.y, 0.0) * ((1.0 - ends) * lerp(0.45, 0.2, saturate(far / 15.0))) / max(crust.z, 0.3));
     // What a hollow loses of the sky: how much higher it stands round about, at two distances.
     float shut = 0.0;
     float near_ = LevelAt(far);

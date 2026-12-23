@@ -3,6 +3,7 @@
 #   -What times      what each part takes on the card (alone, through card.ps1).
 #   -What walk       a walk along the track, one PNG a frame ($env:WS_DEEP_FRAMES).
 #   -What steady     each place held against itself in the picture before, as snow-light-check.ps1 does.
+#   -What change     the frame of measure laid anew under a camera that stands still: how much the picture changes.
 # Views: eye, prints, rims, wall, ship, crate, end, far. Skies: morning, noon, low-sun-ahead, low-sun-behind, evening, dusk, overcast, moonlight, lamp and the others of OverlayCheck.Snow.cs.
 # $env:WS_DEEP_WIND (0 to 1), WS_DEEP_WAY (degrees, where to), WS_DEEP_THROUGH (light through snow), WS_DEEP_FAR (the distance dial), WS_DEEP_FADE (how far the sheet has come up).
 # -Hardware only through docs-research/tools/night/card.ps1.

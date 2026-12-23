@@ -1,23 +1,24 @@
 
 // ---- added to SnowDeep.hlsl (the trial) for tools\snow3d-draw-check.ps1 (SnowDeepDrawCheck.cs): its made-up ground, drifts and blocks, handed to the 3D snow in the shape the contract has. Never used by the game.
+// (span_.xy: where the frame of measure begins, in the scene.)
 RWTexture2DArray<float2> GiveTwo : register(u1);
 RWTexture2D<float2> GiveDrift : register(u2);
 [numthreads(8, 8, 1)] void CSGiveGround(uint3 id : SV_DispatchThreadID)
 {
     int2 cell = part.xy + (int2)id.xy;
-    TopTo[int3(cell & 511, part.z)] = GroundMesh(((float2)cell + 0.5) * (0.05 * exp2((float)part.z)));
+    TopTo[int3(cell & 511, part.z)] = GroundMesh(((float2)cell + 0.5) * (0.05 * exp2((float)part.z)) + asfloat(span_.xy));
 }
 [numthreads(8, 8, 1)] void CSGiveMark(uint3 id : SV_DispatchThreadID)
 {
     int2 cell = part.xy + (int2)id.xy;
-    float2 p = ((float2)cell + 0.5) * (0.05 * exp2((float)part.z));
+    float2 p = ((float2)cell + 0.5) * (0.05 * exp2((float)part.z)) + asfloat(span_.xy);
     GiveTwo[int3(cell & 511, part.z)] = float2(length(p - float2(3.0, 24.0)) < 1.5 ? 0.0 : 1.0, 0.0);       // (a piece nobody knows, to see the snow run out round it)
 }
 float Roofed(float4 drift) { return lerp(smoothstep(0.02, 0.75, drift.z), 1.0, saturate(drift.x * 5.0)); }
 [numthreads(8, 8, 1)] void CSGiveLies(uint3 id : SV_DispatchThreadID)
 {
     int2 cell = part.xy + (int2)id.xy;
-    float2 p = ((float2)cell + 0.5) * (0.25 * exp2(2.0 * part.z));
+    float2 p = ((float2)cell + 0.5) * (0.25 * exp2(2.0 * part.z)) + asfloat(span_.xy);
     float4 drift = max(abs(p.x), abs(p.y)) < 31.0 ? Drift(p) : float4(0, 1, 1, 0);
     float deep = d_wind.w, steep = saturate((GroundWay(p).z - 0.70) / 0.12);
     GiveTwo[int3(cell & 255, part.z)] = float2(deep * steep * clamp(1.0 + 2.2 * drift.w / (deep + 0.1), 0.4, 1.8) * Roofed(drift), 0.8);
@@ -25,9 +26,9 @@ float Roofed(float4 drift) { return lerp(smoothstep(0.02, 0.75, drift.z), 1.0, s
 [numthreads(8, 8, 1)] void CSGiveDrift(uint3 id : SV_DispatchThreadID)
 {
     int2 cell = part.xy + (int2)id.xy;
-    float2 p = ((float2)cell + 0.5) * DRIFT_CELL;
+    float2 p = ((float2)cell + 0.5) * DRIFT_CELL + asfloat(span_.xy);
     float4 drift = max(abs(p.x), abs(p.y)) < 31.0 ? Drift(p) : float4(0, 1, 1, 0);
-    GiveDrift[cell & 511] = float2(drift.x * Roofed(drift), drift.y);
+    GiveDrift[cell & 511] = float2(min(drift.x, d_wind.w * 2.6) * Roofed(drift), drift.y);
 }
 // What the game's shadow maps give: where the sun gets past the blocks.
 float4 PSClear(float4 at : SV_Position) : SV_Target
