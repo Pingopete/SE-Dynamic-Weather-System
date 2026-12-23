@@ -36,7 +36,9 @@ namespace WeatherSurfaces
     /// </summary>
     internal static unsafe partial class OverlayCheck
     {
-        private const int Wide = 640, Tall = 360, Solids = 3, Glasses = 2;
+        // (WS_OVERLAY_FINER: so many times as many pixels each way; for what is too fine for small pictures and left out of them, such as rings of rain in puddles.)
+        private static readonly int Finer = int.TryParse(Environment.GetEnvironmentVariable("WS_OVERLAY_FINER"), out int finer) ? finer : 1, Wide = 640 * Finer, Tall = 360 * Finer;
+        private const int Solids = 3, Glasses = 2;
 
         // The most a number may differ where the two are to be the same but for the compiler having put a sum together in
         // another order: under a quarter of one step of the 8-bit surfaces the game keeps these in.
@@ -475,6 +477,8 @@ namespace WeatherSurfaces
             bool drops = Drops(test);
             Vector3D eye = Vector3D.Transform(view.Camera, frame.Entries[2].WorldInv);
             ShelterFeed.Pretend(drops ? 2 : -1, (Vector3)eye, (Vector3)(frame.Entries[2].Offset / frame.Entries[2].Scale), level, drops ? 0.85f * ago : 0f, drops ? 0.8f * ago : 0f, Loose(test));
+            // (Rings in puddles come on over seconds in the game: here at once, as hard as it rains in the scene. None unless the settings have them.)
+            Ripples.TestRain = level;
             fixed (float* f = made)
             {
                 ShelterFeed.Fill(f, frame, view.Camera, true, 0.01f);
