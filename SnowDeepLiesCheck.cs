@@ -13,7 +13,7 @@ using Device = SharpDX.Direct3D11.Device;
 namespace WeatherSurfaces
 {
     /// <summary>3D snow, the depth outside the game (tools\snow3d-lies-check.ps1): the rule for one place, days of the real weather over a planet's ground, the map on the card. Nothing in the game calls this.</summary>
-    internal static class SnowDeepLiesCheck
+    internal static partial class SnowDeepLiesCheck
     {
         private static bool _right;
         private static Action<string> _say;
@@ -34,6 +34,7 @@ namespace WeatherSurfaces
             {
                 if (one == "rule") Rule();
                 if (one == "card") Card(hardware);
+                if (one == "blocks") Blocks(hardware);
                 if (one == "days") WeatherMap.SnowDays(more, say, Expect);
             }
 
@@ -198,7 +199,7 @@ namespace WeatherSurfaces
                 Expect("none under a roof, all of it three metres outside", under[0] + under[1] + under[2] + under[3] == 0f && under[4] > 0.2f && under[5] > 0.2f, string.Join(" ", under.Select(v => F(100 * v))) + " cm");
                 Expect("a grid that is only passing takes none away", young.All(v => v > 0.2f), string.Join(" ", young.Select(v => F(100 * v))) + " cm");
                 // The frame of measure laid anew, a little aside and turned: the whole map in that frame, the snow where it was, by the table of the frame before.
-                FallShadow.Release();
+                FallShadow.Made = null; FallShadow.Release();
                 var third = new GroundRecord.DeepTable { Frame = frame, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 3, Lies = new Vector4[41 * 41 * 16] };
                 for (int n = 0; n < third.Lies.Length; n++) { float deep = 0.1f + 0.012f * (n / 16 % 41) + 0.004f * (n / 16 / 41); third.Lies[n] = new Vector4(deep, 1f, 0.8f, deep); }
                 SnowDeepLies.TestHand(third);
@@ -321,6 +322,7 @@ namespace WeatherSurfaces
             map.ConditionsNowFor();
             PlanetFrame planets = Planets.Now;
             GroundRecord.Reset();
+            bool hidden = plan.Number("hidden", 0f) > 0f;
             var store = new GroundRecord.Store { Key = planets.Sky.Key, Radius = planets.Sky.Radius };
             GroundSurvey survey = GroundSurvey.Of(store.Key);
             if (survey == null) { expect("the planet's ground is there", false, ""); return; }
@@ -343,7 +345,7 @@ namespace WeatherSurfaces
                 PlanetFrame frame = Planets.Now;
                 var ask = new GroundRecord.Ask { Store = store, Player = store.Player + Math.Min(more, 10.0), Planet = store.Planet + more, Camera = camera, Far = store.Radius + 600.0, LowRadius = frame.LowGround, MinRadius = Math.Min(frame.Sky.MinRadius, frame.LowGround), MaxRadius = frame.Sky.MaxRadius, Near = GroundRecord.NearMost };
                 GroundRecord.Settle(ask);
-                ask.Deep = plan.Number("off", 0f) <= 0f;
+                ask.Deep = plan.Number("off", 0f) <= 0f; ask.Shown = !hidden;
                 long began = System.Diagnostics.Stopwatch.GetTimestamp();
                 GroundRecord.DeepTook = 0.0;
                 GroundRecord.PassNow(ask);
@@ -376,7 +378,7 @@ namespace WeatherSurfaces
                 SnowDeepLies.TableTook = 0.0;
                 var ask = new GroundRecord.Ask { Store = store, Player = store.Player + 0.5, Planet = store.Planet + 0.5, Camera = camera, Far = there.LowGround + 300.0, LowRadius = there.LowGround, MinRadius = Math.Min(there.Sky.MinRadius, there.LowGround), MaxRadius = there.Sky.MaxRadius, Near = GroundRecord.NearMost };
                 GroundRecord.Settle(ask);
-                ask.Deep = plan.Number("off", 0f) <= 0f;
+                ask.Deep = plan.Number("off", 0f) <= 0f; ask.Shown = !hidden;
                 GroundRecord.PassNow(ask);
                 if (n > 0 && SnowDeepLies.TableTook > 0.0) { table += SnowDeepLies.TableTook; tables++; }
             }
@@ -436,6 +438,8 @@ namespace WeatherSurfaces
             byte[] kept = GroundRecord.Pack(store, store.Player, store.Planet);
             GroundRecord.Store again = GroundRecord.Unpack(kept, store.Player, store.Planet, out string why);
             byte[] twice = again != null ? GroundRecord.Pack(again, again.Player, again.Planet) : null;
+            using (var sums = System.Security.Cryptography.SHA256.Create())
+                say("  the whole record with the depth: " + BitConverter.ToString(sums.ComputeHash(kept), 0, 8) + (hidden ? " (the 3D snow switched off all the time)" : " (the 3D snow switched on all the time)"));
             store.Deep = null;
             foreach (GroundRecord.Square one in store.Squares) one.Deep = null;
             byte[] without = GroundRecord.Pack(store, store.Player, store.Planet);
@@ -495,6 +499,7 @@ namespace WeatherSurfaces
             var blocks = new FallShadow.Blocks { Cells = roof.Cells, X = dims.X, Y = dims.Y, Z = dims.Z };
             FallShadow.State state = StateOf(new[] { roof }, blocks, frame.Camera, -frame.Up * 8f);
             state.Grids[0].Stands = stands;
+            FallShadow.Made = state;
             FallShadow.Send(device, context, state);
         }
     }

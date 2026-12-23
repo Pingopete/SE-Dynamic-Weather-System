@@ -24,7 +24,8 @@ RWTexture2DArray<uint> SnowStandsTo : register(u1); // SNOW_STANDS_* (SnowDeep.h
 #define LIES_UP 16.0
 #define LIES_STEP 32.0
 
-// How open a place on the ground is straight up, past the grids that stand there. One that is only passing over does not count, and one that has come down counts by how long ago (fallStands).
+// How open a place on the ground is straight up, past the grids that stand there; one that is only passing over does not count. And how long that which covers any of it has stood, 0 to 1 (fallStands).
+static float LiesSince;
 float LiesOpen(float3 from)
 {
     float open = 1.0;
@@ -35,11 +36,15 @@ float LiesOpen(float3 from)
         {
             float3 up = FallTurned(e, s_up.xyz);
             up /= max(max(abs(up.x), max(abs(up.y), abs(up.z))), 1e-6);
-            open *= 1.0 - fallStands[e].w * FallSolidOnLine(e, FallInCells(e, from), up, 0.0, 1e5);
+            float shut = FallSolidOnLine(e, FallInCells(e, from), up, 0.0, 1e5);
+            open *= 1.0 - shut;
+            if (shut > 0.0) LiesSince = max(LiesSince, fallStands[e].w);
         }
     }
     return open;
 }
+// (A post or a rail that lets half of it by takes little away.)
+float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
 
 [numthreads(8, 8, 1)] void CSSnowLies(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
 {
@@ -84,13 +89,37 @@ float LiesOpen(float3 from)
         depth *= max(1.0 + 0.14 * SnowLumps(q / 23.0 + 7.7) + 0.10 * SnowLumps(q / 6.1 + 3.1) + (t < 2.0 ? 0.06 * SnowLumps(q / 2.2 + 5.3) : 0.0), 0.4);
 
         float open = 1.0;
-        // Under a roof none, and it runs out just before the edge of one, not after.
+        // Where something really covers the ground there is none, and it does not stand upright round that: the slope the trails' walls have too (Snow3dCarve), 82 degrees in settled snow and about 60 in new.
         [branch] if (fallHead.x > 0.5)
         {
             float3 from = SnowFromCamera(float3(p, high + 0.12));
             float side = max(0.35, 0.4 * t);
             float3 a = s_east.xyz * side, b = s_north.xyz * side;
-            open = smoothstep(0.55, 1.0, (LiesOpen(from) + LiesOpen(from + a) + LiesOpen(from - a) + LiesOpen(from + b) + LiesOpen(from - b)) * 0.2);
+            LiesSince = 0.0;
+            float leans = lerp(6.0, 1.75, saturate(fresh)) / depth, here = LiesOpen(from);
+            open = here;
+            [branch] if (here > 0.0)
+            {
+                // Straight round it. Where all of what is not closed lets only half by it is a grating, and as good as a floor; a rail has open air beside it.
+                float sum = LiesClear(here), all = here, some = 1.0;
+                [unroll] for (int k = 0; k < 4; k++)
+                {
+                    float by = LiesOpen(from + (k < 2 ? a : b) * (k & 1 ? 1.0 : -1.0));
+                    sum += LiesClear(by);
+                    all += by;
+                    some += by > 0.0 ? 1.0 : 0.0;
+                }
+                open = saturate(sum * 0.25 - 0.25) * smoothstep(0.52, 0.72, all / some);
+                [loop] for (float r = side + 0.25; r * leans < 1.0 && r < 1.2 && t < 1.0; r += 0.25)
+                    [unroll] for (int w8 = 0; w8 < 8; w8++)
+                    {
+                        float2 way = w8 & 4 ? float2(0.924, 0.383) : float2(0.383, 0.924);
+                        way = way * float2(w8 & 1 ? 1.0 : -1.0, w8 & 2 ? 1.0 : -1.0) * r;
+                        open = min(open, LiesClear(LiesOpen(from + s_east.xyz * way.x + s_north.xyz * way.y)) + r * leans);
+                    }
+            }
+
+            open = lerp(1.0, open, LiesSince);
         }
 
         // What stood here until now, if anybody knows: this map, that of the frame of measure before, or roughly the coarser slice.
@@ -99,7 +128,12 @@ float LiesOpen(float3 from)
         {
             float2 before = l_was.xy + p.x * l_wasWays.xy + p.y * l_wasWays.zw;
             [branch] if (l_was.w > 0.5) { if (SnowOut(p, SNOW_LIES_CELLS, t) < 0.97) had = SnowStoodAt.Load(int4((int2)floor(before / t) & (SNOW_LIES_CELLS - 1), slice, 0)); }
-            else if (slice < SNOW_LIES_SLICES - 1) had = SnowStandsTo[int3((int2)floor(p / SNOW_LIES_CELL(slice + 1)) & (SNOW_LIES_CELLS - 1), slice + 1)];
+            else if (slice < SNOW_LIES_SLICES - 1)
+            {
+                // (Of that only its holes: how far a cover reaches is better seen from here.)
+                had = SnowStandsTo[int3((int2)floor(p / SNOW_LIES_CELL(slice + 1)) & (SNOW_LIES_CELLS - 1), slice + 1)];
+                if (SnowStandsHow(had) != SNOW_STANDS_HOLE) had = 0u;
+            }
         }
         uint was = SnowStandsHow(had);
         if (((how & 4u) && was == SNOW_STANDS_HOLE) || ((how & 8u) && was == SNOW_STANDS_COVERED)) was = 0u;

@@ -37,7 +37,7 @@ namespace WeatherSurfaces
     ///
     /// Two threads: the game's does all of the looking at blocks, the drawing one takes a finished picture (Hand).
     /// </summary>
-    internal static class RainStops
+    internal static partial class RainStops
     {
         public const int Most = 6;                      // grids at a time (the shader has room for as many)
         public const int Parts = 4;                     // parts to a cell, each way: 64 to a cell, one bit each

@@ -13,15 +13,12 @@ namespace WeatherSurfaces
     {
         private const string GameAt = @"H:\SteamLibrary\steamapps\common\SpaceEngineers\";
 
-        private static void Models()
+        // Whether the game's own files are to be had; its classes can read them from then on.
+        internal static bool GameFiles()
         {
             string content = GameAt + "Content";
             if (!System.IO.Directory.Exists(content))
-            {
-                _say("  the game's own models: not looked at (no game found at " + GameAt + ")");
-                return;
-            }
-
+                return false;
             Type log = typeof(VRage.Utils.MyLog);
             System.Reflection.PropertyInfo standard = log.GetProperty("Default");
             if (standard.GetValue(null) == null)
@@ -32,6 +29,18 @@ namespace WeatherSurfaces
             }
 
             VRage.FileSystem.MyFileSystem.Init(content, System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ws-snow-prints"), "Mods", null, null);
+            return true;
+        }
+
+        private static void Models()
+        {
+            if (!GameFiles())
+            {
+                _say("  the game's own models: not looked at (no game found at " + GameAt + ")");
+                return;
+            }
+
+            string content = GameAt + "Content";
             foreach (string who in new[] { @"Models\Characters\Astronaut\SE_astronaut.mwm", @"Models\Characters\Astronaut\Female\SE_astronaut.mwm" })
                 Body(who);
             foreach (string name in new[] { @"Large\Wheel1x1", @"Large\Wheel3x3", @"Large\Wheel5x5", @"Small\Wheel1x1", @"Small\Wheel3x3", @"Small\Wheel5x5", @"Small\OffroadWheel3x3" })
