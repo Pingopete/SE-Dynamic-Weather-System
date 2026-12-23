@@ -567,14 +567,23 @@ WetMade PSWet(WetSeen i)
 
                 FallShadow.State asMade = scene.State;
                 Vector3 lasting = asMade.Goes[FallShadow.Lasting];
-                _wetChanges = other => asMade.Goes[FallShadow.Lasting] = other ? new Vector3(-lasting.X, lasting.Y, lasting.Z) : lasting;
-                // (What has been summed of the rain, as it is after some minutes of it. Not where another overlay is held against this to the last byte.)
-                for (int n = 0; n < 60 && !_standing && (time || was == null); n++)
+                // What has been summed of the rain, as it is after some minutes of it. Not where another overlay is held against this to the last byte.
+                void Sum()
                 {
-                    FallShadow.Send(device, context, scene.State);
-                    for (int k = 0; k < 40; k++)
-                        WetField.Step(device, scene.State, scene.State.Count, 0.5f, true, 600f);
+                    for (int n = 0; n < 60 && !_standing && (time || was == null); n++)
+                    {
+                        FallShadow.Send(device, context, scene.State);
+                        for (int k = 0; k < 40; k++)
+                            WetField.Step(device, scene.State, scene.State.Count, 0.5f, true, 600f);
+                    }
                 }
+                // (The sum goes over to the other wind as well: by itself it stands still, and nothing would change on the blocks.)
+                _wetChanges = other =>
+                {
+                    asMade.Goes[FallShadow.Lasting] = other ? new Vector3(-lasting.X, lasting.Y, lasting.Z) : lasting;
+                    Sum();
+                };
+                Sum();
                 if (WetField.Count > 0)
                     Say("  summed for " + WetField.Count + " grids, " + N(WetField.Bytes / 1048576.0, "0.0") + " MB");
                 if (_standing)
