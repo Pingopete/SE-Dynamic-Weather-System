@@ -712,6 +712,13 @@ namespace WeatherSurfaces
         /// <summary>`/ws snow test`: what could not be measured outside the game, into a file; the answer says where. Game thread.</summary>
         public static string Test()
         {
+            string path = System.IO.Path.Combine(ShaderInstaller.DataDir, "snow3d-test.txt");
+            System.IO.File.WriteAllText(path, Tell());
+            return (Now == null ? Status + " " : "") + "Written to " + path + ".";
+        }
+
+        internal static string Tell()
+        {
             var said = new StringBuilder();
             said.AppendLine("3D snow, test in the game, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
             said.AppendLine(Status);
@@ -733,9 +740,7 @@ namespace WeatherSurfaces
                 catch (Exception ex) { said.AppendLine("FAILED: " + ex.Message); }
             }
 
-            string path = System.IO.Path.Combine(ShaderInstaller.DataDir, "snow3d-test.txt");
-            System.IO.File.WriteAllText(path, said.ToString());
-            return (frame == null ? Status + " " : "") + "Written to " + path + ".";
+            return said.ToString();
         }
 
         private static string Three(Vector3 v) => v.X.ToString("0.00", CultureInfo.InvariantCulture) + " " + v.Y.ToString("0.00", CultureInfo.InvariantCulture) + " " + v.Z.ToString("0.00", CultureInfo.InvariantCulture);
