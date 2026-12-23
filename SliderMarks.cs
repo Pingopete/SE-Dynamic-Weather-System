@@ -5,8 +5,8 @@ namespace WeatherSurfaces
     /// scale. Half of the outcomes lie between the inner pair, 95 in 100 between the outer. Only the sliders that move the middle of something
     /// which falls out unequally from one time or place to the next have them.
     ///
-    /// The weather cannot be run for days to draw a menu, so the numbers were counted beforehand: over 100 to 200 hours of the weather model on the game's
-    /// EarthLike at each of the values in a table, each divided by the middle outcome at 1 (tools\marks-count.ps1; tools\marks-check.ps1 holds these
+    /// The weather cannot be run for days to draw a menu, so the numbers were counted beforehand: over 40 to 60 hours of the weather model on the game's
+    /// EarthLike at the slider's 0, 0.5, 1, 2 and 3 (what the model is given there stands first in a row: SettingCurve), each divided by the middle outcome at 1 (tools\marks-count.ps1; tools\marks-check.ps1 holds these
     /// tables against the model). A cell's life needs no counting: it is drawn evenly from 0.75 to 1.25 of the middle one (CellRule.Put).
     /// </summary>
     internal sealed class SliderMarks
@@ -18,46 +18,40 @@ namespace WeatherSurfaces
 
         private static float[] Row(float at, float outerLow, float innerLow, float innerHigh, float outerHigh) => new[] { at, outerLow, innerLow, innerHigh, outerHigh };
 
-        /// <summary>How many lows there are on the planet at a time. (Past 2 there are no more: no room.)</summary>
+        /// <summary>How many lows there are on the planet at a time. (They share the warmth and the water they live on: half the chances leave two thirds of them, and twice the chances make a third more.)</summary>
         public static readonly SliderMarks LowsLikely = new SliderMarks(
             Row(0f, 0f, 0f, 0f, 0f),
-            Row(0.25f, 0.08f, 0.20f, 0.28f, 0.36f),
-            Row(0.5f, 0.28f, 0.44f, 0.56f, 0.72f),
-            Row(1f, 0.72f, 0.88f, 1.12f, 1.28f),
-            Row(1.5f, 1.32f, 1.48f, 1.68f, 1.80f),
-            Row(2f, 1.72f, 1.88f, 2.08f, 2.28f),
-            Row(2.5f, 1.72f, 1.92f, 2.16f, 2.36f),
-            Row(3f, 1.72f, 1.92f, 2.16f, 2.36f));
+            Row(0.5f, 0.41f, 0.59f, 0.71f, 0.94f),
+            Row(1f, 0.65f, 0.88f, 1.12f, 1.41f),
+            Row(1.41f, 0.88f, 1.06f, 1.41f, 1.65f),
+            Row(2f, 0.88f, 1.18f, 1.41f, 1.65f));
 
         /// <summary>How wide one low gets.</summary>
         public static readonly SliderMarks LowsSize = new SliderMarks(
             Row(0f, 0f, 0f, 0f, 0f),
-            Row(0.25f, 0.09f, 0.14f, 0.25f, 0.70f),
-            Row(0.5f, 0.19f, 0.39f, 0.82f, 1.23f),
-            Row(1f, 0.43f, 0.77f, 1.31f, 2.17f),
-            Row(1.5f, 0.62f, 1.03f, 1.85f, 3.05f),
-            Row(2f, 0.79f, 1.32f, 2.41f, 4.02f),
-            Row(3f, 1.13f, 1.82f, 3.52f, 6.46f));
+            Row(0.4f, 0.29f, 0.4f, 0.63f, 1.02f),
+            Row(0.63f, 0.34f, 0.53f, 0.87f, 1.52f),
+            Row(1f, 0.53f, 0.79f, 1.28f, 2.01f),
+            Row(1.48f, 0.79f, 1.11f, 1.93f, 3.11f),
+            Row(2.2f, 0.92f, 1.74f, 2.81f, 5.96f));
 
         /// <summary>How hard one low blows at its strongest.</summary>
         public static readonly SliderMarks LowsStrength = new SliderMarks(
             Row(0f, 0f, 0f, 0f, 0f),
-            Row(0.25f, 0.09f, 0.17f, 0.34f, 0.57f),
-            Row(0.5f, 0.19f, 0.36f, 0.67f, 1.14f),
-            Row(1f, 0.41f, 0.74f, 1.34f, 2.23f),
-            Row(1.5f, 0.60f, 1.10f, 2.07f, 3.62f),
-            Row(2f, 0.79f, 1.50f, 2.85f, 4.86f),
-            Row(3f, 1.25f, 2.31f, 4.41f, 7.84f));
+            Row(0.35f, 0.09f, 0.27f, 0.52f, 0.86f),
+            Row(0.59f, 0.13f, 0.42f, 0.81f, 1.42f),
+            Row(1f, 0.27f, 0.67f, 1.31f, 2.25f),
+            Row(1.48f, 0.33f, 1.02f, 1.98f, 3.18f),
+            Row(2.2f, 0.62f, 1.44f, 3.31f, 5.47f));
 
         /// <summary>How hard it blows at a place, over all places and hours.</summary>
         public static readonly SliderMarks Wind = new SliderMarks(
             Row(0f, 0f, 0f, 0f, 0f),
-            Row(0.25f, 0.03f, 0.16f, 0.33f, 0.60f),
-            Row(0.5f, 0.06f, 0.31f, 0.65f, 1.19f),
-            Row(1f, 0.12f, 0.62f, 1.28f, 2.27f),
-            Row(1.5f, 0.20f, 0.94f, 1.91f, 3.26f),
-            Row(2f, 0.29f, 1.25f, 2.53f, 4.19f),
-            Row(3f, 0.49f, 1.99f, 3.83f, 6.27f));
+            Row(0.3f, 0.04f, 0.2f, 0.43f, 0.93f),
+            Row(0.55f, 0.08f, 0.36f, 0.8f, 1.76f),
+            Row(1f, 0.13f, 0.6f, 1.38f, 2.84f),
+            Row(1.34f, 0.17f, 0.8f, 1.85f, 3.7f),
+            Row(1.8f, 0.24f, 1.06f, 2.48f, 5.17f));
 
         /// <summary>How long one cloud lives: as likely anything between three quarters of the middle life and five quarters.</summary>
         public static readonly SliderMarks CellLife = new SliderMarks(

@@ -730,7 +730,7 @@ namespace WeatherSurfaces
 
             AddSubtitle(ref y, "Lows, the great storms");
             AddSlider(ref y, "Lows (x)", 0f, 3f, 2, () => WeatherState.ModelLowsLikely, v => WeatherState.ModelLowsLikely = v, 1f, null,
-                "How many lows there are: wide grey cloud with hours of rain or snow.\n0: none. 3: twice as many.");
+                "How many lows there are: wide grey cloud with hours of rain or snow.\n0: none. 3: a third more, for they share the same warmth and water.");
             Marked(SliderMarks.LowsLikely, nameof(WeatherState.ModelLowsLikely));
             AddSlider(ref y, "Low size (x)", 0f, 3f, 2, () => WeatherState.ModelLowsSize, v => WeatherState.ModelLowsSize = v, 1f, null,
                 "How wide each low and its rain is.\n0: less than half as wide. 3: over twice as wide, and fewer.");
