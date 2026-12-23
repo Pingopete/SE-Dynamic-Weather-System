@@ -164,8 +164,9 @@ Kept PSSheet(Drawn i)
             n = normalize(lerp(n, lies, ends));
         }
     }
-    float3 crust = SnowNormal.Sample(SnowRound, i.p.xy / 2.0 + frac(s_spare[1].yz / 2.0)).xyz * 2.0 - 1.0;
-    n = normalize(n + float3(-crust.x, crust.y, 0.0) * (0.45 * (1.0 - ends)) / max(crust.z, 0.3));
+    // (Read somewhat softer than it could be, and the fainter the farther: at its sharpest it flickers under a camera that walks.)
+    float3 crust = SnowNormal.SampleBias(SnowRound, i.p.xy / 2.0 + frac(s_spare[1].yz / 2.0), 0.8).xyz * 2.0 - 1.0;
+    n = normalize(n + float3(-crust.x, crust.y, 0.0) * ((1.0 - ends) * lerp(0.45, 0.2, saturate(far / 15.0))) / max(crust.z, 0.3));
     // What a hollow loses of the sky: how much higher it stands round about, at two distances.
     float shut = 0.0;
     float near_ = LevelAt(far);
