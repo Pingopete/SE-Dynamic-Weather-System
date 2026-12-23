@@ -1,12 +1,14 @@
 # The splashes of rain, outside the game (Splashes.Test.cs): a made-up yard with a wall, a slope, a roof on posts, a room with windows and a slab of rock on level ground.
-#   -What  count+place+maps+still+panes+leaves+time+pictures+look, any of them, joined by +.   -Hardware  on the graphics card (never while the game runs; through card.ps1).
+#   -What  count+place+maps+still+panes+leaves+angles+time+pictures+look+facing, any of them, joined by +.   -Hardware  on the graphics card (never while the game runs; through card.ps1).
+#   angles: how much of each splash is left by the angle its surface is seen at, against what the controls say.  facing: the same splashes at several settings of brightness, opacity and angle fade.
+#   -Text <file>  another text of Splashes.hlsl in place of the build's own, to hold two of them side by side
 #   -Only yard+deck  only those pictures; -Wide pixels; -Tag on the end of their names; -Shown  how bright the picture is made (0: as bright as the day needs)
 # The last line is SPLASH CHECK PASSED or SPLASH CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Out = "docs-splash",
-    [string]$What = "count+place+maps+still+panes+leaves",
+    [string]$What = "count+place+maps+still+panes+leaves+angles",
     [string]$Only = "",
     [string]$Tag = "",
     [float]$Wide = 1920,
@@ -14,6 +16,7 @@ param(
     [float]$Times = 60,
     [string[]]$Set = @(),
     [string]$SettingsFile = "",
+    [string]$Text = "",
     [switch]$Hardware
 )
 $PrivateCache = $true
@@ -74,6 +77,10 @@ foreach ($pair in (($Set -join ",") -split "," | Where-Object { $_ })) {
 
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
+if ($Text) {
+    $read = $plugin.GetType("WeatherSurfaces.ShaderText").GetField("Read", $all).GetValue($null)
+    $read["`nSplashes.hlsl"] = [IO.File]::ReadAllText((Resolve-Path $Text).Path)
+}
 $sky = $plugin.GetType("WeatherSurfaces.Sky")
 function Put($name, $value) { $sky.GetField($name, $all).SetValue($null, $value) }
 if ($sky.GetField("TestRain", $all).GetValue($null) -le 0) { Put "TestRain" ([float]1) }

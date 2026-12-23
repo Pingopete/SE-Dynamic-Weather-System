@@ -1251,7 +1251,7 @@ namespace WeatherSurfaces
             AddSlider(ref y, "Splash opacity", 0f, 1f, 2, () => WeatherState.SplashOpacity, v => WeatherState.SplashOpacity = v, 1f, null,
                 "How solid splashes are. Lower: more see-through.");
             AddSlider(ref y, "Splash angle fade", 0f, 3f, 2, () => WeatherState.SplashFacing, v => WeatherState.SplashFacing = v, 1f, null,
-                "Fades splashes on surfaces you look straight at, such as walls. 0: no fade. Higher: fades at more angles.");
+                "Fades splashes on surfaces you look straight at. Walls fade almost fully, the ground at your feet by half. 0: no fade. Higher: more, and at more angles.");
 
             AddSection(ref y, "Rain curtains");
             AddSlider(ref y, "Shower edge", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 15.4933f, null,

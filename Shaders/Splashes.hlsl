@@ -278,11 +278,16 @@ bool SplashAt(Splash s, out float3 at, out float3 faces)
 }
 
 // How much of a splash is left to see on a surface that is looked at so squarely (`flat`: 1 straight on, 0 along it). Along a deck all of it; straight at a wall next to nothing,
-// for there the ring is a full circle and nothing stands up from the wall. At 1: 91 % at 60 degrees from straight on, 66 % at 45, 32 % at 30, 14 % at 20, 4 % straight on.
-float SplashFacing(float flat)
+// for there the ring is a full circle and nothing stands up from the wall. On a wall, with the control at 1, by the degrees from straight on: 98 % at 75, 78 % at 60, 34 % at 45, 7 % at 30, 4 % straight on
+// (it goes so far to the sides that a wall one stands before fades from end to end, and not in its middle alone).
+// `level`: how nearly the surface lies level, facing up. What lies level gets the rain full on, and half of its splashes are left when one looks straight down at one's own feet, 82 % at 45 degrees: with
+// as few as on a wall a bare round patch went about with whoever looked down. The control is a power of the whole: at 2 it takes away twice over what it does at 1, and near 0 next to nothing.
+float SplashFacing(float flat, float level)
 {
     float square = flat * flat;
-    return splashShows.x > 0.0 ? lerp(0.04, 1.0, pow(max(1.0 - square * square, 1e-4), 1.5 * splashShows.x)) : 1.0;
+    level *= level;
+    level *= level;
+    return splashShows.x > 0.0 ? pow(lerp(lerp(0.04, 0.5, level), 1.0, pow(max(1.0 - square * square, 1e-4), lerp(4.0, 1.5, level))), splashShows.x) : 1.0;
 }
 
 SplashSeen VSSplash(uint id : SV_VertexID)
@@ -313,8 +318,13 @@ SplashSeen VSSplash(uint id : SV_VertexID)
     if (solid < v.z - near || (!pane && solid > v.z + near))
         return o;
 
+    // How much of it is to be seen? (Under this the picture drops it pixel by pixel.)
+    float flat = saturate(abs(square) / max(length(v), 1e-3)), left = SplashFacing(flat, saturate(dot(faces, fallsUp.xyz))) * splashShows.y;
+    if (left <= 0.004)
+        return o;
+
     // Its shape on the picture: `rise` is the way its surface faces there. Not smaller than can be seen: a far one is a speck, the fainter for being drawn larger than it is.
-    float size = splashLook.x * (0.55 + 0.9 * chance * chance) * (pane ? 0.75 : 1.0), flat = saturate(abs(square) / max(length(v), 1e-3));
+    float size = splashLook.x * (0.55 + 0.9 * chance * chance) * (pane ? 0.75 : 1.0);
     float2 rise = out3.xy - here * out3.z;
     float tall = min(length(rise), 1.0);
     rise = tall > 1e-3 ? normalize(rise) : float2(0.0, 1.0);
@@ -328,8 +338,8 @@ SplashSeen VSSplash(uint id : SV_VertexID)
     o.on = float3(on, v.z);
     o.light = float4(f16tof32(s.light & 0xFFFF), f16tof32(s.light >> 16), f16tof32(s.more & 0xFFFF), f16tof32(s.more >> 16) * fainter * (pane && square > 0.0 ? 0.8 : 1.0));     // (from behind it is seen through the pane)
     o.how = float4(t, max(flat, 0.12), tall, saturate((drawn / pixel - 2.5) / 5.0));
-    o.light.rgb *= splashShows.z;
-    o.own = float4(chance * 6.2831853, pixel / drawn, pane ? 1e9 : near + 2.0 * size, SplashFacing(flat) * splashShows.y);
+    o.light.rgb = min(o.light.rgb * splashShows.z, 60000.0);        // (brighter than that a pixel counts as broken and is left out: BadWeatherPixel)
+    o.own = float4(chance * 6.2831853, pixel / drawn, pane ? 1e9 : near + 2.0 * size, left);
     return o;
 }
 

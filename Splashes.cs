@@ -15,7 +15,7 @@ namespace WeatherSurfaces
         public static float Splashes = 1f;
         public static float SplashSize = 1f;
 
-        // How bright they are, times what their light comes to; how much of them is there, 0 to 1; and how much they fade the squarer the surface they are on is looked at, 0: not at all.
+        // How bright they are, times what their light comes to; how much of them is there, 0 to 1; and how much they fade the squarer the surface they are on is looked at, 0: not at all (what lies level fades less).
         public static float SplashBright = 1f;
         public static float SplashOpacity = 1f;
         public static float SplashFacing = 1f;
@@ -137,7 +137,7 @@ namespace WeatherSurfaces
         internal static float Many(in RainDrops.Wanted want)
         {
             // (Where the drops themselves are set to be seen through altogether there are none either; short of that a splash is a splash, however faint the drops are drawn.)
-            return want.ShelterView ? 0f : Math.Max(WeatherState.Splashes, 0f) * Math.Max(want.Many, 0f) * MathHelper.Clamp(1f - want.Flakes, 0f, 1f) * MathHelper.Clamp(want.Shown / 0.1f, 0f, 1f);
+            return want.ShelterView || WeatherState.SplashOpacity <= 0.004f ? 0f : Math.Max(WeatherState.Splashes, 0f) * Math.Max(want.Many, 0f) * MathHelper.Clamp(1f - want.Flakes, 0f, 1f) * MathHelper.Clamp(want.Shown / 0.1f, 0f, 1f);
         }
 
         /// <summary>
