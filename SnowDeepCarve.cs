@@ -53,7 +53,7 @@ namespace WeatherSurfaces
         public CarveSkin Skin;
         public Matrix Now, Then;        // from its own metres to the frame's; Then: where it was last carved (the same as Now if it is new here, or has jumped)
         public int First, Many;         // which of SnowDeepCarve.BonesNow and BonesThen, both in frame metres
-        public Vector3 Low, High;       // bounds of both places together, frame metres
+        public Vector3 Low, High;       // bounds of both places together, frame metres (of the corners of its box: somewhat more than it needs)
         public float Moved;             // how far any of it has gone since Then, metres, at the most
         public float Leaves;
         public bool Wades, New;
