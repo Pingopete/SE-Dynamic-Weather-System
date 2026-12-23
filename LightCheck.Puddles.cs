@@ -43,6 +43,7 @@ namespace WeatherSurfaces
             private Buffer _frame;
             public readonly int Wide, High;
             public bool Night, Was;
+            public bool HasWas => _lightWas != null;
             public Vector4 Rings, Roof;
             public Vector4 Ship;                    // x: how far along it is; y: 1 it is there
 
@@ -145,10 +146,10 @@ namespace WeatherSurfaces
             private MatrixD _look;
             private double _tanX, _tanY;
 
-            public void Look(Vector3D eye, double turned, double down, double wideAngle = 80.0)
+            public void Look(Vector3D eye, double turned, double down, double wideAngle = 80.0, double rolled = 0.0)
             {
                 Vector3D ahead = Vector3D.TransformNormal(new Vector3D(0.0, -Math.Sin(down), -Math.Cos(down)), MatrixD.CreateRotationY(turned));
-                _look = MatrixD.CreateWorld(eye, ahead, new Vector3D(0, 1, 0));
+                _look = MatrixD.CreateRotationZ(rolled) * MatrixD.CreateWorld(eye, ahead, new Vector3D(0, 1, 0));
                 _tanX = Math.Tan(wideAngle * Math.PI / 360.0);
                 _tanY = _tanX * High / Wide;
                 const double near = 0.05;
@@ -342,8 +343,26 @@ namespace WeatherSurfaces
             }
         }
 
+        // $env:WS_PUDDLE_SETTINGS: a copy of a settings.txt; what it says of how water mirrors is taken from there (sharp or soft, bright or dim), the rest is left as built in.
+        private static void WithSettings()
+        {
+            string file = Environment.GetEnvironmentVariable("WS_PUDDLE_SETTINGS");
+            if (string.IsNullOrEmpty(file))
+                return;
+            float Of(string name, float otherwise)
+            {
+                string line = File.ReadAllLines(file).LastOrDefault(l => l.StartsWith(name + "=", StringComparison.Ordinal));
+                return line == null ? otherwise : float.Parse(line.Substring(name.Length + 1), System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            WeatherState.SkyMirror = Of("skyMirror", WeatherState.SkyMirror);
+            WeatherState.SkyMirrorSharp = Of("skyMirrorSharp", WeatherState.SkyMirrorSharp);
+            WeatherState.SkyMirrorDull = Of("skyMirrorDull", WeatherState.SkyMirrorDull);
+            _say("   (as in that settings file: Puddle reflection " + F(WeatherState.SkyMirror) + ", Puddle sharpness " + F(WeatherState.SkyMirrorSharp) + ", Wet reflection " + F(WeatherState.SkyMirrorDull) + ")");
+        }
+
         // By how many pixels what stands in the water lies beside where it should, along the picture's width: the shift at which the two agree best.
-        private static int Beside(byte[] got, byte[] right, bool[] pool, int wide, int from, int to, int most)
+        private static int Beside(byte[] got, byte[] right, bool[] pool, int wide, int from, int to, int most, bool down = false)
         {
             int best = 0;
             double least = double.MaxValue;
@@ -352,10 +371,10 @@ namespace WeatherSurfaces
                 int by = (step + 1) / 2 * (step % 2 == 0 ? 1 : -1);
                 double sum = 0.0;
                 int many = 0;
-                for (int y = from; y < to; y += 3)
+                for (int y = down ? from + most : from; y < (down ? to - most : to); y += 3)
                     for (int x = most + 2; x < wide - most - 2; x += 5)
                     {
-                        int a = x + wide * y, b = a + by;
+                        int a = x + wide * y, b = a + (down ? by * wide : by);
                         if (!pool[a] || !pool[b])
                             continue;
                         sum += Math.Abs(got[b * 3 + 1] - right[a * 3 + 1]);
@@ -375,6 +394,7 @@ namespace WeatherSurfaces
         // The head turns and stops, one walks past, the camera swings round somebody, a ship goes by: with the mirror as it was, and as it is, for a picture taken every frame, every second one, and ever more seldom.
         private static void Mirrors(Device device, bool hardware, string vanilla, string folder)
         {
+            WithSettings();
             Directory.CreateDirectory(folder);
             int wide = hardware ? 3840 : 1280, high = hardware ? 2160 : 720;
             _say("== what puddles mirror while the camera goes (" + wide + " x " + high + ", 60 frames a second)");
@@ -388,6 +408,15 @@ namespace WeatherSurfaces
                 double tall = Math.Tan(40.0 * Math.PI / 180.0) * high / wide;
                 int Row(double under) => (int)(high * 0.5 * (1.0 + Math.Tan(under - down) / tall));
                 int from = Row(0.03), to = Row(Math.Atan(tall) - down - 0.05);
+                float rains = float.Parse(Environment.GetEnvironmentVariable("WS_PUDDLE_RAIN") ?? "0", System.Globalization.CultureInfo.InvariantCulture);       // (the rings of rain while the camera goes, their clock held)
+                if (rains > 0f)
+                {
+                    WeatherState.PuddleRipples = 1f;
+                    WeatherState.RippleLook = 1;
+                    Ripples.TestRain = rains;
+                    deck.Rings = new Vector4(1f, rains, 21.37f, 1f);
+                }
+
                 _say("   looked at: rows " + from + " to " + to + ", the ground under the water black");
                 var eye = new Vector3D(0.0, 1.75, 4.5);
                 const int frames = 20;
@@ -403,6 +432,10 @@ namespace WeatherSurfaces
                         double a = 0.5 - Gone(n) * 120.0 * Math.PI / 180.0;
                         deck.Look(eye + new Vector3D(0, 0.8, -4) + new Vector3D(Math.Sin(a), 0, Math.Cos(a)) * 4.0, a, down);
                     }),
+                    ("the head nods, down and up again, 90 degrees a second at the most", n => deck.Look(eye, 0.0, down + 0.10 * Math.Sin(n / 20.0 * 2.0 * Math.PI) * 0.75)),
+                    ("the ship one looks out of rolls, 60 degrees a second", n => deck.Look(eye, 0.3 - Gone(n) * 0.3, down, 80.0, Gone(n) * 60.0 * Math.PI / 180.0)),
+                    ("the view is drawn in from 80 degrees to 50 within a third of a second", n => deck.Look(eye, 0.0, down, 80.0 - 30.0 * n / (frames - 1.0))),
+                    ("the head turns while one walks, 120 degrees and 5 metres a second", n => deck.Look(eye + new Vector3D(Gone(n) * 5.0, 0, 0), 0.5 - Gone(n) * 120.0 * Math.PI / 180.0, down)),
                     ("a ship goes by at 25 metres a second, the camera stands", n => { deck.Ship = new Vector4((float)(-6.0 + 25.0 * n / 60.0), 1f, 0f, 0f); deck.Look(eye, 0.0, down); }),
                 };
                 string only = Environment.GetEnvironmentVariable("WS_PUDDLE_GOES") ?? "";
@@ -426,13 +459,21 @@ namespace WeatherSurfaces
                         pools.Add(here);
                     }
 
-                    foreach (var way in new[] { (Name: "as it was, taken every frame   ", Before: true, Every: 1), (Name: "as it was, every second frame  ", Before: true, Every: 2), (Name: "by its own camera, every frame ", Before: false, Every: 1), (Name: "by its own camera, every second", Before: false, Every: 2),
+                    foreach (var way in new[] { (Name: "THE OLD SHADER, every frame    ", Before: true, Every: 1), (Name: "as it was, taken every frame   ", Before: true, Every: 1), (Name: "as it was, every second frame  ", Before: true, Every: 2), (Name: "by its own camera, every frame ", Before: false, Every: 1), (Name: "by its own camera, every second", Before: false, Every: 2),
                         (Name: "by its own camera, every fourth", Before: false, Every: 4), (Name: "by its own camera, every tenth ", Before: false, Every: 10) })
                     {
                         Mirror.TestAsBefore = false;
                         one.Do(0);
                         deck.Settled();
                         Mirror.TestAsBefore = way.Before;
+                        // (The shader of the build before, whole, beside the switch that is to be the same thing.)
+                        deck.Was = way.Name.StartsWith("THE OLD", StringComparison.Ordinal);
+                        if (deck.Was && !deck.HasWas)
+                        {
+                            deck.Was = false;
+                            continue;
+                        }
+
                         var off = new List<double>();
                         var beside = new List<int>();
                         for (int n = 1; n < frames; n++)
@@ -451,8 +492,9 @@ namespace WeatherSurfaces
                                 }
 
                             off.Add(sum / Math.Max(many, 1));
-                            beside.Add(Beside(got, right[n], pool, wide, from, to, wide / 24));
-                            if (n == 8 && way.Every == 1 && one.Name.StartsWith("the head turns, "))
+                            bool nods = one.Name.StartsWith("the head nods", StringComparison.Ordinal);
+                            beside.Add(Beside(got, right[n], pool, wide, from, to, nods ? wide / 48 : wide / 24, nods));
+                            if (n == 8 && !deck.Was && way.Every == 1 && one.Name.StartsWith("the head turns, "))
                             {
                                 Write(Path.Combine(folder, way.Before ? "turn-was.ppm" : "turn-now.ppm"), got, wide, high, hardware ? 2 : 1);
                                 Write(Path.Combine(folder, "turn-right.ppm"), right[n], wide, high, hardware ? 2 : 1);
@@ -462,9 +504,9 @@ namespace WeatherSurfaces
                                 deck.Take();
                         }
 
-                        Mirror.TestAsBefore = false;
+                        Mirror.TestAsBefore = deck.Was = false;
                         _say("   " + one.Name + " | " + way.Name + " | off by " + F(off.Average()) + " of 255 on the water (worst frame " + F(off.Max()) + ") | beside its place, pixels: " + string.Join(" ", beside));
-                        if (!way.Before && way.Every <= 2 && one.Name.StartsWith("the head turns") && beside.Any(b => Math.Abs(b) > 1))
+                        if (!way.Before && way.Every <= 2 && one.Name.StartsWith("the head turns") && !one.Name.Contains("while") && beside.Any(b => Math.Abs(b) > 1))
                         {
                             _failed = true;
                             _say("      THE MIRROR DOES NOT HOLD");
@@ -481,12 +523,14 @@ namespace WeatherSurfaces
         {
             Directory.CreateDirectory(folder);
             int wide = hardware ? 3840 : 1280, high = hardware ? 2160 : 720;
+            WithSettings();
             string what = Environment.GetEnvironmentVariable("WS_PUDDLE_PICTURES") ?? "stills,roof";
             float strong = float.Parse(Environment.GetEnvironmentVariable("WS_PUDDLE_STRONG") ?? "1", System.Globalization.CultureInfo.InvariantCulture);
             using (var deck = new Deck(device, vanilla, wide, high))
             {
                 var eye = new Vector3D(0.0, 1.75, 3.6);
                 double by = 1.0;
+                deck.Was = Environment.GetEnvironmentVariable("WS_PUDDLE_WAS") == "1";      // (with the shader made of WS_MIRROR_WAS's text: for trying a change of it beside what there is)
                 void Rain(int look, float rain, double clock)
                 {
                     WeatherState.PuddleRipples = strong;
@@ -566,19 +610,20 @@ namespace WeatherSurfaces
                 int times = int.Parse(Environment.GetEnvironmentVariable("WS_LIGHT_TIMES") ?? "60");
                 deck.Hour(false);
                 deck.Roof = new Vector4(0f, 0f, 1f, 0f);       // (all the deck under water: over half the view)
+                double under = double.Parse(Environment.GetEnvironmentVariable("WS_PUDDLE_DOWN") ?? "0.24", System.Globalization.CultureInfo.InvariantCulture);       // (how far one looks down: so much of the view is water)
                 void Rain(int look, float rain)
                 {
                     WeatherState.PuddleRipples = 1f;
                     WeatherState.RippleLook = look;
                     Ripples.TestRain = rain;
                     deck.Rings = new Vector4(rain > 0f ? 1f : 0f, rain, 21.37f, look);
-                    deck.Look(new Vector3D(0.0, 1.75, 3.6), 0.0, 0.24, 78.0);
+                    deck.Look(new Vector3D(0.0, 1.75, 3.6), 0.0, under, 78.0);
                 }
 
                 Rain(0, 0f);
                 deck.Settled();
                 bool[] pool = deck.Pool();
-                double tan = Math.Tan(39.0 * Math.PI / 180.0) * 9.0 / 16.0, below = 0.5 + 0.5 * Math.Tan(0.24) / tan;
+                double tan = Math.Tan(39.0 * Math.PI / 180.0) * 9.0 / 16.0, below = 0.5 + 0.5 * Math.Tan(under) / tan;
                 _say("   (the rings by themselves are drawn over " + F(100.0 * below, "0") + "% of the picture)");
                 _say("== what it costs, 3840 x 2160, water over " + F(100.0 * pool.Count(p => p) / pool.Length, "0") + "% of the picture (each the middle of " + times + ", five rounds in turns)");
                 var held = new Dictionary<string, List<double>>();
@@ -610,6 +655,13 @@ namespace WeatherSurfaces
                             string name = RippleNames[look] + ", rain " + F(rain);
                             Note("rings, " + name, deck.OnlyRings);
                             Note("lighting, " + name, deck.LightUp);
+                            // (WS_PUDDLE_BOTH: WS_MIRROR_WAS is not the build before the rings but a try of its own, and is timed in the rain as well.)
+                            if (deck.HasWas && Environment.GetEnvironmentVariable("WS_PUDDLE_BOTH") == "1")
+                            {
+                                deck.Was = true;
+                                Note("lighting, " + name + ", the other", deck.LightUp);
+                                deck.Was = false;
+                            }
                         }
                 }
 

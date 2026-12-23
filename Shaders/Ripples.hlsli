@@ -106,6 +106,13 @@ void WS_RainRings(float3 camRel, float3 up, bool terrain, float puddle, float op
     int which;
     WS_RainFrame(camRel, terrain, at, ax, ay, az, which);
     float3 s = normalize(cross(up, abs(dot(up, ax)) < 0.7 ? ax : az)), t = cross(up, s);
+    // (On a deck that lies along the grid's own axes, by those: by "up", all rings slid over the deck whenever a ship hovering in the rain swayed, by as much as the place is high in the grid.)
+    float3 along = abs(float3(dot(up, ax), dot(up, ay), dot(up, az)));
+    [flatten] if (!terrain && max(along.x, max(along.y, along.z)) > 0.99)
+    {
+        s = along.x > 0.9 ? ay : ax;
+        t = along.z > 0.9 ? ay : az;
+    }
     float2 q = float2(dot(at, float3(dot(s, ax), dot(s, ay), dot(s, az))), dot(at, float3(dot(t, ax), dot(t, ay), dot(t, az))));
     float2 seen = float2(dot(camRel, s), dot(camRel, t)) / max(abs(dot(camRel, up)), 0.02 * far);
     float2 lean = WS_RippleLean(q, ws_ripples.z, rain, min((uint)(ws_ripples.w + 0.5), 2u), seen * across, across);

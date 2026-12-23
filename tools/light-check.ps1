@@ -16,6 +16,8 @@
 # "often": its "Bounce light updates" (LightCheck.Often.cs): the light brought up to date every frame, every second, fourth and eighth, while the sky changes, the camera goes along, lightning strikes, a ship turns and a wall goes; and what each step costs.
 # "mirror", "puddles", "puddlecost" (LightCheck.Puddles.cs, the place is tools\puddle-check.hlsl): what puddles mirror while the head turns, one walks, a ship goes by, held against a mirror that is never late; pictures of the rings
 #          rain makes in them ($env:WS_PUDDLE_PICTURES = "stills,roof,moving", WS_PUDDLE_MOVING = looks, WS_PUDDLE_STRONG); and what both cost at 3840 x 2160, beside the lighting with an earlier Shaders\SurfaceSky.hlsli ($env:WS_MIRROR_WAS = that file).
+#          WS_PUDDLE_SETTINGS = a copy of a settings.txt: water mirrors as it is set there. WS_PUDDLE_GOES = a part of the name of one way the camera goes; WS_PUDDLE_RAIN = 0.6: with rings meanwhile. WS_PUDDLE_DOWN = 0.1: less water in the
+#          view that is timed. To try another text of the lighting beside ours: WS_MIRROR_WAS = that text, WS_PUDDLE_WAS = 1 (pictures by it), WS_PUDDLE_BOTH = 1 (timed in the rain too).
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace,same,cubes,pictures,few,lean,links,often,mirror,puddles,puddlecost] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
 # -Hardware only through docs-research/tools/night/card.ps1. The last line is LIGHT CHECK PASSED or LIGHT CHECK FAILED.
