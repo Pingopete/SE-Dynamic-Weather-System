@@ -6219,7 +6219,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             if (TestAirAcross >= 0f) WeatherState.PerfAirAcross = shot >= TestPerfFrom && shot < TestPerfTo ? (int)TestAirAcross : 0;
             if (TestAirDeep >= 0f) WeatherState.PerfAirDeep = shot >= TestPerfFrom && shot < TestPerfTo ? (int)TestAirDeep : 0;
             if (TestPerf < 0f) return;
-            TestPerfSet(shot >= TestPerfFrom && shot < TestPerfTo ? (int)(TestPerf + 0.5f) : 0, 9);
+            // (Before and after, the rain's detail and depth are at full too: they stayed at their steps there, and such a picture never had them move.)
+            bool holds = shot >= TestPerfFrom && shot < TestPerfTo;
+            TestPerfSet(holds ? (int)(TestPerf + 0.5f) : 0, holds ? 9 : 0);
         }
 
         private static void TestPerfTimed(Device device, DeviceContext context, Query done, int times, ref DrawFrame drawing)
@@ -7145,6 +7147,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         if (tour != null && shot == 0)
                         {
                             tour.Ground(wallDepths, wide, tall, lensX, lensY, low);
+                            // (With TestWall and TestWallBars: a railing before it, seen square on.)
+                            for (int n = 0; wall && TestWallBars > 0f && n < wallDepths.Length; n++)
+                            {
+                                float across = ((n % wide + 0.5f) / wide * 2f - 1f) * lensX * TestWall / TestWallBars, high = (1f - (n / wide + 0.5f) / tall * 2f) * lensY * TestWall / TestWallBars;
+                                if (across - (float)Math.Floor(across) < 0.1f || high - (float)Math.Floor(high) < 0.1f)
+                                    wallDepths[n] = Math.Max(wallDepths[n], 1f / TestWall);
+                            }
+
                             context.UpdateSubresource(wallDepths, wallPicture, 0, wide * 4);
                         }
 
