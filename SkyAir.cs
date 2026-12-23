@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     // "Air and haze": in between, the last one is read where its own camera saw each place (AirPlace). There is one grid only, whatever the rows say.
     //
     // (Until 22 December 2026 it was a draw for each sheet and four numbers for each of three, 1.6 ms and 112 MB, and to be worked out over several frames it needed a second set of 112 MB.
-    // Now it is 0.3 to 0.4 ms and 70 MB at the finest: so what is spread over frames is no longer a share of the grid in each, but all of it in one of them.)
+    // Now it is 0.41 to 0.45 ms and 70 MB at the finest: so what is spread over frames is no longer a share of the grid in each, but all of it in one of them.)
     internal static unsafe partial class Sky
     {
         private static Texture3D _airBox, _airMost;         // the light, and how much shows in the colour that is stopped least; how much shows in the one stopped most (AirShown)
@@ -141,9 +141,9 @@ namespace WeatherSurfaces
         /// <summary>
         /// Works the air grid out for this frame's view, and sets what the shaders need to read it. After VolumeRun (it
         /// takes its shadow from the light volume, and there is no grid without one), with the same things set on `context`.
-        /// `maps`, `mapSettings`: the game's shadow maps, if they are to hand.
+        /// `maps`, `mapSettings`: the game's shadow maps, if they are to hand. `depth`: how far off what is solid is.
         /// </summary>
-        private static void AirRun(Device device, DeviceContext context, ref Constants data, ShaderResourceView maps, Buffer mapSettings, int width, int height)
+        private static void AirRun(Device device, DeviceContext context, ref Constants data, ShaderResourceView maps, Buffer mapSettings, ShaderResourceView depth, int width, int height)
         {
             data.AirCells = new Vector4(0f, 0f, 0f, data.AirCells.W);      // (w is not the air grid's: see WalkConstants)
             context.PixelShader.SetShaderResource(30, null);
@@ -193,7 +193,7 @@ namespace WeatherSurfaces
                 context.PixelShader.SetShaderResource(10, _blueView);
 
                 bool rests = _airFilled && FrameTest.Skips(FrameTest.Air);        // (the frame test: the grid as it was last worked out is read)
-                bool other = rests ? _airOver > 1 : AirWork(context, ref data, maps, mapSettings, flash);
+                bool other = rests ? _airOver > 1 : AirWork(context, ref data, maps, mapSettings, depth, flash);
 
                 _airFilled = true;
                 data.AirCells = new Vector4(0f, other ? 2f : 1f, deep, data.AirCells.W);
@@ -247,7 +247,7 @@ namespace WeatherSurfaces
         /// between read it where its own camera saw each place (AirPlace). It is then made for the way the camera will look half way through that time, by how it has been turning, and a little wider than
         /// the view. When the view has turned out of it all the same, after a jump, and while there is lightning, it is worked out at once. True: the grid is another camera's.
         /// </summary>
-        private static bool AirWork(DeviceContext context, ref Constants data, ShaderResourceView maps, Buffer mapSettings, bool flash)
+        private static bool AirWork(DeviceContext context, ref Constants data, ShaderResourceView maps, Buffer mapSettings, ShaderResourceView depth, bool flash)
         {
             var now = new AirCamera
             {
@@ -276,7 +276,7 @@ namespace WeatherSurfaces
                 while (!AirHolds(ref now, ref seen) && (frames -= 0.5f) >= 0f);
             }
 
-            AirFill(context, ref data, seen, maps, mapSettings, flash);
+            AirFill(context, ref data, now, seen, ahead, maps, mapSettings, depth, flash);
             _airSeen = seen;
             _airFlashed = flash;
             _airAge = 0;
@@ -285,7 +285,7 @@ namespace WeatherSurfaces
         }
 
         // The whole grid worked out for a camera that looks `seen`'s way from where this frame's stands.
-        private static void AirFill(DeviceContext context, ref Constants data, AirCamera seen, ShaderResourceView maps, Buffer mapSettings, bool flash)
+        private static void AirFill(DeviceContext context, ref Constants data, AirCamera now, AirCamera seen, bool turned, ShaderResourceView maps, Buffer mapSettings, ShaderResourceView depth, bool flash)
         {
             Constants fill = data;
             fill.Right = new Vector4(seen.Right, data.Right.W);
@@ -293,9 +293,17 @@ namespace WeatherSurfaces
             fill.Back = new Vector4(seen.Back, data.Back.W);
             fill.Lens.X = seen.LensX;
             fill.Lens.Y = seen.LensY;
+            // (And this frame's camera in the place of the grid's own, for finding a line of the grid in the picture's depths: AirSolid.)
+            fill.AirCells.Y = turned ? 2f : 1f;
+            fill.AirCells.Z = _airDeep;
+            fill.AirRight = new Vector4(now.Right, now.LensX);
+            fill.AirUp = new Vector4(now.Up, now.LensY);
+            fill.AirBack = new Vector4(now.Back, 0f);
+            fill.AirFrom = Vector4.Zero;
             context.UpdateSubresource(ref fill, _constants);
             AirLent(context, maps, mapSettings, true);
             ComputeShaderStage card = context.ComputeShader;
+            card.SetShaderResource(1, depth);
             card.SetUnorderedAccessView(0, _airBoxInto);
             card.SetUnorderedAccessView(1, _airMostInto);
             card.SetUnorderedAccessView(2, flash ? _airFlashInto : null);
@@ -316,6 +324,7 @@ namespace WeatherSurfaces
             card.SetConstantBuffer(4, mapped ? mapSettings : null);
             card.SetShaderResource(8, mapped ? maps : null);
             card.SetShaderResource(0, on ? _mapView : null);
+            card.SetShaderResource(1, null);
             card.SetShaderResource(2, on ? _puffView : null);
             card.SetShaderResource(9, on ? _liftView : null);
             card.SetShaderResource(10, on ? _blueView : null);

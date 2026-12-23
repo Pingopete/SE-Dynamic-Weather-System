@@ -50,6 +50,14 @@ float AirAsked(float2 uv, float2 cell)
     return most;
 }
 
+// How far off what is solid on this line is. (The picture's depths are for the camera as it is; the grid may be made for one a little turned: AirWork. AirPlace then has where the line comes in the picture.)
+float AirSolid(float2 uv, float3 dir, float stretch)
+{
+    float2 at = AirPlace(uv, 1000.0);
+    float depth = all(at == saturate(at)) ? Depth.SampleLevel(Exact, at, 0) : 0.0, ahead = airGrid.y < 1.5 ? 1.0 / stretch : dot(dir, -airBack.xyz);
+    return depth > 0.0 && ahead > 0.1 ? abs(lens.w / (depth + lens.z)) / ahead : 1e9;
+}
+
 [numthreads(8, 8, 1)]
 void CSAirFill(uint3 id : SV_DispatchThreadID)
 {
@@ -66,6 +74,12 @@ void CSAirFill(uint3 id : SV_DispatchThreadID)
     // (Each place of the grid looks a little way off the middle of its stretch, its own way and always the same: so the
     // edge of a shadow in the air does not come out as steps from one sheet to the next.)
     float at = 0.5 + (Blue.Load(int3(id.xy & 63, 0)) - 0.5) * 0.5;
+    // (With fewer sheets the first of them reach far, 50 m and 210 m at 48: and what stands under the ground or in a wall is dark in the game's shadow maps. Whether a place's looks fell there
+    // went by its own way of looking, and there were dark spots on whatever was in shade near by. So a stretch that something solid ends is looked at in the part before that, and one that begins close behind it at the solid thing itself (the line next to this may end there). At the finest the
+    // stretches are 7 m and it does not show; that step is left as it always was.)
+    float solid = 1e9;
+    [branch] if (count < 120.0)
+        solid = AirSolid(uv, dir, stretch);
 
     // The same for all of the line. (The sums are those of AirWalk.)
     float thin = 8000.0 / tuneF.x * tuneE.z;
@@ -87,7 +101,9 @@ void CSAirFill(uint3 id : SV_DispatchThreadID)
         on = on && t0 <= asked;
         [branch] if (on)
         {
-            float t1 = begin + span * ((k + 1.0) / count) * ((k + 1.0) / count), pace = t1 - t0, t = lerp(t0, t1, at);
+            float t1 = begin + span * ((k + 1.0) / count) * ((k + 1.0) / count), pace = t1 - t0, t = lerp(t0, t0 < solid ? min(t1, solid) : t1, at);
+            if (t0 >= solid && t0 < 1.3 * solid)
+                t = solid;
             [branch] if ((k & 1) == 0)
             {
                 sunWas = sunNext;
@@ -97,7 +113,7 @@ void CSAirFill(uint3 id : SV_DispatchThreadID)
                 AirLights(dir, nextAt, sunNext, evenNext);
             }
 
-            float way = (t - wasAt) / (nextAt - wasAt);
+            float way = max((t - wasAt) / (nextAt - wasAt), 0.0);
             float3 sunThere = lerp(sunWas, sunNext, way), even = lerp(evenWas, evenNext, way), sunBlue = recOn.x > 0.5 ? RecColoured(sunThere, 0.6) : sunThere;
 
             float low1 = AirHeight(dir, t1), thick1 = exp(-low1 / tuneF.x), damp1 = AirMistLeft(low1, sharp);

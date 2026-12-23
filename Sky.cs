@@ -5482,7 +5482,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 GpuTime.Close(_context, "the light volume: cloud between each place and the sun");
                 LightUnder(device, _context);
                 GpuTime.Close(_context, "what light the cloud lets down, for the air under it");
-                AirRun(device, _context, ref data, mapped ? maps : null, mapped ? mapSettings : null, width, height);
+                AirRun(device, _context, ref data, mapped ? maps : null, mapped ? mapSettings : null, depth, width, height);
                 GpuTime.Close(_context, "the air grid: the air in view, worked out once");
 
                 int into = 1 - _keptNow;
@@ -7266,7 +7266,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             parts?.Mark("the light volume");
                             LightUnder(device, context);
                             parts?.Mark("what light the cloud lets down");
-                            AirRun(device, context, ref data, gameMaps?.View, gameMaps?.Settings, wide, tall);
+                            AirRun(device, context, ref data, gameMaps?.View, gameMaps?.Settings, solidView, wide, tall);
                             parts?.Mark("the air grid");
                             ShapeRun(device, context, ref data, round == 0 || TestDriftStep != 0f);
                             _testData = data;
