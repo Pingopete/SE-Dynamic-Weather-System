@@ -99,6 +99,11 @@ namespace WeatherSurfaces
             /// <summary>The finer levels round the camera, the coarsest first, as they lay at the last pass (GroundRecord.Near.cs). None on a planet nobody has been to yet.</summary>
             public Square[] Squares = new Square[0];
 
+            /// <summary>How deep the snow lies, for the 3D snow; null while that has never been on (GroundRecord.Deep.cs). And how much time has gone since it was last moved on, on each clock, in how many passes; and with the 3D snow off.</summary>
+            public Depths Deep;
+            public double DeepPlayer, DeepPlanet, DeepOff;
+            public int DeepPasses;
+
             public Looks Seen;              // what was known to be coming down on it when it was kept, until the first pass goes on from there
             public double Asked;            // (the game's thread) up to when the last pass that was begun is to move it on
         }
@@ -246,6 +251,7 @@ namespace WeatherSurfaces
             public bool ByItself;           // how fast ground dries is left to the weather; or it is HandDries
             public float HandDries;         // the player's seconds for what is wet here to dry, as surfaces at the camera do
             public Paces Paces;
+            public bool Deep;               // the 3D snow is on: how deep the snow lies is kept too (GroundRecord.Deep.cs)
             public bool Coming;             // the fault view that shows what is coming down is on
             public int Near;                // how many finer levels there may be round the camera. None: the planet's own cells and nothing else, which the camera has no part in (a check may want that)
         }
@@ -358,6 +364,7 @@ namespace WeatherSurfaces
             Resolved use = Resolved.Now;
             ask.Use = use;
             ask.NewCloud = true;
+            ask.Deep = SnowDeep.On;
             ask.ByItself = WeatherState.FadeAuto;
             ask.HandDries = Math.Max(WeatherState.DryingNow, 1f);
             ask.Paces = new Paces
@@ -520,6 +527,8 @@ namespace WeatherSurfaces
                 paces.Player = (float)(player - 1.0);
                 paces.Planet = (float)(planet * (player - 1.0) / player);
                 GoOn(ask, looks, true, true, paces);
+                if (ask.Deep)
+                    Deepen(ask, looks, true, true, paces, true);
                 planet -= paces.Planet;
                 player = 1.0;
             }
@@ -533,12 +542,29 @@ namespace WeatherSurfaces
             paces.Planet = (float)planet;
             if (player > 0.0)
                 GoOn(ask, looks, model, false, paces);
+            if (player > 0.0 && ask.Deep)
+            {
+                if (store.DeepOff > 0.0)
+                {
+                    // (What fell while the 3D snow was off nobody counted. What lay there has settled and thawed.)
+                    Paces off = paces;
+                    off.Planet = (float)store.DeepOff;
+                    store.DeepOff = 0.0;
+                    Deepen(ask, looks, model, true, off, true);
+                }
+
+                Deepen(ask, looks, model, false, paces, false);
+            }
+            else if (store.Deep != null)
+                store.DeepOff += planet;
 
             store.Player = ask.Player;
             store.Planet = ask.Planet;
             if (model)
                 Airs(ask, looks, Under(ask.Camera));        // (for whoever wants to know how it is where the camera is)
             looks.View = null;
+            if (ask.Deep)
+                SnowDeepLies.Told(store, looks, ask);
         }
 
         // Which of the planet's cells a direction goes through.
@@ -929,7 +955,8 @@ namespace WeatherSurfaces
         // These blocks came later, and bytes without them are taken up all the same: the heights the snow lies by (foot and line, and
         // "lines." for each square), which are worked out again if they are missing; "owed", how much time had gone since the last pass;
         // "looks", what was known to be coming down (GroundRecord.Keep.cs), without which the first pass looks at all of the planet,
-        // and "powder" and "powder." for the loose snow on the planet and the squares, without which the snow starts settled.
+        // "powder" and "powder." for the loose snow on the planet and the squares, without which the snow starts settled; and "deep" and "deep.", how deep
+        // it lies, which are there only if the 3D snow has been on, and are told by the cover if not.
 
         private const int PackMagic = 0x52475357;       // the letters WSGR
         private const int PackLayout = 1;               // goes up when a block changes its meaning or its form
@@ -972,6 +999,7 @@ namespace WeatherSurfaces
                 PackOwed(store, player, planet, w);
                 PackLooks(store, w);
                 PackBlock(w, "powder", store.LooseSnow);
+                PackDeep(store, w);
                 w.Flush();
                 return stream.ToArray();
             }
@@ -1019,6 +1047,7 @@ namespace WeatherSurfaces
                         UnpackSquare(store, name, bytes);
                         UnpackOwed(store, name, bytes);
                         UnpackLooks(store, name, bytes);
+                        UnpackDeep(store, name, bytes);
                         if (name == "powder")
                             ReadPowder(bytes, store.LooseSnow);
                         found += UnpackBlock(name, bytes, fields);
