@@ -1941,8 +1941,10 @@ float OverLayer(float3 q, bool powder, out float loose, out float gain, out floa
     // Near the camera, where there is snow with a shape, by the snow's own height: the survey has one height for each 12.5 metres, which is out by a metre and more between them and knows of no drift. What hangs in
     // the air over the ground there (the powder that has blown off a crest) hangs as high over the snow.
     float over = farOff.y > 0.5 ? OverBase(q, r) - ((nearEast.w - planet.w) + high) : r - (nearEast.w + high);
-    float share, wake, local, real = SnowStandsOver(q, share, wake, local);
     standsWake = standsShare = 0.0;
+    [branch] if (!standsNear)
+        return over;
+    float share, wake, local, real = SnowStandsOver(q, share, wake, local);
     [branch] if (share > 0.0)
     {
         float hangs = 0.0;
@@ -2107,8 +2109,15 @@ void DriftWalk(VOut i, float3 dir, float solid)
             float pace = unit * (2.0 * k + 1.0);
             float start = unit * k * k;
             float loose, gain;
+#ifdef SNOW_STANDS
+            standsNear = false;
+            float centreOver = OverLayer(dir * (start + 0.5 * pace), true, loose, gain);
+            standsNear = true;
+            float margin = 0.8 * pace + 1.0;
+#else
             float centreOver = OverLayer(dir * (start + 0.5 * pace), true, loose, gain);
             float margin = 0.8 * pace;
+#endif
             if (centreOver > deepest + margin || centreOver < bottom - margin)
                 continue;
 
@@ -2128,7 +2137,11 @@ void DriftWalk(VOut i, float3 dir, float solid)
     // And the last of a line that comes down onto something: walked finely, since the layer is thin.
     if (fine > 0.0)
     {
+#ifdef SNOW_STANDS
+        int count = (int)clamp(ceil(0.6 * fine / lerp(8.0, 2.0, LocalWeight(last))), 4.0, 7.0);     // (fewer do as well, where they stand closer together towards the surface)
+#else
         int count = (int)clamp(ceil(fine / lerp(8.0, 2.0, LocalWeight(last))), 5.0, 12.0);
+#endif
         [loop] for (int n = 0; n < count && through > 0.005; n++)
         {
 #ifdef SNOW_STANDS
