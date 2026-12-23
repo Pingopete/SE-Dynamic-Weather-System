@@ -16,22 +16,22 @@ using Vector4 = VRageMath.Vector4;
 namespace WeatherSurfaces
 {
     // The test in the game itself: four times a second 256 points of the picture that the game has just drawn (its depth, and its own surfaces' mark of planet ground, before any snow is laid on them) are held
-    // against the squares. The answers are read some frames later, never waited for. It costs a hundredth of a millisecond when it asks.
+    // against the squares. The answers are read some frames later, never waited for.
     internal static unsafe partial class SnowBed
     {
         private const int Asked = 256, Late = 4;
         private const double AskEvery = 0.25;
-        private const float Close = 0.02f;
-        private static readonly float[] Rings = { 12f, 25f, 50f, 100f };
+        private const float Close = 0.02f, Far = 0.3f;
+        private static readonly float[] Rings = { 12f, 25f, 50f, 100f, 200f };
 
         private sealed class Ring
         {
-            public long Points, Unknown, Within;
+            public long Points, Unknown, Under, Within;
             public double Sum, Off;
             public float Worst;
         }
 
-        private static readonly Ring[] Told = { new Ring(), new Ring(), new Ring(), new Ring() };
+        private static readonly Ring[] Told = { new Ring(), new Ring(), new Ring(), new Ring(), new Ring() };
         private static Buffer _askNumbers, _toldBuffer;
         private static UnorderedAccessView _toldInto;
         private static readonly Buffer[] _toldBack = new Buffer[Late];
@@ -45,13 +45,12 @@ namespace WeatherSurfaces
         {
             public Vector4 Lens, Right, Above, Back, East, North, Up, Size;
             public uint Seed, S1, S2, S3;
-            public Vector4 Square0, Square1, Square2, Square3;
         }
 
-        /// <summary>After the game has drawn its solid world and before any snow of ours is drawn on it. `faces`: the game's second picture of surfaces (its normals). `view` turns the world to the eye, without going anywhere. `always`: without the wait between two askings.</summary>
-        internal static void Ask(DeviceContext game, ShaderResourceView depth, ShaderResourceView faces, Vector3D camera, Matrix view, Matrix projection, int wide, int tall, bool always = false)
+        /// <summary>After the game has drawn its solid world and before any snow of ours is drawn on it. `faces`: the game's second picture of surfaces (its normals). `frameNumbers`: SnowDeep.Numbers, of this frame. `always`: without the wait between two askings.</summary>
+        internal static void Ask(DeviceContext game, ShaderResourceView depth, ShaderResourceView faces, SnowFrame frame, Buffer frameNumbers, bool always = false)
         {
-            if (_context == null || depth == null || faces == null)
+            if (_context == null || depth == null || faces == null || frameNumbers == null || !Whole)
                 return;
             ReadBack(game);
             long now = Stopwatch.GetTimestamp();
@@ -69,20 +68,23 @@ namespace WeatherSurfaces
                     _toldBack[n] = GpuMemory.Made(new Buffer(_device, new BufferDescription(Asked * 16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.BufferStructured, 16)), "SnowBed.told back");
             }
 
-            Vector3D at = Frame.To(camera);
+            Vector3D at = Frame.To(frame.Camera);
+            Matrix view = frame.View, projection = frame.Projection;
+            int wide = frame.Wide, tall = frame.Tall;
             var numbers = new AskNumbers
             {
                 Lens = new Vector4(1f / Math.Abs(projection.M11), 1f / Math.Abs(projection.M22), projection.M33, projection.M43),
                 Right = new Vector4(view.M11, view.M21, view.M31, 0f), Above = new Vector4(view.M12, view.M22, view.M32, 0f), Back = new Vector4(view.M13, view.M23, view.M33, 0f),
                 East = new Vector4((Vector3)Frame.East, (float)at.X), North = new Vector4((Vector3)Frame.North, (float)at.Y), Up = new Vector4((Vector3)Frame.Up, (float)at.Z),
                 Size = new Vector4(wide, tall, 1f / wide, 1f / tall), Seed = ++_askSeed,
-                Square0 = Squares[0], Square1 = Squares[1], Square2 = Squares[2], Square3 = Squares[3],
             };
             DeviceContext c = _context;
             c.UpdateSubresource(ref numbers, _askNumbers);
-            c.ComputeShader.SetConstantBuffer(1, _askNumbers);
+            c.ComputeShader.SetConstantBuffer(0, frameNumbers);
+            c.ComputeShader.SetConstantBuffer(2, _askNumbers);
             c.ComputeShader.SetSampler(0, _round);
-            c.ComputeShader.SetShaderResources(0, depth, faces, High, Mark);
+            c.ComputeShader.SetShaderResources(0, High, Mark);
+            c.ComputeShader.SetShaderResources(7, depth, faces);
             c.ComputeShader.SetUnorderedAccessView(0, _toldInto);
             c.ComputeShader.Set(_csAsk);
             c.Dispatch(Asked / 64, 1, 1);
@@ -144,6 +146,13 @@ namespace WeatherSurfaces
                 return;
             }
 
+            // (So far under the squares: under an overhang or in a cave, where there is no snow. Counted by itself, as it could be a fault too.)
+            if (told.X > Far)
+            {
+                ring.Under++;
+                return;
+            }
+
             float off = Math.Abs(told.X);
             ring.Sum += told.X;
             ring.Off += off;
@@ -168,7 +177,7 @@ namespace WeatherSurfaces
                 long known = 0, within = 0;
                 foreach (Ring ring in Told)
                 {
-                    known += ring.Points - ring.Unknown;
+                    known += ring.Points - ring.Unknown - ring.Under;
                     within += ring.Within;
                 }
 
@@ -181,24 +190,25 @@ namespace WeatherSurfaces
         {
             CultureInfo plain = CultureInfo.InvariantCulture;
             if (Trouble != null)
-                return "Ground for the snow: " + Trouble;
+                return Trouble;
             if (_context == null)
-                return "Ground for the snow: not in use.";
-            long points = 0, known = 0, within = 0;
+                return "not in use";
+            long points = 0, known = 0, within = 0, unknown = 0;
             double off = 0.0;
             float worst = 0f;
             foreach (Ring ring in Told)
             {
                 points += ring.Points;
-                known += ring.Points - ring.Unknown;
+                unknown += ring.Unknown;
+                known += ring.Points - ring.Unknown - ring.Under;
                 within += ring.Within;
                 off += ring.Off;
                 worst = Math.Max(worst, ring.Worst);
             }
 
-            return "Ground for the snow: " + Kept.Count + " pieces, " + (Ready ? "all drawn" : Waiting + " places waiting") + ", drawn " + Draws + " times" + (known == 0 ? "; not held against the picture yet." : "; off by "
+            return Kept.Count + " pieces, " + (Waiting == 0 && Whole ? "all drawn" : Waiting + " places waiting") + ", drawn " + Draws + " times" + (known == 0 ? ", not held against the picture yet" : ", off by "
                 + (100.0 * off / known).ToString("0.0", plain) + " cm on average, " + (100.0 * worst).ToString("0", plain) + " cm at most, " + (100.0 * within / known).ToString("0.0", plain) + " % within 2 cm, "
-                + (100.0 * (points - known) / points).ToString("0.0", plain) + " % not known (" + points + " points).");
+                + (100.0 * unknown / points).ToString("0.0", plain) + " % not known (" + points + " points)");
         }
 
         /// <summary>All of the test, for the file that /ws snow test writes: one line for each distance.</summary>
@@ -210,8 +220,8 @@ namespace WeatherSurfaces
             for (int r = 0; r < Rings.Length; r++)
             {
                 Ring ring = Told[r];
-                long known = ring.Points - ring.Unknown;
-                said.Append("  ").Append(from.ToString("0", plain)).Append(" to ").Append(Rings[r].ToString("0", plain)).Append(" m: ").Append(ring.Points).Append(" points, ").Append(ring.Unknown).Append(" not known");
+                long known = ring.Points - ring.Unknown - ring.Under;
+                said.Append("  ").Append(from.ToString("0", plain)).Append(" to ").Append(Rings[r].ToString("0", plain)).Append(" m: ").Append(ring.Points).Append(" points, ").Append(ring.Unknown).Append(" not known, ").Append(ring.Under).Append(" more than 30 cm under it (an overhang or a cave)");
                 if (known > 0)
                     said.Append(", snow bed over the ground by ").Append((100.0 * ring.Sum / known).ToString("0.00", plain)).Append(" cm on average, off by ").Append((100.0 * ring.Off / known).ToString("0.00", plain))
                         .Append(" cm, ").Append((100.0 * ring.Worst).ToString("0.0", plain)).Append(" cm at most, ").Append((100.0 * ring.Within / known).ToString("0.0", plain)).Append(" % within 2 cm");

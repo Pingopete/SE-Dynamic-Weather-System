@@ -278,6 +278,7 @@ namespace WeatherSurfaces
                 GpuTime.NewFrame();
                 FallShadow.OnFrame(null, camera);      // (what keeps the rain off; it stops by itself, and goes on when the rest of this here has stopped)
                 LightLattice.OnFrame(camera);          // (the light from all round: the same)
+                SnowDeep.OnFrame(camera);              // (lying snow with shape: the same)
             }
 
             if (!Ready || _stopped)

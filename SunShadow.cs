@@ -135,7 +135,10 @@ namespace WeatherSurfaces
 
         private static void AfterLighting(object __0)
         {
-            if (!PerfTrace.On || __0 == null) return;
+            if (__0 == null) return;
+            if (SnowDeep.Now != null)
+                SnowDeep.Through(_contextOf(__0));
+            if (!PerfTrace.On) return;
             try { GpuTime.Stage(_contextOf(__0), "lighting end"); }
             catch (Exception) { } // Optional timing only.
         }
@@ -248,6 +251,7 @@ namespace WeatherSurfaces
                     Sky.ShadowRests(context);
                 else
                     Sky.Shadow(ShelterFeed.CurrentDevice(), context, mask, view, projection);
+                SnowDeep.Shade(context, mask);      // (lying snow's own shadow, last: it stops by itself)
                 if (!_told)
                 {
                     _told = true;

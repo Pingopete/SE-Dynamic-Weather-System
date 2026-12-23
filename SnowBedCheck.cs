@@ -89,7 +89,7 @@ namespace WeatherSurfaces
 
         private static readonly List<Made> World = new List<Made>();
         private static Device _device;
-        private static object _body, _parts;
+        private static object _body, _parts, _planetActor;
         private static Type _pieceKind, _meshes, _actor;
         private static object _provider;
         private const BindingFlags AnyOne = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -120,12 +120,15 @@ namespace WeatherSurfaces
             Type meshKind = AccessTools.TypeByName("VRage.Voxels.VrVoxelMesh"), mesherKind = AccessTools.TypeByName("VRage.Voxels.IsoMesher");
             using (var mesh = (IDisposable)Activator.CreateInstance(meshKind, start, end, ring))
             {
+                var none = new byte[material.Length];
+                for (int n = 0; n < none.Length; n++) none[n] = 255;
                 object mesher = Activator.CreateInstance(mesherKind, mesh);
                 fixed (byte* c = content)
                 fixed (byte* m = material)
+                fixed (byte* m0 = none)
                 {
                     object boxedC = System.Reflection.Pointer.Box(c, typeof(byte*)), boxedM = System.Reflection.Pointer.Box(m, typeof(byte*));
-                    mesherKind.GetMethod("Calculate").Invoke(mesher, new[] { side, boxedC, boxedM });
+                    mesherKind.GetMethod("Calculate").Invoke(mesher, new[] { side, boxedC, System.Reflection.Pointer.Box(m0, typeof(byte*)) });
                     mesherKind.GetMethod("CalculateMaterials").Invoke(mesher, new[] { side, boxedC, boxedM, -1 });
                 }
 
@@ -173,8 +176,6 @@ namespace WeatherSurfaces
                 made.Box.Include(made.At[n]);
             }
 
-            if (World.Count < 2)
-                _say("  its materials: " + string.Join(", ", Enumerable.Range(0, made.At.Length).Select(n => ((uint*)corners)[n * 4 + 3]).GroupBy(m => m).Select(g => g.Key.ToString("X8") + " x " + g.Count())));
             made.Order = new int[data.IndexCount];
             for (int n = 0; n < made.Order.Length; n++)
                 made.Order[n] = data.ShortIndices ? ((ushort*)order)[n] : (int)((uint*)order)[n];
@@ -195,6 +196,7 @@ namespace WeatherSurfaces
                 object actor = New(_actor);
                 AccessTools.Field(_pieceKind, "m_mesh").SetValue(made.Piece, id);
                 AccessTools.Field(_pieceKind, "m_lod").SetValue(made.Piece, ring);
+                AccessTools.Field(_pieceKind, "m_offset").SetValue(made.Piece, offset);
                 AccessTools.Field(_pieceKind, "m_visible").SetValue(made.Piece, true);
                 AccessTools.Property(typeof(VRage.Render.Scene.Components.MyActorComponent), "Owner").GetSetMethod(true).Invoke(made.Piece, new[] { actor });
                 AccessTools.Property(_actor, "LastWorldMatrix").GetSetMethod(true).Invoke(actor, new object[] { matrix });
@@ -329,7 +331,7 @@ namespace WeatherSurfaces
         // ---- the time it takes ----------------------------------------------------------------------------------------------
 
         private static Query _apart, _from, _to;
-        private static double _cpu, _gpu;
+        private static double _cpu, _gpu, _late;
 
         private static bool Frame(Vector3D camera)
         {
@@ -351,6 +353,7 @@ namespace WeatherSurfaces
         }
 
         private static Vector3D _centre;
+        private static SnowFrame _frame;
 
         internal static bool Run(string content, bool card, string folder, Action<string> say)
         {
@@ -391,12 +394,14 @@ namespace WeatherSurfaces
             _meshes = AccessTools.TypeByName("VRageRender.MyMeshes");
             _actor = AccessTools.TypeByName("VRage.Render.Scene.MyActor");
             _provider = Activator.CreateInstance(AccessTools.TypeByName("VRageRender.MyMeshes+MyVoxelRenderDataProcessorProvider"), true);
-            _up = Vector3D.Normalize(new Vector3D(0.35, 0.86, 0.21));
-            _east = Vector3D.Normalize(Vector3D.Cross(Vector3D.Up, _up));
-            _north = Vector3D.Cross(_up, _east);
             _centre = new Vector3D(65536.0);
-            _foot = _centre + _up * Radius;
-            SnowBed.Lay(new SnowBed.LevelFrame { At = Corner + _foot, East = _east, North = _north, Up = _up });
+            _foot = _centre + Vector3D.Normalize(new Vector3D(0.35, 0.86, 0.21)) * Radius;
+            _frame = new SnowFrame();
+            SnowDeep.Lay(_frame, 1L, Corner + _centre, Corner + _foot);
+            _up = _frame.Up;
+            _east = _frame.East;
+            _north = _frame.North;
+            SnowBed.Lay(new SnowBed.LevelFrame { At = _frame.Origin, East = _east, North = _north, Up = _up });
 
             // The body of the planet: the game's own pool hands it out.
             Type kind = AccessTools.TypeByName("VRage.Render11.GeometryStage.Voxel.MyRenderVoxelActor");
@@ -404,15 +409,16 @@ namespace WeatherSurfaces
             AccessTools.Field(kind, "m_clipmap").SetValue(_body, new Nobody(typeof(IMyLodController)).GetTransparentProxy());
             AccessTools.Field(kind, "m_spherizeRadius").SetValue(_body, (float?)Radius);
             AccessTools.Field(kind, "m_spherizeCenter").SetValue(_body, Corner + _centre);
-            AccessTools.Property(typeof(VRage.Render.Scene.Components.MyActorComponent), "Owner").GetSetMethod(true).Invoke(_body, new[] { New(_actor) });
+            AccessTools.Property(typeof(VRage.Render.Scene.Components.MyActorComponent), "Owner").GetSetMethod(true).Invoke(_body, new[] { _planetActor = New(_actor) });
+            AccessTools.Property(_actor, "LastWorldMatrix").GetSetMethod(true).Invoke(_planetActor, new object[] { MatrixD.CreateTranslation(Corner) });
             _parts = AccessTools.Field(kind, "m_parts").GetValue(_body);
 
             // Two rings, as the game lays them: whole coarse cells round, fine ones within.
             var clock = Stopwatch.StartNew();
             Vector3I middle = Vector3I.Floor(_foot / (CellSize * 2));
-            for (int x = -4; x <= 4; x++)
-                for (int y = -4; y <= 4; y++)
-                    for (int z = -4; z <= 4; z++)
+            for (int x = -5; x <= 5; x++)
+                for (int y = -5; y <= 5; y++)
+                    for (int z = -5; z <= 5; z++)
                     {
                         Vector3I coarse = middle + new Vector3I(x, y, z);
                         if (Math.Max(Math.Abs(x), Math.Max(Math.Abs(y), Math.Abs(z))) > 1)
@@ -433,15 +439,15 @@ namespace WeatherSurfaces
         {
             SnowBed.Own(7, true);
             Vector3D camera = At(0.3, -0.2);
-            for (int n = 0; n < 2000 && !Frame(camera); n++)
+            for (int n = 0; n < 2000 && !(Frame(camera) && SnowBed.Whole); n++)
             {
                 if (SnowBed.High != null) _say("  frame: " + _cpu.ToString("0.000") + " ms on the processor, " + _gpu.ToString("0.000") + " on the card, " + SnowBed.Waiting + " waiting, " + SnowBed.PiecesNow + " pieces");
                 System.Threading.Thread.Sleep(5);
             }
 
             _say("  last: " + _cpu.ToString("0.000") + " ms on the processor, " + _gpu.ToString("0.000") + " on the card, " + SnowBed.PiecesNow + " pieces");
-            Must(SnowBed.Ready, "the squares were drawn");
-            if (!SnowBed.Ready) return;
+            Must(SnowBed.Whole, "the squares were drawn");
+            if (!SnowBed.Whole) return;
             Hold("at rest");
             Overhang();
             Ask(camera, "at rest");
@@ -478,7 +484,7 @@ namespace WeatherSurfaces
             Hold("dug", 800);
 
             // One ring goes over into the next: a coarse cell of eight fine ones.
-            Made fine = World.First(m => m.Ring == 0 && m.Box.Min.X > 5f && m.Box.Min.Y > 5f);
+            Made fine = World.First(m => m.Ring == 0 && m.Box.Min.X < 7f && m.Box.Max.X > 7f && m.Box.Min.Y < -5f && m.Box.Max.Y > -5f);
             Vector3I coarse = new Vector3I(fine.Coord.X >> 1, fine.Coord.Y >> 1, fine.Coord.Z >> 1);
             foreach (Made made in World.Where(m => m.Ring == 0 && m.Coord.X >> 1 == coarse.X && m.Coord.Y >> 1 == coarse.Y && m.Coord.Z >> 1 == coarse.Z))
                 See(made, false);
@@ -494,10 +500,11 @@ namespace WeatherSurfaces
                 object far = New(_pieceKind);
                 AccessTools.Field(_pieceKind, "m_lod").SetValue(far, 1 + n % 5);
                 AccessTools.Field(_pieceKind, "m_visible").SetValue(far, true);
+                AccessTools.Field(_pieceKind, "m_offset").SetValue(far, _foot + _east * (700.0 + n));
                 AccessTools.Field(_pieceKind, "m_mesh").SetValue(far, AccessTools.Field(_pieceKind, "m_mesh").GetValue(World[n % World.Count].Piece));
                 object actor = New(_actor);
                 AccessTools.Property(typeof(VRage.Render.Scene.Components.MyActorComponent), "Owner").GetSetMethod(true).Invoke(far, new[] { actor });
-                MatrixD matrix = MatrixD.CreateTranslation(Corner + _foot + _east * (500.0 + n));
+                MatrixD matrix = MatrixD.CreateTranslation(Corner + _foot + _east * (700.0 + n));
                 AccessTools.Property(_actor, "LastWorldMatrix").GetSetMethod(true).Invoke(actor, new object[] { matrix });
                 AccessTools.Field(_actor, "m_localAabb").SetValue(actor, (BoundingBox?)new BoundingBox(Vector3.Zero, new Vector3(32f)));
                 _parts.GetType().GetMethod("Add").Invoke(_parts, new[] { far });
@@ -508,8 +515,8 @@ namespace WeatherSurfaces
             // Off and on again.
             SnowBed.Rest();
             Must(SnowBed.High == null, "let go of");
-            for (int n = 0; n < 2000 && !Frame(camera); n++) System.Threading.Thread.Sleep(2);
-            Must(SnowBed.Ready, "and there again");
+            for (int n = 0; n < 2000 && !(Frame(camera) && SnowBed.Whole); n++) System.Threading.Thread.Sleep(2);
+            Must(SnowBed.Whole, "and there again");
         }
 
         private static void Costs(string what, int frames, Func<int, Vector3D> where)
@@ -572,6 +579,7 @@ float4 VSScene(float3 p : POSITION) : SV_Position { return mul(all, float4(p, 1.
             using (var layout = new InputLayout(_device, vs.Bytecode.Data, new[] { new InputElement("POSITION", 0, Format.R32G32B32_Float, 0, 0) }))
             using (var near = new DepthStencilState(_device, new DepthStencilStateDescription { IsDepthEnabled = true, DepthWriteMask = DepthWriteMask.All, DepthComparison = Comparison.Greater }))
             using (var numbers = new Buffer(_device, 64, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0))
+            using (var numbered = new Buffer(_device, System.Runtime.InteropServices.Marshal.SizeOf(typeof(SnowNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0))
             using (var solid = new RasterizerState(_device, new RasterizerStateDescription { CullMode = CullMode.None, FillMode = FillMode.Solid, IsDepthClipEnabled = true }))
             {
                 c.ClearRenderTargetView(normalsInto, new SharpDX.Mathematics.Interop.RawColor4(0.5f, 0.5f, 1f, 1f));
@@ -601,11 +609,21 @@ float4 VSScene(float3 p : POSITION) : SV_Position { return mul(all, float4(p, 1.
 
                 c.ClearState();
                 SnowBed.TestAnew();
+                _frame.Camera = camera;
+                _frame.Eye = _frame.In(camera);
+                _frame.View = view;
+                _frame.Projection = lens;
+                _frame.Wide = wide;
+                _frame.Tall = tall;
+                SnowDeepGround.View = SnowBed.High;
+                SnowDeepGround.MarkView = SnowBed.Mark;
+                SnowNumbers all = SnowDeep.Told(_frame);
+                c.UpdateSubresource(ref all, numbered);
                 var clock = new List<double>();
                 for (int n = 0; n < 60; n++)
                 {
                     long from = Stopwatch.GetTimestamp();
-                    SnowBed.Ask(c, depth, faces, camera, view, lens, wide, tall, true);
+                    SnowBed.Ask(c, depth, faces, _frame, numbered, true);
                     clock.Add((Stopwatch.GetTimestamp() - from) * 1000.0 / Stopwatch.Frequency);
                     c.Flush();
                     System.Threading.Thread.Sleep(4);

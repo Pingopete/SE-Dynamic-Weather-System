@@ -83,6 +83,7 @@ namespace WeatherSurfaces
                 FrameLimits.Apply(_harmony);
                 SunFlare.Apply(_harmony);
                 MoonShadow.Apply(_harmony);
+                SnowDeep.Apply(_harmony);
                 WorldStore.Apply(_harmony);
                 GameTextures.Apply();
                 GroundArrays.Apply(_harmony);
@@ -160,6 +161,9 @@ namespace WeatherSurfaces
             t = Perf.Now();
             GroundRecord.Update();
             Perf.Took("game: ground record", t);
+            t = Perf.Now();
+            SnowDeep.Update();
+            Perf.Took("game: 3D snow", t);
             t = Perf.Now();
             RainTops.Update();
             Perf.Took("game: the ground over the rain", t);
@@ -339,6 +343,7 @@ namespace WeatherSurfaces
                 Log("unload: patches removed; releasing render resources");
                 MoonShadow.Release();
                 BoltShadow.Release();
+                SnowDeep.Reset();
                 ShelterFeed.Dispose();
                 GpuTime.Release();
                 Scene.Reset();

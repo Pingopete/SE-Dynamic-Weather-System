@@ -1,8 +1,9 @@
-// The ground's heights near the camera, for lying snow with a shape of its own (SnowBed.cs): the game's own voxel meshes drawn once from above, straight down, into squares of heights.
+// 3D snow, the ground's heights (SnowBed.cs, SnowDeepGround.cs): the game's own voxel meshes drawn once from above, straight down, into squares of heights.
 //   VSPiece, PSPiece   a mesh as the game has it on the card, highest surface first.
 //   VSAll, PSNone      what is drawn anew is emptied first: no ground known.
 //   CSAsk              the test in the game: some points of the picture the game has just drawn, held against the squares.
-cbuffer Square : register(b0)
+#include "SnowDeep.hlsli"
+cbuffer Square : register(b1)
 {
     float4 bed_paper;               // xy = the first cell of this sheet of the paper, z = metres to a cell, w = cells across
     uint4 bed_own[2];               // which of the game's 256 voxel materials are snow, a bit each
@@ -45,19 +46,16 @@ Kept PSNone(float4 at : SV_Position)
     return o;
 }
 
-#ifdef BED_ASK
-#include "SnowBed.hlsli"
-cbuffer Ask : register(b1)
+cbuffer Ask : register(b2)
 {
     float4 ask_lens;                // 1 over the lens's first two numbers; its third row's third and fourth
     float4 ask_right, ask_above, ask_back;
     float4 ask_east, ask_north, ask_up;     // the level frame's axes; w = where the camera is in it
     float4 ask_size;                // xy = the picture
     uint4 ask_seed;
-    float4 bed_square[BED_LEVELS];
 };
-Texture2D<float> Depth : register(t0);
-Texture2D<float4> Faces : register(t1);
+Texture2D<float> Depth : register(t7);
+Texture2D<float4> Faces : register(t8);
 RWStructuredBuffer<float4> Told : register(u0);
 [numthreads(64, 1, 1)] void CSAsk(uint3 id : SV_DispatchThreadID)
 {
@@ -73,7 +71,6 @@ RWStructuredBuffer<float4> Told : register(u0);
     float3 v = float3((uv.x * 2.0 - 1.0) * ask_lens.x, (1.0 - uv.y * 2.0) * ask_lens.y, -1.0) * z;
     float3 p = v.x * ask_right.xyz + v.y * ask_above.xyz + v.z * ask_back.xyz;
     float3 f = float3(dot(p, ask_east.xyz) + ask_east.w, dot(p, ask_north.xyz) + ask_north.w, dot(p, ask_up.xyz) + ask_up.w);
-    float3 bed = BedAt(f.xy, bed_square);
-    Told[id.x] = float4(bed.x - f.z, length(p), bed.y, 1.0);
+    float known, high = SnowGroundHigh(f.xy, known);       // (as the snow reads it)
+    Told[id.x] = float4(high - f.z, length(p), known, 1.0);
 }
-#endif

@@ -19,26 +19,26 @@ namespace WeatherSurfaces
     /// What the lying snow lies on: how high the ground near the camera is, to the centimetre, as it is on the screen.
     ///
     /// The planet's ground is drawn by the game from pieces of mesh that it has built (32 cells of a metre each way near by, twice as coarse in each next ring). Those pieces are on the card
-    /// already. Here they are drawn once more, straight from above, into four squares of heights round the camera: 5 cm to a cell in the first, twice as much in each next one, the last
-    /// reaching some 100 m. Highest surface first: a cave has its roof's top, and what lies under an overhang has no snow anyhow. Trees, stones and blocks are not in those pieces.
+    /// already. Here they are drawn once more, straight from above, into five squares of heights round the camera: 5 cm to a cell in the first, twice as much in each next one, the last
+    /// reaching some 200 m. Highest surface first: a cave has its roof's top, and what lies under an overhang has no snow anyhow. Trees, stones and blocks are not in those pieces.
     /// The game's shader moves no corner of a piece near by (it has a sum for melting one ring into the next, and never uses it): one ring goes over into the next by dots for a second, and
     /// the squares have the new piece from the first frame of it.
     ///
-    /// The squares stand still in the world, in a level frame (At, East, North, Up) that is laid anew only after a kilometre or so, and wrap round: as the camera goes along only the strips
+    /// The squares stand still in the world, in the level frame that all of the 3D snow is measured in (SnowFrame, SnowDeep.cs; laid anew only after a kilometre or so), and wrap round: as the camera goes along only the strips
     /// that come into sight are drawn, and otherwise only where a piece has come, gone, or been dug (SnowBed.Pieces.cs finds that by the buffers themselves). In most frames that is nothing.
     ///
-    /// Each cell says too whether its height is known, and whether it is the planet's own snow. SnowBed.hlsli reads all of it. SnowBed.Test.cs holds it against the game's picture in play.
+    /// Each cell says too whether its height is known, and whether it is the planet's own snow. SnowDeep.hlsli reads all of it. SnowBed.Test.cs holds it against the game's picture in play.
     ///
     /// Nothing of the game's is changed. While nobody asks for it (Update not called, Rest called) there is nothing of it: no memory, no time.
     /// Drawing thread only.
     /// </summary>
     internal static unsafe partial class SnowBed
     {
-        /// <summary>Cells across a square, how many squares, and metres to a cell of the first. The first two must match SnowBed.hlsli.</summary>
-        internal const int Side = 512, Levels = 4;
+        /// <summary>Cells across a square, how many squares, and metres to a cell of the first. The first two must match SnowDeep.hlsli.</summary>
+        internal const int Side = 512, Levels = 5;
         internal const float Finest = 0.05f;
         private const int Step = 32;                    // the squares go along by so many cells
-        private const int MostWork = 400000;            // corners drawn in a frame before the rest waits for the next
+        private const int MostWork = 2000000;           // corners drawn in a frame before the rest waits for the next
 
         /// <summary>The level frame: heights and places of the squares are counted in it. `Number` goes up with each new one.</summary>
         internal struct LevelFrame
@@ -60,8 +60,8 @@ namespace WeatherSurfaces
         internal static ShaderResourceView High { get; private set; }
         internal static ShaderResourceView Mark { get; private set; }
 
-        /// <summary>Whether the squares are there and whole: nothing waits to be drawn.</summary>
-        internal static bool Ready { get; private set; }
+        /// <summary>Whether every square has been drawn since the level frame was laid. (After that something may still wait its turn for a frame or two: what a square says of itself stays true.)</summary>
+        internal static bool Whole { get; private set; }
 
         /// <summary>For the status line: pieces near by, places waiting to be drawn, and what has been drawn since the start (times and corners).</summary>
         internal static int PiecesNow => Kept.Count;
@@ -107,20 +107,18 @@ namespace WeatherSurfaces
         // ---- a frame --------------------------------------------------------------------------------------------------------
 
         /// <summary>
-        /// Once a frame, after the game has taken in its new pieces and before anything is drawn (ShelterFeed.OnFrame is such a place). Draws what has changed, a little in a frame.
-        /// `centre`: the middle of the planet. False: there is nothing to go by (yet).
+        /// Once a frame, after the game has taken in its new pieces and before anything is drawn (ShelterFeed.OnFrame is such a place, and SnowDeepGround.Step is called from there). Draws what has changed, a little in a frame.
+        /// `centre`: the middle of the planet. False: not all of it is drawn (yet).
         /// </summary>
         internal static bool Update(Device device, DeviceContext game, Vector3D camera, Vector3D centre)
         {
             if (!Make(device))
                 return false;
-            long started = Perf.Now();
             Changed.Clear();
-            Lay(camera, centre);
             if (!Gather(camera, centre))
             {
                 Empty();
-                return Ready = false;
+                return false;
             }
 
             Vector3D at = Frame.To(camera);
@@ -153,40 +151,17 @@ namespace WeatherSurfaces
             {
                 _context.ClearState();
                 using (CommandList commands = _context.FinishCommandList(false))
-                {
-                    GpuTime.Open(game);
                     game.ExecuteCommandList(commands, true);
-                    GpuTime.Close(game, "snow: heights of the ground");
-                }
-
                 Draws++;
                 Corners += work;
             }
 
-            Perf.Took("draw: snow, heights of the ground", started, 1.0);
-            return Ready = Waiting == 0;
+            if (Waiting == 0)
+                Whole = true;
+            return Waiting == 0;
         }
 
-        // The level frame: laid anew once the camera has gone so far that level ground would no longer be level in it.
-        private static void Lay(Vector3D camera, Vector3D centre)
-        {
-            Vector3D from = camera - centre;
-            double far = from.Length();
-            if (Frame.Number > 0)
-            {
-                Vector3D gone = Frame.To(camera);
-                double most = Math.Min(1000.0, 0.03 * far);
-                if (gone.X * gone.X + gone.Y * gone.Y < most * most && Math.Abs(gone.Z) < 3000.0)
-                    return;
-            }
-
-            Vector3D up = far > 1.0 ? from / far : Vector3D.Up;
-            Vector3D east = Vector3D.Cross(Math.Abs(up.Y) < 0.99 ? Vector3D.Up : Vector3D.Right, up);
-            east.Normalize();
-            Lay(new LevelFrame { At = camera, East = east, North = Vector3D.Cross(up, east), Up = up });
-        }
-
-        /// <summary>Lays the level frame by hand; all is drawn anew.</summary>
+        /// <summary>Another level frame: all is drawn anew.</summary>
         internal static void Lay(LevelFrame frame)
         {
             frame.Number = Frame.Number + 1;
@@ -196,6 +171,7 @@ namespace WeatherSurfaces
 
         private static void Empty()
         {
+            Whole = false;
             Kept.Clear();
             foreach (Square square in All)
                 if (square != null)
@@ -280,7 +256,7 @@ namespace WeatherSurfaces
             SendRows(c);
             c.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
             c.Rasterizer.State = _raster;
-            c.VertexShader.SetConstantBuffer(0, _numbers);
+            c.VertexShader.SetConstantBuffer(1, _numbers);
         }
 
         // One stretch of a square, cut where the paper wraps round.
@@ -337,7 +313,7 @@ namespace WeatherSurfaces
 
         // ---- what it is made of ---------------------------------------------------------------------------------------------
 
-        private static string Text => ShaderText.Get("SnowBed.hlsl", "#define BED_ASK 1");
+        private static string Text => ShaderText.Get("Snow3dGround.hlsl");
         internal static readonly string[][] Parts = { new[] { "VSPiece", "vs_5_0" }, new[] { "PSPiece", "ps_5_0" }, new[] { "VSAll", "vs_5_0" }, new[] { "PSNone", "ps_5_0" }, new[] { "CSAsk", "cs_5_0" } };
         internal static void Shaders(List<string[]> into) { foreach (string[] part in Parts) into.Add(new[] { Text, part[0], part[1] }); }
 
@@ -460,7 +436,6 @@ namespace WeatherSurfaces
             _rowsFit = 0;
             _device = null;
             _making = null;
-            Ready = false;
             Waiting = 0;
             Frame = default;
         }

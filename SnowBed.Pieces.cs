@@ -55,7 +55,8 @@ namespace WeatherSurfaces
         {
             internal static Func<IEnumerable> Bodies;
             internal static Func<object, bool> Planet, Gone;        // it is one to stand on; it has been let go of
-            internal static Func<object, Vector3D> Middle;
+            internal static Func<object, Vector3D> Middle, Offset;       // the planet's middle in the world; where a piece begins in the planet's own voxels
+            internal static Func<object, MatrixD> Stands;                // the planet's matrix
             internal static Func<object, object> Parts;
             internal static Func<object, int> Many;
             internal static Action<object, object> Copy;
@@ -83,7 +84,10 @@ namespace WeatherSurfaces
                 Many = Expression.Lambda<Func<object, int>>(Expression.Property(Expression.Convert(o, parts.FieldType), "Count"), o).Compile();
                 Copy = Expression.Lambda<Action<object, object>>(Expression.Call(Expression.Convert(o, parts.FieldType), parts.FieldType.GetMethod("CopyTo", new[] { piece.MakeArrayType() }), Expression.Convert(to, piece.MakeArrayType())), o, to).Compile();
 
+                Stands = Expression.Lambda<Func<object, MatrixD>>(Expression.Property(Expression.Convert(Expression.Property(one, Asked(body, "Owner")), Kind("VRage.Render.Scene.MyActor")), "LastWorldMatrix"), o).Compile();
+
                 one = Expression.Convert(o, piece);
+                Offset = Expression.Lambda<Func<object, Vector3D>>(Expression.Field(one, Held(piece, "m_offset")), o).Compile();
                 Shown = Expression.Lambda<Func<object, bool>>(Expression.Field(one, Held(piece, "m_visible")), o).Compile();
                 Ring = Expression.Lambda<Func<object, int>>(Expression.Field(one, Held(piece, "m_lod")), o).Compile();
 
@@ -162,7 +166,7 @@ namespace WeatherSurfaces
             return _body = best;
         }
 
-        // Which pieces lie in the squares now, and what is another than it was.
+        // Which pieces lie in the squares now, and what is another than it was. False: there is no planet's body there.
         private static bool Gather(Vector3D camera, Vector3D centre)
         {
             Game.Find();
@@ -192,10 +196,21 @@ namespace WeatherSurfaces
             var found = default(Found);
             Vector3D at = Frame.To(camera);
             double reach = Finest * (1 << Levels - 1) * (Side / 2 + Step);
+            // (The camera in the planet's own voxels: most pieces are nowhere near, and one look tells.)
+            MatrixD stands = Game.Stands(body);
+            Vector3D here = Vector3D.TransformNormal(camera - stands.Translation, MatrixD.Transpose(stands));
             for (int n = 0; n < many; n++)
             {
                 object piece = _parts[n];
-                if (!Game.Shown(piece) || Game.Ring(piece) > CoarsestRing)
+                if (!Game.Shown(piece))
+                    continue;
+                int ring = Game.Ring(piece);
+                if (ring > CoarsestRing)
+                    continue;
+                double half = 17.0 * (1 << ring), far = 1.42 * reach + 1.8 * half + 60.0;
+                Vector3D off = Game.Offset(piece);
+                double ox = off.X + half - here.X, oy = off.Y + half - here.Y, oz = off.Z + half - here.Z;
+                if (ox * ox + oy * oy + oz * oz > far * far)
                     continue;
                 Game.Read(piece, ref found);
                 bool had = Kept.TryGetValue(piece, out Piece kept);
