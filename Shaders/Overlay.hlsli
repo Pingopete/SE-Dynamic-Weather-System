@@ -1505,7 +1505,7 @@ float4 WS_PaneKept(float3 camRel, float3 n)
 // Maps whose pixels are wider than this, in their drops' own metres, are read softly: a drop there is hardly wider than two pixels, and read straight from one to the next it would be a lozenge that
 // changes as it slides. (Only some of the smaller sizes of the maps are: Shaped.Soft in DropSim.Size.cs, which gives the drops there the extent and height that suit this.)
 #define WS_SOFT_PIXEL 0.003
-#define WS_SOFT_STEEPER 1.0
+#define WS_SOFT_STEEPER 1.6
 
 float4 WS_WaterOf(int set, float2 uv, float axis)
 {
@@ -1537,7 +1537,7 @@ void WS_WaterAt(int set, float2 uv, float axis, float texel, bool softly, out fl
             else alongV += one;
         }
 
-        // (Twice for the half pixel. Water so softly read lies flatter than it is and bends the view less: WS_SOFT_STEEPER over 1 makes up for some of it. 1.6 is worth a try; it has not been looked at.)
+        // (Twice for the half pixel. Water so softly read lies flatter than it is and bends the view less: WS_SOFT_STEEPER makes up for some of it. At 1 drops at a third and below were hardly seen against grass.)
         alongU = here + (2.0 * WS_SOFT_STEEPER) * (alongU - here);
         alongV = here + (2.0 * WS_SOFT_STEEPER) * (alongV - here);
     }
