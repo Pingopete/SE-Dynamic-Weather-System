@@ -21,6 +21,8 @@ namespace WeatherSurfaces
         private const int StandsEach = 6, SoftEach = 6, DriftEach = 2, EmptyEach = 24;         // tiles a frame at the most, of one kind (one of the last takes 0.04 ms, measured 23 Dec)
         private const float StepHigh = 0.012f, StepShare = 0.05f, Again = 0.8f;                 // one step of the snow towards its new shape, and the seconds between two
         private const int Steps = 45;
+        // The coarsest heights that are told: those of 64 cm show neither drift nor ripple, and what is told with the last one is taken by the depth for new ground (it would make its map anew, tell us, and so on for ever).
+        private const int Coarsest = 6;
 
         private struct Tile
         {
@@ -64,7 +66,7 @@ namespace WeatherSurfaces
         private static Vector3 _windLaid = Vector3.Forward, _windMean;
         private static bool _windKnown, _turning;
         private static float _blows;                        // how strongly it shapes the snow, 0 to 1, without the dial, as given to the shaders
-        private static int _sweep = 8;                      // the slice of the heights that is told next, after a change of the wind
+        private static int _sweep = Coarsest + 1;                      // the slice of the heights that is told next, after a change of the wind
         private static float _sweepNext, _blowNext, _dialThen = -1f;
 
         /// <summary>For the checks: this wind (world, metres a second) has blown for long.</summary>
@@ -97,7 +99,7 @@ namespace WeatherSurfaces
                 _turning = true;
             if (_turning)
                 goal = 0f;
-            if (_clock > _blowNext && _sweep > 7)
+            if (_clock > _blowNext && _sweep > Coarsest)
             {
                 float was = _blows;
                 if (_turning && _blows <= 0f)
@@ -123,7 +125,7 @@ namespace WeatherSurfaces
             }
 
             // (All the heights go by it. Told a slice at a time, so that no frame has them all to make.)
-            if (_sweep <= 7 && _clock >= _sweepNext)
+            if (_sweep <= Coarsest && _clock >= _sweepNext)
             {
                 Say(new Vector2(-1e5f), new Vector2(1e5f), _sweep, _sweep);
                 _sweep++;
@@ -463,7 +465,7 @@ namespace WeatherSurfaces
                     one.At1 = false;
                     one.Next = _clock + Again;
                     var low = new Vector2(one.At.X * TileWide, one.At.Y * TileWide);
-                    Say(low - 0.2f, low + TileWide + 0.2f, 0, 7);
+                    Say(low - 0.2f, low + TileWide + 0.2f, 0, Coarsest);
                 }
 
             DriftsWait = waits || stands + soft > 0;
