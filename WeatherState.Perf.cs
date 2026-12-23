@@ -8,6 +8,12 @@ namespace WeatherSurfaces
         /// <summary>How often far rain and what else falls in the air is worked out.</summary>
         public static int PerfRain;
 
+        /// <summary>How finely the picture of it is drawn.</summary>
+        public static int PerfRainFine;
+
+        /// <summary>How finely the lines through it are stepped.</summary>
+        public static int PerfRainDeep;
+
         /// <summary>How often haze and light shafts are worked out.</summary>
         public static int PerfAir;
 

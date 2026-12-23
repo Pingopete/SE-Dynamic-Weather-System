@@ -294,8 +294,8 @@ $plan = $holds | ForEach-Object { [pscustomobject]@{ start = (Read-Own $_ 'Start
 $planFile = Join-Path $dir 'plan.json'
 [IO.File]::WriteAllText($planFile, ($plan | ConvertTo-Json -Compress))
 # What each row saves, out of the first part of the frame it is judged by. The third saves nothing, the sixth costs a little.
-$put = @(0.9, 0.7, 0.0, 0.35, 0.45, -0.4, 1.0, 0.5, 0.3, 0.4)
-Must ($put.Count -ge $rows.Count) 'the check has made-up savings for ten rows; give it more'
+$put = @(0.9, 0.7, 0.0, 0.35, 0.45, -0.4, 1.0, 0.5, 0.3, 0.4, 0.6, 0.55, 0.25, 0.15, 0.65, 0.2)
+Must ($put.Count -ge $rows.Count) 'the check has made-up savings for sixteen rows; give it more'
 $other = @{}
 for ($n = 0; $n -lt $rows.Count; $n++) {
     $card = [int](Read-Own $rows[$n] 'Card'); $part = 0

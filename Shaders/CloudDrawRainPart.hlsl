@@ -1,18 +1,12 @@
-// The rain in the air for some of its cells each frame, and the rest carried on from the frame before: the PERFORMANCE page's "Rain in the air"
-// below its top (CloudDrawNear.cs, RainShare). It stands behind the near rays' text for these two shaders alone (Sky.RainPartText), so that
-// no other shader has a letter of it.
-
-cbuffer RainPart : register(b2)
-{
-    float4 oneShare;      // x: one cell in so many along a row; y: which of them this frame; z: how many places the next row's stand aside; w: -
-    float4 oneBlown;      // xyz: how far the wind has carried what falls since the frame before, metres
-};
+// The rain in the air for some of its cells each frame, and the rest carried on from the frame before: the PERFORMANCE page's "Rain volume refresh"
+// below its top (CloudDrawNear.cs, RainShare). It stands behind CloudDrawRain.hlsl, which has the walk and the numbers (oneShare, oneBlown), for these two shaders alone
+// (CloudDraw.RainText).
 
 // ---- the rain for some of its cells each frame, and the rest carried on from the frame before ----
 //
 // The cells worked out stand side by side in a picture of their own, so many times narrower: the card gives its lanes to cells next to each
-// other, and a cell passed over inside the whole picture would have cost as much as one worked out. Which cells: every second, third or
-// fourth of a row, each row's a little aside of the last's. (Where a step of the walk begins goes by the place in a square of 4 x 4 cells,
+// other, and a cell passed over inside the whole picture would have cost as much as one worked out. Which cells: one in two to one in
+// eight of a row, each row's a little aside of the last's. (Where a step of the walk begins goes by the place in a square of 4 x 4 cells,
 // its coarsest digit by whether x and y are both even or both odd: a chessboard would have had the near halves of the steps in one
 // frame and the far halves in the next, and flickered.)
 Texture2D<float4> WasFall : register(t104);         // the rain of a frame ago, as walked and carried, before it is made soft (as OneFall, OneFallAt)
@@ -24,7 +18,7 @@ OneRained PSOneRainPart(VOut i)
 {
     int2 at = int2(i.pos.xy);
     i.pos.xy = float2(at.x * (int)oneShare.x + FallFirst(at.y), at.y) + 0.5;
-    return PSOneRain(i);
+    return RainCell(i);
 }
 
 OneRained PSOneRainCarry(VOut i)
@@ -46,11 +40,11 @@ OneRained PSOneRainCarry(VOut i)
     float2 uv = (cell + 0.5) * oneRain.z * oneSize.zw;
     float stretch;
     float3 dir = Line(uv, stretch);
-    float solid = Solid(dir, uv, stretch);
+    float solid = CellEnd(cell, dir, uv, stretch);
 
     // The cells worked out just now round about that end at the same thing: their mean, their least and most.
     float4 sum = 0.0, sumAt = 0.0, least = 1e9, more4 = 0.0, flash = 0.0;
-    float weight = 0.0;
+    float weight = 0.0, alike = 0.0;
     [unroll] for (int y = -1; y <= 1; y++)
     {
         int row = clamp(cell.y + y, 0, most.y), first = FallFirst(row);
@@ -61,17 +55,19 @@ OneRained PSOneRainCarry(VOut i)
             int along = clamp(before + n, 0, (most.x - first) / every), x = along * every + first;
             int3 p = int3(along, row, 0);
             float4 a = OneFallAt.Load(p);
-            float w = FallMatch(solid, a.w) / (1.0 + (x - cell.x) * (x - cell.x) + y * y);
+            float same = FallMatch(solid, a.w), w = same / (1.0 + (x - cell.x) * (x - cell.x) + y * y);
             float4 r = OneFall.Load(p);
             sum += r * w;
             sumAt += float4(a.xyz, 0.0) * w;
             flash += OneFallLit.Load(p) * w;
             weight += w;
-            [flatten] if (w > 0.02) { least = min(least, r); more4 = max(more4, r); }
+            // (By how alike the ends are, not by how near the cell is: with one cell in eight worked out the nearest may stand eight off.)
+            alike = max(alike, same);
+            [flatten] if (same > 0.02) { least = min(least, r); more4 = max(more4, r); }
         }
     }
 
-    bool found = weight > 0.02;
+    bool found = alike > 0.02;
     float4 rain = sum / max(weight, 1e-5), at = sumAt / max(weight, 1e-5);
     o.flash = flash / max(weight, 1e-5);
 
@@ -133,11 +129,7 @@ OneRained PSOneRainCarry(VOut i)
         }
     }
 
-    // Nothing to carry: what stands round about; or, where all of that ends at other things (a thin bar, a gap in a railing or at the window's edge that has just come into view), this cell
-    // worked out now, out of its turn. (It used to take as much of the others' rain as lies in front of its own end: too little of it by far where they end at a railing and this in the sky.)
-    [branch] if (!found)
-        return PSOneRain(i);
-    o.rain = rain;
-    o.at = float4(at.xyz, solid);
-    return o;
+    // Nothing to carry: this cell has just come into view, from behind something or at the window's edge. It is worked out now, out of its turn: they are few, and what stands round about, the best
+    // part of a hundred pixels off with one cell in eight, was a block of another brightness along the edge of a view that turns.
+    return RainCell(i);
 }

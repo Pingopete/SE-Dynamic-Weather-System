@@ -15,7 +15,12 @@ namespace WeatherSurfaces
         private static string _struckText, _flashText, _flashShapeText;
         private static string WithoutStruck(string text)
         {
-            string left = WithoutNear(text, "NEAR_STRUCK");
+            return WithoutPart(text, "NEAR_STRUCK");
+        }
+
+        private static string WithoutPart(string text, string part)
+        {
+            string left = WithoutNear(text, part);
             return left.Substring(0, left.Length - 1);      // (WithoutNear puts an end of line behind the last line too: without it the text is to the letter what it was before there was any of this)
         }
 

@@ -523,7 +523,7 @@ public static class WsMenuCheck
         var hidden = new List<string>();
         var classicOnly = new HashSet<string> { "cloudScale", "cloudFrames", "pixelShare", "steadyJoin", "trustKeptStill",
             "smoothOutlines", "smoothThinOutlines", "outlineSoftness", "outlineSharpness", "rainSoften" };
-        var splitOnly = new HashSet<string> { "drawDetail", "drawSlide", "drawShow", "perfRain", "perfCloudCoarse", "perfCloudRefresh" };
+        var splitOnly = new HashSet<string> { "drawDetail", "drawSlide", "drawShow", "perfRain", "perfRainFine", "perfRainDeep", "perfCloudCoarse", "perfCloudRefresh" };
         foreach (object def in defs)
         {
             if (Convert.ToString(get(def, "Row")) == "None") continue;
