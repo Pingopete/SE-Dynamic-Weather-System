@@ -208,6 +208,7 @@ float4 PSClouds(F i) : SV_Target
             public string Name;
             public Func<float, Vector3> Eye, To;
             public bool Maps = true, Still;
+            public float Over = 1f;     // how far the walk has gone over into the maps
             public float Open = 1.15f, Half = 0.02f;
             public Vector3 Moon = Vector3.Normalize(new Vector3(-0.60f, 0.52f, 0.42f));
         }
@@ -229,6 +230,7 @@ float4 PSClouds(F i) : SV_Target
             new View { Name = "grass", Eye = t => new Vector3(-36f, 1.75f, 14f - 2f * t), To = t => Turned(-30f + 6f * t, 0.32f) },
             new View { Name = "base-wide-moon", Eye = t => new Vector3(-3f + 0.7f * t, 1.75f, 1f - 3f * t), To = t => Turned(14f, 0.07f), Half = 0.12f },
             new View { Name = "base-by-walk", Eye = t => new Vector3(-3f + 0.7f * t, 1.75f, 1f - 3f * t), To = t => Turned(14f, 0.07f), Maps = false },
+            new View { Name = "base-handover", Eye = t => new Vector3(-3f + 0.7f * t, 1.75f, 1f - 3f * t), To = t => Turned(14f, 0.07f), Over = 0.5f },
         };
 
         private static void Move(string what)
@@ -333,7 +335,7 @@ float4 PSClouds(F i) : SV_Target
                             continue;
                         MoonShadow.Asked asked = At(60500, 67200, (Vector3D)eye - body.Centre, Vector3.Normalize(new Vector3(-0.2f, -1f, -0.1f)), view.Moon);
                         asked.HalfWidth = view.Half;
-                        MoonShadow.TestPut(new MoonShadow.State { Holds = view.Maps, Known = true, Way = view.Moon, Frames = 100, Maps = view.Maps ? 1f : 0f, Shown = 1f }, asked);
+                        MoonShadow.TestPut(new MoonShadow.State { Holds = view.Maps, Known = true, Way = view.Moon, Frames = 100, Maps = view.Maps ? view.Over : 0f, Shown = 1f }, asked);
                         none4.Camera = none4.CameraThen = eye;
                         FallShadow.Send(device, context, none4);
                         BaseMoves(moving, t);

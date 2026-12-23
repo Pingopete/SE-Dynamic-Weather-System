@@ -103,21 +103,22 @@ float3 MoonFaces(int2 at, float deep, float3 p)
 // The order keeps neighbours far apart on the disc. The even squares of the chessboard have 0 to 7.
 static const float MoonOrder[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
-// A place on a round disc, the `k`th of `of`, spread evenly over it; `turned`: the whole set turned, 1 once round.
+// A place on a round disc, the `k`th of `of`, spread evenly over it; `turned`: the whole set turned, 1 once round. Each turn has its own distances from the middle too,
+// and the turns go by a share of the circle that was sought out for eight of them together: dealt out less evenly, the wide soft edge of a far thing's shadow stood in bands.
 float2 MoonSpot(uint k, uint of, float turned)
 {
-    float r = sqrt((k + 0.5) / of), a = 2.3999632 * k + turned * 6.2831853;
+    float r = sqrt((k + turned) / of), a = 2.3999632 * k + turned * (8.0 * 0.548 * 6.2831853);
     float2 at;
     sincos(a, at.y, at.x);
     return at * r;
 }
 
 // Past everything in the game's shadow maps, while they are drawn towards the moon. 1 where none of them has the place. `first`: in how many places it is asked how far off
-// what stands in the way is; `looks`: in how many whether anything does.
-float MoonByMaps(float3 p, float3 n, float turned, uint first, uint looks)
+// what stands in the way is; `looks`: in how many whether anything does. `wider`: so many times as wide a moon.
+float MoonByMaps(float3 p, float3 n, float turned, uint first, uint looks, float wider)
 {
     float3 l = moonTo.xyz;
-    float faces = max(dot(n, l), 0.05), lit = 1.0, left = 1.0, wide = moonTo.w;
+    float faces = max(dot(n, l), 0.05), lit = 1.0, left = 1.0, wide = moonTo.w * wider;
     int count = min(CascadeCount, 8);
     [loop] for (int c = 0; c < count; c++)
     {
@@ -136,9 +137,10 @@ float MoonByMaps(float3 p, float3 n, float turned, uint first, uint looks)
         // less towards the sides of its box and that end, and the next wider map takes over.)
         float2 side = min(place.xy, 1.0 - place.xy);
         float counts = saturate(min(min(side.x, side.y), (1.0 - place.z) / deep * across) * 10.0);
-        // (Of a very wide moon the nearest map sees too little to each side for a shadow's edge that wide: the next is taken.)
+        // (Of a very wide moon the nearest map sees too little to each side for a shadow's edge that wide: the next is taken. By its own width, whoever asks: a look into a
+        // square went to another map than the square's pixels, and missed what only the nearest has.)
         float most = 0.09 / across;
-        if (c + 1 < count && wide * 15.0 > most)
+        if (c + 1 < count && moonTo.w * 15.0 > most)
             continue;
         ax /= across;
         ay /= length(ay);
@@ -166,7 +168,7 @@ float MoonByMaps(float3 p, float3 n, float turned, uint first, uint looks)
         }
 
         // The edge's width is the moon's, seen from there; never narrower than the map can show.
-        float r = clamp(found > 0.0 ? wide * off / found : 0.0, texel, most), here = 0.0;
+        float r = clamp(found > 0.0 ? wide * off / found : 0.0, texel * wider, most), here = 0.0;
         [loop] for (uint j = 0; j < looks; j++)
         {
             float2 at = MoonSpot(j, looks, turned) * r;
@@ -206,12 +208,12 @@ float MoonByPicture(float3 p, float3 n, float3 l, float turned)
 }
 
 // How much of the moon's light reaches what one pixel shows. `turned`: which share of the moon's disc it looks at, 0 to 1, one of `shares`.
-float MoonReaches(int2 at, float deep, float turned, uint shares, uint first, uint looks)
+float MoonReaches(int2 at, float deep, float turned, uint shares, uint first, uint looks, float wider)
 {
     float3 p = MoonPlace(at, deep), n = MoonFaces(at, deep, p), l = moonTo.xyz;
     float byMaps = 1.0, byWalk = 1.0, maps = moonSun.w > 0.5 ? moonHow.x : 0.0;
     [branch] if (maps > 0.0)
-        byMaps = MoonByMaps(p, n, turned, first, looks);
+        byMaps = MoonByMaps(p, n, turned, first, looks, wider);
     [branch] if (maps < 1.0)
     {
         // Each pixel of a block goes to a place of its own on the moon's disc: together they are its width.
@@ -284,8 +286,8 @@ float4 PSMoonProbe(VOut i) : SV_Target
     {
         int at = looks[c];
         int2 pixel = min(base + int2(at & 3, at >> 2), (int2)moonSize.xy - 1);
-        // (Fewer looks than for an edge: nine squares have a say in whether one is all alike.)
-        float found = MoonReaches(pixel, MoonDeep(pixel), frac(turned + c * 0.375), 16, 8, 8);
+        // (Fewer looks than for an edge: nine squares have a say in whether one is all alike. And for a moon half as wide again: or the faint rim of a soft edge was missed, and cut off in steps.)
+        float found = MoonReaches(pixel, MoonDeep(pixel), frac(turned + c * 0.375), 16, 8, 8, 1.6);
         lo = min(lo, found);
         hi = max(hi, found);
     }
@@ -335,7 +337,9 @@ float4 PSMoonTile(VOut i) : SV_Target
     }
 
     float4 o;
-    o.r = lo > hi ? MoonWhole : hi - lo > 3.5 / 255.0 ? 1.0 : 0.5 * (lo + hi) * MoonWhole;
+    // (Neither wholly lit nor wholly dark is an edge as well: nine that all found one eighth stood as a square of its own in the soft rim.)
+    bool edge = hi - lo > 3.5 / 255.0 || (hi > 3.5 / 255.0 && lo < 251.5 / 255.0);
+    o.r = lo > hi ? MoonWhole : edge ? 1.0 : 0.5 * (lo + hi) * MoonWhole;
     o.b = moonHow.z > 0.5 ? (mine > 0.0 ? 1.0 : 0.0) : 1.0;
     o.g = moonHow.z > 0.5 ? o.b * sum / max(total, 1e-6) : 1.0;
     o.a = light - dark > 0.04 && far > near * 1.15 ? 1.0 : 0.0;
@@ -354,7 +358,7 @@ float PSMoonRaw(VOut i) : SV_Target
     float deep = MoonDeep(at);
     [branch] if (deep <= 0.0)
         return 1.0;
-    return MoonReaches(at, deep, (MoonOrder[(at.x & 3) + 4 * (at.y & 3)] + 0.5) / 8.0, 8, 12, 16);
+    return MoonReaches(at, deep, (MoonOrder[(at.x & 3) + 4 * (at.y & 3)] + 0.5) / 8.0, 8, 20, 24, 1.0);     // (eight by 24, as even as sixteen by 16)
 }
 
 // ---- 4. all of it laid ------------------------------------------------------------------------------------------------------------------
