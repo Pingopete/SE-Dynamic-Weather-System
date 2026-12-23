@@ -133,7 +133,7 @@ namespace WeatherSurfaces
                 SnowDeepLies.MadeUp = true;
                 SnowDeepStubs.Fill(device, c, frame, "gdp");
                 float low = (float)(frame.Origin - frame.Middle).Length() - 500f;      // (the origin lies 500 m over the low ground)
-                var table = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 1, Lies = new Vector4[41 * 41 * 16] };
+                var table = new GroundRecord.DeepTable { Frame = frame, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 1, Lies = new Vector4[41 * 41 * 16] };
                 void Lay(float depth) { for (int n = 0; n < table.Lies.Length; n++) table.Lies[n] = new Vector4(depth, 1f, 0.8f, depth); }
                 Lay(0.3f);
                 SnowDeepLies.TestHand(table);
@@ -165,7 +165,7 @@ namespace WeatherSurfaces
                 float before = lies[0][At(3f, 1f)];
 
                 // A table with a third more: told of and made in so many frames; one with nothing new: not a thing.
-                var second = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 2, Lies = new Vector4[41 * 41 * 16] };
+                var second = new GroundRecord.DeepTable { Frame = frame, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 2, Lies = new Vector4[41 * 41 * 16] };
                 table = second; Lay(0.4f);
                 SnowDeepLies.TestHand(second);
                 for (frames = 0; frames < 40; frames++) { frame.Number++; SnowDeepLies.Step(device, c, frame); }
@@ -197,11 +197,70 @@ namespace WeatherSurfaces
                 float[] under = Roofed(1f), young = Roofed(0f);
                 Expect("none under a roof, all of it three metres outside", under[0] + under[1] + under[2] + under[3] == 0f && under[4] > 0.2f && under[5] > 0.2f, string.Join(" ", under.Select(v => F(100 * v))) + " cm");
                 Expect("a grid that is only passing takes none away", young.All(v => v > 0.2f), string.Join(" ", young.Select(v => F(100 * v))) + " cm");
+                // The frame of measure laid anew, a little aside and turned: the whole map in that frame, the snow where it was, by the table of the frame before.
                 FallShadow.Release();
+                var third = new GroundRecord.DeepTable { Frame = frame, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 3, Lies = new Vector4[41 * 41 * 16] };
+                for (int n = 0; n < third.Lies.Length; n++) { float deep = 0.1f + 0.012f * (n / 16 % 41) + 0.004f * (n / 16 / 41); third.Lies[n] = new Vector4(deep, 1f, 0.8f, deep); }
+                SnowDeepLies.TestHand(third);
+                for (int n = 0; n < 40; n++) { frame.Number++; SnowDeepLies.Step(device, c, frame); }
+                lies = Read(device, c, SnowDeepLies.View);
+                SnowFrame next = SnowDeepCheck.Frame(new Vector3(0f, 0f, 1.7f), 20f, 25f, 1920, 1080);
+                float turned = 0.3f;
+                next.Number = frame.Number + 1; next.Laid = frame.Laid + 1; next.Planet = frame.Planet; next.Middle = frame.Middle;
+                next.Origin = frame.Out(new Vector3(39.7f, -13.8f, 0f));
+                next.Up = frame.Up; next.East = frame.East * (float)Math.Cos(turned) + frame.North * (float)Math.Sin(turned); next.North = Vector3.Cross(next.Up, next.East);
+                next.Eye = new Vector3(0f, 0f, 1.7f); next.Camera = next.Out(next.Eye);
+                SnowDeepStubs.Fill(device, c, next, "gdp");
+                SnowDeepLies.Step(device, c, next);
+                Expect("the frame laid anew: the map is whole in that frame", SnowDeepLies.Ready);
+                float[][] after = Read(device, c, SnowDeepLies.View);
+                var off = new List<float>();
+                for (float y = -30f; y < 5f; y += 0.7f)
+                    for (float x = 22f; x < 54f; x += 0.7f)
+                    {
+                        Vector3 there = next.In(frame.Out(new Vector3((float)(Math.Floor(x * 4f) + 0.5) / 4f, (float)(Math.Floor(y * 4f) + 0.5) / 4f, 0f)));
+                        float was = lies[0][At(x, y)], now = after[0][At(there.X, there.Y)];
+                        if (was > 0.05f && now > 0.05f)
+                            off.Add(Math.Abs(now - was) / was);
+                    }
+
+                off.Sort();
+                Expect("and the snow lies where it lay", off.Count > 30 && off[off.Count / 2] < 0.015f && off[off.Count * 9 / 10] < 0.05f, off.Count + " places: " + F(100f * off[off.Count / 2]) + " % other in the middle, one in ten over " + F(100f * off[off.Count * 9 / 10]) + " % (cells of 25 cm, turned)");
+                if (hardware)
+                    Anew(device, c, next);
                 Expect("the card is well", device.DeviceRemovedReason.Success);
                 SnowDeepLies.Release();
                 SnowDeepStubs.LetGo();
             }
+        }
+
+        // The same for a frame in which it is laid anew: all of the map.
+        private static void Anew(Device device, DeviceContext c, SnowFrame frame)
+        {
+            var took = new List<double>();
+            var watch = new System.Diagnostics.Stopwatch();
+            using (var from = new Query(device, new QueryDescription { Type = QueryType.Timestamp }))
+            using (var to = new Query(device, new QueryDescription { Type = QueryType.Timestamp }))
+            using (var clock = new Query(device, new QueryDescription { Type = QueryType.TimestampDisjoint }))
+                for (int n = 0; n < 60; n++)
+                {
+                    SnowFrame next = SnowDeepCheck.Frame(frame.Eye, 20f, 25f, 1920, 1080);
+                    next.Number = frame.Number + 1; next.Laid = frame.Laid + 1; next.Planet = frame.Planet; next.Middle = frame.Middle; next.Origin = frame.Origin; next.East = frame.East; next.North = frame.North; next.Up = frame.Up; next.Camera = frame.Camera;
+                    frame = next;
+                    c.Begin(clock); c.End(from);
+                    watch.Start();
+                    SnowDeepLies.Step(device, c, frame);
+                    watch.Stop();
+                    c.End(to); c.End(clock);
+                    QueryDataTimestampDisjoint per; long a, b;
+                    while (!c.GetData(clock, out per)) { }
+                    while (!c.GetData(from, out a)) { }
+                    while (!c.GetData(to, out b)) { }
+                    if (!per.Disjoint) took.Add((b - a) * 1000.0 / per.Frequency);
+                }
+
+            took.Sort();
+            _say("  the frame laid anew, all 768 pieces: on the card " + F(took[took.Count / 2], "0.000") + " ms in the middle, worst " + F(took[took.Count - 1], "0.000") + "; on the processor " + F(watch.Elapsed.TotalMilliseconds / 60, "0.000") + " ms");
         }
 
         // What the card takes for a frame of 32 pieces, all of them asked for again and again.
