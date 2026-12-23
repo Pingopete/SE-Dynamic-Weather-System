@@ -55,7 +55,7 @@ namespace WeatherSurfaces
             float laid = lies * WaterAnHour * 24f * days * pace * Math.Max(1f - water / WaterMost, 0f);
             float goes = (warmth > 0f ? MeltsADegree * warmth : 0f) + 0.3f * (float)Math.Exp(Math.Min(warmth, 0f) / 10f) + rains * WaterAnHour * 24f * pace * (0.2f + Math.Max(warmth, 0f) / 80f);
             water = Math.Max(water + laid - goes * days, 0f) * Goes(cover, fades);
-            if (!(water > 1e-3f))
+            if (!(water > 1e-6f))
                 water = 0f;
             return laid;
         }

@@ -208,6 +208,7 @@ namespace WeatherSurfaces
         private static readonly List<KeyValuePair<float, int>> Due = new List<KeyValuePair<float, int>>();
         private static readonly List<SnowDeep.Touch> Touches = new List<SnowDeep.Touch>();
         private static bool _whole;
+        internal static bool MadeUp;            // (outside the game only: over the made-up ground of SnowDeepStubs.cs)
         private static int _laid, _made, _rest, _waiting;
         private static float _dial;
         private static Vector4 _groundLast;
@@ -277,7 +278,9 @@ namespace WeatherSurfaces
             if (table == null || table.Laid != frame.Laid || !_whole && !SnowDeepGround.Ready)
                 return;
             SnowNumbers numbers = SnowDeep.Told(frame);
-            Find(table, frame, numbers);
+            if (MadeUp)
+                SnowDeepStubs.Drive(ref numbers);
+            table = Find(table, frame, numbers);
             if (Due.Count == 0)
                 return;
 
@@ -325,8 +328,8 @@ namespace WeatherSurfaces
                 context.UpdateSubresource(new DataBox((IntPtr)first, Across * 16, Across * Across * 16), _tablePicture, 0);
         }
 
-        // What is to be made in this frame, the nearest first, into Due and into the job's rows; what of it others have to know is told.
-        private static void Find(GroundRecord.DeepTable table, SnowFrame frame, in SnowNumbers numbers)
+        // What is to be made in this frame, the nearest first, into Due and into the job's rows; what of it others have to know is told. Gives the table to make it by: while a time through is under way, that it was begun with.
+        private static GroundRecord.DeepTable Find(GroundRecord.DeepTable table, SnowFrame frame, in SnowNumbers numbers)
         {
             if (_whole)
             {
@@ -346,7 +349,11 @@ namespace WeatherSurfaces
                     SeeGrids(frame);
             }
             else
+            {
                 _dial = frame.Depth;
+                if (_sent != null && _sent.Laid == frame.Laid)
+                    table = _sent;
+            }
 
             bool ground = numbers.Ground4 != _groundLast;
             _groundLast = numbers.Ground4;
@@ -402,6 +409,8 @@ namespace WeatherSurfaces
                 _whole = true;
                 SnowDeep.Touched(new Vector2(-1e5f), new Vector2(1e5f), 0, 7, true);
             }
+
+            return table;
         }
 
         // Whether all of a piece lies in one of the ground's squares.
