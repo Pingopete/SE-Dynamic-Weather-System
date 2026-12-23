@@ -545,7 +545,7 @@ namespace WeatherSurfaces
                         case "facing": YardFacing(device, context, use, want, falls * pace); break;
                         case "gusts": YardGusts(device, context, use, want, falls); break;
                         case "vary": YardVary(device, context, want, falls); break;
-                        case "same": YardSame(device, context, use, want, falls); break;
+                        case "numbers": YardNumbers(device, context, use, want, falls); break;
                         case "spread": YardSpread(device, context, use, want, falls * pace); break;
                         case "waves": YardWaves(device, context, use, want, falls * pace); break;
                         case "cost": YardCost(device, context, use, want, falls * pace); break;

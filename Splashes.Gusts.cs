@@ -394,7 +394,7 @@ void CSSplashTold(uint3 id : SV_DispatchThreadID)
         }
 
         // What is born and what is drawn, as one number each, to hold two texts of the shader side by side (-Text): the splashes in the order of their births, and pictures with so few that none lies over another.
-        private static void YardSame(Device device, DeviceContext context, Resolved use, RainDrops.Wanted want, Vector3 falls)
+        private static void YardNumbers(Device device, DeviceContext context, Resolved use, RainDrops.Wanted want, Vector3 falls)
         {
             const float dt = 1f / 60f;
             foreach (var view in new[]
