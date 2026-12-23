@@ -22,12 +22,11 @@ float4 PSMoonCloud(VOut i) : SV_Target
 {
     float stretch;
     float3 dir = Line(i.uv, stretch);
-    float drawn = Depth.SampleLevel(Exact, i.uv, 0);
-    if (drawn <= 0.0)
-        return 0.0;
-    float deep = abs(lens.w / (drawn + lens.z)), off = deep * stretch;
+    float drawn = Depth.SampleLevel(Exact, i.uv, 0), deep = drawn > 0.0 ? abs(lens.w / (drawn + lens.z)) : 0.0, off = deep * stretch;
     int2 pixel = int2(i.pos.xy);
-    [branch] if (cloudWent.w > 0.5 && ((pixel.x >> 3) & 1) + 2 * ((pixel.y >> 3) & 1) != (int)cloudTurn.x)
+    float2 passes = 0.0;        // what the cloud lets through, and the hills
+    float age = -1.0;           // (under 0: it is to be worked out)
+    [branch] if (drawn > 0.0 && cloudWent.w > 0.5 && ((pixel.x >> 3) & 1) + 2 * ((pixel.y >> 3) & 1) != (int)cloudTurn.x)
     {
         float3 then = dir * off + cloudWent.xyz;
         float ahead = -dot(then, cloudWasBack.xyz);
@@ -44,20 +43,35 @@ float4 PSMoonCloud(VOut i) : SV_Target
                     float4 four = abs(CloudWas.GatherBlue(Exact, at) * 16.0 - ahead);
                     if (max(max(four.x, four.y), max(four.z, four.w)) < 0.3 + 0.03 * ahead)
                         had.rg = CloudWas.SampleLevel(Smooth, at, 0).rg;
-                    return float4(had.rg, deep / 16.0, had.a + 1.0);
+                    passes = had.rg;
+                    age = had.a + 1.0;
                 }
             }
         }
     }
 
-    float3 p = Stood(dir, off) * off;
-    // (Each pixel of a block of two by two looks at its own places along the line, and the four are joined: PSShade says why.)
-    float along = (pixel.x & 1) != 0 ? ((pixel.y & 1) != 0 ? 0.375 : 0.625) : ((pixel.y & 1) != 0 ? 0.875 : 0.125);
-    // (Sixteen looks, where the sun's shadow takes ten near by and reads the rest from its pictures: with eight, a moon 12 degrees up had 0.72 of its
-    // light come through where the cloud looked at closely lets 0.56 through; with sixteen 0.62.)
-    float cloud = Passes(ShadeAt(p, 16, true, along));
-    float hills = 1.0;
-    [branch] if (shift.x > 0.5)
-        hills -= Ridge(p, 6);
-    return float4(cloud, hills, deep / 16.0, 0.0);
+    [branch] if (drawn > 0.0 && age < 0.0)
+    {
+        float3 p = Stood(dir, off) * off;
+        // (Each pixel of a block of two by two looks at its own places along the line, and the four are joined: PSShade says why.)
+        float along = (pixel.x & 1) != 0 ? ((pixel.y & 1) != 0 ? 0.375 : 0.625) : ((pixel.y & 1) != 0 ? 0.875 : 0.125);
+        // (Sixteen looks, where the sun's shadow takes ten near by and reads the rest from its pictures: with eight, a moon 12 degrees up had 0.72 of its
+        // light come through where the cloud looked at closely lets 0.56 through; with sixteen 0.62.)
+        passes.x = Passes(ShadeAt(p, 16, true, along));
+        passes.y = 1.0;
+        [branch] if (shift.x > 0.5)
+            passes.y -= Ridge(p, 6);
+    }
+
+    // The four of a block that are worked out together are joined here already, where they all lie about as far off. (Left to PSMoonTile, it was even only while the camera stood:
+    // carried on by a turning view, each one's own looks came to lie beside others than before, and the soft edges of the cloud's shadow went grainy.)
+    float2 way = float2((pixel.x & 1) != 0 ? -0.5 : 0.5, (pixel.y & 1) != 0 ? -0.5 : 0.5);
+    float4 sum = float4(passes, deep, age < 0.0 && drawn > 0.0 ? 1.0 : 0.0);
+    sum += way.x * ddx_fine(sum);
+    sum += way.y * ddy_fine(sum);
+    float apart = abs(sum.z - deep);
+    apart += abs(ddx_fine(apart)) + abs(ddy_fine(apart));
+    if (sum.w > 0.99 && apart < 0.3 + 0.03 * deep)
+        passes = sum.xy;
+    return drawn > 0.0 ? float4(passes, deep / 16.0, max(age, 0.0)) : 0.0;
 }

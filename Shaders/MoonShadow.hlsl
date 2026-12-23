@@ -169,14 +169,16 @@ float MoonByMaps(float3 p, float3 n, float turned, uint first, uint looks, float
 
         // The edge's width is the moon's, seen from there; never narrower than the map can show.
         float r = clamp(found > 0.0 ? wide * off / found : 0.0, texel * wider, most), here = 0.0;
-        [loop] for (uint j = 0; j < looks; j++)
+        // (Nothing in the way anywhere round about, or something everywhere: then few looks tell as much as many.)
+        uint many = found < 0.5 || found > first - 0.5 ? min(looks, 8) : looks;
+        [loop] for (uint j = 0; j < many; j++)
         {
-            float2 at = MoonSpot(j, looks, turned) * r;
+            float2 at = MoonSpot(j, many, turned) * r;
             float3 q = place + mx * at.x + my * at.y + ml * clamp(dot(leans, at), -3.0 * r, 3.0 * r);
             here += Maps.SampleCmpLevelZero(Nearer, float3(q.xy, c), q.z);
         }
 
-        lit -= left * counts * (1.0 - here / looks);
+        lit -= left * counts * (1.0 - here / many);
         left *= 1.0 - counts;
     }
 
