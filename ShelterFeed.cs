@@ -149,6 +149,7 @@ namespace WeatherSurfaces
         private static Type _oldGlassPass;
         private static Func<ShaderResourceView> _sceneColor;
         private static Func<ShaderResourceView> _sceneDepth;
+        private static Func<ShaderResourceView> _sceneFaces, _sceneCover;
         private static int _sceneErrors;
 
         private static readonly Scene.Frame Frame = new Scene.Frame();
@@ -432,6 +433,22 @@ namespace WeatherSurfaces
         internal static ShaderResourceView SceneDepth()
         {
             return _sceneDepth != null ? _sceneDepth() : null;
+        }
+
+        /// <summary>The game's pictures of the surfaces that are seen: which way each looks, with this plugin's mark of what it is (ShaderOverride.MarkFoliage), and its gloss, with 0 for what is cut out of a
+        /// sheet by a mask. Both null where they cannot be had, or have several samples to a pixel.</summary>
+        internal static void SceneSurfaces(out ShaderResourceView faces, out ShaderResourceView cover)
+        {
+            faces = _sceneFaces?.Invoke();
+            cover = _sceneCover?.Invoke();
+            if (faces != null && cover != null)
+            {
+                using (var picture = faces.ResourceAs<Texture2D>())
+                    if (picture.Description.SampleDescription.Count == 1)
+                        return;
+            }
+
+            faces = cover = null;
         }
 
         /// <summary>Where the camera is for the frame being drawn.</summary>
@@ -1158,6 +1175,20 @@ namespace WeatherSurfaces
                     Expression.Property(Expression.Convert(Expression.Property(buffer, color), bindable), view), typeof(ShaderResourceView))).Compile();
                 _sceneDepth = Expression.Lambda<Func<ShaderResourceView>>(Expression.Convert(
                     Expression.Property(Expression.Convert(Expression.Property(Expression.Property(buffer, resolved), depth), bindable), view), typeof(ShaderResourceView))).Compile();
+
+                // (These two only say what grows, SceneSurfaces: all else goes on without them.)
+                try
+                {
+                    Func<string, Func<ShaderResourceView>> seen = name => Expression.Lambda<Func<ShaderResourceView>>(Expression.Convert(
+                        Expression.Property(Expression.Convert(Expression.Property(buffer, AccessTools.Property(gbuffer, name)), bindable), view), typeof(ShaderResourceView))).Compile();
+                    _sceneFaces = seen("GBuffer1");
+                    _sceneCover = seen("GBuffer2");
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log("The game's pictures of surfaces were not found (" + ex.Message + "): rain splashes on grass and leaves as well.");
+                }
+
                 return true;
             }
             catch (Exception ex)

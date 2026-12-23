@@ -1,12 +1,13 @@
-# The splashes of rain, outside the game (Splashes.Test.cs): a made-up yard with a wall, a slope, a roof on posts, a room with windows and a slab of rock on level ground.
-#   -What  count+place+maps+still+panes+leaves+time+pictures+look, any of them, joined by +.   -Hardware  on the graphics card (never while the game runs; through card.ps1).
+# The splashes of rain, outside the game (Splashes.Test.cs): a made-up yard with a wall, a slope, a roof on posts, a room with windows and a slab of rock on level ground;
+# and (grass) a meadow round it, with bushes, trees and a patch of bare soil (Splashes.Meadow.cs).
+#   -What  count+place+maps+still+panes+leaves+grass+time+pictures+look, any of them, joined by +.   -Hardware  on the graphics card (never while the game runs; through card.ps1).
 #   -Only yard+deck  only those pictures; -Wide pixels; -Tag on the end of their names; -Shown  how bright the picture is made (0: as bright as the day needs)
 # The last line is SPLASH CHECK PASSED or SPLASH CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Out = "docs-splash",
-    [string]$What = "count+place+maps+still+panes+leaves",
+    [string]$What = "count+place+maps+still+panes+leaves+grass",
     [string]$Only = "",
     [string]$Tag = "",
     [float]$Wide = 1920,

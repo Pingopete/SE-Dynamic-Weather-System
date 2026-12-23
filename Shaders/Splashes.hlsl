@@ -9,13 +9,16 @@
 // its moment: all that costs anything (its shelter, its light) is done once in its life of a fifth of a second. From then on it is only drawn, at its
 // place in the world, so it stands still on the surface whatever the camera does. On a grid under way its place is kept in the grid's own cells and rides with it.
 //
+// None on grass, trees and bushes: the game's own pictures of the surfaces say of each pixel whether something grows there (SplashLies), and a place that does is let go, not looked under. Bare ground, between
+// the tufts too, gets what it always got; only a chink of it between two blades, narrower than four pixels, does not.
+//
 //   CSSplash            looks for the places of the splashes born on this frame.
 //   CSSplashPanes       the same for those that land on windows: their places come from the processor (Splashes.Panes.cs), for glass is not in the picture of how far off things are.
 //   VSSplash, PSSplash  a small strip for each that lives: a ring that spreads on the surface, and a few drops thrown up from it.
 
 cbuffer SplashFrame : register(b2)
 {
-    float4 splashFrom[2];   // xyz: where the camera is from each of the two marks in the world that places are kept from, metres along the world's axes (the mark in use, and the one before it, are told apart by one bit of a splash); w of the first: how many land on windows on this frame
+    float4 splashFrom[2];   // xyz: where the camera is from each of the two marks in the world that places are kept from, metres along the world's axes (the mark in use, and the one before it, are told apart by one bit of a splash); w of the first: how many land on windows on this frame; of the second: 1 when the game's pictures of the surfaces are to hand
     float4 splashFlow;      // xyz: how the rain goes through the world, metres a second along its axes; w: how many drops there are to a cubic metre in the heaviest rain, close by
     float4 splashReach;     // x: every drop makes its splash out to here, metres; y: how many times as many there are out to z; w: as far as there are any
     float4 splashLook;      // x: how large they are, metres (from the middle of the ring to its side); y: how strongly they show; z: how long one lives, seconds; w: nearer than this there are none, metres
@@ -47,6 +50,14 @@ struct SplashLands
     float chance;
 };
 StructuredBuffer<SplashLands> SplashOnPanes : register(t77);
+
+// The game's own pictures of the surfaces, as it drew them this frame. (With neither to hand all is nought: then nothing is known to grow, and splashes land on all that is solid.)
+Texture2D<float4> SplashLies : register(t78);       // a: what the surface is, as this plugin marks it (ShaderOverride.MarkFoliage): 0 blocks and all else, a third grass, leaves and trunks, 1 the planet's ground
+Texture2D<float4> SplashCut : register(t79);        // a: 0 where the surface is cut out of a sheet by a mask (leaves, gratings), over 0 on all that is solid through
+
+float SplashWhat(int2 pixel) { return SplashLies.Load(int3(pixel, 0)).a; }
+
+bool SplashGrows(float what) { return what > 0.15 && what < 0.5; }
 
 #define SPLASH_ROUND 4096.0     // the clock begins again after so many seconds
 
@@ -152,9 +163,26 @@ void CSSplash(uint3 id : SV_DispatchThreadID)
     [branch] if (own.z >= tried * fast * spread * 33.0)
         return;
 
+    // On something that grows? (Asked of the few that are left, once for each.)
+    float what = SplashWhat(pixel);
+    [branch] if (SplashGrows(what))
+        return;
+
     // Which way does it face? One over how far ahead goes evenly across a flat surface: how fast it does each way is the surface. Of the two sides, the one that differs less: at the
     // edge of a thing the other is what is behind it.
     float left = middle - SplashNear(pixel - int2(2, 0)), right2 = SplashNear(pixel + int2(2, 0)) - middle, over = middle - SplashNear(pixel - int2(0, 2)), under = SplashNear(pixel + int2(0, 2)) - middle;
+    [branch] if (what > 0.5)
+    {
+        // (A blade of grass beside a place says nothing of how the ground lies there. With blades on both sides it is a chink in the grass, and what landed in it would seem to sit on them.)
+        bool4 blades = bool4(SplashGrows(SplashWhat(pixel - int2(2, 0))), SplashGrows(SplashWhat(pixel + int2(2, 0))), SplashGrows(SplashWhat(pixel - int2(0, 2))), SplashGrows(SplashWhat(pixel + int2(0, 2))));
+        if (all(blades.xy) || all(blades.zw))
+            return;
+        left = blades.x ? 1e9 : left;
+        right2 = blades.y ? 1e9 : right2;
+        over = blades.z ? 1e9 : over;
+        under = blades.w ? 1e9 : under;
+    }
+
     float2 slopes = float2(abs(left) < abs(right2) ? left : right2, abs(over) < abs(under) ? over : under) / (4.0 * dropSway.zw * lens.xy) * float2(1.0, -1.0);
     float3 faces = -normalize(float3(slopes, middle - dot(slopes, v.xy)));      // (as the camera has it, towards the camera)
     float3 at = (right.xyz * v.x + up.xyz * v.y - back.xyz) * ahead, normal = right.xyz * faces.x + up.xyz * faces.y - back.xyz * faces.z;
@@ -162,12 +190,14 @@ void CSSplash(uint3 id : SV_DispatchThreadID)
     // On a grid? Then the rain goes past it as it is under way.
     float3 goes = splashFlow.xyz;
     int rides = -1, count = (int)(fallHead.x + 0.5);
+    bool within = false;        // in the box of a grid
     float3 clear = at;          // (a place just off the surface, clear of the part of a block that has the face)
     [loop] for (int e = 0; e < count && rides < 0; e++)
     {
         float3 cell = FallInCells(e, at);
         [branch] if (all(cell > -0.4) && all(cell < fallBox[e].xyz + 0.4))
         {
+            within = true;
             // (Its box reaches over ground too, and that does not ride with it: there has to be something of its own at the place.)
             float3 leaves = FallTurned(e, normal) / max(fallSpeed[e].w, 1e-3), open = cell + leaves * 0.03125;
             if (FallLevelAt(e, open) + FallLevelAt(e, cell - leaves * 0.03125) + FallLevelAt(e, cell - leaves * 0.15625) + FallLevelAt(e, cell - leaves * 0.28125) == 0)
@@ -183,6 +213,10 @@ void CSSplash(uint3 id : SV_DispatchThreadID)
             clear = at + normal * (gone / max(fallSpeed[e].w, 1e-3));
         }
     }
+
+    // (In the box of a grid leaves are not marked, for all in it counts as the grid's: what is cut out of a sheet there, and is on none of its blocks, is taken for leaves.)
+    [branch] if (within && rides < 0 && splashFrom[1].w > 0.5 && what < 0.15 && SplashCut.Load(int3(pixel, 0)).a < 0.002)
+        return;
 
     float meets = min(-dot(normal, goes), fast);
     if (meets <= 0.0)
@@ -328,6 +362,9 @@ float4 PSSplash(SplashSeen i) : SV_Target
     // Hidden by what is in front of it. (Its middle has been looked at already: this cuts it off along the edge of a near thing.)
     float solid = DropSolid(i.pos.xy * dropSway.zw), t = i.how.x, fades = 1.0 - t;
     clip(solid - i.on.z + 0.06 + 0.02 * i.on.z);
+    // (And nothing of it over grass that it lies among: what lands between two blades is not to be seen on them.)
+    [branch] if (solid < i.on.z + 0.5 && SplashGrows(SplashWhat((int2)i.pos.xy)))
+        discard;
     float soft = max(i.own.y, 0.05);
 
     // Far off: a speck that is there and goes.

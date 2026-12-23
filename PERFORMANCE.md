@@ -745,6 +745,13 @@ the hardest rain with the owner's settings: about 0.04 ms, and under 0.02 ms on
 the processor. Nothing runs without rain, in snow, or with "Splashes" at 0.
 `tools/splash-check.ps1` counts, places, times and draws them.
 
+None land on grass, bushes or trees. The game's picture of surface normals
+already carries this plugin's mark for what grows (made for the local sky
+light), so each place is asked once, at birth: no pass, no texture and no game
+shader is added. Bare ground between tufts still gets splashes, except chinks
+narrower than four pixels. Without that picture (edge smoothing by samples,
+or the plugin's surface shaders not active) they land on plants as before.
+
 ## Idle memory and settings checks
 
 Rain and snow particle storage is allocated only when the renderer searches for
