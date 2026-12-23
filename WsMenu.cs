@@ -1310,6 +1310,10 @@ namespace WeatherSurfaces
                 "How much size differs from splash to splash. 0: all alike. 2: twice the usual spread. The average stays the same.");
             AddSlider(ref y, "Splash gust waves", 0f, 2f, 2, () => WeatherState.SplashGusts, v => WeatherState.SplashGusts = v, 1f, null,
                 "Where a gust passes, more splashes land and they show more; in the lulls fewer land. Waves of rain run over the ground with the wind. Needs Gusts above 0.");
+            AddSlider(ref y, "Splash haze (x)", 0f, 3f, 2, () => WeatherState.SplashHaze, v => WeatherState.SplashHaze = v, 1f, null,
+                "The pale haze hard rain throws up along the ground, decks and roofs. It takes over where single splashes thin out. Zero: none.");
+            AddSlider(ref y, "Splash haze height (x)", 0.3f, 3f, 2, () => WeatherState.SplashHazeHeight, v => WeatherState.SplashHazeHeight = v, 1f, null,
+                "How high the haze stands. At 1 it is gone at about knee height.");
 
             AddSection(ref y, "Rain curtains");
             AddSlider(ref y, "Shower edge", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 15.4933f, null,

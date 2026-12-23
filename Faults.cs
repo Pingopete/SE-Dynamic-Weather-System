@@ -63,6 +63,7 @@ namespace WeatherSurfaces
         public static readonly Part Drops = new Part(18, "Falling drops", "no rain or snow is seen falling close by");
         public static readonly Part EdgeDrips = new Part(35, "Drips from edges", "no water drips from the edges of roofs and rocks");
         public static readonly Part Splashes = new Part(37, "Rain splashes", "rain lands without a splash");
+        public static readonly Part Spray = new Part(38, "Splash haze", "hard rain throws up no haze along the ground");
         public static readonly Part NearRays = new Part(22, "Rays of the cloud where they are needed", "the cloud is drawn with an even, coarse spacing of rays");
         public static readonly Part CloudMap = new Part(23, "The planet's map of far cloud", "near rays draw the far cloud too");
         public static readonly Part FarPlanets = new Part(25, "Far planets", "other planets are seen without air and cloud, and ours goes out at once at six radii");
@@ -79,7 +80,7 @@ namespace WeatherSurfaces
         public static readonly Part VisorGlass = new Part(29, "Visor", "no visor is seen");
         public static readonly Part OverPicture = new Part(28, "What is laid over the finished picture", "no visor, and no cloud or rain of ours, is drawn");
 
-        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, MoonShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Shadow, Drops, EdgeDrips, Splashes, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets, LightRecord, LightUnder, LightBodies, GlassDrops, GlassShadow, VisorDrops, VisorGlass, OverPicture, Lattice, Borders };
+        public static readonly Part[] All = { LightVolume, AirGrid, Clouds, SunShadow, MoonShadow, Model, Ground, GroundRecord, Showers, RainTops, RainStops, Shadow, Drops, EdgeDrips, Splashes, Spray, WorldKeeping, NewClouds, NewModel, NearRays, CloudMap, FarPlanets, LightRecord, LightUnder, LightBodies, GlassDrops, GlassShadow, VisorDrops, VisorGlass, OverPicture, Lattice, Borders };
 
         // The waits before a part is tried again by itself: after its first stop and after its second.
         private const double FirstWait = 5.0, SecondWait = 30.0;
