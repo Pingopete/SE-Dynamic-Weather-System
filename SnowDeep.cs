@@ -420,7 +420,21 @@ namespace WeatherSurfaces
             SnowDeepLies.Fill(ref numbers, frame);
             SnowDeepPrints.Fill(ref numbers, frame);
             SnowDeepDraw.Fill(ref numbers, frame);
-            return numbers;
+            return TestNumbers == null ? numbers : TestNumbers(numbers);
+        }
+
+        /// <summary>For the checks outside the game: puts right what parts that are not there would have said.</summary>
+        internal static Func<SnowNumbers, SnowNumbers> TestNumbers;
+
+        /// <summary>For the check of the drawing (SnowDeepDrawCheck.cs): a frame of it alone, over whatever maps the other parts are said to have.</summary>
+        internal static void StepDrawing(Device device, DeviceContext context, SnowFrame frame)
+        {
+            if (_numbers == null)
+                _numbers = new Buffer(device, new BufferDescription(Marshal.SizeOf(typeof(SnowNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            Volatile.Write(ref _now, frame);
+            SnowNumbers numbers = Told(frame);
+            context.UpdateSubresource(ref numbers, _numbers);
+            SnowDeepDraw.Step(device, context, frame);
         }
 
         /// <summary>The numbers and every map there is, on one stage: b0, s0, s1, t0 to t5. (The finished heights, t6, are the drawing's: it binds them itself, since it also writes them.)</summary>

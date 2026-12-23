@@ -64,6 +64,10 @@ namespace WeatherSurfaces
 
         /// <summary>For the checks outside the game: pictures in place of the game's and of the moon's part.</summary>
         internal static ShaderResourceView TestDepth, TestCrust;
+        internal static bool TestReady;                 // (the ground and the depth are taken to be there)
+        internal static int LastMade => (int)_madeLast;
+        private static int _testStop;
+        internal static double TestOnly(int stop, Func<double> of) { _testStop = stop; try { return of(); } finally { _testStop = 0; } }
         internal static Vector4 TestLight, TestSun;     // (what the light gives a white face and w = 1; the way to it and w = how sharp)
 
         // ---- which heights are filled in ---------------------------------------------------------------------------
@@ -274,7 +278,7 @@ namespace WeatherSurfaces
             if (_was != null && !Carried(context, frame))
                 Forget();
             // (Without the ground and the depth there is nothing to make heights from; and what is made is void when they begin.)
-            if (!SnowDeepGround.Ready || !SnowDeepLies.Ready)
+            if (!TestReady && (!SnowDeepGround.Ready || !SnowDeepLies.Ready))
             {
                 Void();
                 Status = "waiting for the ground and the depth";
@@ -648,6 +652,12 @@ namespace WeatherSurfaces
                 c.PixelShader.SetShaderResource(10, reach);
                 c.Draw(3, 0);
                 c.PixelShader.SetShaderResource(10, null);
+                if (_testStop == 1)
+                {
+                    Played(c, context, "");
+                    return;
+                }
+
                 c.OutputMerger.SetRenderTargets(mask);
                 c.OutputMerger.SetBlendState(_multiply);
                 c.Rasterizer.SetViewport(0, 0, frame.Wide, frame.Tall);
