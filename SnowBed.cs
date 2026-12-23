@@ -131,7 +131,11 @@ namespace WeatherSurfaces
             {
                 Square square = All[l];
                 // (A square goes along only in a frame in which its strips are drawn too: until then it says truly where it is.)
-                int must = work < MostWork ? Follow(square, at) : 0, n = 0;
+                int must = 0, n = 0;
+                if (work < MostWork)
+                    must = Follow(square, at);
+                else
+                    Waiting++;
                 for (; n < square.Due.Count && (n < must || work < MostWork); n++)
                 {
                     if (!begun)

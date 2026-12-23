@@ -28,12 +28,12 @@ Laid VSPiece(Corner c)
     return o;
 }
 struct Kept { float high : SV_Target0; float2 mark : SV_Target1; };
-// (Seen from its under side: the ground over it is not there yet, or the hole goes right through. Then nothing is known.)
+// (Seen from its under side: the ground over it is not there yet, or the hole goes right through. Then nothing is known. The game's triangles go round the other way, seen from outside.)
 Kept PSPiece(Laid i, bool face : SV_IsFrontFace)
 {
     Kept o;
     o.high = i.high;
-    o.mark = float2(face ? 1.0 : 0.0, i.own);
+    o.mark = float2(face ? 0.0 : 1.0, i.own);
     return o;
 }
 float4 VSAll(uint i : SV_VertexID) : SV_Position { return float4(float2((i << 1) & 2, i & 2) * float2(2, -2) + float2(-1, 1), 0, 1); }

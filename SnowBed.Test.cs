@@ -160,6 +160,22 @@ namespace WeatherSurfaces
                 Told[r] = new Ring();
         }
 
+        /// <summary>The share of the asked points of known ground that lie within 2 cm (all distances together). -1: none asked yet.</summary>
+        internal static double Fits
+        {
+            get
+            {
+                long known = 0, within = 0;
+                foreach (Ring ring in Told)
+                {
+                    known += ring.Points - ring.Unknown;
+                    within += ring.Within;
+                }
+
+                return known == 0 ? -1.0 : within / (double)known;
+            }
+        }
+
         /// <summary>One line for the status: where the squares are, and how well they fit what the game has drawn, all distances together.</summary>
         internal static string Status()
         {
