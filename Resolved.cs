@@ -512,7 +512,7 @@ namespace WeatherSurfaces
         // The numbers.
         public float WindAngle, WindSpeed, FallSpeed, BuildSeconds, FadeSeconds, Scatter, Probe, RainDropSize, RainDropAmount, RainBend, RainWindPush, RainPeakWind,
             RainFriction, RainWander, RainVary, RainSpread, RainSmallGrip, RainJag, RainMist, RainFilm, RainFrost, RainFrostSeconds, RainFrostHold, VisorFocus,
-            VisorShake, VisorFringe, VisorGrime, VisorGlare, VisorBreathSpread, WetShineFar, PuddleSize, PuddleCover, WetSheen, SkyMirrorDull, Puddles, WetKeeps, EdgeDrips, Splashes, SplashSize, SplashBright, SplashOpacity, SplashFacing, SkyLight,
+            VisorShake, VisorFringe, VisorGrime, VisorGlare, VisorBreathSpread, WetShineFar, PuddleSize, PuddleCover, WetSheen, SkyMirrorDull, Puddles, WetKeeps, EdgeDrips, Splashes, SplashSize, SplashBright, SplashOpacity, SplashFacing, SplashHaze, SplashHazeHeight, SkyLight,
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, LatticeStrength, LatticeFloor, LatticeWork, LatticeLand, OvercastFlat, SunOnWorld, SkyShade, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
             LightningBolts, LightningLight, LightningFar, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, LocalRainVolume, InteriorRainVolume, RainSoundDirection, WindVolume, SnowVolume, SnowSparkle, SunGlare,

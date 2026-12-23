@@ -191,6 +191,13 @@ namespace WeatherSurfaces
             return true;
         }
 
+        /// <summary>How they thin out with the distance (splashReach in the shader): each drop makes one out to X metres, Y times as many out to Z, and there are none past W. The haze of them (Spray.cs) comes in by the same.</summary>
+        internal static Vector4 Reached(in RainDrops.Wanted want)
+        {
+            double reach = Math.Min(Reach, Math.Max(want.Far, 10f)), full = RainDrops.NearTo;
+            return new Vector4((float)full, MathHelper.Clamp(want.Crowd, 1f, 10f), (float)Math.Min(Math.Max(want.Close, full), reach * 0.5), (float)reach);
+        }
+
         private static Frame Filled(float many, in RainDrops.Wanted want, in Wanted now, FallShadow.State state)
         {
             // The two marks in the world that places are kept from: a new one before the camera is so far from the last that a float would tell. Those born by the one before it live on.
@@ -211,8 +218,9 @@ namespace WeatherSurfaces
                 _clock -= Round;
 
             // How many land in a second in view, on level ground under somebody who stands on it, and so how many live at once.
-            double drops = RainDrops.Near * many, down = Math.Max(now.Flow.Length(), 0.1f), reach = Math.Min(Reach, Math.Max(want.Far, 10f)), full = RainDrops.NearTo;
-            double crowd = MathHelper.Clamp(want.Crowd, 1f, 10f), close = Math.Min(Math.Max(want.Close, full), reach * 0.5), side = Math.Atan(want.Lens.X);
+            Vector4 reached = Reached(want);
+            double drops = RainDrops.Near * many, down = Math.Max(now.Flow.Length(), 0.1f), reach = reached.W, full = reached.X;
+            double crowd = reached.Y, close = reached.Z, side = Math.Atan(want.Lens.X);
             double ground = side * (full * full * (1.0 + 2.0 * Math.Log(0.75 * reach / full)) + (crowd * close > full * 1.001 ? 2.0 * crowd * close * close - full * full : 0.0));
             double born = drops * down * Math.Max(ground, 1.0), live = born * Life;
             if (live > PlentyAt)
@@ -238,7 +246,7 @@ namespace WeatherSurfaces
                 From0 = new Vector4((Vector3)(now.Camera - Marks[0]), 0f),
                 From1 = new Vector4((Vector3)(now.Camera - Marks[1]), 0f),
                 Flow = new Vector4(now.Flow, (float)drops),
-                Reach = new Vector4((float)full, (float)crowd, (float)close, (float)reach),
+                Reach = reached,
                 Look = new Vector4(Large * thick * MathHelper.Clamp(WeatherState.SplashSize, 0.05f, 10f), 1f, Life, Nearest),
                 Clock = new Vector4((float)_clock, seconds, want.Lens.Y / Math.Max(want.Tall, 1), SeaRadius),
                 Looks = (uint)looks,

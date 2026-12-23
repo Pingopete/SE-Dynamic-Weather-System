@@ -1260,6 +1260,10 @@ namespace WeatherSurfaces
                 "How solid splashes are. Lower: more see-through.");
             AddSlider(ref y, "Splash angle fade", 0f, 3f, 2, () => WeatherState.SplashFacing, v => WeatherState.SplashFacing = v, 1f, null,
                 "Fades splashes on surfaces you look straight at. Walls fade almost fully, the ground at your feet by half. 0: no fade. Higher: more, and at more angles.");
+            AddSlider(ref y, "Splash haze (x)", 0f, 3f, 2, () => WeatherState.SplashHaze, v => WeatherState.SplashHaze = v, 1f, null,
+                "The pale haze hard rain throws up along the ground, decks and roofs. It takes over where single splashes thin out. Zero: none.");
+            AddSlider(ref y, "Splash haze height (x)", 0.3f, 3f, 2, () => WeatherState.SplashHazeHeight, v => WeatherState.SplashHazeHeight = v, 1f, null,
+                "How high the haze stands. At 1 it is gone at about knee height.");
 
             AddSection(ref y, "Rain curtains");
             AddSlider(ref y, "Shower edge", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 15.4933f, null,

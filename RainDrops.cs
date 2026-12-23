@@ -550,6 +550,9 @@ namespace WeatherSurfaces
             context.OutputMerger.SetRenderTargets((RenderTargetView)null);
         }
 
+        /// <summary>Whether the light that is the same for all of them has been drawn, on this frame or the one before it: for the haze of splashes, which comes before them (Spray.cs).</summary>
+        internal static bool HasLight(Device device) => _skyView != null && _frame != null && MadeFor(device);
+
         /// <summary>The picture behind the drops made small, for the light each drop gathers from round it. `seen`: the copy of the finished picture. (The sky's corners are on the vertex stage, and its samplers on the pixel stage.)</summary>
         internal static void Gather(DeviceContext context, ShaderResourceView seen)
         {
@@ -730,7 +733,13 @@ namespace WeatherSurfaces
         // The drops of this frame of the game, over the finished picture: `_shownView` is the copy of it. `kept`: which of the kept pictures of the cloud, the rain and the air is this frame's, under 0 if there is none.
         private static void DropsFall(Device device, RenderTargetView target, ref Constants data, int width, int height, ShaderResourceView depth, ShaderResourceView maps, Buffer mapSettings, int kept, bool drips)
         {
-            var want = new RainDrops.Wanted
+            RainDrops.Wanted want = DropsNow(data, width, height, kept, drips);
+            DropsTried(device, _context, target, ref want, depth, _shownView, maps, mapSettings, kept < 0 ? null : KeptLines(kept));
+        }
+
+        private static RainDrops.Wanted DropsNow(in Constants data, int width, int height, int kept, bool drips)
+        {
+            return new RainDrops.Wanted
             {
                 Many = _falls.W,
                 Flakes = _flakes,
@@ -751,7 +760,6 @@ namespace WeatherSurfaces
                 Pictures = kept >= 0,
                 Drips = drips,
             };
-            DropsTried(device, _context, target, ref want, depth, _shownView, maps, mapSettings, kept < 0 ? null : KeptLines(kept));
         }
 
         // An error in the drops stops the drops, and nothing else: the picture of the world is finished without them.

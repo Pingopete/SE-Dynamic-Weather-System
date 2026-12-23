@@ -455,6 +455,8 @@ namespace WeatherSurfaces
                 context.Rasterizer.SetViewport(0, 0, side, side);
                 context.PixelShader.Set(_rainMapShader);
                 context.Draw(3, 0);
+                if (SprayOn && TestSprayRain != 1f)
+                    SprayHarder(device, context, side);
             }
 
             context.OutputMerger.SetRenderTargets(_rainMostTarget);

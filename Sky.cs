@@ -4269,6 +4269,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             RainDrops.Shaders(NewText, into);
             EdgeDrips.Shaders(NewText, into);
             Splashes.Shaders(NewText, into);
+            Spray.Shaders(NewText, into);   // (the haze of the splashes further off: Spray.cs)
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
@@ -5740,6 +5741,15 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 GpuTime.Close(_context, "putting it over the world, with the bolts, at full size");
 
+                // The haze that hard rain throws up along the ground (Spray.cs).
+                Spray.TrimIdle(Spray.Many(_falls.W, _flakes) > 0f, now);
+                if (Spray.Many(_falls.W, _flakes) > 0f && !FrameTest.Skips(FrameTest.Falls))
+                {
+                    ShelterFeed.SceneSurfaces(out ShaderResourceView lies, out _);
+                    SprayRun(device, _context, target, DropsNow(data, width, height, -1, false), data, depth, lies, mapped ? maps : null, mapped ? mapSettings : null, FallShadow.Said);
+                    GpuTime.Close(_context, "the haze of splashes along the ground");
+                }
+
                 // A copy of the finished picture, sky and cloud and all. For glossy surfaces to mirror next frame: the game's
                 // lighting looks up in it whatever lies the way a surface mirrors (see ShaderOverride, WS_AmbientSpecular).
                 // It is the picture already drawn, at its full size, so a puddle shows the clouds as sharply as the sky does.
@@ -6950,6 +6960,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         if (TestPitch > -900f)
                             pitch = MathHelper.ToRadians(TestPitch);
                         forward = Vector3.Normalize(north * (float)Math.Cos(pitch) + out_ * (float)Math.Sin(pitch));
+                        if (SprayOn)
+                        {
+                            // (The country of Spray.Test.cs: the camera stands a little over the low ground there, wherever in it.)
+                            height = 3f;
+                            forward = SprayAhead(north, out_);
+                        }
                     }
 
                     // (A place of the tour: its own camera, the model's ground to stand on and the model's sun. See TourPlaces.cs.)
@@ -6997,7 +7013,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     if (sequence && (!flicker || TestSunUp <= -900f || TestShadow < 0.5f || TestScene < 0.5f || TestStart != 0f))
                         throw new ArgumentException("Sunset sequence needs TestFlicker, TestSunUp, TestShadow, a held TestScene and TestStart=0.");
 
-                    bool floaty = TestGain > 0f || TestScreen > 0.5f, wall = TestWall > 0f, solid = wall || terrainOn || tour != null || TestRoof > 2.5f;
+                    bool floaty = TestGain > 0f || TestScreen > 0.5f, wall = TestWall > 0f, solid = wall || terrainOn || tour != null || TestRoof > 2.5f || SprayOn;
                     // The block of sky the cloud's shape is kept in, if one is asked for: over the made-up storm, as tall as the weather.
                     bool shapeOn = stormView && TestShape > 0f;
                     float shapeHalf = Math.Max(TestShapeWide, 500f), shapeHigh = depthOfCloud + WeatherMap.GroundLift + use.DryLift;
@@ -7156,6 +7172,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.UpdateSubresource(wallDepths, wallPicture, 0, wide * 4);
                         }
 
+                        if (SprayOn)
+                        {
+                            SpraySee(device, context, wallDepths, wide, tall, lensX, lensY, right, up, forward, gone, east, out_, north);
+                            context.UpdateSubresource(wallDepths, wallPicture, 0, wide * 4);
+                        }
+
                         for (int upTo = shot == 0 ? rounds : round + 1; round < upTo; round++)
                         {
                             // What a picture has in place of some of the settings (see Instead): its own steps, drawn finer if asked, its own cloud
@@ -7196,7 +7218,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 TrustSnow = MathHelper.Clamp(TestSnow, 0f, 1f),
                                 SnowBlows = true,       // (the made-up frame has never been dust, whatever the material in use is: its pictures do not go by that)
                                 RoomsLit = TestRoof > 0.5f ? 1f : 0f,
-                                OverGround = 2f,
+                                OverGround = SprayOn ? _sprayEyeNow.Y : 2f,
                                 WindSteady = 12f,
                                 FrameNumber = round,
                                 Kept = round > 0,
@@ -7210,7 +7232,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 CloudShown = true,      // (the air and the rain are put together in the keeping, as in the game, and read from there)
                                 Mapped = gameMaps != null,
                                 Gusty = new Vector4(Gusts.Wrapped((Vector3D)(east * 12f + north * 5f) * ((shot + TestStart) / 60.0 * TestClockRate), Gusts.Wrap), TestGusts),
-                                HerePos = TestGusts > 0f ? new Vector4(Gusts.Wrapped((Vector3D)gone, Gusts.Wrap), 0f) : Vector4.Zero,
+                                HerePos = TestGusts > 0f ? new Vector4(Gusts.Wrapped((Vector3D)(SprayOn ? gone + SprayGustAt(east, north) : gone), Gusts.Wrap), 0f) : Vector4.Zero,
                             };
                             gameMaps?.Step(-middleExact, right, up, forward, lensX, lensY, sun, wallDepths, wide, tall);
                             if (TestBlown > 0f)
@@ -7227,13 +7249,18 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             Constants data = Pack(use, ref frame, instead);
                             data.SnowLook.Y = MathHelper.Clamp(TestSnowDiffuse, 0f, 1f);
                             TestLamps(ref data);
+                            if (SprayOn)
+                                SprayLamps(ref data);
                             TestFlashNow(shot, ref data);
                             // For trying the rain's shadow without the game: a made-up grid of 2.5 m cells round the camera with a roof over one half of it.
                             data.RoomA0 = new Vector4(east / 2.5f, 8f);
                             data.RoomA1 = new Vector4(out_ / 2.5f, 4f);
                             data.RoomA2 = new Vector4(north / 2.5f, 8f);
                             data.BoxA = new Vector4(16f, 16f, 16f, 0f);
-                            TestKeeps(device, context, east, out_, north, TestRain > 0f ? frame.Falls.X : 0.35f, forward);
+                            if (SprayOn)
+                                SprayKeeps(device, context, TestRain > 0f ? frame.Falls.X : 0.35f);
+                            else
+                                TestKeeps(device, context, east, out_, north, TestRain > 0f ? frame.Falls.X : 0.35f, forward);
                             // And what only the checks set: how the walk is counted, and the block of sky the cloud's shape is kept in.
                             data.TestWalk = new Vector4(TestFloor, TestStepBy, TestCeil, TestCount > 0.5f ? 1f : 0f);
                             data.ShapeMid = shapeOn ? new Vector4(stormWay, shapeHalf) : Vector4.Zero;
@@ -7550,7 +7577,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.UpdateSubresource(tour.Paint(wide, tall, new Vector3(0.02f, 0.03f, 0.05f)), picture, 0, wide * 4);
                         if (TestGain > 0f && TestRoof > 2.5f && !terrainOn && tour == null)
                             context.UpdateSubresource(TestRoofPaint(behindAll.R, behindAll.G, behindAll.B), picture, 0, wide * 16);
-                        if (terrainOn && TestBench > 0.5f && floaty)
+                        if (SprayOn && floaty)
+                        {
+                            context.UpdateSubresource(SprayPaint(BenchLight(device, context, middle, low, Resolved.Now.AirDepth), wallDepths, wide, tall, lensX, lensY, right, up, forward), picture, 0, wide * 16);
+                            context.Rasterizer.SetViewport(0, 0, wide, tall);
+                            context.OutputMerger.SetRenderTargets(target);
+                        }
+                        else if (terrainOn && TestBench > 0.5f && floaty)
                         {
                             float[] sheets = BenchLight(device, context, middle, low, Resolved.Now.AirDepth);
                             context.UpdateSubresource(BenchPaint(sheets, wallDepths, shadeLaid, wide, tall, lensX, lensY, right, up, forward, middle, low, Resolved.Now.AirDepth, sun), picture, 0, wide * 16);
@@ -7642,6 +7675,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                             context.UpdateSubresource(ref _testData, _constants);
                         }
 
+                        if (SprayOn && TestRain > 0f)
+                            SprayInPicture(device, context, use, picture, target, solidView, new Vector2(lensX, lensY), new[] { east, north, out_ }, shot);
                         TestDropsRun(device, context, use, picture, target, solidView, kept, new Vector2(lensX, lensY), new[] { east, north, out_ }, shot);
                         BordersOver(device, context, target, solidView, _testData.SunGives);
                         context.PixelShader.SetShaderResource(4, null);
@@ -7830,7 +7865,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                         if (parts != null)
                             partsSaid = "\n  " + CloudMaps.Says() + parts.Said();
-                        partsSaid += _fallsSaid;
+                        partsSaid += _fallsSaid + TestSpraySaid;
 
                         if (flicker)
                         {
@@ -9255,6 +9290,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             RainDrops.Release();
             EdgeDrips.Release();
             Splashes.Release();
+            Spray.Release();
             VolumeRelease();
             ShapeRelease();
             Dispose(ref _shapeShader);
@@ -9344,6 +9380,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             Faults.Clear(Faults.Drops);
             Faults.Clear(Faults.EdgeDrips);
             Faults.Clear(Faults.Splashes);
+            Faults.Clear(Faults.Spray);
             Faults.Clear(Faults.NearRays);
             Faults.Clear(Faults.CloudMap);
         }
