@@ -576,7 +576,7 @@ namespace WeatherSurfaces
         internal static void TestLife(Action<string, bool, string> expect)
         {
             string F(double v, string how = "0.0000") => v.ToString(how, CultureInfo.InvariantCulture);
-            SnowFrame frame = SnowDeepCheck.Frame(new Vector3(0f, 0f, 1.7f));
+            SnowFrame frame = SnowDeepCheck.Frame(new Vector3(0f, 0f, 1.7f), 0f, 0f, 1920, 1080);
             MyModel wheel = MyModels.GetModelOnlyData(@"Models\Cubes\Small\Wheel3x3.mwm"), gear = MyModels.GetModelOnlyData(@"Models\Cubes\Large\LandingGear.mwm");
             using (var device = new SharpDX.Direct3D11.Device(SharpDX.Direct3D.DriverType.Warp, SharpDX.Direct3D11.DeviceCreationFlags.None))
             {
