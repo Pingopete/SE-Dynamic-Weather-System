@@ -299,6 +299,9 @@ namespace WeatherSurfaces
             using (_device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             {
                 _c = _device.ImmediateContext;
+                // (The drawing part goes along in SnowDeep.Step; the game's crust picture is not to be had here.)
+                using (var plain = new Texture2D(_device, new Texture2DDescription { Width = 1, Height = 1, ArraySize = 1, MipLevels = 1, Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource }))
+                    SnowDeepDraw.TestCrust = new ShaderResourceView(_device, plain);
                 Make(All("film") && !All("pictures") ? 1280 : 1600, All("film") && !All("pictures") ? 720 : 900);
                 if (All("numbers") || All("pictures"))
                     Scenes(All("pictures"), folder);
@@ -308,6 +311,9 @@ namespace WeatherSurfaces
                     Film(folder);
                 say("  card    " + (_device.DeviceRemovedReason.Success ? "well" : _device.DeviceRemovedReason.ToString()));
                 SnowDeepPrints.Release();
+                SnowDeepDraw.Release();
+                SnowDeepDraw.TestCrust.Dispose();
+                SnowDeepDraw.TestCrust = null;
                 SnowDeepStubs.LetGo();
             }
 
@@ -449,7 +455,7 @@ namespace WeatherSurfaces
                 Go(frame, grids);
             }
             while ((SnowDeepPrints.DriftsWait || n < 3) && ++n < most);
-            _say("  (settled after " + n + " frames, " + SnowDeepPrints.DriftsDone + " tiles in all)");
+            _say("  (settled after " + n + " frames, " + SnowDeepPrints.DriftsDone + " tiles in all; " + SnowDeepPrints.DriftStatus + (Faults.SnowPrints.Stopped ? "; " + Faults.Says(Faults.SnowPrints) : "") + ")");
         }
 
         private static void Put(SnowFrame frame)

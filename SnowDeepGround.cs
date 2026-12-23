@@ -18,6 +18,7 @@ namespace WeatherSurfaces
         /// <summary>SnowGroundAt and SnowMarkAt (Shaders\SnowDeep.hlsli has their shape), or null.</summary>
         internal static ShaderResourceView View, MarkView;
 
+        internal static bool MadeUp;            // (outside the game only: the squares are SnowDeepStubs.cs's, or a check's own)
         private static int _laid;
         private static int _own;                // how many of the game's ground materials have been asked whether they are snow
         private static MyVoxelMaterialDefinition _first;
@@ -45,6 +46,8 @@ namespace WeatherSurfaces
         /// <summary>Once a frame, drawing thread, immediate context, before the game draws: the squares go along with the camera, and where a piece of ground has come, gone or been dug they are drawn anew.</summary>
         internal static void Step(Device device, DeviceContext context, SnowFrame frame)
         {
+            if (MadeUp)
+                return;
             if (_laid != frame.Laid)
             {
                 _laid = frame.Laid;
