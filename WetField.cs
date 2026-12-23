@@ -96,7 +96,7 @@ namespace WeatherSurfaces
                 ref FallShadow.Grid g = ref state.Grids[e];
                 Region one = Find(g.Id);
                 if (one != null && one.Rounds >= Ways && one.Min == g.Min && one.Dims == g.Dims)
-                    into[at + e] = new Vector4(one.At, one.Parts, one.Row, one.Layer);
+                    into[at + e] = new Vector4(one.At, one.Parts, one.Row, (g.Min.X + 128 & 255) | (g.Min.Y + 128 & 255) << 8 | (g.Min.Z + 128 & 255) << 16);
             }
         }
 

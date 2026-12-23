@@ -508,14 +508,16 @@ float FallKeptHere(int e, float3 place, float3 normal, out float3 own)
 {
     float4 kept = fallKept[e];
     float3 n = FallTurned(e, normal) / fallSpeed[e].w, cell = FallInCells(e, place), most = (fallBox[e].xyz + 2.0) * kept.y - 1.001;
-    own = cell / fallSpeed[e].w;
+    // (From the grid's own middle, not from the corner of its box: that one moves when a block is put up past it, and the pattern must not.)
+    uint first3 = (uint)kept.w, row = (uint)kept.z, layer = row * (uint)((fallBox[e].y + 2.0) * kept.y + 0.5);
+    own = (cell + float3(first3 & 255u, first3 >> 8 & 255u, first3 >> 16) - 128.0) / fallSpeed[e].w;
     cell += n * 0.03125;
     float sum = 0.0, weight = 0.0;
     // (The part that a face lies in may be taken up by the very block that has the face: then a place further out, as FallProjectedExposure does.)
     [loop] for (int go = 0; go < 3 && weight < 0.05; go++)
     {
         float3 at = clamp((cell + 1.0) * kept.y - 0.5, 0.0, most), low = floor(at), part = at - low;
-        uint first = (uint)kept.x + (uint)low.x + (uint)low.y * (uint)kept.z + (uint)low.z * (uint)kept.w, row = (uint)kept.z, layer = (uint)kept.w;
+        uint first = (uint)kept.x + (uint)low.x + (uint)low.y * row + (uint)low.z * layer;
         float4 a = float4(FallKeptShares[first], FallKeptShares[first + 1], FallKeptShares[first + row], FallKeptShares[first + row + 1]);
         first += layer;
         float4 b = float4(FallKeptShares[first], FallKeptShares[first + 1], FallKeptShares[first + row], FallKeptShares[first + row + 1]);
