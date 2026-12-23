@@ -84,8 +84,8 @@ float4 PSStandsTold(VOut i) : SV_Target
                 Let();
                 _w = w;
                 _h = h;
-                Target(_on, w, h, Format.R32G32B32A32_Float, out _sum, out _sumInto, out _sumFrom);
-                Target(_on, w, h, Format.R32G32B32A32_Float, out _told, out _toldInto, out _toldFrom);
+                Target(_on, w, h, Format.R16G16B16A16_Float, out _sum, out _sumInto, out _sumFrom);
+                Target(_on, w, h, Format.R16G16B16A16_Float, out _told, out _toldInto, out _toldFrom);
             }
 
             private Constants Numbers(SnowFrame snow, float tanX, float tanY, float near, Vector3 windAlong, float speed, double seconds, float strength, float eyeOver, int turn)
@@ -312,6 +312,10 @@ float4 PSStandsTold(VOut i) : SV_Target
                         }
 
                         right &= broken == 0;
+                        var grey = new byte[wide * high * 4];
+                        for (int n = 0; n < sum.Length; n++)
+                            grey[n] = (byte)(255f * MathHelper.Clamp(sum[n | 3], 0f, 1f));
+                        Keep(grey, wide, high, Path.Combine(folder, name + (stands ? "-2-now" : "-1-before") + "-hides.png"));
                         Shown(LightCheck.Read(device, lit.Picture, wide, high), depths, sky, look, view, near, bright, wide, high, Path.Combine(folder, name + (stands ? "-2-now.png" : "-1-before.png")));
                         say("  " + name + (stands ? ", by the snow's own height" : ", by the survey") + ": hides " + F(400.0 * hides / sum.Length, "0.00") + " % of the picture; " + broken + " places out of range");
                     }
