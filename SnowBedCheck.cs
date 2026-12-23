@@ -173,6 +173,8 @@ namespace WeatherSurfaces
                 made.Box.Include(made.At[n]);
             }
 
+            if (World.Count < 2)
+                _say("  its materials: " + string.Join(", ", Enumerable.Range(0, made.At.Length).Select(n => ((uint*)corners)[n * 4 + 3]).GroupBy(m => m).Select(g => g.Key.ToString("X8") + " x " + g.Count())));
             made.Order = new int[data.IndexCount];
             for (int n = 0; n < made.Order.Length; n++)
                 made.Order[n] = data.ShortIndices ? ((ushort*)order)[n] : (int)((uint*)order)[n];
