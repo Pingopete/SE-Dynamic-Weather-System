@@ -254,13 +254,15 @@ namespace WeatherSurfaces
                     Judge(sum[1] / pairs[1] < 3e-4 && gone[1] < 0.1, "wind " + N(wind) + ", " + StandViews[view].Name + ": it stands still");
                 }
             }
-            Say("all together, picture to picture: " + N(1e5 * totals[0], "0.00") + " before" + (hasThen ? " (the overlay given)" : " (this overlay without the field)") + ", " + N(1e5 * totals[1], "0.00") + " now");
-            if (only.Length > 5)
+            bool cost = only == "standcost";
+            if (!cost)
+                Say("all together, picture to picture: " + N(1e5 * totals[0], "0.00") + " before" + (hasThen ? " (the overlay given)" : " (this overlay without the field)") + ", " + N(1e5 * totals[1], "0.00") + " now");
+            if (only.Length > 5 && !cost)
                 return;
 
             // The wind goes round by a right angle, all at once, which it never does: how long the wet takes after it.
             Vector3 one_ = StandWind * 8f - up * 8f, other = Vector3.Cross(StandWind, up) * 8f - up * 8f;
-            foreach (int view in new[] { 0, 2 })
+            foreach (int view in cost ? new int[0] : new[] { 0, 2 })
             {
                 WetField.Release();
                 RainDirections.Release();
@@ -304,7 +306,10 @@ namespace WeatherSurfaces
             }
 
             Goes(one_);
-            StandBox(scene, home, Step, () => Shot(2, false), () => Shot(2, true), folder, wide, high);
+            if (cost)
+                for (int n = 0; n < 200; n++) Step(0.25f, 600f);
+            else
+                StandBox(scene, home, Step, () => Shot(2, false), () => Shot(2, true), folder, wide, high);
 
             // What it costs the card: a round spread over a second, at 90 frames of it.
             using (var whole = new Query(device, new QueryDescription { Type = QueryType.TimestampDisjoint }))
