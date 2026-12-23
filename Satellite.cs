@@ -1138,6 +1138,42 @@ namespace WeatherSurfaces
 
         // ---- the same by the real drawing ------------------------------------------------------------------------------------------
 
+        // Many moments one after another through one camera (film=, see SatelliteReal).
+        private static string Filmed(Planned plan, TourView one, string path, int film)
+        {
+            WeatherMap map = SatOpen(plan.Word("state"), out string why);
+            if (map == null)
+                return "failed: " + why;
+            double steps = plan.Number("till", 180f) * 60.0 / map._air.Dt;
+            int first = (int)plan.Number("first", 0f), each = Math.Max((int)plan.Number("each", 1f), 1), gone = 0, drawn = 0;
+            for (int n = 0; n < film; n++)
+            {
+                string to = Path.Combine(Path.GetDirectoryName(path), n.ToString("0000", CultureInfo.InvariantCulture) + ".png");
+                if (n % each != first || File.Exists(to))
+                    continue;
+                int by = (int)Math.Round(steps * n / film) - gone;
+                map.Followed(by, 1);
+                gone += by;
+                map.SatAsItIs();
+                Conditions.Clear();
+                Tour.Now = one;
+                try
+                {
+                    string said = Sky.Picture(new byte[W * H * 2], to, 1);
+                    if (!said.StartsWith("ok"))
+                        return said;
+                }
+                finally
+                {
+                    Tour.Now = null;
+                }
+
+                drawn++;
+            }
+
+            return "ok: " + drawn + " pictures, a step of the weather is " + map._air.Dt.ToString("0.0", CultureInfo.InvariantCulture) + " s, " + ((int)steps) + " steps in all";
+        }
+
         /// <summary>
         /// A moment a run has kept, drawn as the game draws it, and beside it the cheap view through the same camera. `asked`: state (a file), what (disc, or a place of places.txt), way (its latitude,longitude),
         /// height (metres over the low ground of what is looked at), lean (its lean, x,y,z), lon (the satellite's), path (where the picture goes: a .png), from (radii from the planet's middle), off (metres from the thing).
@@ -1195,8 +1231,18 @@ namespace WeatherSurfaces
                     one.Sun = Vector3.Normalize(way * 0.6f + back * 0.7f);
             }
 
+            // (film=180: that many pictures, till=180 minutes on, one camera that stands still: where it sees best the storm that is there at `at` minutes. Only those from `first` on, every `each`-th, and none that is there already.)
+            int film = (int)plan.Number("film", 0f);
+            if (film > 0)
+            {
+                map.Followed((int)Math.Round(plan.Number("at", 60f) * 60.0 / map._air.Dt), 1);
+                map.SatAsItIs();
+            }
+
             if (plan.Word("storm").Length > 0)
                 AnvilEye(map, plan, one);
+            if (film > 0)
+                return Filmed(plan, one, path, film);
             Tour.Now = one;
             string said;
             try
