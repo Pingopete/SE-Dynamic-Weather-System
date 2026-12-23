@@ -330,13 +330,16 @@ Targets PSDomes(Drawn i)
     float foot = radius * (ball ? 1.0 : sqrt(0.7)) - sqrt(off2 + centre * centre);
 
     // Coarser maps use outline noise where they cannot resolve the individual heads.
+    // (It moves the ground that the outline takes in, as much out as in, and not its width: as much again added to the width as was taken from it, and a little more, every heap was a sixth larger where its
+    // heads could not be held than from near, and from orbit the gaps between heaps closed.)
     float plain = 1.0 - heads;
     [branch] if (plain > 0.01)
     {
         float3 own = frac(i.c.z * float3(1.0, 3.7, 7.3));
-        float lump = VeilNoise.SampleLevel(Tile, off / (2.6 * radius) + own, max(log2(holds * 128.0 / (2.6 * radius)), 0.0)).y - 0.47;
+        float lump = VeilNoise.SampleLevel(Tile, off / (2.6 * radius) + own, max(log2(holds * 128.0 / (2.6 * radius)), 0.0)).y - 0.5;
         lump += 0.5 * (VeilNoise.SampleLevel(Tile, off / (1.1 * radius) + own.zxy, max(log2(holds * 128.0 / (1.1 * radius)), 0.0)).y - 0.5);
-        float warp = clamp(2.6 * plain * lump, -0.5, min(0.45, max(i.c.w - nestT.w, 0.0) / radius));
+        float room = 1.0 + max(i.c.w - nestT.w, 0.0) / radius, most = min(0.75, room * room - 1.0);
+        float warp = 1.0 - rsqrt(1.0 + clamp(5.2 * plain * lump, -most, most));
         off = RoughOffset(off, i.b.xyz, offLean, lean2, height, warp);
         off2 = dot(off, off);
         offLean = dot(off, i.b.xyz);
@@ -545,9 +548,11 @@ Floors PSFloor(float4 at : SV_Position)
     float4 even = Curve(MapEven, place);
     float2 drawn = 1.0 - smoothstep(passE.xy * 0.6, passE.xy, far), left = 1.0 - drawn * drawn;     // (they get narrower toward the end of their reach: CellRule.Shape)
     left = max(left, smoothstep(0.5, 1.1, SpotHere(out2) / max(passE.zw, 1.0)));
-    // (And those that look too small from here are left out, CloudInterval.Join and CellRule.Domes: a cell's lobes, a little narrower than the usual width, go between one and one and a half times
-    // that width over `least`, and its middle piece at about twice. Laid out evenly any sooner, they were there twice over, and from orbit the sky looked nearly twice as full as the weather said.)
-    left = max(left, smoothstep(1.2, 3.6, 2.0 * least / max(passE.zw, 1.0)));
+    // (And what looks too small from here is left out, CloudInterval.Join and CellRule.Domes: a cell's ring and its outer columns, one after the other as `least` grows past their width. (Where that begins is measured:
+    // any sooner, and the sky from 2.2 radii was fuller than the weather says.)
+    // Its middle column always stays, and with it half of the ground that a small cell covers, and four tenths of a medium one's: so only the rest is laid out evenly, never the whole cell. Laid out whole beside
+    // the middle columns, the cloud was there twice over, and from orbit the gaps between small heaps were grey.)
+    left = max(left, float2(0.48, 0.61) * smoothstep(1.2, 2.4, 2.0 * least / max(passE.zw, 1.0)));
     // Even without the distance fade, unresolved small cells used to make a continuous
     // slab. In Off mode keep their aggregate coverage only when looking down from above
     // the weather. Apply the weight after the nonlinear noise and opacity calculation.

@@ -74,7 +74,7 @@ namespace WeatherSurfaces
             // (It comes as the tower nears the top of the weather, and spreads out over some minutes: by its height alone it came in two and a half.)
             // (And only a tower that has gone through its lid has one: that is what brings it up against the top. Where the lid itself stood just under the top, as over high ground in the north and south, every
             // plain heap that stopped at its lid had an anvil: three of four belonged to no storm. The towers of the warm lands, with far more room over them, stopped at six tenths of it and had none.)
-            float amount = Capped(reached, own, lid, room) * Ease(0.25f, 0.5f, age) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low) * storm;
+            float amount = Sky.Less(8) ? 0f : Capped(reached, own, lid, room) * Ease(0.25f, 0.5f, age) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low) * storm;
             float there = 1f - Ease(0.6f, 1f, (way - set.Foot).Length() * Radius / Math.Max(set.Reach[2], 1f));
             // (Where it is and how large are worked out also before there is any of it, so that the interval it comes in knows where it begins: CloudInterval.Hang.)
             if (there <= 0f)

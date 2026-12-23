@@ -30,18 +30,18 @@ namespace WeatherSurfaces
 
         public static readonly Vector3 PictureUp = new Vector3(0f, -1f, 0f);
 
-        private const float Reach = 1.7f, Margin = 1.12f;       // radians round the foot that the map covers; how much larger than the planet the picture is
+        private const float Margin = 1.12f;       // radians round the foot that the map covers; how much larger than the planet the picture is
 
         public static float LensOf(float from) => 0.675f / (Margin * (float)Math.Tan(Math.Asin(1.0 / from)));
 
         public readonly Vector3 Foot;
         private readonly Vector3 _right, _up;
         private readonly int _side;
-        private readonly float _from;
+        private readonly float _from, _lens, Reach = 1.7f;
         private readonly Vector3[] _ways;       // of each spot of the map (zero: beyond its edge)
 
         // The map: the height of the highest cloud, metres over the low ground (under nought: none), and of the lowest base, how much of the spot it hides, how thick it is, and what kind it is of.
-        private readonly float[] _top, _under, _hides, _thick, _veil;
+        private readonly float[] _top, _under, _hides, _thick, _veil, _full;
         private readonly byte[] _kind;
         private float[] _land;                  // the ground there, metres over the low ground (what lies under that is taken for level with it)
         private readonly Vector3[] _ground = new Vector3[Globe.N];
@@ -58,13 +58,17 @@ namespace WeatherSurfaces
         };
 
         /// <summary>`pixels`: how large the picture is to be, for the map to be as fine.</summary>
-        public SatelliteView(Vector3 foot, float pixels, float from = Geostationary)
+        public SatelliteView(Vector3 foot, float pixels, float from = Geostationary, float lens = 0f)
         {
+            // (From near by with a lens of its own only so much of the planet is in view, and the map is as much finer.)
+            _lens = lens > 0f ? lens : LensOf(from);
+            if (lens > 0f)
+                Reach = Math.Min(1.7f, (from - 1f) * 0.675f / lens * 2.2f + 0.05f);
             Foot = foot;
             _from = from;
             _right = Vector3.Normalize(Vector3.Cross(-foot, PictureUp));
             _up = Vector3.Cross(_right, -foot);
-            _side = Math.Max((int)(pixels * Reach / Margin), 64);
+            _side = Math.Max((int)(pixels * 1.7f / Margin), 64);
             int all = _side * _side;
             _ways = new Vector3[all];
             _top = new float[all];
@@ -72,6 +76,7 @@ namespace WeatherSurfaces
             _hides = new float[all];
             _thick = new float[all];
             _veil = new float[all];
+            _full = new float[all];
             _kind = new byte[all];
             Parallel.For(0, _side, y =>
             {
@@ -160,6 +165,7 @@ namespace WeatherSurfaces
                     float fog = MathHelper.Clamp(Globe.At(air.Fog, Globe.W, Globe.H, _ways[n]) * 2f - 0.6f, 0f, 1f);
                     float t = MathHelper.Clamp((c.Low - 0.93f) / 0.065f, 0f, 1f), closing = Math.Max(t * t * (3f - 2f * t), fog);
                     _veil[n] = c.High;
+                    _full[n] = c.Low;
                     if (closing <= 0f)
                         continue;
                     float sheet = CellRule.SheetTop(ref c, _depth) * (0.55f + 0.45f * closing);
@@ -173,10 +179,10 @@ namespace WeatherSurfaces
             });
 
             var domes = new Dome[CellRule.DomesMost];
-            float least = Math.Max(0.35f * 2f * Reach * _low / _side, 30f);
+            float least = Sky.TestLeast > 0f ? Sky.TestLeast : Math.Max(0.35f * 2f * Reach * _low / _side, 30f);
             _odd = new List<Vector3>();
             Condition[] told = view.New.Cells;
-            for (int kind = 0; kind < 3; kind++)
+            for (int kind = (int)Sky.TestSizes; kind < 3; kind++)
                 for (int n = 0; n < set.Count[kind]; n++)
                 {
                     ref Cell cell = ref set.Cells[kind][n];
@@ -191,7 +197,7 @@ namespace WeatherSurfaces
                     for (int d = 0; d < many; d++)
                     {
                         Dome dome = domes[d];
-                        if (dome.Radius < least)
+                        if (dome.Radius < least && (d > 0 || Sky.TestLeast <= 0f))
                             continue;
                         float r = dome.Radius, basis = cell.Base, high = dome.Height;
                         if (dome.Ball > 0.5f)
@@ -209,7 +215,7 @@ namespace WeatherSurfaces
                         {
                             float up = parts == 0 ? 1f : k / (float)parts, z = shaft * up, wide = r * (1f - 0.3f * up * up);
                             bool crown = k == parts;
-                            Lay(Vector3.Normalize(dome.At + dome.Leans * (z / _low)), wide, basis, high / _depth, what, (off, d2) => basis + z + (crown ? round * (float)Math.Sqrt(Math.Max(1f - d2 / (wide * wide), 0f)) : 0f), (off, d2) => Math.Min((1f - (float)Math.Sqrt(d2) / wide) * 6f, 1f));
+                            Lay(Vector3.Normalize(dome.At + dome.Leans * (z / _low)), wide * 13f / 12f, basis, high / _depth, what, (off, d2) => basis + z + (crown ? round * (float)Math.Sqrt(Math.Max(1f - d2 / (wide * wide), 0f)) : 0f), (off, d2) => MathHelper.Clamp((1f - (float)Math.Sqrt(d2) / wide) * 6f + 0.5f, 0f, 1f));      // (its rim is soft, half of that inside its edge and half outside: all of it inside, each heap hid a sixth less than it does)
                         }
                     }
 
@@ -292,7 +298,7 @@ namespace WeatherSurfaces
         public bool Where(Vector3 way, float high, int wide, int tall, out float x, out float y)
         {
             Vector3 eye = Foot * (_from * _low), to = way * (_low + high) - eye;
-            float ahead = -Vector3.Dot(to, Foot), lensY = 0.675f / LensOf(_from), lensX = lensY * wide / tall;
+            float ahead = -Vector3.Dot(to, Foot), lensY = 0.675f / _lens, lensX = lensY * wide / tall;
             x = (Vector3.Dot(to, _right) / ahead / lensX * 0.5f + 0.5f) * wide;
             y = (0.5f - Vector3.Dot(to, _up) / ahead / lensY * 0.5f) * tall;
             return Vector3.Dot(way, Foot) > 1f / _from;
@@ -302,7 +308,7 @@ namespace WeatherSurfaces
         public byte[] Disc(int wide, int tall, Vector3 sun, bool kinds)
         {
             var bytes = new byte[wide * tall * 4];
-            float lensY = 0.675f / LensOf(_from), lensX = lensY * wide / tall, shell = _low + 1.35f * _depth;
+            float lensY = 0.675f / _lens, lensX = lensY * wide / tall, shell = _low + 1.35f * _depth;
             Vector3 eye = Foot * (_from * _low);
             Parallel.For(0, tall, py =>
             {
@@ -395,6 +401,62 @@ namespace WeatherSurfaces
             if (kinds)
                 Marks(bytes, wide, tall);
             return bytes;
+        }
+
+        /// <summary>What the cells and the conditions say of each pixel of the picture: how much of the ground on its line low cloud and anvils hide, how much of the sky the high sheet is told to fill where the line comes
+        /// down, what kind the cloud is (0: none), and 1 and the share of the sky that low cloud is told to fill there (0: the line does not come to the ground). Four numbers a pixel.</summary>
+        public float[] Covers(int wide, int tall)
+        {
+            var told = new float[wide * tall * 4];
+            float lensY = 0.675f / _lens, lensX = lensY * wide / tall, shell = _low + 1.35f * _depth;
+            Vector3 eye = Foot * (_from * _low);
+            Parallel.For(0, tall, py =>
+            {
+                for (int px = 0; px < wide; px++)
+                {
+                    Vector3 line = Vector3.Normalize(-Foot + _right * (((px + 0.5f) / wide * 2f - 1f) * lensX) + _up * ((1f - (py + 0.5f) / tall * 2f) * lensY));
+                    double b = (double)eye.X * line.X + (double)eye.Y * line.Y + (double)eye.Z * line.Z, off2 = (double)_from * _from * _low * _low - b * b;
+                    if (off2 >= (double)_low * _low)
+                        continue;
+                    double t = Math.Max(-b - Math.Sqrt((double)shell * shell - off2), 0.0), leaves = -b - Math.Sqrt((double)_low * _low - off2);
+                    float left = 1f, before = 1f, most = 0f;
+                    int n = 0;
+                    byte kind = 0;
+                    for (int k = 0; k < 400 && t < leaves; k++)
+                    {
+                        Vector3 at = eye + line * (float)t;
+                        float high = (float)Math.Sqrt(Math.Max(off2 + (t + b) * (t + b), 1.0)) - _low;
+                        Spot(at / at.Length(), out float mx, out float my, out _);
+                        n = MathHelper.Clamp((int)(mx + 0.5f), 0, _side - 1) + MathHelper.Clamp((int)(my + 0.5f), 0, _side - 1) * _side;
+                        if (high <= _land[n])
+                            break;
+                        if (_top[n] >= high && _under[n] <= high && _hides[n] > 0.01f)
+                        {
+                            if (_hides[n] > most)
+                            {
+                                most = _hides[n];
+                                left = before * (1f - most);
+                            }
+
+                            kind = Math.Max(kind, _kind[n]);
+                        }
+                        else if (most > 0f)
+                        {
+                            most = 0f;
+                            before = left;
+                        }
+
+                        t += Math.Max(high > _top[n] ? 0.45 * (high - Math.Max(_top[n], _land[n])) : 0.0, _depth * 0.008);
+                    }
+
+                    int o = (px + py * wide) * 4;
+                    told[o] = 1f - left;
+                    told[o + 1] = _veil[n];
+                    told[o + 2] = kind;
+                    told[o + 3] = 1f + _full[n];
+                }
+            });
+            return told;
         }
 
         private Vector3 Veiled(Vector3 under, int n, float up, bool kinds)
