@@ -793,6 +793,9 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
     {
         float4 place = OneB.SampleLevel(Smooth, at, 0), body = OneC.SampleLevel(Smooth, at, 0);
         cloudAt = (place.y + place.w) / cloud.a;
+#ifdef NEAR_STRUCK
+        float before = cloud.a;     // (all of it, also what is behind something solid)
+#endif
         [branch] if (firm)
         {
             float all = cloud.a;
@@ -801,7 +804,7 @@ void OneTake(float2 pos, float2 uv, float3 dir, float solid, out float4 cloud, o
         }
 #ifdef NEAR_STRUCK
         // (For the flash's light: how much each of the two bodies hides here, and how far off its middle is, km.)
-        float rest = max(OneA.SampleLevel(Smooth, at, 0).a - body.a, 0.0), seen = body.a > 0.0005 ? body.a : 0.0;
+        float rest = max(before - body.a, 0.0), seen = body.a > 0.0005 ? body.a : 0.0;
         struckAt.x = place.y * 0.001 / max(body.a, 1e-4);
         struckAt.y = rest > 0.0005 ? place.w * 0.001 / rest : struckAt.x;
         [branch] if (firm && seen > 0.0)
