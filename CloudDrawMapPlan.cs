@@ -1004,6 +1004,7 @@ namespace WeatherSurfaces
                 Followed++;
             }
 
+            if (Followed == 0) return;
             int first = 0, then = Followed;
             for (int i = 0; i < Count; i++)
             {
@@ -1019,12 +1020,13 @@ namespace WeatherSurfaces
         }
 
         // Whether the cloud of a photograph, or of those beside it, has slid so far that the picture must follow the line through them: by over a place and a half between the nearest of it and the furthest, or to
-        // within a place of the tile's edge. (Following costs more a pixel than looking up once; standing still, on foot and over cloud far below nearly no leaf wants it.)
+        // the tile's edge (it may begin three and a half places from the middle: LayAhead). (Following costs more a pixel than looking up once; standing still, on foot and over cloud far below nearly no leaf wants it.)
         private bool Slides(Shot s, bool told, double nearest, double furthest)
         {
             Node n = s.Node;
             bool dirs = DirsOf(s.Key);
             Vector3D moved = _v.Camera - s.Ck - s.Wind * (_weather - s.Weather);
+            if (moved.LengthSquared() < 1e-4) return false;
             if (!dirs)
             {
                 Vector3D to = n.N * _rp - _v.Camera;
@@ -1040,7 +1042,7 @@ namespace WeatherSurfaces
             TileTravel(n, moved, 1, out double x, out double y);
             if (Math.Max(Math.Abs(x), Math.Abs(y)) * (nearest - furthest) > 1.5) return true;
             double Off(double way, double lay) => Math.Max(Math.Abs(way * nearest - lay), Math.Abs(way * furthest - lay));
-            return Math.Max(Off(x, s.LayX), Off(y, s.LayY)) > 3;
+            return Math.Max(Off(x, s.LayX), Off(y, s.LayY)) > 3.75;
         }
 
         private bool Limits(Shot s, ref double nearest, ref double furthest)

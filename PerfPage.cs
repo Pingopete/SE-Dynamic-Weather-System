@@ -104,8 +104,8 @@ namespace WeatherSurfaces
             Label = "Far cloud refresh",
             Names = new[] { "full rate", "half rate", "a quarter" },
             Values = new[] { 1f, 2f, 4f },
-            Hint = "How often each piece of far cloud is drawn again. Saves only while flying. Lower: far clouds are cut off in steps for some seconds as you move. Quality against speed leaves this row at full.",
-            Quality = new[] { 0, 0, 0, 0, 0, 0 },       // (decided 23 December 2026: by day the cuts show at half rate already, for nothing saved standing still)
+            Hint = "How often each piece of far cloud is drawn again. Saves in flight and a little on foot, nothing standing still. At a quarter, faint straight seams may show in cloud close overhead as you move. Quality against speed leaves this row at full.",
+            Quality = new[] { 0, 0, 0, 0, 0, 0 },       // (decided 23 December 2026, when half rate cut clouds off by day; that is mended since, CloudDrawMapLate.hlsl, and the slider could go to half rate again: the owner decides)
             Card = FrameTest.OurSky,
             CatchUpMs = FrameTest.CatchUp,
             NearFarOnly = true,
