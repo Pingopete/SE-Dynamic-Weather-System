@@ -49,7 +49,7 @@ public static class FilmCheck
     }
     static void Sliders(float strength, float grain, float build, float fade) { Set(_state, "VisorFrost", strength); Set(_state, "VisorFrostGrain", grain); Set(_state, "VisorFrostBuild", build); Set(_state, "VisorFrostFade", fade); }
     static void Air(bool there, bool indoors, float pressure, float warmth, float damp) { Set(_state, "AirPressure", there ? pressure : 0f); Set(_state, "IndoorsHere", indoors); Set(_map, "HereWarmth", warmth); Set(_map, "HereDamp", damp); }
-    static void Out(bool open, bool down) { Set(_visor, "_open", open ? 1f : 0f); Set(_visor, "_down", down); }
+    static void Out(bool open, bool down) { Set(_visor, "_wanted", true); Set(_visor, "_open", open ? 1f : 0f); Set(_visor, "_down", down); }
 
     static float Shown(float all, float there, float takes) { return all <= 0f ? 0f : Math.Min(1f, all * (float)((1.0 - Math.Pow(1.0 - Math.Min(there, 1f), takes)) / Math.Max(there, 1e-3f))); }
 
@@ -162,7 +162,11 @@ public static class FilmCheck
         Worst(0.01f, "fast air, and the air going in one frame");
 
         Console.WriteLine("6. Pause, and few frames a second");
-        Bare(); _rain = 1f; For(20f, F); float held = _mistThere(); for (int k = 0; k < 600; k++) { _grow(0f, _level); Look(); } Check(held == _mistThere(), "ten seconds of pause: as it was, " + Now);
+        Bare(); _rain = 1f; For(20f, F); float held = _mistThere();
+        // (The plugin is still called while the game is paused, and time still goes by: so it is the game's own word that has to hold the film.)
+        FieldInfo paused = Assembly.Load("Sandbox.Game").GetType("Sandbox.MySandboxGame", true).GetField("m_isPaused", All);
+        paused.SetValue(null, true); Out(false, true); For(10f, F); Out(true, true); paused.SetValue(null, false);
+        Check(held > 0.1f && held == _mistThere(), "ten seconds of the game's pause: as it was, " + Now); For(1f, F); Check(_mistThere() > held, "and goes on after it");
         foreach (float rate in new[] { 144f, 60f, 30f, 10f }) { Bare(); _rain = 1f; For(30f, 1f / rate); string there = Now; For(60f, 1f / rate); Out(false, true); For(20f, 1f / rate); Worst(Usual * Math.Max(1f, 60f / rate), rate.ToString("0") + " frames a second, 30 s out " + there + ", then 20 s in " + Now); }
 
         Console.WriteLine("7. The sliders, and the windows' own");
@@ -191,12 +195,66 @@ public static class FilmCheck
         Check(restAt > 25f && left < 0.01f, "it rests " + restAt.ToString("0") + " s after the rain, with " + left.ToString("0.0000") + " of mist left");
         Worst(0.02f, "all of it, at ten frames a second");
 
+        // Rain that turns to snow: the water has to dry off, not to stand still on the visor for as long as it snows.
+        object water = a.GetType("WeatherSurfaces.DropSim").GetProperty("Visor", All).GetValue(null, null);
+        const BindingFlags Its = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        Func<int> drops = () => Convert.ToInt32(water.GetType().GetProperty("DropCount", Its) != null ? water.GetType().GetProperty("DropCount", Its).GetValue(water, null) : water.GetType().GetField("DropCount", Its).GetValue(water));
+        Func<bool> works = () => (bool)_visor.GetField("_running", All).GetValue(null), stale = () => (bool)_visor.GetField("_waterStale", All).GetValue(null);
+        Bare(); Set(_state, "RainDropAmountNow", 1f); for (int k = 0; k < 1200; k++) whole(1f / 60f, 1f);
+        int wet = drops(); Set(_visor, "_wanted", false); _worst = 0f; whole(1f / 60f, 1f); bool still = works();
+        float dried = -1f; for (int k = 0; k < 9000 && dried < 0f; k++) { whole(1f / 60f, 0f); if (!works()) dried = k / 60f; }
+        Check(wet > 0 && still && dried > 0f && drops() == 0 && stale(), "rain turned to snow: " + wet + " drops dry off, the water rests after " + dried.ToString("0") + " s and its last picture is not shown");
+        Worst(0.005f, "the film meanwhile");
+        // And the paths wiped through the film close before the water rests, also with a long build-up and a short fade.
+        Bare(); Sliders(1f, 1f, 300f, 5f); Air(true, false, 1f, 2f, 0.99f); for (int k = 0; k < 600; k++) whole(0.1f, 1f);
+        float gone = -1f; for (int k = 0; k < 3000 && gone < 0f; k++) { whole(0.1f, 0f); if (!works()) gone = k * 0.1f; }
+        Check(gone > 63f, "build-up 300 s, fade 5 s, damp air that keeps some film: the water rests after " + gone.ToString("0") + " s, wiped paths need 63");
+
+        Console.WriteLine("8b. Anything at any moment: a million frames of door, helmet, rain, snow, warmth, damp, wind, air and time sliders thrown about");
+        Bare(); var dice = new Random(5); float most = 0f; string by = ""; string last1 = "";
+        var dirs = new[] { new Vector3(0f, 0f, -1f), Vector3.Normalize(new Vector3(0.7f, 0.4f, -1f)), Vector3.Normalize(new Vector3(-0.7f, -0.4f, -1f)) };
+        var before1 = new float[12]; bool first = true;
+        FieldInfo from = _visor.GetField("_struckFrom", All);
+        for (int n = 0; n < 1000000; n++)
+        {
+            if (dice.Next(40) == 0)
+                switch (dice.Next(9))
+                {
+                    case 0: Set(_visor, "_open", (float)dice.Next(2)); last1 = "door"; break;
+                    case 1: Set(_visor, "_down", dice.Next(2) == 0); last1 = "helmet"; break;
+                    case 2: _rain = (float)dice.NextDouble(); last1 = "rain"; break;
+                    case 3: Set(_visor, "_wanted", dice.Next(3) > 0); last1 = "snow"; break;
+                    case 4: Set(_map, "HereWarmth", (float)dice.NextDouble() * 60f - 25f); Set(_map, "HereDamp", (float)dice.NextDouble()); last1 = "warmth"; break;
+                    case 5: Set(_visor, "_easedAir", new Vector3(0f, 0f, (float)dice.NextDouble() * 60f)); last1 = "wind"; break;
+                    case 6: Set(_state, "IndoorsHere", dice.Next(2) == 0); last1 = "room"; break;
+                    case 7: Set(_state, "VisorFrostBuild", 20f + 280f * (float)dice.NextDouble()); Set(_state, "VisorFrostFade", 20f + 280f * (float)dice.NextDouble()); last1 = "time sliders"; break;
+                    case 8: Set(_visor, "_easedFall", new Vector3((float)dice.NextDouble() - 0.5f, (float)dice.NextDouble() - 0.7f, (float)dice.NextDouble() - 0.5f)); last1 = "head"; break;
+                }
+            _level += Math.Max(-F / 3f, Math.Min(F / 3f, _rain - _level));
+            _grow(F, _level);
+            Vector3 fall = (Vector3)from.GetValue(null); float jump = 0f;
+            for (int d = 0; d < 3; d++) for (int k = 0; k < 2; k++)
+            {
+                float facing = -Vector3.Dot(dirs[d], fall), on = Math.Max(facing, 0f), share = Math.Max(Math.Min(on + 0.3f * (0.35f + 0.325f * (facing + 1f)) * (1f - on), 1f), 0.02f);
+                float takes = (k == 0 ? 0.6f : 1.4f) * (0.67f + 0.67f * share);
+                float mist = Shown(_mist(), _mistThere(), takes), grain = Shown(_frost(), _frostThere(), takes);
+                if (!first) jump = Math.Max(jump, Math.Max(Math.Abs(mist - before1[d * 4 + k * 2]), Math.Abs(grain - before1[d * 4 + k * 2 + 1])));
+                before1[d * 4 + k * 2] = mist; before1[d * 4 + k * 2 + 1] = grain;
+            }
+            first = false; if (jump > most) { most = jump; by = last1; }
+        }
+        Check(most < 0.006f, "the greatest change in one frame anywhere on the visor: " + most.ToString("0.0000") + " (after: " + by + ")");
+
         Console.WriteLine("9. Across a hot reload");
-        Bare(); _rain = 1f; For(25f, F); float kept = _mist(); Type record = a.GetType("WeatherSurfaces.ReloadRecord", true);
-        _visor.GetMethod("Leave", All).Invoke(null, null); record.GetMethod("Send", All).Invoke(null, null);
-        Set(_film, "Now", _film.GetProperty("Bare", All).GetValue(null, null));
-        record.GetMethod("Arrive", All).Invoke(null, null); _visor.GetMethod("Arrive", All).Invoke(null, null); _grow(0f, 1f);
-        Check(kept > 0.4f && _mist() == kept, "the next copy goes on with the same film: " + Now);
+        // (Into a second copy of the plugin with every number of its own at nothing, as in the game: in the same copy what was forgotten would still be there.)
+        Bare(); _rain = 1f; For(25f, F); float kept = _mist(), keptGrain = _frost(); Vector3 side = (Vector3)from.GetValue(null);
+        _visor.GetMethod("Leave", All).Invoke(null, null); a.GetType("WeatherSurfaces.ReloadRecord", true).GetMethod("Send", All).Invoke(null, null);
+        Assembly next = Assembly.Load(File.ReadAllBytes(path)); Type visor = next.GetType("WeatherSurfaces.Visor", true), state = next.GetType("WeatherSurfaces.WeatherState", true);
+        Set(state, "AirPressure", 1f); Set(state, "VisorFrost", 1f); Set(state, "VisorFrostGrain", 1f); Set(state, "VisorFrostBuild", 45f); Set(state, "VisorFrostFade", 40f);
+        next.GetType("WeatherSurfaces.ReloadRecord", true).GetMethod("Arrive", All).Invoke(null, null); visor.GetMethod("Arrive", All).Invoke(null, null);
+        visor.GetMethod("GrowFilm", All).Invoke(null, new object[] { F, 0f });
+        float mist2 = (float)visor.GetField("_mist", All).GetValue(null), grain2 = (float)visor.GetField("_frost", All).GetValue(null); Vector3 side2 = (Vector3)visor.GetField("_struckFrom", All).GetValue(null);
+        Check(kept > 0.4f && Math.Abs(mist2 - kept) < 0.004f && Math.Abs(grain2 - keptGrain) < 0.004f && (side2 - side).Length() < 0.01f, "the next copy goes on with the same film in its first frame: mist " + kept.ToString("0.000") + " then " + mist2.ToString("0.000") + ", grain " + keptGrain.ToString("0.000") + " then " + grain2.ToString("0.000") + ", its side moved " + (side2 - side).Length().ToString("0.000"));
         Console.WriteLine(_bad == 0 ? "VISOR FILM CHECK PASSED" : "VISOR FILM CHECK FAILED: " + _bad);
     }
 }
