@@ -313,8 +313,10 @@ spread over its threads, and the frame waits 3.1 for it. No size of map
 changes that, for the drops are worked out all the same. Fewer sets do: 2
 sets 5.4 and 2.6, 1 set 5.4 and 2.0; fading from 4 to 2 metres about 5.4
 and 2.35, from 1 metre 2.3 and 1.15. (With other programs busy: good to
-half a millisecond.) The card's share is 0.1 to 0.3 ms; what the rows
-change of it was lost in the noise.
+half a millisecond.) The card's share a frame is 0.27 ms at full, 0.20,
+0.16, 0.13 at half, and 0.10 at a third and below. (The quickest of three
+rounds, with other jobs on the card; reading the maps in the picture is
+not in it.)
 
 The drops themselves stay the same ones at every size; what changes is how
 they are drawn. Down to half each is drawn to suit coarser pixels. Below
