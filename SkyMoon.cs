@@ -40,7 +40,7 @@ namespace WeatherSurfaces
         // Nothing is taken over from the last picture if since then the moon has turned by more than this (radians: a day of some three minutes at sixty frames a second), the weather's clock gone on by
         // so many seconds, the camera gone so many metres, or if it was drawn longer ago than this (seconds).
         // (The clock: squares of different ages lie side by side, and with Time speed turned up the edge of a cloud's shadow would stand in steps. So it is no more than a few metres of the wind's way.)
-        private const double MoonCloudTurned = 0.0006, MoonCloudClocked = 0.15, MoonCloudGone = 1000.0, MoonCloudOld = 0.25;
+        private const double MoonCloudTurned = 0.0006, MoonCloudClocked = 0.07, MoonCloudGone = 1000.0, MoonCloudOld = 0.25;
         private static PixelShader _moonCloudShader;
         private static System.Threading.Tasks.Task _moonCloudMaking;
         private static int _moonCloudWide, _moonCloudTall;
@@ -134,7 +134,7 @@ namespace WeatherSurfaces
             _moonCloudTurn = (_moonCloudTurn + 1) & 3;
             MoonCloudWas was = _moonCloudWas;
             was.Went = new Vector4(went, kept ? 1f : 0f);
-            was.Turn = new Vector4((0x2130 >> (4 * _moonCloudTurn)) & 3, 7f, 0f, 0f);
+            was.Turn = new Vector4((0x2130 >> (4 * _moonCloudTurn)) & 3, 15f, 0f, 0f);      // (with 7, a turning view had single pixels come of age between two turns of their square, and each stood out as a dot)
             int now = 1 - _moonCloudNow;
 
             MoonCloudDrawn(_shadeContext, game, depth, ref data, was, hills, _moonCloudShader, MoonCloudTargets[now], MoonCloudViews[1 - now], smallWide, smallTall);

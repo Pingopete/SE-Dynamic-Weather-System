@@ -519,7 +519,7 @@ worked out, half of them, eight joined to one. Only the shadow of cloud and
 far hills is carried on for some frames, moved with the camera. It is worked
 out whole again after a jump, a pause, a change of the clock, and in every
 frame when Time speed is so high that the weather's clock goes on by more
-than 0.15 s in one.
+than 0.07 s in one.
 
 `tools/moon-check.ps1 -What "move:<folder>;card"` holds it against the first
 way (`tools/moon-shadow-was.hlsl`), frame by frame, at a made-up base with
