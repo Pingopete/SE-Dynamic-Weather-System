@@ -42,7 +42,7 @@ namespace WeatherSurfaces
         {
             public const int Slot = 106;
             private const int Wide = 48, Tall = 32, Across = 32, Down = 18, Deep = 16, LitWide = 480, LitTall = 270;
-            private readonly ComputeShader _fill, _shape, _find, _light;
+            private readonly ComputeShader _fill, _shape, _find, _light, _alike;
             private readonly Texture2D[] _lit = new Texture2D[5];
             private readonly UnorderedAccessView[] _litTo = new UnorderedAccessView[5];
             private readonly ShaderResourceView[] _litSee = new ShaderResourceView[5];
@@ -66,6 +66,8 @@ namespace WeatherSurfaces
                     _light = new ComputeShader(device, built.Bytecode);
                 using (ShaderBin.Built built = ShaderBin.Compile(StruckText, "CSStruckFind", "cs_5_0"))
                     _find = new ComputeShader(device, built.Bytecode);
+                using (ShaderBin.Built built = ShaderBin.Compile(StruckText, "CSStruckAlike", "cs_5_0"))
+                    _alike = new ComputeShader(device, built.Bytecode);
                 for (int n = 0; n < _lit.Length; n++)
                 {
                     _lit[n] = GpuMemory.Made(new Texture2D(device, new Texture2DDescription { Width = LitWide, Height = LitTall, MipLevels = 1, ArraySize = 1, Format = Format.R16G16B16A16_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess }), "CloudDrawFlash.lit");
@@ -107,6 +109,13 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetShaderResource(Slot + 6, _litSee[4]);
                 c.ComputeShader.Set(_light);
                 c.Dispatch((LitWide + 7) / 8, (LitTall + 7) / 8, 1);
+                // (And the fifth picture, done with, tells the pixels where the places have not the same clouds.)
+                c.ComputeShader.SetShaderResource(Slot + 6, null);
+                c.ComputeShader.SetUnorderedAccessViews(0, _litTo[4], null, null, null);
+                c.ComputeShader.SetShaderResources(Slot + 2, _litSee[0], _litSee[1], _litSee[2]);
+                c.ComputeShader.Set(_alike);
+                c.Dispatch((LitWide + 7) / 8, (LitTall + 7) / 8, 1);
+                c.ComputeShader.SetShaderResources(Slot + 2, null, null, null);
                 c.ComputeShader.Set(null);
                 c.ComputeShader.SetUnorderedAccessViews(0, null, null, null, null);
                 c.ComputeShader.SetShaderResource(Slot, null);
@@ -138,7 +147,7 @@ namespace WeatherSurfaces
             public void Show(DeviceContext c, bool on)
             {
                 c.PixelShader.SetShaderResource(Slot + 1, on ? _meanSee : null);
-                for (int n = 0; n < 4; n++)
+                for (int n = 0; n < 5; n++)
                     c.PixelShader.SetShaderResource(Slot + 2 + n, on ? _litSee[n] : null);
             }
 
@@ -153,6 +162,7 @@ namespace WeatherSurfaces
 
                 _light?.Dispose();
                 _find?.Dispose();
+                _alike?.Dispose();
                 _meanSee?.Dispose();
                 _meanTo?.Dispose();
                 _mean?.Dispose();

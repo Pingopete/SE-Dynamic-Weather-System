@@ -16,7 +16,7 @@ Texture2D<float4> FlashNear : register(t108);       // the light of the flash on
 Texture2D<float4> FlashMid : register(t109);        // the same for the cloud that is nearest to the flash
 Texture2D<float4> FlashFar : register(t110);        // and for the furthest
 Texture2D<float4> FlashGlow : register(t111);       // how bright the air before each of the three glows (all three colours added up); w: over 0, not all the cloud there is as far off, and so many square kilometres are what FlashReach's falling off is reckoned from round the middle one
-Texture2D<float4> FlashFound : register(t112);      // for CSStruck: how far off the cloud in each place is, the nearest, the furthest and the one nearest to the flash, km (0: none); w: how level those last two are (StruckLevel)
+Texture2D<float4> FlashFound : register(t112);      // for CSStruck: how far off the cloud in each place is, the nearest, the furthest and the one nearest to the flash, km (0: none); w: how level those last two are (StruckLevel). For the pixels, afterwards: x = 1, the four places from here on have not the same clouds (CSStruckAlike)
 static const float2 FlashLitMany = float2(480.0, 270.0);
 
 // The light of the flashes on cloud at p (from the camera): FlashLit (Sky.cs) with the cloud in the way read from the box.
@@ -272,6 +272,26 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
     OneToD[id.xy] = float4(glows, apart);
 }
 
+// Whether four places that lie together have the same clouds, each as far off to about a seventh (Struck). Asked once for all the pixels between them: by every pixel it was three pictures read, 0.05 ms at 4K.
+[numthreads(8, 8, 1)]
+void CSStruckAlike(uint3 id : SV_DispatchThreadID)
+{
+    float3 least = 1e9, most = 0.0;
+    bool same = true;
+    [unroll] for (int q = 0; q < 4; q++)
+    {
+        int3 c = int3(min(int2(id.xy) + int2(q & 1, q >> 1), int2(FlashLitMany) - 1), 0);
+        float4 n = FlashNear.Load(c), m = FlashMid.Load(c), b = FlashFar.Load(c), g = FlashGlow.Load(c);
+        float3 its = float3(n.w, m.w, b.w), high = max(max(n.rgb, m.rgb), b.rgb), low = min(min(n.rgb, m.rgb), b.rgb);
+        float bright = max(max(g.x, g.y), g.z), dim = min(min(g.x, g.y), g.z);
+        same = same && all(high - low <= max(high * 0.02, 5e-5)) && bright - dim <= max(bright * 0.02, 5e-5);
+        least = min(least, its);
+        most = max(most, its);
+    }
+
+    OneToA[id.xy] = any(most > 1.15 * least) ? 1.0 : same ? -1.0 : 0.0;
+}
+
 // How much each of the line's clouds has of the light of the nearest cloud round about, and how much of that of the furthest; the rest is that of the middle one. (n, m, b: how far off those are.)
 void StruckShares(float n, float m, float b, float apart, out float3 before, out float3 beyond)
 {
@@ -291,37 +311,43 @@ float3 Struck(float2 pos, float2 uv, float cloudAt, float hidden, float3 own, fl
     [branch] if (hidden <= 0.0005)
         return lit;
     float4 m = FlashMid.SampleLevel(Smooth, uv, 0), glows = FlashGlow.SampleLevel(Smooth, uv, 0), on = float4(m.rgb, glows.y);
-    [branch] if (glows.w > 0.0)
+    float2 corner = floor(uv * FlashLitMany - 0.5);
+    float places = FlashFound.Load(int3(max(corner, 0.0), 0)).x;
+    [branch] if (glows.w > 0.0 && places > -0.5)
     {
         // (Not all the cloud here is as far off. Then each of the up to three clouds of this line has the light of where it stands, and not all of them that of the mean of the three: that stands in the clear
         // air between them, and where a lit cloud not far beside this line stood as far off, the dark ones here shone like it. With the camera moving that was in bright squares, as wide as the near rays stand apart.)
-        float2 at = uv * FlashLitMany - 0.5, corner = floor(at), f = at - corner, mid = (corner + 1.0) / FlashLitMany;
-        float4 ns = FlashNear.GatherAlpha(Exact, mid), ms = FlashMid.GatherAlpha(Exact, mid), bs = FlashFar.GatherAlpha(Exact, mid);
+        float2 f = uv * FlashLitMany - 0.5 - corner;
         float all = max(dot(struckHides, 1.0), 1e-6);
         float3 before, beyond;
-        [branch] if (max(max(OneMost(ns) - 1.15 * OneLeast(ns), OneMost(ms) - 1.15 * OneLeast(ms)), OneMost(bs) - 1.15 * OneLeast(bs)) > 0.0)
+        [branch] if (places > 0.5)
         {
             // (The four places round about have not the same clouds. Read evenly between them, a small cloud's light went to the dark one beside it in steps as wide as the places: their distances were evened out as
             // well as their light, and the dark cloud stood nearer to the mean of the lit one and what lies behind it. So each of the four says by itself what light there is so far off, and those that have
             // no cloud there say next to nothing.)
-            float4 sum[3];
-            float3 counted = 1e-9;
-            sum[0] = sum[1] = sum[2] = 0.0;
-            [unroll] for (int q = 0; q < 4; q++)
+            // (First how much each of the four counts for each of the line's clouds, then their light, once.)
+            float4 ns = FlashNear.GatherAlpha(Exact, (corner + 1.0) / FlashLitMany).wzxy, bs = FlashFar.GatherAlpha(Exact, (corner + 1.0) / FlashLitMany).wzxy;
+            float4 even = float4(1.0 - f.x, f.x, 1.0 - f.x, f.x) * float4(1.0 - f.yy, f.yy), counts[3];
+            [unroll] for (int k = 0; k < 3; k++)
             {
-                float2 side = float2(q & 1, q >> 1);
-                int3 c = int3(clamp(corner + side, 0.0, FlashLitMany - 1.0), 0);
-                float4 n = FlashNear.Load(c), mm = FlashMid.Load(c), b = FlashFar.Load(c), g = FlashGlow.Load(c);
-                StruckShares(n.w, mm.w, b.w, g.w, before, beyond);
-                float3 out3 = max(max(n.w * 0.97 - struckAt, struckAt - b.w * 1.03), 0.0) / max(struckAt, 0.1) * 33.0;
-                float2 even = lerp(1.0 - f, f, side);
-                float3 counts = b.w > 0.0 ? (even.x * even.y + 0.001) / (1.0 + out3 * out3) : 1e-6;
-                counted += counts;
-                [unroll] for (int k = 0; k < 3; k++)
-                    sum[k] += counts[k] * (float4(mm.rgb, g.y) * (1.0 - before[k] - beyond[k]) + float4(n.rgb, g.x) * before[k] + float4(b.rgb, g.z) * beyond[k]);
+                float4 out4 = max(max(ns * 0.97 - struckAt[k], struckAt[k] - bs * 1.03), 0.0) / max(struckAt[k], 0.1) * 33.0;
+                counts[k] = bs > 0.0 ? (even + 0.001) / (1.0 + out4 * out4) : 1e-6;
+                counts[k] *= struckHides[k] / (max(dot(counts[k], 1.0), 1e-9) * all);
             }
 
-            on = (sum[0] * (struckHides.x / counted.x) + sum[1] * (struckHides.y / counted.y) + sum[2] * (struckHides.z / counted.z)) / all;
+            on = 0.0;
+            [unroll] for (int q = 0; q < 4; q++)
+            {
+                float3 its = float3(counts[0][q], counts[1][q], counts[2][q]);
+                [branch] if (dot(its, 1.0) > 0.004)
+                {
+                    int3 c = int3(clamp(corner + float2(q & 1, q >> 1), 0.0, FlashLitMany - 1.0), 0);
+                    float4 n = FlashNear.Load(c), mm = FlashMid.Load(c), b = FlashFar.Load(c), g = FlashGlow.Load(c);
+                    StruckShares(n.w, mm.w, b.w, g.w, before, beyond);
+                    float toNear = dot(before, its), toFar = dot(beyond, its);
+                    on += float4(mm.rgb, g.y) * (dot(its, 1.0) - toNear - toFar) + float4(n.rgb, g.x) * toNear + float4(b.rgb, g.z) * toFar;
+                }
+            }
         }
         else
         {

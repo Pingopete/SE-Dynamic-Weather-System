@@ -75,6 +75,7 @@ namespace WeatherSurfaces
             into.Add(new[] { StruckText, "PSDraw", "ps_5_0" });
             into.Add(new[] { StruckText, "CSStruck", "cs_5_0" });
             into.Add(new[] { StruckText, "CSStruckFind", "cs_5_0" });
+            into.Add(new[] { StruckText, "CSStruckAlike", "cs_5_0" });
             into.Add(new[] { FlashText, "CSFlash", "cs_5_0" });
             into.Add(new[] { FlashShapeText, "CSFlashShape", "cs_5_0" });
             FarFlashShaders(into);
