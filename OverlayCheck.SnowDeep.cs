@@ -24,12 +24,12 @@ namespace WeatherSurfaces
         // Blocks, in the base's own axes (right, up, back): a wall across the wind, a ship standing on four legs with a nose, a crate.
         private static readonly Vector3[] DeepLow =
         {
-            new Vector3(6f, -2.3f, -14f), new Vector3(-9f, -0.6f, -16f), new Vector3(-8f, -0.6f, -8.5f), new Vector3(-8.7f, -2.3f, -15.6f), new Vector3(-4.7f, -2.3f, -15.6f), new Vector3(-8.7f, -2.3f, -9.3f), new Vector3(-4.7f, -2.3f, -9.3f), new Vector3(-2.2f, -2.3f, -6.2f),
+            new Vector3(9.5f, -2.3f, -14f), new Vector3(-9f, -0.6f, -16f), new Vector3(-8f, -0.6f, -8.5f), new Vector3(-8.7f, -2.3f, -15.6f), new Vector3(-4.7f, -2.3f, -15.6f), new Vector3(-8.7f, -2.3f, -9.3f), new Vector3(-4.7f, -2.3f, -9.3f), new Vector3(-2.2f, -2.3f, -6.2f),
         };
 
         private static readonly Vector3[] DeepHigh =
         {
-            new Vector3(6.5f, 0.45f, -6.5f), new Vector3(-4f, 1.9f, -8.5f), new Vector3(-5f, 0.65f, -6f), new Vector3(-8.3f, -0.6f, -15.2f), new Vector3(-4.3f, -0.6f, -15.2f), new Vector3(-8.3f, -0.6f, -8.9f), new Vector3(-4.3f, -0.6f, -8.9f), new Vector3(-1.2f, -0.75f, -5.2f),
+            new Vector3(10f, 0.45f, -6.5f), new Vector3(-4f, 1.9f, -8.5f), new Vector3(-5f, 0.65f, -6f), new Vector3(-8.3f, -0.6f, -15.2f), new Vector3(-4.3f, -0.6f, -15.2f), new Vector3(-8.3f, -0.6f, -8.9f), new Vector3(-4.3f, -0.6f, -8.9f), new Vector3(-1.2f, -0.75f, -5.2f),
         };
 
         private static readonly Stand[] DeepStands =
@@ -38,7 +38,7 @@ namespace WeatherSurfaces
             new Stand { Name = "eye", Eye = new Vector3(0.6f, -3.2f, 1.7f), At = new Vector3(-0.9f, 6.0f, -0.15f), Lens = 75f },
             new Stand { Name = "prints", Eye = new Vector3(1.05f, 1.0f, 1.25f), At = new Vector3(0.0f, 3.1f, 0.05f), Lens = 50f },
             new Stand { Name = "rims", Eye = new Vector3(0.75f, 2.1f, 0.75f), At = new Vector3(0.12f, 3.5f, 0.05f), Lens = 45f },
-            new Stand { Name = "wall", Eye = new Vector3(4.6f, 1.6f, 1.9f), At = new Vector3(1.9f, 11.0f, 0.15f), Lens = 70f },
+            new Stand { Name = "wall", Eye = new Vector3(6.6f, 3.4f, 1.8f), At = new Vector3(4.6f, 13.0f, 0.3f), Lens = 75f },
             new Stand { Name = "ship", Eye = new Vector3(-1.6f, 2.6f, 1.7f), At = new Vector3(-7.2f, 8.8f, 0.1f), Lens = 75f },
             new Stand { Name = "crate", Eye = new Vector3(-0.6f, 1.6f, 1.5f), At = new Vector3(-3.6f, 5.4f, 0.1f), Lens = 60f },
             new Stand { Name = "end", Eye = new Vector3(-20f, 42f, 3.0f), At = new Vector3(-10f, 82f, 0f), Lens = 70f },

@@ -62,7 +62,7 @@ RWTexture2D<float> GroundTo : register(u0);
     float h = -1.62 + level * (Lumps(p / 90.0 + 3.3) * 5.5 + Lumps(p / 34.0 + 9.1) * 1.8 + 1.2 * smoothstep(40.0, 260.0, away) * away * 0.02);
     h += 0.10 * Lumps(p / 5.3 + 2.0) + 0.05 * Lumps(p / 2.3 + 8.0) * smoothstep(3.0, 9.0, away);
     // (A bank, and a hole somebody has dug.)
-    h += 0.9 * smoothstep(7.0, 11.0, p.x - 0.25 * p.y) - 0.75 * exp(-dot(p - float2(7.0, 5.0), p - float2(7.0, 5.0)) / 2.4);
+    h += 0.9 * smoothstep(11.0, 15.5, p.x - 0.1 * p.y) - 0.75 * exp(-dot(p - float2(7.0, 5.0), p - float2(7.0, 5.0)) / 2.4);
     GroundTo[id.xy] = h;
 }
 
@@ -121,9 +121,9 @@ float Through(float3 p, float3 d)       // 0 where a line from `p` meets a block
     }
     return best;
 }
-[numthreads(8, 8, 1)] void CSDrift(uint3 id : SV_DispatchThreadID)
+float4 Laid(float2 p)
 {
-    float2 p = ((float2)id.xy + 0.5 - DRIFT / 2) * DRIFT_CELL, w = d_wind.xy;
+    float2 w = d_wind.xy;
     float ground = GroundSmooth(p), lee = 0.0, luff = 0.0, cut = 0.0, open = 0.0;
     [loop] for (int j = 0; j < 7; j++)
     {
@@ -159,7 +159,19 @@ float Through(float3 p, float3 d)       // 0 where a line from `p` meets a block
     float hollow = (GroundSmooth(p + float2(1.5, 0)) + GroundSmooth(p - float2(1.5, 0)) + GroundSmooth(p + float2(0, 1.5)) + GroundSmooth(p - float2(0, 1.5))) * 0.25 - ground;
     float edge = smoothstep(1.0, 0.9, 2.0 * max(abs(p.x), abs(p.y)) / (DRIFT * DRIFT_CELL));
     float blows = d_wind.z;
-    DriftTo[id.xy] = lerp(float4(0, 1, 1, 0), float4((lee * 0.62 + luff * 0.42) * blows, (1.0 - 0.8 * cut * blows) * (1.0 - 0.65 * ends * blows), lerp(1.0, open, 1.0), hollow), edge);
+    return lerp(float4(0, 1, 1, 0), float4((lee * 0.62 + luff * 0.42) * blows, (1.0 - 0.8 * cut * blows) * (1.0 - 0.65 * ends * blows), lerp(1.0, open, 1.0), hollow), edge);
+}
+[numthreads(8, 8, 1)] void CSDrift(uint3 id : SV_DispatchThreadID)
+{
+    // (Snow does not stand steeper than it holds: evened out over some 30 cm.)
+    float2 p = ((float2)id.xy + 0.5 - DRIFT / 2) * DRIFT_CELL;
+    float4 sum = 0.0;
+    [loop] for (int k = 0; k < 9; k++)
+    {
+        float2 o = float2(k % 3 - 1, k / 3 - 1);
+        sum += Laid(p + o * 0.24) * (o.x == 0.0 ? 0.5 : 0.25) * (o.y == 0.0 ? 0.5 : 0.25);
+    }
+    DriftTo[id.xy] = sum;
 }
 float4 Drift(float2 p)
 {
@@ -195,7 +207,7 @@ float Snow(float2 p, float t)
     if (t < 0.12)
     {
         float cut = Lumps(w / float2(1.5, 0.33) + 31.0);
-        lies += 0.030 * (1.0 - sqrt(cut * cut + 0.006) - 0.55) * cuts * thick * blows * Holds(0.33, t);
+        lies += 0.030 * (1.0 - sqrt(cut * cut + 0.006) - 0.55) * cuts * thick * blows * Holds(0.33, t) * saturate(1.0 - drift.x / (deep + 0.05));
     }
     if (t < 0.02)
         lies += (0.0032 * Lumps(w / float2(0.11, 0.05)) * lerp(0.35, 1.0, cuts) * Holds(0.05, t) + 0.0012 * Lumps(p / 0.021) * Holds(0.021, t)) * thick;
@@ -414,10 +426,10 @@ float2 PSShade(float4 at : SV_Position) : SV_Target
     // (The blocks' own shadow, which in the game its shadow maps give.)
     float3 aside = normalize(cross(d_sun.xyz, float3(0, 0, 1))), above = cross(aside, d_sun.xyz);
     clear = 0.0;
-    [loop] for (int j = 0; j < 16; j++)
+    [loop] for (int j = 0; j < 64; j++)
     {
-        float2 r = (float2(j % 4, j / 4) - 1.5) / 1.5 / d_sun.w;
-        clear += Through(p + d_sun.xyz * 0.02 + float3(0, 0, 0.01), normalize(d_sun.xyz + aside * r.x + above * r.y)) < 1e5 ? 0.0 : 1.0 / 16.0;
+        float2 r = (float2(j % 8, j / 8) - 3.5) / 3.5 / d_sun.w;
+        clear += Through(p + d_sun.xyz * 0.02 + float3(0, 0, 0.01), normalize(d_sun.xyz + aside * r.x + above * r.y)) < 1e5 ? 0.0 : 1.0 / 64.0;
     }
 #endif
     // Along to the sun over the squares of heights: what stands over the line shades it, and how much snow lies on the line.
