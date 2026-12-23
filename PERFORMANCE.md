@@ -517,6 +517,10 @@ the steps above are older; with the sum, every second frame saves nothing
 any more (0.83 to 0.86 against 0.81 to 0.83), every fourth about 0.08.
 `-Only stand` draws a gusty minute at 0, 5, 12 and 25 m/s before and now
 (`stand12` one of them, `standcost` only the price of keeping it).
+A grid over some 128 000 cells of box has it by half blocks, one over a
+million none: a place as wide as a block let the rain in through a wall a
+quarter of a block thick. `-Only standdoubt` has two huts of such walls, the
+same minute in a wind that wanders, and grids that change places in the list.
 
 Everything a shader could ever need at once decides how many pixels the
 card works on together, whether that part is ever run or not. The old rain

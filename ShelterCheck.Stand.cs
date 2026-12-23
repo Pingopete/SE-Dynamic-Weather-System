@@ -14,6 +14,7 @@ namespace WeatherSurfaces
     internal static unsafe partial class ShelterCheck
     {
         private static bool _standing;                  // the scene is this one
+        private static bool _huts;                      // with two huts of thin walls (ShelterCheck.Doubt.cs)
         private const float StandGusts = 0.9f;          // as strong as the owner's setting makes them in a good rain (1.556 of 0.58)
         private static readonly Vector3 StandWind = StandAlong(6f);
 
@@ -46,6 +47,8 @@ namespace WeatherSurfaces
             Fill(29, 7, 24, 41, 7, 40);
             Fill(29, 2, 24, 29, 6, 24); Fill(41, 2, 24, 41, 6, 24); Fill(29, 2, 40, 29, 6, 40); Fill(41, 2, 40, 41, 6, 40);
             Fill(3, 2, 26, 3, 2, 40); Fill(3, 2, 40, 18, 2, 40); Fill(8, 2, 30, 10, 3, 32); Fill(14, 2, 35, 14, 5, 35);
+            if (_huts)
+                StandHuts(home);
             Made slope = New("slope", WetCamera + new Vector3D(16, -4.4, 12), new Vector3(0.9f, 0.45f, 0f), 2.5, new Vector3I(9, 3, 9), Vector3.Zero);
             slope.Fill(new Vector3I(0, 1, 0), new Vector3I(8, 1, 8));
             slope.Fill(new Vector3I(4, 2, 4), new Vector3I(4, 2, 4));
@@ -140,6 +143,12 @@ namespace WeatherSurfaces
             {
                 StandApart(a, b, wide, high, ref sum, ref most, ref much);
                 pairs++;
+            }
+
+            if (only.StartsWith("standdoubt", StringComparison.Ordinal))
+            {
+                WetDoubt(device, scene, See, Goes, Step, Shot, folder, wide, high, only);
+                return;
             }
 
             const float Every = 0.2f;

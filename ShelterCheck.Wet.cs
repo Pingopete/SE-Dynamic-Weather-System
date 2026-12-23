@@ -377,6 +377,7 @@ WetMade PSWet(WetSeen i)
             var c = CultureInfo.InvariantCulture;
             WetWeather(settings);
             _standing = only != null && only.StartsWith("stand", StringComparison.Ordinal);
+            _huts = _standing && only.StartsWith("standdoubt", StringComparison.Ordinal);
             WetScene scene = MakeWetScene(triangles, !time && !_standing);
             Say("What the rain does to blocks, by the steps of the PERFORMANCE page: a base and five ships, " + scene.Blocks / 3 + " triangles of blocks, " + wide + " x " + high + ", " + (hardware ? "on the card" : "on the processor"));
             if (!time)

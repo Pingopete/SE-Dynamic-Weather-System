@@ -85,6 +85,10 @@ namespace WeatherSurfaces
         /// <summary>Bytes on the card, and how many grids have a place in it.</summary>
         internal static long Bytes => (long)_keptBytes + 8L * _atlasTexels;
         internal static int Count => Regions.Count;
+        /// <summary>For the checks: the numbers themselves, and how and where one grid has its own.</summary>
+        internal static Buffer Kept => _kept;
+        internal static int PartsOf(long id) => Find(id)?.Parts ?? 0;
+        internal static int AtOf(long id) => Find(id)?.At ?? 0;
 
         // ---- what the surfaces are told ------------------------------------------------------------------------------
 
@@ -382,10 +386,15 @@ namespace WeatherSurfaces
             if (had == null && g.Surveying)
                 return null;
 
-            // (Four places to a cell, as fine as it is known what is solid; fewer to one that is too large for that.)
+            // (Four places to a cell, as fine as it is known what is solid; two to one that is too large for that. Not one: half a block from a thin wall it would read what lands on the other side.)
             Region made = null;
-            for (int parts = had?.Parts ?? 4; parts > 0 && made == null; parts /= 2)
+            for (int parts = had?.Parts ?? 4; parts > 1 && made == null; parts /= 2)
+            {
                 made = Room(device, g, parts);
+                // (What one that is gone still holds makes way before this one is kept any coarser: it would stay so for as long as it is about.)
+                if (made == null && Regions.RemoveAll(one => _clock - one.SeenAt > 1.0) > 0)
+                    made = Room(device, g, parts);
+            }
             if (had != null)
             {
                 if (made != null && made.Parts == had.Parts)

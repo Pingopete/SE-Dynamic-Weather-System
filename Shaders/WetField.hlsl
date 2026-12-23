@@ -80,28 +80,21 @@ float FieldAsks(int3 place)
     uint4 full = 0u;
     [branch] if (all(cell >= 0) && all(cell < dims))
         full = FallBlocks.Load(int4(cell + int3((int)(fallBox[fieldIs.x].w + 0.5), 0, 0), 0));
-    // (A whole cell to a place: where a cell is not solid through and through there is air in it.)
-    [branch] if (s == 1)
-        return all(full == 0xffffffffu) ? -1.0 : FieldLands(cell + 0.5);
-
+    // (A place wider than a part, on a grid too large for finer ones, counts as taken up if any of it is. What air is left in it may lie behind a wall a quarter of a block thick: a room
+    // with such walls was wet on the inside by the rain that lands on them. A surface in it asks the place next to it on its own side, FallKeptHere.)
     int each = 4 / s;
     int3 first = (place - (cell + 1) * s) * each;
-    float sum = 0.0, least = 1.0, open = 0.0;
+    float sum = 0.0;
     [loop] for (int n = 0; n < each * each * each; n++)
     {
         int3 p = first + int3(n % each, n / each % each, n / (each * each));
         int part = p.x + p.y * 4 + p.z * 16;
         uint word = part < 32 ? (part < 16 ? full.x : full.y) : (part < 48 ? full.z : full.w);
-        [branch] if (((word >> ((part & 15) * 2)) & 3u) < 3u)
-        {
-            float lands = FieldLands(cell + (p + 0.5) * 0.25);
-            sum += lands;
-            least = min(least, lands);
-            open += 1.0;
-        }
+        [branch] if (((word >> ((part & 15) * 2)) & 3u) == 3u)
+            return -1.0;
+        sum += FieldLands(cell + (p + 0.5) * 0.25);
     }
-    // (With something solid in it, the driest of what is left: the two may lie on either side of a wall.)
-    return open == 0.0 ? -1.0 : open < each * each * each ? least : sum / open;
+    return sum / (each * each * each);
 }
 
 float FieldHash(uint3 place, uint more)
