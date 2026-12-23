@@ -8,7 +8,8 @@ float High(float2 p, float t)
     float slice = clamp(log2(max(t, 0.005) / SNOW_FINEST), 0.0, 6.99);
     float2 d = abs(p - s_eye.xy);
     slice = max(slice, max(ceil(log2(max(max(d.x, d.y), 0.001) / (0.45 * SNOW_TOP_CELLS * SNOW_FINEST))), 0.0));
-    return SnowTopIn(p, min(slice, 6.99));
+    float whole = floor(min(slice, 6.99));      // (SnowTopIn wants a whole one: with a fraction it looks in the wrong place)
+    return lerp(SnowTopIn(p, whole), SnowTopIn(p, whole + 1.0), min(slice, 6.99) - whole);
 }
 float Block(float3 p)
 {
