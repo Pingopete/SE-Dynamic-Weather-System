@@ -575,7 +575,8 @@ namespace WeatherSurfaces
             if (_intervals.Count >= 8)
             {
                 _intervals.Sort();
-                double t = Math.Max(0.25, Math.Min(1.0, _intervals[_intervals.Count / 2]));
+                // (Under full rate by what the age would be at full: the map begins where it always did, for its photographs bear the longer slide (CloudDrawMapLate.hlsl). Begun further off for their age, the near rays had twice the work over a field of heaps, and all that was saved was lost again.)
+                double t = Math.Max(0.25, Math.Min(1.0, _intervals[_intervals.Count / 2] / Longer));
                 Pace += Math.Max(-step, Math.Min(4 * step, t - Pace));
             }
             if (_v.Fine > 0) return;
@@ -1293,7 +1294,7 @@ namespace WeatherSurfaces
         {
             Vector3D relative = _v.Moving;
             if (_v.Air != null) relative += _v.CameraWind - s.Wind * _v.Rate;
-            TileTravel(n, relative * (0.5 * Pace), dist, out double x, out double y);
+            TileTravel(n, relative * (0.5 * Pace * Longer), dist, out double x, out double y);
             s.LayX += (float)MathHelper.Clamp(Math.Round(x), 1 - Edge, Edge - 1);
             s.LayY += (float)MathHelper.Clamp(Math.Round(y), 1 - Edge, Edge - 1);
         }
