@@ -7,6 +7,8 @@
 # a rename, never writes the folder the game compiles from, and builds with the game's own shader compiler, not Windows'
 # one: what is built here is what the game would have built.
 #
+# What another run has built already, in another copy or into another cache, is read and not built again (share-shaders.ps1); not with -PlanOnly, -Programs or -Compiler.
+#
 # -PlanOnly says what would be done and does none of it. The other switches are for tools\prep-check.ps1, which runs all
 # of this against folders of its own.
 param(
@@ -68,7 +70,12 @@ if ($Programs) { $plugin.GetType("WeatherSurfaces.ShaderPass").GetField("Program
 if ($Compiler) { $plugin.GetType("WeatherSurfaces.ShaderPass").GetField("CompilerForTest", $all).SetValue($null, $Compiler) }
 $prep = $plugin.GetType("WeatherSurfaces.ShaderPrep")
 if (-not $prep) { Write-Host "prep: this build has no ShaderPrep"; exit 0 }
+if (-not $PlanOnly -and -not $Programs -and -not $Compiler -and (Test-Path (Join-Path $PSScriptRoot "share-shaders.ps1"))) {
+    . (Join-Path $PSScriptRoot "share-shaders.ps1")
+    Share-Shaders $plugin $GameBin -CacheDir $CacheDir -LiveCacheDir (Join-Path $env:APPDATA "SpaceEngineers\ShaderCache2")
+}
 function Arg($value) { if ($value) { [string]$value } else { $null } }
 $report = $prep.GetMethod("Run", $all).Invoke($null, [object[]]@([string]$GameBin, [string]$DataDir, [string]$CacheDir, (Arg $Overlay), (Arg $List), (Arg $ShadersBase), [int]$Cores, [bool]$PlanOnly))
 Write-Host ("game shaders prepared ahead: " + $report)
+if ($Shared) { Write-Host (Told-Shared) }
 if ($report -like "FAILED*") { exit 1 }

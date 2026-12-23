@@ -44,6 +44,7 @@ $cache = Join-Path $Work "ShaderCache2"
 New-Item -ItemType Directory -Force $data, $cache | Out-Null
 $list = Join-Path $data "GameShaders.txt"
 $tool = Join-Path $PSScriptRoot "prep-game-shaders.ps1"
+$env:WS_SHADER_POOL = "0"       # (what is looked at here is what the tool builds itself: nothing may come from another run)
 $content = Join-Path (Split-Path $GameBin -Parent) "Content"
 
 Add-Type -TypeDefinition @"

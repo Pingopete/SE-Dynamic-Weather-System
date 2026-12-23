@@ -53,6 +53,8 @@ if ($PrivateCache) {
     $cache = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot '..\obj\test-shaders')).FullName
     $plugin.GetType("WeatherSurfaces.ShaderBin").GetField('_folder', $all).SetValue($null, $cache)
 }
+# (Several pictures at once on a new shader text, or two copies: each shader is built by one of them, the others wait for it.)
+if (Test-Path (Join-Path $PSScriptRoot "share-shaders.ps1")) { . (Join-Path $PSScriptRoot "share-shaders.ps1"); Share-Shaders $plugin $GameBin }
 $state = $plugin.GetType("WeatherSurfaces.WeatherState")
 if ($Live) {
     # (Read here line by line: the plugin finds the file through the game, which is not running.)

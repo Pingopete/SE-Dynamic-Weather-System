@@ -1,8 +1,10 @@
 # Builds every shader the plugin has that is not already kept (ShaderBin.WarmAll), so the game finds them ready.
 # Run by the build, before the new plugin is put where the game reads it.
+# Two builds at the same time, in different copies, do not build the same shader twice (share-shaders.ps1). -Folder: keep them there and not where the game reads them (for trying this script).
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64"
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
+    [string]$Folder = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,4 +37,7 @@ foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DC
 Add-Type -AssemblyName System.Drawing
 $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
 $all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
+if ($Folder) { $plugin.GetType("WeatherSurfaces.ShaderBin").GetField("_folder", $all).SetValue($null, [IO.Directory]::CreateDirectory($Folder).FullName) }
+if (Test-Path (Join-Path $PSScriptRoot "share-shaders.ps1")) { . (Join-Path $PSScriptRoot "share-shaders.ps1"); Share-Shaders $plugin $GameBin }
 Write-Host ($plugin.GetType("WeatherSurfaces.ShaderBin").GetMethod("WarmAll", $all).Invoke($null, @()))
+if ($Shared) { Write-Host (Told-Shared) }
