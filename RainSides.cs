@@ -52,7 +52,8 @@ namespace WeatherSurfaces
         /// </summary>
         internal static void Measure(long now, Vector3D head, bool heard)
         {
-            _dial = MathHelper.Clamp(WeatherState.RainSoundDirection, 0f, 2f);
+            float dial = WeatherState.RainSoundDirection;
+            _dial = dial > 0f ? Math.Min(dial, 2f) : 0f;       // (not a number, from a spoilt settings file, is 0 too: it would reach the voice's low-pass)
             _wanted = Vector3.Zero;
             if (!heard || !(_dial > 0f) || !(Gusts.Strength > 0f) || _failed)
             {
@@ -157,7 +158,7 @@ namespace WeatherSurfaces
         }
 
         /// <summary>What the low-pass's cutoff is to be multiplied by: 1, less for a sheet behind.</summary>
-        internal static float Tone => 1f - Dulled * _dial * Math.Max(Behind, 0f);
+        internal static float Tone => Behind > 0f ? 1f - Dulled * _dial * Behind : 1f;
 
         /// <summary>The gains of the two sides for a shift: their powers always come to the same.</summary>
         internal static void Gains(float shift, out float left, out float right)

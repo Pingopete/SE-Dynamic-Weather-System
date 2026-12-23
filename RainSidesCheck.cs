@@ -151,6 +151,8 @@ namespace WeatherSurfaces
             bool Moved(Beat b) => b.Shift != 0f || b.Tone != 1f;
             WeatherState.RainSoundDirection = 0f;
             Judge(Still(Moved), "setting 0: both sides at exactly 1, no treble taken");
+            WeatherState.RainSoundDirection = float.NaN;
+            Judge(Still(Moved), "a setting that is not a number (a spoilt settings file): the same");
             WeatherState.RainSoundDirection = 1f;
             WeatherState.Gustiness = 0f;
             Judge(Still(Moved), "gusts at 0: the same");
