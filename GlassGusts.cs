@@ -36,7 +36,8 @@ namespace WeatherSurfaces
         private const float Meets = 0.2f;
         private const float MeanOver = 15f;     // the mean of the gusts, against which one is a gust
         private const float SumOver = 60f;
-        private const float Most = 2.5f;        // as many times the slow rain at most
+        private const float Hardest = 1.8f;     // as many times the slow rain at most: only the heaviest rain comes there, and each drop more is work for the processor in that second
+        private const float Most = 2.5f;        // and with the slider over 1
         private const float MostPush = 7f;      // m/s
 
         private static float _sheet = 1f, _eased = 1f, _follows = 1f, _slow = 1f;
@@ -97,7 +98,7 @@ namespace WeatherSurfaces
         internal static float More(ref Sum sum, Vector3 comes, Vector3 gust, float seconds, float rain)
         {
             float harder = gust == Vector3.Zero ? 1f : (comes.Length() + 2f) / ((comes - gust).Length() + 2f);
-            float now = _eased / Math.Max(_slow, 0.2f) * harder, by = WeatherState.GlassBursts;
+            float now = Math.Min(_eased / Math.Max(_slow, 0.2f) * harder, Hardest), by = WeatherState.GlassBursts;
             if (now == 1f || by <= 0f)
             {
                 sum = default(Sum);
