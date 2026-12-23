@@ -30,6 +30,15 @@ float2 SnowCarvedLook(float2 p, float t)
     return float2(SNOW_CARVED_NONE, 0.0);
 }
 
+// The same for cells far finer than the map's, through sixteen of its cells: straight lines between them would show as steps along a wall that goes across them.
+float2 SnowCarvedEven(float2 p, float t)
+{
+    float2 at = p / SNOW_CARVED_CELL(0), i = floor(at - 0.5) + 0.5, f = at - i, g = 1.0 - f;
+    float2 w0 = g * g * g / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
+    float2 lo = (i - 1.0 + w1 / (w0 + w1)) * SNOW_CARVED_CELL(0), hi = (i + 1.0 + w3 / (w2 + w3)) * SNOW_CARVED_CELL(0), a = w0 + w1, b = w2 + w3;
+    return (SnowCarvedLook(lo, t) * a.x + SnowCarvedLook(float2(hi.x, lo.y), t) * b.x) * a.y + (SnowCarvedLook(float2(lo.x, hi.y), t) * a.x + SnowCarvedLook(hi, t) * b.x) * b.y;
+}
+
 // How much higher or lower the snow stands for it, metres, where `lies` lies without it.
 float SnowCarved(float2 p, float t, float lies)
 {
@@ -41,7 +50,7 @@ float SnowCarved(float2 p, float t, float lies)
     {
         float fine = saturate(0.016 / t - 1.0), some = saturate(0.045 / t - 1.0);
         float2 q = p + some * float2(0.007 * SnowLumps(p / 0.11 + 2.0) + 0.002 * fine * SnowLumps(p / 0.025), 0.007 * SnowLumps(p / 0.11 + 11.0) + 0.002 * fine * SnowLumps(p / 0.025 + 7.0));
-        had = SnowCarvedLook(q, t);
+        had = SnowCarvedEven(q, t);
         float clods = 0.55 * SnowLumps(p / 0.085 + 3.0) + 0.4 * SnowLumps(p / 0.04 + 5.0) + 0.3 * fine * SnowLumps(p / 0.02 + 8.0);
         had.y = max(had.y * (1.0 + 0.2 * some * clods) + 0.022 * some * clods * saturate(had.y / 0.06), 0.0);
         had.x -= some * min(0.18 * had.x, 0.012) * saturate(0.5 + clods);

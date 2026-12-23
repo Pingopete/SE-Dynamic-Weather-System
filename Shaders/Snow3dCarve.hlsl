@@ -5,7 +5,7 @@
 //   CSAcross, CSAlong  the walls: from every cell that is left lower the snow stands up as a * distance^2 (so it can be done one way after the other, and it is round). Rounded at the foot, steep at the
 //                      top: 80 to 85 degrees on the whole in settled snow, less in powder.
 //   CSMap              into the map: the least of what was there and this; and how much went (Second: metres, cell by cell). The coarser slices: the mean of the four cells under each.
-//   CSSpread, CSBank   what went lies beside it and before it as a bank: spread out over 45 cm round about and laid where the snow still stands. What a wide thing pushes before it is pushed again: so it
+//   CSSpread, CSBank   what went lies beside it and before it as a bank: spread out over 55 cm round about and laid where the snow still stands. What a wide thing pushes before it is pushed again: so it
 //                      grows there, and slides off to the side it is turned to.
 //   CSClear, CSFill, CSFiner, CSKept, CSAnew      tiles of 32 cells: nothing in them; new snow and wind; a finer slice from the coarser one; trails from outside the map; over a new frame of measure
 #include "SnowDeep.hlsli"
@@ -32,7 +32,7 @@ RWTexture2D<uint> FirstTo : register(u1);
 RWTexture2D<uint> SecondTo : register(u2);
 RWStructuredBuffer<uint4> Went : register(u3);  // for each thing: how much, and where from, each times how much
 
-#define OVER 0.30                               // metres over the snow that the walls are made (banks stand against them)
+#define OVER 0.80                               // metres over the snow that the walls are made (banks stand against them)
 #define BANK 0.55                               // metres that what is pushed away spreads
 
 uint Put(float x, float y) { return f32tof16(x) | f32tof16(y) << 16; }
@@ -183,7 +183,7 @@ float Steep(float2 p) { return lerp(165.0, 42.0, saturate(SnowLies(p).y)) * (1.0
 }
 
 // ---- into the map ------------------------------------------------------------------------------
-float LeftAt(Field f, float2 p, float most, inout uint who)
+float LeftAt(Field f, float2 p, float most, inout uint who, inout float least)
 {
     float2 at = p / f.how.x - 0.5 - (float2)f.first.xy, i = floor(at), w = at - i;
     int2 a = (int2)i;
@@ -191,7 +191,9 @@ float LeftAt(Field f, float2 p, float most, inout uint who)
     a += f.at.xy;
     uint2 v0 = Second[a], v1 = Second[a + int2(1, 0)], v2 = Second[a + int2(0, 1)], v3 = Second[a + int2(1, 1)];
     who = v0.y;
-    float4 x = min(float4(f16tof32(v0.x), f16tof32(v1.x), f16tof32(v2.x), f16tof32(v3.x)), most);
+    float4 x = float4(f16tof32(v0.x), f16tof32(v1.x), f16tof32(v2.x), f16tof32(v3.x));
+    least = min(least, min(min(x.x, x.y), min(x.z, x.w)));
+    x = min(x, most);
     return lerp(lerp(x.x, x.y, w.x), lerp(x.z, x.w, w.x), w.y);
 }
 [numthreads(8, 8, 1)] void CSMap(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID)
@@ -220,8 +222,9 @@ float LeftAt(Field f, float2 p, float most, inout uint who)
         float2 had = Map(cell, k), now = had;
         float lies = Lies(p).x, most = lies + OVER;
         uint who = 0u;
-        float left = 0.25 * (LeftAt(f, p + t * float2(0.25, 0.25), most, who) + LeftAt(f, p + t * float2(-0.25, 0.25), most, who) + LeftAt(f, p + t * float2(0.25, -0.25), most, who) + LeftAt(f, p - t * 0.25, most, who));
-        [branch] if (left < most - 0.01 && left < had.x && lies > 0.004)
+        float least = SNOW_CARVED_NONE, left = 0.25 * (LeftAt(f, p + t * float2(0.25, 0.25), most, who, least) + LeftAt(f, p + t * float2(-0.25, 0.25), most, who, least) + LeftAt(f, p + t * float2(0.25, -0.25), most, who, least) + LeftAt(f, p - t * 0.25, most, who, least));
+        // (Its walls are written well beyond where they come out of the snow: whoever looks between the cells finds them there, and not the eight metres of nothing.)
+        [branch] if (least < min(most + 1.2, SNOW_CARVED_NONE - 1.0) && left < had.x && lies > 0.004)
         {
             now = float2(left, clamp(left - lies, 0.0, had.y));
             went = max(min(had.x, lies + had.y) - min(left, lies + had.y), 0.0);
