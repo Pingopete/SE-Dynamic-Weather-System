@@ -60,7 +60,7 @@ namespace WeatherSurfaces
             Rims();
             bool keep = SinceKept >= Hold;
             Array.Clear(CShow, 0, CN); Array.Clear(CLift, 0, CN); Array.Clear(CRain, 0, CN); Array.Clear(CHeat, 0, CN);
-            Bands(cy => GroundBand(cy, sun, keep, Dt)); _begins = false; Mark(8);
+            Bands(cy => Ground(cy, sun, keep, Dt)); _begins = false; _finds++; Mark(8);
             if (keep) SinceKept = 0;
             HighAir();
             Mean(Damp, CDamp);
@@ -137,6 +137,7 @@ namespace WeatherSurfaces
                         int x = (mx + dx) & (W - 1), i = x + y * W;
                         float off = (Globe.Way(x, y) - cell.Way).Length() * R;
                         float along = off / Math.Max(cell.PoolRadius, 1f);
+                        if (along > 1.66f && off > 1.1f * Math.Max(cell.Radius, 1f)) continue;     // (out of reach however the lobes lie: along is never divided by more than 1.65)
                         if (off > 1f)
                         {
                             Vector3 to = (Globe.Way(x, y) - cell.Way) * (R / off); float e = Vector3.Dot(to, east), nn = Vector3.Dot(to, north), a = (float)Math.Atan2(nn, e);
@@ -166,7 +167,7 @@ namespace WeatherSurfaces
             Spread(HighDamp, HighDampF); Spread(HighWarm, HighWarmF); Spread(SunLag, SunLagF); Rims();
             var show = (float[])CShow.Clone(); var heat = (float[])CHeat.Clone();
             Vector3 sun = Sun.At(Clock);
-            Bands(cy => GroundBand(cy, sun, false, 0f)); _begins = false;
+            Bands(cy => Ground(cy, sun, false, 0f)); _begins = false; _finds++;
             Array.Copy(show, CShow, CN); Array.Copy(heat, CHeat, CN);
             Looked = true;
         }

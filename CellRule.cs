@@ -214,6 +214,18 @@ namespace WeatherSurfaces
         public void Find(CellField air, Vector3 foot, float[] reach, CellSet into)
             => FindForInterval(air, foot, reach, into, null, null);
 
+        /// <summary>
+        /// The large cells of the whole planet for what they do to the air under them (AirModel.StormsTook) and nothing else: no anvils, which only hang in the sky; and one that has neither rain nor cold air under it yet
+        /// (its first three tenths) is left as Put has it, since of such a one its neighbours ask only where it is.
+        /// </summary>
+        public void FindStorms(CellField air, CellSet into, float[] reach)
+        {
+            FindForInterval(air, Vector3.Up, reach, into, null, null);
+        }
+
+        // The age at which a large cell first has rain (Shape: Rain from 0.3 on, Pool from 0.32).
+        internal const float RainsAt = 0.3f;
+
         internal void FindForInterval(CellField air, Vector3 foot, float[] reach, CellSet into, CloudInterval previous, CellSet start)
         {
             double clock = air.Clock;
@@ -236,6 +248,7 @@ namespace WeatherSurfaces
                         Put(air, clock, ref cells[n]);
                 });
                 into.Of(kind).Fill(cells, count, Radius, Spacing[kind] * (kind == 1 ? 1.5f : 1.25f));
+                into.Asks?.Invoke(cells, count);
                 // (The large ones are done first: the rest ask how strong the large ones near them are.)
                 Parallel.For(0, Threads, part =>
                 {
@@ -243,14 +256,18 @@ namespace WeatherSurfaces
                     int[] near = _near ?? (_near = new int[512]);
                     for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
                     {
+                        if (into.Asks != null && cells[n].Age <= RainsAt)
+                            continue;
                         Shape(air, into, ref cells[n], k == 2, foot, near);
-                        if (k == 2)
+                        if (k == 2 && into.Asks == null)
                             Anvils(air, into, ref cells[n], near);
                     }
                 });
                 // Smaller cells and the sky queries must see the same large storms.
                 if (kind == 2)
                     StormGrowth.Continue(this, into, previous, start);
+                if (into.Asks != null)
+                    return;         // (the storms' work wants the large ones alone)
             }
         }
 
@@ -334,7 +351,7 @@ namespace WeatherSurfaces
             if (kind > 0)
             {
                 // Toward better ground: up the slope of rising air, by at most half the patch.
-                air.At(way, out _, out float pullE, out float pullN);
+                air.Pull(way, out float pullE, out float pullN);
                 float pull = (float)Math.Sqrt(pullE * pullE + pullN * pullN) * spacing;
                 if (pull > 1e-4f)
                     way = Vector3.Normalize(way + (east * pullE + north * pullN) * (0.45f * spacing * spacing / Radius / (1f + pull)));

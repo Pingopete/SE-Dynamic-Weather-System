@@ -403,6 +403,22 @@ namespace WeatherSurfaces
             TellNew(into, _air, _clock);
         }
 
+        private float LowGroundNow => _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
+
+        // (`only`: for the storms' own work, which asks for a few places: AirModel.Tell.)
+        private void TellCells(Condition[] cells, AirModel air, int[] only)
+        {
+            PlanetFacts facts = Planets.Now.Sky;
+            if (facts != null && (_key == 0L || facts.Key == _key))
+                air.Ends = TopsUnder * (facts.Radius + facts.AirLimit - LowGroundNow);
+
+            // (By a few threads at once, as today's are filled: this is wanted soon, and is the same for any number of them.)
+            int threads = air.Threads;
+            air.Threads = QuickThreads;
+            air.Tell(cells, only);
+            air.Threads = threads;
+        }
+
         // (Also by a model that is not this weather's yet, at its own clock: WeatherMap.Turn.cs.)
         private void TellNew(Conditions into, AirModel air, double clock)
         {
@@ -410,17 +426,9 @@ namespace WeatherSurfaces
             into.Seed = _seed;
             into.Clock = clock;
             into.Radius = _radius;
-            into.LowGround = _key == 0L ? Planets.Now.LowGround : _lowGround;       // (a made-up planet's is in its made-up record)
+            into.LowGround = LowGroundNow;
             into.Depth = air.Depth;
-            PlanetFacts facts = Planets.Now.Sky;
-            if (facts != null && (_key == 0L || facts.Key == _key))
-                air.Ends = TopsUnder * (facts.Radius + facts.AirLimit - into.LowGround);
-
-            // (By a few threads at once, as today's are filled: this is wanted soon, and is the same for any number of them.)
-            int threads = air.Threads;
-            air.Threads = QuickThreads;
-            air.Tell(into.Cells);
-            air.Threads = threads;
+            TellCells(into.Cells, air, null);
 
             // (Over a deep deck on high ground the high sheet would come out over the greatest height there is for cloud: there it is as deep as there is room for.)
             Condition[] cells = into.Cells;
@@ -430,9 +438,9 @@ namespace WeatherSurfaces
             Sky.LessOf(cells);        // (test pictures alone)
 
             // (And the height at which the ground freezes: the model knows how warm the ground is where it lies as high as the land round about.)
-            float degree = Conditions.FreezeHeight(1f, Math.Max(_air.Depth, 1f));
+            float degree = Conditions.FreezeHeight(1f, Math.Max(air.Depth, 1f));
             for (int at = 0; at < FN; at++)
-                into.Frost[at] = Math.Max(_air.Region[at], 0f) + _air.Ts[at] * degree;
+                into.Frost[at] = Math.Max(air.Region[at], 0f) + air.Ts[at] * degree;
             Conditions.Even(into.Frost);
             into.FrostKnown = true;
         }
@@ -647,7 +655,8 @@ namespace WeatherSurfaces
         // The same form as today's weather has (blocks with names, see Pack): its "planet", "clock" and "survey" are the same. A
         // state with a block "new" in it is the new weather's. Today's has none, and is read as it always was.
 
-        private const int NewLayout = 1;
+        // (2 since the weather of 22 December 2026. A state of number 1 has none of the three fields that came with it, and is brought over: AirModel.StateHas.)
+        private const int NewLayout = 2;
 
         private KeyValuePair<string, float[]>[] KeptNew()
         {
@@ -729,7 +738,7 @@ namespace WeatherSurfaces
             using (BinaryReader b = Open(blocks, "new"))
             {
                 int layout = b.ReadInt32();
-                if (layout != NewLayout)
+                if (layout < 1 || layout > NewLayout)
                     throw new InvalidDataException("the new weather's layout in it is number " + layout + " and this build's is number " + NewLayout);
                 model._runInWhole = b.ReadInt32();
                 model._ordinary = b.ReadSingle();

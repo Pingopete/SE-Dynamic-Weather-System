@@ -220,6 +220,7 @@ namespace WeatherSurfaces
         /// <summary>Everything that follows from the planet, the sun and the controls. Called at the start, and between two steps whenever one of them changes (or more of the ground has been read). It does not touch the state.</summary>
         public void Measure()
         {
+            _finds++;
             R = Land.Radius;
             Crossing = R / 10f;
             double day = Sun.Day;

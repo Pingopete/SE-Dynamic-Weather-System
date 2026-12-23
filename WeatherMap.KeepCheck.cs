@@ -147,8 +147,13 @@ namespace WeatherSurfaces
         {
             string Of(Conditions step)
             {
-                var bytes = new byte[step.Cells.Length * sizeof(Condition)];
-                fixed (Condition* from = step.Cells)
+                // (Without the high sheet: what is shown of it follows the model's own by some minutes (AdvanceCirrus), and by what is kept nowhere, since it would make each save larger by a seventh.
+                // After a load it begins at what the model has at that moment, which is where it was going.)
+                var cells = (Condition[])step.Cells.Clone();
+                for (int at = 0; at < cells.Length; at++)
+                    cells[at].High = cells[at].HighBase = cells[at].HighDeep = 0f;
+                var bytes = new byte[cells.Length * sizeof(Condition)];
+                fixed (Condition* from = cells)
                 fixed (byte* to = bytes)
                     Buffer.MemoryCopy(from, to, bytes.Length, bytes.Length);
                 return step.Clock.ToString("R", CultureInfo.InvariantCulture) + " " + Mark(bytes);

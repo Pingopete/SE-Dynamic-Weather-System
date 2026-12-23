@@ -30,7 +30,8 @@ namespace WeatherSurfaces
     // a finer reading of the ground is being taken up, is the sky nearly the same and not to the last bit.)
     internal sealed partial class WeatherMap
     {
-        private const int SeenLayout = 1;
+        // (2 since the weather of 22 December 2026: an older build is not to read its low water in the old measure, and begins anew. What has number 1 is still taken up: AirState.Older.)
+        private const int SeenLayout = 2;
         private const int ShelfMost = 3;            // copies of the state at hand at the most, of four million bytes each
 
         // If no more of the world's time than this has gone by since the weather was last seen, seconds, it goes on from just where it stood: that is a world that has
@@ -260,8 +261,8 @@ namespace WeatherSurfaces
         // Game thread: what the world has kept is read, and looked over. The weather of it is put together on its own thread (GoThrough).
         private static WeatherMap TakeUpSeen(BinaryReader from, int version, long key, ulong seed, float radius)
         {
-            if (version != SeenLayout)
-                throw new InvalidDataException("it was written by an older build (version " + version + ")");
+            if (version < 1 || version > SeenLayout)
+                throw new InvalidDataException("it was written by another build (version " + version + ")");
             SeenWeather seen = SeenWeather.Read(from);
             if (seen.Key != key || seen.Seed != seed || !(Math.Abs(seen.Radius - radius) <= 1f))
                 throw new InvalidDataException("it is the weather of another planet");

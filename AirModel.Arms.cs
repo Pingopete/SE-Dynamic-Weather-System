@@ -19,20 +19,10 @@ namespace WeatherSurfaces
         ///
         /// All of it comes of what a low is already known by (where it is, how old in turns, where it was born), so nothing is kept or saved, and it is told only (Tell): the model's own air knows nothing of it.
         /// </summary>
-        private void Arms()
+        private void Arms(int[] only)
         {
-            float arms = MathHelper.Clamp(By.Arms, 0f, 2f), room = Depth / R;
+            float arms = MathHelper.Clamp(By.Arms, 0f, 2f);
             Array.Clear(_armOf, 0, N); Array.Clear(_arm, 0, N); Array.Clear(_eye, 0, N); Array.Clear(_armMean, 0, N); Array.Clear(_armHas, 0, N);
-
-            // What the air itself has of arms, bands and lumps, against the country round it.
-            // (What is evened out over kilometres is done on the coarse map: it is some thirty times as quick.)
-            // (The shield is the steady rain of the lows, and not what air blown up a slope sheds: with that in it every mountain kept its sky closed.)
-            for (int i = 0; i < N; i++) _scratch[i] = Steady[i] - Slopes[i];
-            Mean(_scratch, _armC); Smooth(_armC, CW, CH, CCos, 0.45f * room, 2); Spread(_armC, _shield);
-            for (int i = 0; i < N; i++) _own[i] = AirRules.OwnFull * Math.Min(TopFull[i], 1.3f) + AirRules.OwnRain * Steady[i] + AirRules.OwnRises * Math.Min(Rises[i], 1.5f);
-            Smooth(_own, W, H, Cos, Math.Max(0.12f * room, 0.8f * Step), 1);       // (the ground stands in it, cell by cell)
-            Mean(_own, _armC); Smooth(_armC, CW, CH, CCos, 0.55f * room, 2); Spread(_armC, _scratch);
-            for (int i = 0; i < N; i++) { float own = _own[i] - _scratch[i]; _own[i] = AirRules.OwnMost * own / (float)Math.Sqrt(1f + own * own); }
             if (arms <= 0f || LowCount == 0) return;
 
             var of = new ArmsOf[LowCount]; int count = 0;
@@ -73,6 +63,7 @@ namespace WeatherSurfaces
                         for (int dx = -half; dx < half; dx++)
                         {
                             int x = (mid + dx) & (W - 1);
+                            if (only != null && only[x + y * W] < 0) continue;
                             float wx = Cos[y] * CosLon[x], wy = Sin[y], wz = Cos[y] * SinLon[x], r2 = Math.Max(2f - 2f * (wx * a.At.X + wy * a.At.Y + wz * a.At.Z), 0f) / (a.Size * a.Size);
                             if (r2 >= most * most) continue;
                             float of1 = Ease(0f, 0.6f, 1f - r2 / (most * most)) * a.Strong; if (of1 < 0.002f) continue;
@@ -107,6 +98,20 @@ namespace WeatherSurfaces
                 // (Where two lows reach into one another each counts by how far the place is in its hands.)
                 for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++) _arm[i] = _armMean[i] > 0f ? _arm[i] / (_armMean[i] * Math.Max(_armOf[i], 1e-3f)) : 0f;
             });
+        }
+
+        // The lumps of the air itself, and the shield of the lows' steady rain: what is evened out over the country, and the same however the arms are set.
+        private void Lumps()
+        {
+            float room = Depth / R;
+            // What the air itself has of arms, bands and lumps, against the country round it.
+            // (What is evened out over kilometres is done on the coarse map: it is some thirty times as quick.)
+            // (The shield is the steady rain of the lows, and not what air blown up a slope sheds: with that in it every mountain kept its sky closed.)
+            Bands(cy => { for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++) { _scratch[i] = Steady[i] - Slopes[i]; _own[i] = AirRules.OwnFull * Math.Min(TopFull[i], 1.3f) + AirRules.OwnRain * Steady[i] + AirRules.OwnRises * Math.Min(Rises[i], 1.5f); } });
+            Mean(_scratch, _armC); Smooth(_armC, CW, CH, CCos, 0.45f * room, 2); Spread(_armC, _shield);
+            Smooth(_own, W, H, Cos, Math.Max(0.12f * room, 0.8f * Step), 1);       // (the ground stands in it, cell by cell)
+            Mean(_own, _armC); Smooth(_armC, CW, CH, CCos, 0.55f * room, 2); Spread(_armC, _scratch);
+            Bands(cy => { for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++) { float own = _own[i] - _scratch[i]; _own[i] = AirRules.OwnMost * own / (float)Math.Sqrt(1f + own * own); } });
         }
 
         private struct ArmsOf { public Vector3 At, East, North; public float Size, Strong, Turns, Dir, Winds, Phase, Second, Eye, EyeWide, Young; public uint Seed; }

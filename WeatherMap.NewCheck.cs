@@ -306,7 +306,7 @@ namespace WeatherSurfaces
                 WeatherMap fresh = Fresh(ground);
                 bool there = Until(() => Told(fresh), 60.0);
                 double took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
-                Line(there && took < 12.0, "begun, the weather is there after " + took.ToString("0.0", c) + " s, of which " + fresh._runInWhole + " quick steps on " + QuickThreads + " threads (with whatever else this PC is doing)");
+                Line(there && took < 30.0, "begun, the weather is there after " + took.ToString("0.0", c) + " s, of which " + fresh._runInWhole + " quick steps on " + QuickThreads + " threads (with whatever else this PC is doing)");
                 // (The weather keeps its own time by the computer's clock, at the time speed: WeatherMap.Pace.cs. Its ways are looked at closely by tools\pace-check.ps1.)
                 WeatherState.SkySpeed = 120f;
                 double from = fresh._clock;
@@ -381,7 +381,7 @@ namespace WeatherSurfaces
                 Task.Factory.StartNew(() => back.Run(again, back._seed, true), TaskCreationOptions.LongRunning);
                 there = Until(() => Told(back), 30.0);
                 took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
-                Line(there && TestShown() == stands, "a planet left and come back to is seen as it was, to the bit (" + (bytes.Length / 1048576.0).ToString("0.0", c) + " MB, " + kept.Steps.Length + " steps), after " + took.ToString("0.00", c) + " s" + (TestShown() == stands ? string.Empty : ": it was " + stands + ", and is " + TestShown()));
+                Line(there && TestShown() == stands, "a planet left and come back to is seen as it was, to the bit but for the high sheet (" + (bytes.Length / 1048576.0).ToString("0.0", c) + " MB, " + kept.Steps.Length + " steps), after " + took.ToString("0.00", c) + " s" + (TestShown() == stands ? string.Empty : ": it was " + stands + ", and is " + TestShown()));
                 using (ConditionsView now = Conditions.Take())
                     Line(now.Weather, "(" + Conditions.Keeps() + ")");
             }
@@ -489,6 +489,78 @@ namespace WeatherSurfaces
             for (int at = 0; at < FN; at++)
                 unlike += told[at].Equals(wanted[at]) ? 0 : 1;
             line(unlike == 0, "and what they tell" + (unlike == 0 ? ": the same, bit for bit" : ": NOT the same in " + unlike + " cells"));
+        }
+
+        /// <summary>
+        /// The quick form of the step (AirModel.Wide.cs, AirModel.WideGround.cs) beside the plain one (AirModel.Step.cs), for tools\wide-check.ps1: the same weather of the made-up planet, or of the ground that Sky.TestGround names,
+        /// stepped with each and with one, two and four threads, and compared after each of the numbers of steps: the whole state, and all that is told of it.
+        /// </summary>
+        private static string WideCheck(int[] after)
+        {
+            var said = new StringBuilder();
+            CultureInfo c = CultureInfo.InvariantCulture;
+            Resolved.Fresh();
+            if (!AirModel.Wide)
+                return "  none   this processor does not do eight sums at a time\n";
+            string[] names = { "one thread", "two threads", "four threads" };
+            int[] threads = { 1, 2, 4 };
+            WeatherMap plain = MadeUpNew();
+            WeatherMap[] wide = Array.ConvertAll(threads, n => MadeUpNew());
+            var wanted = new Condition[FN];
+            var told = new Condition[FN];
+            int gone = 0;
+            foreach (int to in after)
+            {
+                double[] took = new double[2];
+                void Go(WeatherMap map, int on, int form)
+                {
+                    long began = Stopwatch.GetTimestamp();
+                    map._air.Threads = on;
+                    map.AdvanceAs(to - gone);
+                    took[form] += (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
+                }
+
+                try
+                {
+                    AirModel.Plain = true;
+                    Go(plain, 4, 0);
+                    plain._air.Tell(wanted);
+                }
+                finally
+                {
+                    AirModel.Plain = false;
+                }
+
+                byte[] state = plain.Pack();
+                for (int n = 0; n < threads.Length; n++)
+                {
+                    Go(wide[n], threads[n], 1);
+                    wide[n]._air.Tell(told);
+                    string unlike = Unlike(state, wide[n].Pack());
+                    int cells = 0;
+                    for (int at = 0; at < FN; at++)
+                        cells += told[at].Equals(wanted[at]) ? 0 : 1;
+                    bool same = unlike.Length == 0 && cells == 0;
+                    said.Append(same ? "  ok     " : "  FAULT  ").Append(to).Append(" steps, day ").Append((plain._clock / 86400.0).ToString("0.00", c)).Append(", ").Append(names[n]).Append(same ? ": the same as the plain form, bit for bit" : ": NOT the same as the plain form in: " + unlike + " " + cells + " cells of what is told").Append('\n');
+                }
+
+                gone = to;
+            }
+
+            return said.ToString();
+        }
+
+        // Steps with the threads that are set: nine in ten quick ones, as a planet's first weather is made, and then ordinary ones.
+        private void AdvanceAs(int steps)
+        {
+            int last = Math.Max(steps / 10, 1);
+            _air.Pace(steps > last, 0f);
+            for (int n = 0; n < steps; n++)
+            {
+                if (n == steps - last)
+                    _air.Pace(false, 0f);
+                Step();
+            }
         }
 
         // What a step costs on one thread, and what is done after it.

@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using static WeatherSurfaces.Globe;
 using Which = System.Numerics.Vector<int>;
 using V = System.Numerics.Vector<float>;
@@ -94,7 +95,7 @@ namespace WeatherSurfaces
             sums[0] = a; sums[1] = b;
         }
 
-        // (The physics of every cell, GroundBand, are still to be written in this form.)
+        // (The physics of every cell, GroundBand, stand in AirModel.WideGround.cs.)
 
         // ---- the winds, and where they meet (WindRow and MeetRow, AirModel.Winds.cs) ----------------------------------
 
@@ -223,24 +224,30 @@ namespace WeatherSurfaces
 
         // ---- smoothing (Globe.Smooth) -----------------------------------------------------------------------------------
 
-        // (It stands before the one of Globe for whoever calls Smooth in this class.)
-        private static void Smooth(float[] field, int wide, int tall, float[] cos, float reach, int passes)
+        // (It stands before the one of Globe for whoever calls Smooth in this class. The fine map's by as many threads as the model has: no two rings share a number.)
+        private void Smooth(float[] field, int wide, int tall, float[] cos, float reach, int passes)
         {
-            if (Wide) SmoothWide(field, wide, tall, cos, reach, passes);
+            if (Wide) SmoothWide(field, wide, tall, cos, reach, passes, wide == W ? Threads : 1);
             else Globe.Smooth(field, wide, tall, cos, reach, passes);
         }
 
         // Eight rings at a time: first eight rows, each with its own fading, and then eight pairs of opposite meridians.
-        private static void SmoothWide(float[] field, int wide, int tall, float[] cos, float reach, int passes)
+        private static void SmoothWide(float[] field, int wide, int tall, float[] cos, float reach, int passes, int threads)
         {
-            float step = (float)(Math.PI / tall), l = reach / (float)Math.Sqrt(2.0 * passes), ky = (float)Math.Exp(-step / l);
-            int longest = Math.Max(wide, tall * 2);
-            float* ring = stackalloc float[longest * 8], ahead = stackalloc float[longest * 8], ks = stackalloc float[8];
-            fixed (float* f = field)
+            float step = (float)(Math.PI / tall), l = reach / (float)Math.Sqrt(2.0 * passes);
+            for (int n = 0; n < passes; n++)
             {
-                for (int n = 0; n < passes; n++)
-                {
-                    for (int y = 0; y < tall; y += 8)
+                if (threads <= 1) { AlongRows(field, wide, tall, cos, step, l, 0, tall); AlongMeridians(field, wide, tall, step, l, 0, wide / 2); continue; }
+                Parallel.For(0, threads, part => AlongRows(field, wide, tall, cos, step, l, tall / 8 * part / threads * 8, tall / 8 * (part + 1) / threads * 8));
+                Parallel.For(0, threads, part => AlongMeridians(field, wide, tall, step, l, wide / 16 * part / threads * 8, wide / 16 * (part + 1) / threads * 8));
+            }
+        }
+
+        private static void AlongRows(float[] field, int wide, int tall, float[] cos, float step, float l, int y0, int y1)
+        {
+            float* ring = stackalloc float[wide * 8], ahead = stackalloc float[wide * 8], ks = stackalloc float[8];
+            fixed (float* f = field)
+                    for (int y = y0; y < y1; y += 8)
                     {
                         for (int r = 0; r < 8; r++)
                         {
@@ -256,17 +263,21 @@ namespace WeatherSurfaces
                             for (int x = 0; x < wide; x++) to[x] = from[x * 8];
                         }
                     }
+        }
 
-                    for (int r = 0; r < 8; r++) ks[r] = ky;
-                    for (int x = 0; x < wide / 2; x += 8)
+        private static void AlongMeridians(float[] field, int wide, int tall, float step, float l, int x0, int x1)
+        {
+            float* ring = stackalloc float[tall * 16], ahead = stackalloc float[tall * 16], ks = stackalloc float[8];
+            float ky = (float)Math.Exp(-step / l);
+            for (int r = 0; r < 8; r++) ks[r] = ky;
+            fixed (float* f = field)
+                    for (int x = x0; x < x1; x += 8)
                     {
                         float* a = f + x, b = f + x + wide / 2;
                         for (int y = 0; y < tall; y++) { Into(ring + y * 8, Of(a + y * wide)); Into(ring + (2 * tall - 1 - y) * 8, Of(b + y * wide)); }
                         Rings(ring, ahead, tall * 2, ks);
                         for (int y = 0; y < tall; y++) { Into(a + y * wide, Of(ring + y * 8)); Into(b + y * wide, Of(ring + (2 * tall - 1 - y) * 8)); }
                     }
-                }
-            }
         }
 
         private static void Rings(float* v, float* ahead, int n, float* ks)

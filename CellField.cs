@@ -59,11 +59,11 @@ namespace WeatherSurfaces
     /// whole planet, and what only the cells need worked out from them (which way rising air gets stronger; the wind as a
     /// way in the world). Made by the cells' worker for each moment it works out, and read by it alone.
     /// </summary>
-    internal sealed unsafe class CellField
+    internal sealed unsafe partial class CellField
     {
         private const int W = Conditions.Wide, H = Conditions.Tall, Extra = 5, Each = Condition.Numbers + Extra;
         private const int RisingAt = 8;         // (Condition.Rising is its ninth number)
-        private readonly float[] _all = new float[W * H * Each];
+        private float[] _all;
         private int _stormScale;
         private float[] _mediumWind, _largeWind;
         public double Clock;
@@ -72,6 +72,8 @@ namespace WeatherSurfaces
         /// <summary>Takes the conditions of a view, for a moment of the weather's clock (the view's own as a rule; a little later where the weather stands still).</summary>
         public void Make(ConditionsView view, double clock)
         {
+            if (_all == null)
+                _all = new float[W * H * Each];
             Clock = clock;
             LowGround = view.LowGround;
             Depth = view.Depth;
@@ -96,20 +98,7 @@ namespace WeatherSurfaces
             // Keep the same four reads, separated on the scale of the weather.
             float north = (float)(Math.PI * radius / H);
             int span = Math.Max(1, Math.Min(H / 8, (int)Math.Round(0.75f * Depth / north)));
-
-            // Each time we reconstruct a trajectory, today's wind carries it all the way
-            // from midlife. A local gust can thus get applied to half an hour of travel.
-            // Advect larger cells with winds averaged over the weather depth. Keep
-            // the point wind for small cells, local readings and the direction of rows.
-            // The pitch is about one weather depth for large cells, half for medium.
-            _stormScale = 1;
-            while (_stormScale < H / 16 && 1.5f * _stormScale * north < Depth)
-                _stormScale *= 2;
-            int medium = Math.Max(_stormScale / 2, 1);
-            if (medium > 1)
-                EnsureWind(ref _mediumWind, medium);
-            if (_stormScale > 1)
-                EnsureWind(ref _largeWind, _stormScale);
+            SizeWinds(north, out int medium);
 
             // One worker owns a complete band. Reduce the rows while hot, in a
             // fixed order independent of the camera's reach and thread scheduling.
@@ -118,14 +107,38 @@ namespace WeatherSurfaces
                 int first = band * _stormScale;
                 for (int y = first; y < first + _stormScale; y++)
                     MakeRow(y, span, north);
-                if (medium > 1)
-                    AverageWind(_all, W, Each, medium, first, _stormScale, _mediumWind);
-                if (_stormScale > 1)
-                {
-                    AverageWind(medium > 1 ? _mediumWind : _all, W / medium, medium > 1 ? 3 : Each, 2, first / medium, 2, _largeWind);
-                    EvenStormRow(_largeWind, W / _stormScale, H / _stormScale, band);
-                }
+                LargeWinds(_all, Each, medium, band);
             });
+        }
+
+        // The winds of a band averaged for the medium cells and for the large ones, off a wind that stands last in records of so many numbers.
+        private void LargeWinds(float[] from, int stride, int medium, int band)
+        {
+            int first = band * _stormScale;
+            if (medium > 1)
+                AverageWind(from, W, stride, medium, first, _stormScale, _mediumWind);
+            if (_stormScale > 1)
+            {
+                AverageWind(medium > 1 ? _mediumWind : from, W / medium, medium > 1 ? 3 : stride, 2, first / medium, 2, _largeWind);
+                EvenStormRow(_largeWind, W / _stormScale, H / _stormScale, band);
+            }
+        }
+
+        private void SizeWinds(float north, out int medium)
+        {
+            // Each time we reconstruct a trajectory, today's wind carries it all the way
+            // from midlife. A local gust can thus get applied to half an hour of travel.
+            // Advect larger cells with winds averaged over the weather depth. Keep
+            // the point wind for small cells, local readings and the direction of rows.
+            // The pitch is about one weather depth for large cells, half for medium.
+            _stormScale = 1;
+            while (_stormScale < H / 16 && 1.5f * _stormScale * north < Depth)
+                _stormScale *= 2;
+            medium = Math.Max(_stormScale / 2, 1);
+            if (medium > 1)
+                EnsureWind(ref _mediumWind, medium);
+            if (_stormScale > 1)
+                EnsureWind(ref _largeWind, _stormScale);
         }
 
         // A storm replays up to half a lifetime through this one wind field.
@@ -237,6 +250,13 @@ namespace WeatherSurfaces
         public void At(Vector3 way, out Condition here, out float pullEast, out float pullNorth)
         {
             Conditions.Spot at = Conditions.Find(way);
+            if (_storms)
+            {
+                here = SomeAt(ref at);
+                pullEast = pullNorth = 0f;
+                return;
+            }
+
             float* sum = stackalloc float[Each];
             for (int n = 0; n < Each; n++)
                 sum[n] = 0f;
@@ -265,9 +285,9 @@ namespace WeatherSurfaces
             int scale = kind == 2 ? _stormScale : kind == 1 ? _stormScale / 2 : 1;
             bool local = scale <= 1;
             Conditions.Spot at = local ? Conditions.Find(way) : Conditions.Find(way, W / scale, H / scale);
-            int stride = local ? Each : 3;
+            int stride = local && !_storms ? Each : 3;
             float x = 0f, y = 0f, z = 0f;
-            fixed (float* data = local ? _all : kind == 1 ? _mediumWind : _largeWind)
+            fixed (float* data = local ? _storms ? _airs : _all : kind == 1 ? _mediumWind : _largeWind)
             {
                 float* v = data + stride - 3;
                 for (int j = 0; j < 3; j++)
@@ -354,8 +374,20 @@ namespace WeatherSurfaces
     internal sealed class CellSet
     {
         public double Clock;
+        public Action<Cell[], int> Asks;        // only the storms' work on the air wants it: told where the large cells stand, before what they are like is worked out (CellRule.FindStorms)
         public Vector3 Foot;
-        public readonly Cell[][] Cells = { new Cell[16384], new Cell[8192], new Cell[2048] };
+        public readonly Cell[][] Cells;
+
+        public CellSet() : this(false)
+        {
+        }
+
+        /// <summary>`small`: made for the large cells alone. (Each grows as it has to.)</summary>
+        public CellSet(bool small)
+        {
+            Cells = small ? new[] { new Cell[8], new Cell[8], new Cell[2048] } : new[] { new Cell[16384], new Cell[8192], new Cell[2048] };
+        }
+
         public readonly int[] Count = new int[3];
         public readonly float[] Reach = new float[3];
         public readonly Boxes Large = new Boxes(), Medium = new Boxes(), Small = new Boxes();       // to find the ones of each size near a place by: boxes a spacing and a quarter wide, the medium ones' a spacing and a half (the body of a sheet reaches so far)

@@ -1,4 +1,6 @@
 using System;
+using System.Diagnostics;
+using System.Threading.Tasks;
 using VRageMath;
 using static WeatherSurfaces.Globe;
 
@@ -14,25 +16,37 @@ namespace WeatherSurfaces
             Array.Clear(_dips, 0, N);
             for (int n = 0; n < LowCount; n++)
             {
-                ref Low low = ref Lows[n]; LowsTurn(ref low, out float push);
+                LowsTurn(ref Lows[n], out float push);
+                Low low = Lows[n];
                 float size = low.Size * Sizes, reach = AirRules.LowReach * size, per = 1f / (size * size), U = AirRules.LowReach * AirRules.LowReach, S = 1f + U;
-                Func<float, float> F = s => (S * S * (float)Math.Log(s) - 2f * S * s + 0.5f * s * s) / (U * U);
-                float edge = F(S), by = push * 2.216f * 0.5f * size;
-                for (int y = 0; y < H; y++)
+                float edge = DipTo(S, S, U), by = push * 2.216f * 0.5f * size;
+                // (Only the columns that can lie so near: the straight way there is shorter than the way over the ground.)
+                double lat = Math.Asin(low.At.Y), far = 2.0 * Math.Asin(Math.Min(0.5 * reach, 1.0));
+                double span = Math.Abs(lat) + far >= 1.5 ? Math.PI : Math.Asin(Math.Min(Math.Sin(far) / Math.Cos(lat), 1.0));
+                int mid = (int)((Math.Atan2(low.At.Z, low.At.X) / (2.0 * Math.PI) + 0.5) * W), half = Math.Min((int)(span / (2.0 * Math.PI) * W) + 2, W / 2);
+                int y0 = Math.Max((int)((0.5 - (lat + reach) / Math.PI) * H) - 1, 0), y1 = Math.Min((int)((0.5 - (lat - reach) / Math.PI) * H) + 1, H - 1);
+                for (int y = y0; y <= y1; y++)
                 {
-                    if (Math.Abs(Lat[y] - Math.Asin(low.At.Y)) > reach) continue;
-                    for (int x = 0; x < W; x++)
+                    if (Math.Abs(Lat[y] - lat) > reach) continue;
+                    for (int dx = -half; dx < half; dx++)
                     {
+                        int x = (mid + dx) & (W - 1);
                         float x2 = (2f - 2f * (Cos[y] * (low.At.X * CosLon[x] + low.At.Z * SinLon[x]) + Sin[y] * low.At.Y)) * per;
-                        if (x2 < U) _dips[x + y * W] -= by * (edge - F(1f + Math.Max(x2, 0f)));
+                        if (x2 < U) _dips[x + y * W] -= by * (edge - DipTo(1f + Math.Max(x2, 0f), S, U));
                     }
                 }
             }
         }
 
+        private static float DipTo(float s, float S, float U) { return (S * S * (float)Math.Log(s) - 2f * S * s + 0.5f * s * s) / (U * U); }
+
         /// <summary>How far over the land round here the air that rises gets damp enough for cloud, metres (next to nothing in fog): for whoever wants to know how dry the air is, whatever height the cloud itself then keeps to.</summary>
         public readonly float[] Over = new float[N];
         private readonly float[] _level = new float[N], _levelC = new float[CN], _inner = new float[N], _fogs = new float[N], _sheet = new float[N], _deep = new float[N];
+
+        // How often the step (or FindOut, or Measure) has found things out anew, and which of those Level and Lumps were last worked out from.
+        private long _finds = 1, _evenedAt;
+        private bool _evenedWide;
 
         // How far round the base of cloud is evened out, radians: one and a half times the weather's depth.
         private float LevelReach { get { return MathHelper.Clamp(1.5f * Depth / R, 0.06f, 0.3f); } }
@@ -50,18 +64,26 @@ namespace WeatherSurfaces
         /// </summary>
         private void Level()
         {
-            for (int i = 0; i < N; i++) _level[i] = OverLand(i);
+            Bands(cy => { for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++) _level[i] = OverLand(i); });
             Mean(_level, _levelC); Smooth(_levelC, CW, CH, CCos, LevelReach, 2); Spread(_levelC, _level);
-            for (int i = 0; i < N; i++) _level[i] += Country[i];
-            for (int i = 0; i < N; i++)
+            Bands(cy =>
             {
-                float layered = Layer[i], cover = Cover[i];
-                _inner[i] = cover; _fogs[i] = Fog[i];
-                _sheet[i] = cover > 0.02f ? layered / cover * Ease(0.05f, 0.4f, layered) : 0f;
-                _deep[i] = layered * Sat((HighDampF[i] - 0.3f) * 2f);
-            }
+                for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++)
+                {
+                    float layered = Layer[i], cover = Cover[i];
+                    _level[i] += Country[i];
+                    _inner[i] = cover; _fogs[i] = Fog[i];
+                    _sheet[i] = cover > 0.02f ? layered / cover * Ease(0.05f, 0.4f, layered) : 0f;
+                    _deep[i] = layered * Sat((HighDampF[i] - 0.3f) * 2f);
+                }
+            });
             float near = 0.4f * Depth / R;
-            Smooth(_inner, W, H, Cos, near, 2); Smooth(_fogs, W, H, Cos, near, 2); Smooth(_sheet, W, H, Cos, near, 2); Smooth(_deep, W, H, Cos, 1.5f * near, 2);
+            // (Each by a thread of its own: so the threads wait for one another once and not sixteen times.)
+            float[][] fields = { _inner, _fogs, _sheet, _deep };
+            int threads = Threads;
+            Threads = 1;
+            Parallel.For(0, fields.Length, new ParallelOptions { MaxDegreeOfParallelism = threads }, n => Smooth(fields[n], W, H, Cos, n == 3 ? 1.5f * near : near, 2));
+            Threads = threads;
         }
 
         // The floor of the valleys: the lowest ground within a quarter of the weather's depth, evened a little. Fog is the coldest air there is, and it lies there with its top level; hills and slopes look out of it.
@@ -149,18 +171,32 @@ namespace WeatherSurfaces
             return Sat(lifted * amount * dry);
         }
 
-        /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found.</summary>
-        public void Tell(Condition[] cells)
+        /// <summary>What a telling takes, ms: the lows' depths, Level, Arms, the cells; and of the storms' work (WeatherMap.StormsTake) the rest: Finish, the field, Find, StormsTook. (For the checks.)</summary>
+        public readonly double[] StormMs = new double[8];
+        internal long StormMark(int k, long since) { long now = Stopwatch.GetTimestamp(); StormMs[k] += (now - since) * 1000.0 / Stopwatch.Frequency; return now; }
+
+        /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found. (`only`: for the storms' own cells, and only the places they ask for: for each place of the map where in `cells` it goes, or -1. What those cells do not ask, as pressure, shear, dust and snow, is left at nought.)</summary>
+        public void Tell(Condition[] cells, int[] only = null)
         {
-            Spread(CSteerE, _upE, windComponent: true);
-            Spread(CSteerN, _upN, windComponent: true);
-            Dips(); Level(); Arms();
+            bool storms = only != null;
+            long since = Stopwatch.GetTimestamp();
+            if (!storms)
+            {
+                Spread(CSteerE, _upE, windComponent: true);
+                Spread(CSteerN, _upN, windComponent: true);
+                Dips();
+            }
+            since = StormMark(0, since);
+            // (What is evened out over the country follows from the step alone, and is asked for twice after it: for the storms' work, and for what is given out.)
+            if (_evenedAt != _finds || _evenedWide != Wide) { Level(); Lumps(); _evenedAt = _finds; _evenedWide = Wide; }
+            since = StormMark(1, since); Arms(only); since = StormMark(2, since);
             float D = Depth, tall = D / 5700f, perLid = By.LidHigh, lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
             Bands(cy =>
             {
                 for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++)
                 {
-                    Condition c;
+                    if (storms && only[i] < 0) continue;
+                    Condition c = default(Condition);
                     float land = Math.Max(Region[i], 0f), cover = Cover[i], layered = Layer[i], fog = Fog[i], rises = Rises[i], high = HighCover[i], under = Under[i];
                     float east = CloudE[i], north = CloudN[i], wind = (float)Math.Sqrt(east * east + north * north), ge = GroundE[i], gn = GroundN[i], blow = (float)Math.Sqrt(ge * ge + gn * gn);
                     float warms = AirRules.Swing * By.Heat * AirHeats[i] * (Heat[i] - 0.3f), full = Full(Ts[i]), rh = Math.Min(Damp[i] * Thins[i] / full, 1f), fogs = Ease(0.04f, 0.3f, _fogs[i]);
@@ -205,20 +241,23 @@ namespace WeatherSurfaces
                     c.HighDeep = D * (0.04f + 0.16f * high);
                     c.HighBase = Math.Max(Math.Min(0.5f * country + D * (0.72f + 0.08f * warm), c.Top - c.HighDeep), c.Base + deck + 0.02f * D);
 
+                    c.WindE = east; c.WindN = north;
+                    c.Drizzle = Sat(Drizzle[i] * By.Rain);
+                    if (storms) { Broken(i, ref c, stands, deck / D); cells[only[i]] = c; continue; }
+
                     float r = blow * (1f + 0.35f * Math.Min(rises, 1.5f)) / (lifts * (1f + Land.Rough[i])),     // (rising air brings the wind from higher up down in gusts)
                           loose = Land.Dust[i] * (1f - Sat(3f * Soil[i])) * (1f - Land.Frozen[i]);
                     c.Dust = r > 1f && loose > 0f && By.Dust > 0f ? LiftDust(r, loose, By.Dust, rh, Shelter(i)) : 0f;
 
-                    c.Drizzle = Sat(Drizzle[i] * By.Rain);
                     c.Snow = Sat((1.5f - Ts[i]) * 0.5f);                            // (Land.Cold)
 
-                    c.WindE = east; c.WindN = north;
                     c.ShearE = _upE[i] - 0.75f * east; c.ShearN = _upN[i] - 0.75f * north;
                     c.Press = Math.Max(Math.Min((PressLow[i] + _dips[i]) * 1000f, 100f), -100f);       // (held to its range: with every control at its most a low went a little past it)
                     Broken(i, ref c, stands, deck / D);
                     cells[i] = c;
                 }
             });
+            StormMark(3, since);
         }
     }
 }

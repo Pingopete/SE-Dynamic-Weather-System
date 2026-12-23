@@ -6,7 +6,6 @@ namespace WeatherSurfaces
 {
     internal sealed partial class WeatherMap
     {
-        private Conditions _takeTold;
         private CellField _takeField;
         private CellSet _takeSet;
         private CellRule _takeRule;
@@ -19,24 +18,33 @@ namespace WeatherSurfaces
         private void StormsTake(AirModel air)
         {
             long began = Stopwatch.GetTimestamp();
-            if (_takeTold == null)
+            if (_takeField == null)
             {
-                _takeTold = Conditions.Own();
                 _takeField = new CellField();
-                _takeSet = new CellSet();
+                _takeSet = new CellSet(small: true);
             }
 
-            TellNew(_takeTold, air, air.Clock);
-            _takeTold.Finish();
-            var view = new ConditionsView(_takeTold, _takeTold, 0f, air.Clock, 0.0);       // (never given out, so nothing is given back)
+            // (The winds and the rising air everywhere, since they say where the cells are; the rest only at the few thousand places where a cell reads it.)
+            float lowGround = LowGroundNow, depth = air.Depth;
+            _takeField.Begin(air.Rises, air.CloudE, air.CloudN, lowGround, depth, air.Clock);
+            air.StormMark(4, began);
+            double told = 0.0;
+            _takeSet.Asks = (cells, count) =>
+            {
+                long from = Stopwatch.GetTimestamp();
+                int[] only = _takeField.Asked(cells, count, CellRule.RainsAt);
+                TellCells(_takeField.Raw, air, only);
+                _takeField.Told();
+                told = (Stopwatch.GetTimestamp() - from) * 1000.0 / Stopwatch.Frequency;
+            };
 
             // (As CloudCells.Step has them.)
             Resolved use = Resolved.Now;
             float size = MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), life = MathHelper.Clamp(use.WxCellLife, 0.1f, 10f);
-            uint seed = (uint)(view.Seed ^ (view.Seed >> 32));
-            if (_takeRule == null || _takeRule.Radius != view.LowGround || _takeRule.Depth != view.Depth || _takeSeed != seed || _takeSize != size || _takeLife != life)
+            uint seed = (uint)(_seed ^ (_seed >> 32));
+            if (_takeRule == null || _takeRule.Radius != lowGround || _takeRule.Depth != depth || _takeSeed != seed || _takeSize != size || _takeLife != life)
             {
-                _takeRule = new CellRule(view.LowGround, view.Depth, seed, size, life);
+                _takeRule = new CellRule(lowGround, depth, seed, size, life);
                 _takeSeed = seed;
                 _takeSize = size;
                 _takeLife = life;
@@ -44,9 +52,12 @@ namespace WeatherSurfaces
 
             if (_takeRule.Rains != air.By.Rain || _takeRule.Breaks != air.By.Breaks)
                 _takeRule = _takeRule.Raining(air.By.Rain, air.By.Breaks);
-            _takeField.Make(view, air.Clock);
-            _takeRule.Find(_takeField, Vector3.Up, TakeReach, _takeSet);
+            long since = Stopwatch.GetTimestamp();
+            _takeRule.FindStorms(_takeField, _takeSet, TakeReach);
+            since = air.StormMark(6, since);
+            air.StormMs[6] -= told; air.StormMs[5] += told;
             air.StormsTook(_takeSet);
+            air.StormMark(7, since);
             air.Took += (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
             air.Taken++;
         }
