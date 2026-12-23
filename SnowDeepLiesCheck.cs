@@ -290,6 +290,7 @@ namespace WeatherSurfaces
 
     internal static partial class SnowDeepLies
     {
+        internal static void TestNow(SnowFrame frame) => typeof(SnowDeep).GetField("_now", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).SetValue(null, frame);
         internal static void TestHand(GroundRecord.DeepTable table) => _table = table;
         internal static void TestAll() => MarkAll(Other);
     }
@@ -364,6 +365,25 @@ namespace WeatherSurfaces
             }
 
             say("  " + F(gone / 86400.0) + " days of weather, " + count + " steps of " + F(air.Dt, "0") + " s; a pass of the whole record " + F(whole / passes, "0.00") + " ms, of it the depth when it is moved on " + F(spent / Math.Max(deepSteps, 1), "0.00") + " ms (worst " + F(worst, "0.0") + ", in " + deepSteps + " of " + count + " passes)");
+            // The table round the camera, as in the game every fourth pass.
+            PlanetFrame there = Planets.Now;
+            var measure = new SnowFrame { Depth = 1f };
+            SnowDeep.Lay(measure, store.Key, Vector3D.Zero, (Vector3D)camera * (there.LowGround + 300.0));
+            double table = 0.0, tables = 0.0;
+            for (int n = 0; n < 33; n++)
+            {
+                SnowDeepLies.TestNow(measure);
+                SnowDeepLies.TableTook = 0.0;
+                var ask = new GroundRecord.Ask { Store = store, Player = store.Player + 0.5, Planet = store.Planet + 0.5, Camera = camera, Far = there.LowGround + 300.0, LowRadius = there.LowGround, MinRadius = Math.Min(there.Sky.MinRadius, there.LowGround), MaxRadius = there.Sky.MaxRadius, Near = GroundRecord.NearMost };
+                GroundRecord.Settle(ask);
+                ask.Deep = plan.Number("off", 0f) <= 0f;
+                GroundRecord.PassNow(ask);
+                if (n > 0 && SnowDeepLies.TableTook > 0.0) { table += SnowDeepLies.TableTook; tables++; }
+            }
+
+            SnowDeepLies.TestNow(null);
+            table /= Math.Max(tables, 1.0);
+            say("  the table round the camera " + F(table, "0.00") + " ms (" + tables + " in 32 passes), the look round it in every pass " + F(SnowDeepLies.PassTook, "0.000") + " ms with it");
             double aFrame = (spent / Math.Max(deepSteps, 1) / 8.0 + SnowDeepLies.PassTook) * 2.0 / 90.0;
             expect("in the game, a pass twice a second and the depth every eighth: under 0.05 ms a frame at 90 pictures a second, off the game's thread", aFrame < 0.05, F(aFrame, "0.0000") + " ms");
 
