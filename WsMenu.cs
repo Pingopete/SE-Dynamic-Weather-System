@@ -607,7 +607,7 @@ namespace WeatherSurfaces
             {
                 AddSection(ref y, "3D snow");
                 AddToggle(ref y, "3D snow", () => WeatherState.Snow3D, v => WeatherState.Snow3D = v,
-                    "Snow on the ground gets real depth: it rises as it falls, takes prints and drifts. Off: painted on, at no cost.", Faults.Snow3D, Faults.SnowPrints);
+                    "Snow on the ground gets real depth: it rises as it falls, takes prints and drifts. Off: painted on, at no cost.", Faults.Snow3D, Faults.SnowPrints, Faults.SnowCarve);
                 AddSlider(ref y, "Snow depth (x)", 0f, 3f, 2, () => WeatherState.Snow3DDepth, v => WeatherState.Snow3DDepth = v, 1f, null,
                     "How deep the snow lies for what has fallen. 1: natural.");
                 AddSlider(ref y, "Footprints (x)", 0f, 2f, 2, () => WeatherState.Snow3DPrints, v => WeatherState.Snow3DPrints = v, 1f, null,

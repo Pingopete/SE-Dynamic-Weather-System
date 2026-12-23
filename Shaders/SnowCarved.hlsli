@@ -1,0 +1,41 @@
+// 3D snow, the carved map: how it is read. Made by Snow3dCarve.hlsl (SnowDeepCarve.Map.cs); read by SnowPressed.hlsli, and so by the drawing where it makes the finished heights. Owner: CARVING.
+//
+// t13, R16G16_FLOAT (written through a view of R32_UINT, f32tof16: so it can be read and written in place), 1024 x 1024 x 4, wraps like every map (cell i at texel i & 1023) and reaches SNOW_REACH of its width from the eye:
+//   x = how much snow may lie there at the most, metres OVER THE GROUND (t0), with its leaning walls in it already; SNOW_CARVED_NONE: nothing has been there
+//   y = what is heaped there on top of what lies, metres (never higher than x lets it)
+// Over the ground, not over the frame: so it keeps when the frame of measure is laid anew, and when the ground's heights get finer.
+Texture2DArray<float2> SnowCarvedAt : register(t13);
+#define SNOW_CARVED_CELLS 1024
+#define SNOW_CARVED_SLICES 4
+#define SNOW_CARVED_CELL(k) (0.04 * exp2(k))                // 4 cm for 41 m, 8 cm for 82 m, 16 cm for 164 m, 32 cm for 328 m
+#define SNOW_CARVED_NONE 8.0
+// s_spare[3]: x = 1 if the carved map is there; y = 1 if people's bodies are carved
+
+// How far a body has taken over from the prints of its boots, by how much snow lies there: 0 up to 30 cm, 1 from 60 cm on.
+float SnowWades(float lies) { return s_spare[3].y * smoothstep(0.30, 0.60, lies); }
+
+// The map at a place, for cells `t` wide: from the slice whose cells are as wide or wider, one that reaches so far.
+float2 SnowCarvedLook(float2 p, float t)
+{
+    [loop] for (int k = clamp((int)ceil(log2(t / SNOW_CARVED_CELL(0)) - 0.01), 0, SNOW_CARVED_SLICES - 1); k < SNOW_CARVED_SLICES; k++)
+    {
+        float out_ = SnowOut(p, SNOW_CARVED_CELLS, SNOW_CARVED_CELL(k));
+        if (out_ >= 1.0) continue;
+        float2 had = SnowCarvedAt.SampleLevel(SnowRound, float3(p / (SNOW_CARVED_CELLS * SNOW_CARVED_CELL(k)), k), 0);
+        float next = saturate((out_ - 0.95) / 0.05);
+        [branch] if (next > 0.0 && k + 1 < SNOW_CARVED_SLICES)
+            had = lerp(had, SnowCarvedAt.SampleLevel(SnowRound, float3(p / (SNOW_CARVED_CELLS * SNOW_CARVED_CELL(k + 1)), k + 1), 0), next);
+        return had;
+    }
+    return float2(SNOW_CARVED_NONE, 0.0);
+}
+
+// How much higher or lower the snow stands for it, metres, where `lies` lies without it.
+float SnowCarved(float2 p, float t, float lies)
+{
+    if (s_spare[3].x < 0.5 || lies < 0.004) return 0.0;
+    float2 had = SnowCarvedLook(p, t);
+    [branch] if (had.x > lies + had.y && had.y < 0.001) return 0.0;
+    // (The dial of the footprints: at half of it things press half as deep.)
+    return min(had.y * s_dials.x, lerp(0.0, had.x - lies, min(s_dials.x, 1.0)));
+}

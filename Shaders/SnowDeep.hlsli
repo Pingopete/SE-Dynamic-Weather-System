@@ -19,7 +19,7 @@ cbuffer Snow3d : register(b0)
     float4 s_ends;                  // from where to where the sheet goes down into the painted snow, metres; z = quads along a patch; w = how far the first size of patch reaches   (drawing)
     float4 s_wind;                  // xy = where the wind goes, z = how strongly it shapes the snow, 0 to 1; w = free                           (prints and drifts)
     float4 s_ground[5];             // the squares of the ground, finest first: xy = first cell, z = metres to a cell, w = 1 if it is there                                (ground)
-    float4 s_spare[4];              // one for each part: ground, drawing, depth, prints and drifts
+    float4 s_spare[4];              // one for each part: ground, drawing, depth, carving (SnowCarved.hlsli)
 };
 
 SamplerState SnowRound : register(s0);          // linear, wraps

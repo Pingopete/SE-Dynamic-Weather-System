@@ -74,6 +74,7 @@ namespace WeatherSurfaces
     ///   SnowDeepGround.cs   how high the ground stands
     ///   SnowDeepLies.cs     how much snow lies where
     ///   SnowDeepPrints.cs   feet, wheels, landing gear; drifts
+    ///   SnowDeepCarve.cs    the trails of what goes through it, by its own shape
     ///   SnowDeepDraw.cs     the finished heights, the sheet, its shadow and the light through it
     ///
     /// This file has what is common to them: the switch, the frame of measure, the hooks into the game's own frame, and that an error stops the snow and nothing else.
@@ -168,6 +169,7 @@ namespace WeatherSurfaces
                 Stopped(ex, "how much lies");
             }
 
+            SnowDeepCarve.Update();
             if (Faults.Holds(Faults.SnowPrints))
                 return;
             try
@@ -385,6 +387,8 @@ namespace WeatherSurfaces
             if (!prints)
                 SnowDeepPrints.Release();
             GpuTime.Close(context, "3D snow: prints and drifts");
+            SnowDeepCarve.Step(device, context, frame);
+            GpuTime.Close(context, "3D snow: carving");
             SnowNumbers numbers = Told(frame);
             context.UpdateSubresource(ref numbers, _numbers);
             SnowDeepDraw.Step(device, context, frame);
@@ -415,11 +419,12 @@ namespace WeatherSurfaces
             SnowDeepGround.Fill(ref numbers, frame);
             SnowDeepLies.Fill(ref numbers, frame);
             SnowDeepPrints.Fill(ref numbers, frame);
+            SnowDeepCarve.Fill(ref numbers, frame);
             SnowDeepDraw.Fill(ref numbers, frame);
             return numbers;
         }
 
-        /// <summary>The numbers and every map there is, on one stage: b0, s0, s1, t0 to t5. (The finished heights, t6, are the drawing's: it binds them itself, since it also writes them.)</summary>
+        /// <summary>The numbers and every map there is, on one stage: b0, s0, s1, t0 to t5, t13 (carved). (The finished heights, t6, are the drawing's: it binds them itself, since it also writes them.)</summary>
         internal static void Bind(CommonShaderStage stage, SamplerState round, SamplerState clamped)
         {
             stage.SetConstantBuffer(0, _numbers);
@@ -431,6 +436,7 @@ namespace WeatherSurfaces
             stage.SetShaderResource(3, SnowDeepPrints.DriftView);
             stage.SetShaderResource(4, SnowDeepPrints.BinsView);
             stage.SetShaderResource(5, SnowDeepPrints.ListView);
+            stage.SetShaderResource(13, SnowDeepCarve.View);
         }
 
         internal static void Unbind(CommonShaderStage stage)
@@ -571,6 +577,7 @@ namespace WeatherSurfaces
             SnowDeepGround.Shaders(into);
             SnowDeepLies.Shaders(into);
             SnowDeepPrints.Shaders(into);
+            SnowDeepCarve.Shaders(into);
             SnowDeepDraw.Shaders(into);
         }
 
@@ -613,6 +620,7 @@ namespace WeatherSurfaces
             _fade = 0f;
             _ticks = 0;
             SnowDeepDraw.Release();
+            SnowDeepCarve.Release();
             SnowDeepPrints.Release();
             SnowDeepLies.Release();
             SnowDeepGround.Release();
@@ -632,6 +640,7 @@ namespace WeatherSurfaces
                 _building = null;
                 SnowDeepLies.Reset();
                 SnowDeepPrints.Reset();
+                SnowDeepCarve.Reset();
             }
         }
 
@@ -648,7 +657,7 @@ namespace WeatherSurfaces
                     return "3D snow: " + Faults.Says(Faults.Snow3D);
                 SnowFrame frame = Now;
                 return "3D snow: " + _why + (frame == null ? "." : ", " + (frame.Fade * 100f).ToString("0", CultureInfo.InvariantCulture) + " % up; ground: " + SnowDeepGround.Status + "; depth: " + SnowDeepLies.Status
-                    + "; prints and drifts: " + (Faults.SnowPrints.Stopped ? Faults.Brief(Faults.SnowPrints) : SnowDeepPrints.Status) + "; drawing: " + SnowDeepDraw.Status + (_drawn ? "." : " (not in this frame)."));
+                    + "; prints and drifts: " + (Faults.SnowPrints.Stopped ? Faults.Brief(Faults.SnowPrints) : SnowDeepPrints.Status) + "; carving: " + (Faults.SnowCarve.Stopped ? Faults.Brief(Faults.SnowCarve) : SnowDeepCarve.Status) + "; drawing: " + SnowDeepDraw.Status + (_drawn ? "." : " (not in this frame)."));
             }
         }
 
@@ -668,7 +677,7 @@ namespace WeatherSurfaces
             foreach (KeyValuePair<string, Action<StringBuilder>> part in new[]
             {
                 new KeyValuePair<string, Action<StringBuilder>>("ground", SnowDeepGround.Test), new KeyValuePair<string, Action<StringBuilder>>("depth", SnowDeepLies.Test),
-                new KeyValuePair<string, Action<StringBuilder>>("prints and drifts", SnowDeepPrints.Test), new KeyValuePair<string, Action<StringBuilder>>("drawing", SnowDeepDraw.Test),
+                new KeyValuePair<string, Action<StringBuilder>>("prints and drifts", SnowDeepPrints.Test), new KeyValuePair<string, Action<StringBuilder>>("carving", SnowDeepCarve.Test), new KeyValuePair<string, Action<StringBuilder>>("drawing", SnowDeepDraw.Test),
             })
             {
                 said.AppendLine().AppendLine("== " + part.Key);
