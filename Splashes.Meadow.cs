@@ -350,6 +350,9 @@ namespace WeatherSurfaces
             const float dt = 1f / 60f;
             YardMoment now = YardFrom(new Vector3(0.8f, 1.7f, -5f), 90f, 0f);
             var light = new double[2];
+            // (Seen from straight in front, few of them are left by the angle they are looked at from, and too little light to tell two runs apart by: here all are shown in full.)
+            float facing = WeatherState.SplashFacing;
+            WeatherState.SplashFacing = 0f;
             using (var into = new YardPicture(device, 1280, 720))
                 for (int close = 0; close < 2; close++)
                 {
@@ -385,6 +388,7 @@ namespace WeatherSurfaces
                     }
                 }
 
+            WeatherState.SplashFacing = facing;
             YardJudge(light[0] > 0.0 && light[1] > 0.9 * light[0], "a window with grass 0.3 m behind it has {0:0%} of the light of its splashes that it has with the grass 1.5 m behind", light[1] / Math.Max(light[0], 1e-12));
         }
 
