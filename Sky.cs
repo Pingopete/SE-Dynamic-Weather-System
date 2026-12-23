@@ -1335,12 +1335,15 @@ float RainIn(float3 rel, float t, float pace, float3 along)
         float3 up = normalize(rel);
         float3 across = along - up * dot(along, up);
 #ifdef SMALL_GUSTS
-        // (The smallest gusts where the looks are close enough to find them; their mean where they are not.)
-        [branch] if (gustSmall.w > 0.0)
-            set -= gustFoot.xyz;
-        float apart = length(across) / (9.0 * places), fine = exp(-apart * apart);
+        set -= gustFoot.xyz;       // (nothing with the small gusts off)
         [loop] for (int g = 0; g < places; g++)
-            signal += WsGustSignal(set + across * ((g + 0.5) / places - 0.5), 0.0, fine);
+            signal += WsGustLarge(set + across * ((g + 0.5) / places - 0.5));
+        // (The smallest gusts close by, where a step is about as long as a pocket; their mean from 220 m on, where many pockets lie behind one another in a line of sight and
+        // nothing is to be seen of them. By the distance and not by the step, whose last one before a wall is short. The map of the rain round the camera has them everywhere: its pace is 1.)
+        // (Once for a step, on the mean of the larger ones: asked for with each of them it made this pass a tenth dearer.)
+        float fine = pace == 1.0 ? 1.0 : saturate(1.0 - t * t / 48400.0) * saturate(2.0 - pace / 40.0);
+        [branch] if (gustSmall.w > 0.0 && fine > 0.004)
+            signal = places * WsGustPut(signal / places, set, fine);
 #else
         [loop] for (int s = 0; s < places; s++)
             signal += WsGustSignal(set + across * ((s + 0.5) / places - 0.5));

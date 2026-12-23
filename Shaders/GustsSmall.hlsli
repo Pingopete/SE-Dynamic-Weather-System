@@ -49,6 +49,12 @@ float WsGustAll(float3 p, float gain, float fine)
     }
     return signal;
 }
+// The two larger sizes alone, by the very sums of Gusts.hlsli, and the small one put on a signal that is known: for the rain in the air, which asks at several places in a step.
+float WsGustLarge(float3 p) { return WsGustSignal(p); }
+float WsGustPut(float signal, float3 p, float fine)
+{
+    return lerp(signal, WsGustRide(signal, WsGustPocket(p - herePos.xyz + gusty.xyz, gustSmall.xyz, gustAlong.xyz, gustUp.xyz), gustSmall.w), fine);
+}
 float WsGustAll(float3 p, float gain) { return WsGustAll(p, gain, 1.0); }
 float WsGustAll(float3 p) { return WsGustAll(p, 0.0, 1.0); }
 float WsWindAll(float3 p, float strength) { return max(1.0 + strength * WsGustAll(p), 0.1); }
