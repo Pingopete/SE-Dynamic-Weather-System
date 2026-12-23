@@ -16,7 +16,7 @@ Texture2D<float4> FlashNear : register(t108);       // the light of the flash on
 Texture2D<float4> FlashMid : register(t109);        // the same for the cloud that is nearest to the flash
 Texture2D<float4> FlashFar : register(t110);        // and for the furthest
 Texture2D<float4> FlashGlow : register(t111);       // how bright the air before each of the three glows (all three colours added up); w: over 0, not all the cloud there is as far off, and so many square kilometres are what FlashReach's falling off is reckoned from round the middle one
-Texture2D<float4> FlashFound : register(t112);      // for CSStruck: how far off the cloud in each place is, the nearest, the furthest and the one nearest to the flash, km (0: none)
+Texture2D<float4> FlashFound : register(t112);      // for CSStruck: how far off the cloud in each place is, the nearest, the furthest and the one nearest to the flash, km (0: none); w: how level those last two are (StruckLevel)
 static const float2 FlashLitMany = float2(480.0, 270.0);
 
 // The light of the flashes on cloud at p (from the camera): FlashLit (Sky.cs) with the cloud in the way read from the box.
@@ -100,6 +100,12 @@ float StruckNearest(float3 dir, out float best)
 
 // Where there is cloud in each place's own piece of the picture: each of the near rays' two bodies and the map's. Real cloud alone counts, never the mean of two: that stands in the clear air between them,
 // by the flash itself, and drew a bright line round every cloud before a lit one.
+//
+// A line has one distance for all the cloud on it. Through the soft edge of a near cloud with a far one behind it that is the mean of the two: at an outline it goes from 1.8 km to 25 within some ninety pixels at
+// 4K, and what stands at the 4 km in between, close by the flash, is clear air. It cannot be told from the distance itself, but from how steeply it goes: cloud that is really there is nearly as far off some
+// pixels further on. So each place tells besides how level the cloud nearest to the flash is there (sixteenths, before the point) and how level the furthest is (behind it).
+float StruckLevel(float slope, float none, float all) { return saturate((none - slope) / (none - all)); }
+
 [numthreads(8, 8, 1)]
 void CSStruckFind(uint3 id : SV_DispatchThreadID)
 {
@@ -108,45 +114,91 @@ void CSStruckFind(uint3 id : SV_DispatchThreadID)
     float2 uv = (float2(id.xy) + 0.5) / FlashLitMany;
     float stretch;
     float3 dir = Line(uv, stretch);
-    float nearest = 1e9, furthest = 0.0, mid = 0.0, miss = 1e9;
+    float nearest = 1e9, furthest = 0.0, mid = 0.0, miss = 1e9, even = 0.0, evenFar = 0.0;
     [branch] if (StruckComesBy(dir))
     {
         float passes, by = StruckNearest(dir, passes);
+        float4 ats[6];
         // (Two of its four quarters, those from corner to corner: the places beside it look into the other two.)
         [unroll] for (int n = 0; n < 2; n++)
         {
             float2 to = uv + (float2(n, (n + id.x + id.y) & 1) - 0.5) * 0.5 / FlashLitMany, at = ((to * oneSize.xy + oneGrid.xy) / oneLast.z + 0.5) / oneLast.xy;
             float4 whole = OneA.GatherAlpha(Exact, at), first = min(OneC.GatherAlpha(Exact, at), whole), rest = whole - first;
-            float4 ats[3];
-            ats[0] = first > 0.002 ? OneB.GatherGreen(Exact, at) / max(first, 1e-4) : 0.0;
-            ats[1] = rest > 0.002 ? OneB.GatherAlpha(Exact, at) / max(rest, 1e-4) : 0.0;
-            ats[2] = 0.0;
+            ats[n] = first > 0.002 ? OneB.GatherGreen(Exact, at) / max(first, 1e-4) : 0.0;
+            ats[n + 2] = rest > 0.002 ? OneB.GatherAlpha(Exact, at) / max(rest, 1e-4) : 0.0;
+            ats[n + 4] = 0.0;
             [branch] if (cutUse.z > 0.5)
             {
                 // (Only what the near cloud lets be seen of it: the map has cloud behind a tower too, and where that was the nearest to the flash the dark tower had some of its light, in its shape.)
                 float4 far = FarLight.GatherAlpha(Exact, to) * (1.0 - OneLeast(whole));
-                ats[2] = far > 0.004 ? FarDistance.GatherGreen(Exact, to) * 1000.0 * (1.0 - OneLeast(whole)) / max(far, 1e-4) : 0.0;
+                ats[n + 4] = far > 0.004 ? FarDistance.GatherGreen(Exact, to) * 1000.0 * (1.0 - OneLeast(whole)) / max(far, 1e-4) : 0.0;
             }
+        }
 
-            [unroll] for (int k = 0; k < 3; k++)
+        [unroll] for (int k = 0; k < 3; k++)
+        {
+            float4 p = ats[2 * k], q = ats[2 * k + 1];
+            float least = min(OneLeast(p > 0.0 ? p : 1e9), OneLeast(q > 0.0 ? q : 1e9)), most = max(OneMost(p), OneMost(q));
+            [branch] if (most > 0.0)
             {
-                float4 near = ats[k] > 0.0 ? ats[k] : 1e9, off = abs(ats[k] - by);
-                float least = OneLeast(near), most = OneMost(ats[k]);
+                // (Over some six pixels at 4K.)
+                float slope = most / least - 1.0, level = StruckLevel(slope, 0.03, 0.01), at = clamp(by, least, most), off = abs(at - by) + (1.0 - level) * 1e6;
                 nearest = min(nearest, least);
+                evenFar = most > furthest ? StruckLevel(slope, 0.08, 0.03) : evenFar;
                 furthest = max(furthest, most);
-                // (Four that are far from alike stand on an outline, and what is between their least and most may be the mean of two clouds: not for the middle one. A tenth is let pass: under that the
-                // underside of a deck, seen along its length, was found in some places and not in those beside them, and had bright and dark squares.)
-                float best = OneLeast(ats[k] > 0.0 ? off : 1e9);
-                [flatten] if (best < miss && most < least * 1.1 + 100.0)
+                [flatten] if (level > 0.0 && off < miss)
                 {
-                    miss = best;
-                    mid = clamp(by, least, most);
+                    miss = off;
+                    mid = at;
+                    even = level;
                 }
             }
         }
     }
 
-    OneToA[id.xy] = furthest > 0.0 ? float4(nearest, furthest, mid, 0.0) * 0.001 : 0.0;
+    OneToA[id.xy] = furthest > 0.0 ? float4(float3(nearest, furthest, mid) * 0.001, round(even * 15.0) + 0.9 * evenFar) : 0.0;
+}
+
+// From a place where the cloud goes steeply from near to far, on over the picture to where it goes no further: how far off the near cloud is, or the far one, of which that is the mean. `sure`: how level it is there.
+float StruckEnd(int2 at, bool far, out float sure)
+{
+    float here = far ? 0.0 : 1e9;
+    sure = 0.0;
+    [loop] for (int s = 0; s < 9; s++)
+    {
+        float best = here, level = 0.0;
+        int2 to = at;
+        [loop] for (int n = 0; n < 9; n++)
+        {
+            int2 c = clamp(at + int2(n % 3, n / 3) - 1, 0, int2(FlashLitMany) - 1);
+            float4 found = FlashFound.Load(int3(c, 0));
+            [branch] if (found.y > 0.0)
+            {
+                float its = far ? found.y : found.x;
+                level = its > 0.9 * here ? max(level, frac(found.w) / 0.9) : level;
+                [flatten] if (far ? its > best : its < best)
+                {
+                    best = its;
+                    to = c;
+                }
+            }
+        }
+
+        sure = level;
+        if (s > 0 && (far ? best < here * 1.06 : best > here * 0.94))
+            break;
+        here = best;
+        at = to;
+    }
+
+    return here;
+}
+
+// The light `on` cloud `t` km off, where that may be the mean of a near cloud and a far one (at: how far off those two are; ends: their light): then it has no more than its shares of the light of the two.
+// Never more than by its own distance: what goes steeply from near to far may be real all the same, a deck seen along its length. `even`: how sure it is to be there.
+float3 StruckMeant(float3 on, float t, float2 at, float3 ends[2], float even)
+{
+    return lerp(min(on, lerp(ends[0], ends[1], saturate((t - at.x) / max(at.y - at.x, 1e-3)))), on, even);
 }
 
 [numthreads(8, 8, 1)]
@@ -156,13 +208,13 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
         return;
     // (What the places round about have counts for each, so that what a pixel reads between four places has its own cloud in all of them.)
     float nearest = 1e9, furthest = 0.0;
-    float mids[9];
+    float4 mids[9];
     [unroll] for (int n = 0; n < 9; n++)
     {
-        float3 found = FlashFound.Load(int3(clamp(int2(id.xy) + int2(n % 3, n / 3) - 1, 0, int2(FlashLitMany) - 1), 0)).xyz;
+        float4 found = FlashFound.Load(int3(clamp(int2(id.xy) + int2(n % 3, n / 3) - 1, 0, int2(FlashLitMany) - 1), 0));
         nearest = found.y > 0.0 ? min(nearest, found.x) : nearest;
         furthest = max(furthest, found.y);
-        mids[n] = found.z;
+        mids[n] = found;
     }
 
     float4 a = 0.0, m = 0.0, b = 0.0;
@@ -173,19 +225,42 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
         float2 uv = (float2(id.xy) + 0.5) / FlashLitMany;
         float stretch;
         float3 dir = Line(uv, stretch);
-        b = float4(StruckAt(dir, uv, furthest * 1000.0, glows.z), furthest);
+        float2 at = float2(nearest, furthest);
+        float3 ends[2];
+        [branch] if (furthest > nearest * 1.06)
+        {
+            float sure, none, its;
+            at = float2(StruckEnd(int2(id.xy), false, none), StruckEnd(int2(id.xy), true, sure));
+            ends[0] = StruckAt(dir, uv, at.x * 1000.0, its);
+            ends[1] = StruckAt(dir, uv, at.y * 1000.0, its);
+            // (A furthest cloud that is nowhere level is a mean itself, cut off by something nearer: it has no more light than the near one.)
+            ends[1] = lerp(min(ends[0], ends[1]), ends[1], sure);
+        }
+        else
+            ends[0] = ends[1] = 1e9;
+
+        b = float4(StruckMeant(StruckAt(dir, uv, furthest * 1000.0, glows.z), furthest, at, ends, 0.0), furthest);
         a = m = b;
         glows = glows.z;
         [branch] if (nearest < furthest * 0.99)
         {
-            a = float4(StruckAt(dir, uv, nearest * 1000.0, glows.x), nearest);
-            float passes, by = StruckNearest(dir, passes) * 0.001, mid = 0.0;
+            a = float4(StruckMeant(StruckAt(dir, uv, nearest * 1000.0, glows.x), nearest, at, ends, 0.0), nearest);
+            float passes, by = StruckNearest(dir, passes) * 0.001, mid = 0.0, miss = 1e9, even = 0.0;
             [unroll] for (int k = 0; k < 9; k++)
-                mid = mids[k] > 0.0 && (mid <= 0.0 || abs(mids[k] - by) < abs(mid - by)) ? mids[k] : mid;
+            {
+                float level = floor(mids[k].w) / 15.0, off = abs(mids[k].z - by) + (1.0 - level) * 1e3;
+                [flatten] if (mids[k].z > 0.0 && off < miss)
+                {
+                    miss = off;
+                    mid = mids[k].z;
+                    even = level;
+                }
+            }
+
             m = mid <= nearest ? a : b;
             glows.y = mid <= nearest ? glows.x : glows.z;
             [branch] if (mid > nearest && mid < furthest)
-                m = float4(StruckAt(dir, uv, mid * 1000.0, glows.y), mid);
+                m = float4(StruckMeant(StruckAt(dir, uv, mid * 1000.0, glows.y), mid, at, ends, even), mid);
             // (By how much the light has gone down a way before or behind the middle one: FlashReach, whose 700 metres this has, with how far that one is from the flash.)
             apart = 0.49 + passes * passes * 1e-6 + (m.w - by) * (m.w - by);
         }
@@ -195,6 +270,19 @@ void CSStruck(uint3 id : SV_DispatchThreadID)
     OneToB[id.xy] = m;
     OneToC[id.xy] = b;
     OneToD[id.xy] = float4(glows, apart);
+}
+
+// How much each of the line's clouds has of the light of the nearest cloud round about, and how much of that of the furthest; the rest is that of the middle one. (n, m, b: how far off those are.)
+void StruckShares(float n, float m, float b, float apart, out float3 before, out float3 beyond)
+{
+    // (What is nearly as far off as one of them is that one: or the dark cloud round a bright one had a little of its light, as far as the places of the three pictures reach.)
+    before = saturate((struckAt - m) / min(n - m, -1e-3) * 1.3 - 0.15);
+    beyond = saturate((struckAt - m) / max(b - m, 1e-3) * 1.3 - 0.15);
+    // (And what stands between two of them has no more of the middle one's light than comes so far. Evenly from the one to the other, the outline of every dark cloud behind a lit wisp was a bright line:
+    // there a third cloud, further back, is the furthest, and the dark one stood half way to it.)
+    float3 off = struckAt - m, least = 1.0 - apart / max(apart + off * off, 1e-6);
+    before = off < 0.0 ? max(before, least) : 0.0;
+    beyond = off < 0.0 ? 0.0 : max(beyond, least);
 }
 
 // `own`: the cloud's own light here. `lit`: the flash's light in all the air of the line as far as what is solid. Handed back: that light as far as it is seen past the cloud, and the light on the cloud, `showCloud` of which is seen past the rain.
@@ -207,16 +295,41 @@ float3 Struck(float2 pos, float2 uv, float cloudAt, float hidden, float3 own, fl
     {
         // (Not all the cloud here is as far off. Then each of the up to three clouds of this line has the light of where it stands, and not all of them that of the mean of the three: that stands in the clear
         // air between them, and where a lit cloud not far beside this line stood as far off, the dark ones here shone like it. With the camera moving that was in bright squares, as wide as the near rays stand apart.)
-        float4 n = FlashNear.SampleLevel(Smooth, uv, 0), b = FlashFar.SampleLevel(Smooth, uv, 0);
-        // (What is nearly as far off as one of them is that one: or the dark cloud round a bright one had a little of its light, as far as the places of the three pictures reach.)
-        float3 before = saturate((struckAt - m.w) / min(n.w - m.w, -1e-3) * 1.3 - 0.15), beyond = saturate((struckAt - m.w) / max(b.w - m.w, 1e-3) * 1.3 - 0.15);
-        // (And what stands between two of them has no more of the middle one's light than comes so far. Evenly from the one to the other, the outline of every dark cloud behind a lit wisp was a bright line:
-        // there a third cloud, further back, is the furthest, and the dark one stood half way to it.)
-        float3 off = struckAt - m.w, least = 1.0 - glows.w / (glows.w + off * off);
-        before = off < 0.0 ? max(before, least) : 0.0;
-        beyond = off < 0.0 ? 0.0 : max(beyond, least);
-        float all = max(dot(struckHides, 1.0), 1e-6), toNear = dot(before, struckHides) / all, toFar = dot(beyond, struckHides) / all;
-        on = on * (1.0 - toNear - toFar) + float4(n.rgb, glows.x) * toNear + float4(b.rgb, glows.z) * toFar;
+        float2 at = uv * FlashLitMany - 0.5, corner = floor(at), f = at - corner, mid = (corner + 1.0) / FlashLitMany;
+        float4 ns = FlashNear.GatherAlpha(Exact, mid), ms = FlashMid.GatherAlpha(Exact, mid), bs = FlashFar.GatherAlpha(Exact, mid);
+        float all = max(dot(struckHides, 1.0), 1e-6);
+        float3 before, beyond;
+        [branch] if (max(max(OneMost(ns) - 1.15 * OneLeast(ns), OneMost(ms) - 1.15 * OneLeast(ms)), OneMost(bs) - 1.15 * OneLeast(bs)) > 0.0)
+        {
+            // (The four places round about have not the same clouds. Read evenly between them, a small cloud's light went to the dark one beside it in steps as wide as the places: their distances were evened out as
+            // well as their light, and the dark cloud stood nearer to the mean of the lit one and what lies behind it. So each of the four says by itself what light there is so far off, and those that have
+            // no cloud there say next to nothing.)
+            float4 sum[3];
+            float3 counted = 1e-9;
+            sum[0] = sum[1] = sum[2] = 0.0;
+            [unroll] for (int q = 0; q < 4; q++)
+            {
+                float2 side = float2(q & 1, q >> 1);
+                int3 c = int3(clamp(corner + side, 0.0, FlashLitMany - 1.0), 0);
+                float4 n = FlashNear.Load(c), mm = FlashMid.Load(c), b = FlashFar.Load(c), g = FlashGlow.Load(c);
+                StruckShares(n.w, mm.w, b.w, g.w, before, beyond);
+                float3 out3 = max(max(n.w * 0.97 - struckAt, struckAt - b.w * 1.03), 0.0) / max(struckAt, 0.1) * 33.0;
+                float2 even = lerp(1.0 - f, f, side);
+                float3 counts = b.w > 0.0 ? (even.x * even.y + 0.001) / (1.0 + out3 * out3) : 1e-6;
+                counted += counts;
+                [unroll] for (int k = 0; k < 3; k++)
+                    sum[k] += counts[k] * (float4(mm.rgb, g.y) * (1.0 - before[k] - beyond[k]) + float4(n.rgb, g.x) * before[k] + float4(b.rgb, g.z) * beyond[k]);
+            }
+
+            on = (sum[0] * (struckHides.x / counted.x) + sum[1] * (struckHides.y / counted.y) + sum[2] * (struckHides.z / counted.z)) / all;
+        }
+        else
+        {
+            float4 n = FlashNear.SampleLevel(Smooth, uv, 0), b = FlashFar.SampleLevel(Smooth, uv, 0);
+            StruckShares(n.w, m.w, b.w, glows.w, before, beyond);
+            float toNear = dot(before, struckHides) / all, toFar = dot(beyond, struckHides) / all;
+            on = on * (1.0 - toNear - toFar) + float4(n.rgb, glows.x) * toNear + float4(b.rgb, glows.z) * toFar;
+        }
     }
     [branch] if (dot(on.rgb, 1.0) > 0.0)
         on.rgb *= StruckShape(uv, own, hidden, cloudAt);
