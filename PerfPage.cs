@@ -187,9 +187,10 @@ namespace WeatherSurfaces
         // ======== WET ======== (Overlay.hlsli, FallLeft, RainDirections, ShelterFeed.cs, Scene.cs)
 
         // ---- wetness and rain shelter on blocks (WetKept.cs). Value: worked out anew every so many frames, square by square in turn; in between taken over from where the same place was in the last picture.
+        // Taken out, 23 December 2026: with the wet summed over time (WetField.cs) every 4th frame saves 0.08 ms and every 2nd nothing, so it always stands at full. The name is still read and written.
         internal static readonly Control WetPixels = new Control("perfWetPixels", nameof(WeatherState.PerfWetPixels), () => WeatherState.PerfWetPixels, v => WeatherState.PerfWetPixels = v)
         {
-            On = true,
+            On = false,
             Section = Often,
             Label = "Wetness and rain shelter",
             Names = new[] { "every frame", "every 2nd", "every 4th" },

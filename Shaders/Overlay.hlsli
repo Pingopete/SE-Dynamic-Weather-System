@@ -764,6 +764,28 @@ float WS_OpenToRain(float3 camRel, float3 geomN, bool terrain, float3 shelter)
     [branch]
     if (fallHead.y > 0.5 && fallHead.w > 0.0 && !WS_SKINNED && ws_tune.w > 0.5 && (open > 0.002 || WS_onlyCovered > 0.5))
     {
+        // A block of a grid for which it is kept how much of the rain of the last minutes has landed at each place about it (WetField.cs): that, and no more is asked. It has soft edges of its own and
+        // nothing in it goes along: a wall stands wet or dry as it is, and gets wetter or drier over a minute or two when the wind goes round.
+        int own = -1;
+        [branch] if (!terrain)
+            own = FallOwner(camRel, geomN, (int)(fallHead.x + 0.5));
+        [branch] if (own >= 0 && WS_SHELTER_TEST >= 16 && WS_SHELTER_TEST < 32 && fallKept[max(own, 0)].y > 0.5)
+        {
+            float3 its;
+            float kept = FallKeptHere(own, camRel, geomN, its);
+            // (Where only a part of the rain comes, streaks: water that has run down from above, drawn out along the way down, and on a floor spots. By a pattern that goes with the grid.)
+            [branch] if (kept > 0.01 && kept < 0.99)
+            {
+                float3 down = normalize(FallTurned(own, WS_UP));
+                float along = dot(its, down);
+                float runs = WS_Noise((its - down * along) * 4.0 + down * (along * 0.4) + 131.0, 4096.0) - 0.5;
+                kept = saturate(kept + runs * lerp(2.0, 0.7, abs(dot(geomN, WS_UP))) * kept * (1.0 - kept) * saturate(1.5 - length(camRel) / 80.0));
+            }
+            if (WS_onlyCovered > 0.5)
+                open = lerp(open, 1.0, fallHead.w);
+            return open * lerp(1.0, kept, fallHead.w);
+        }
+
         // (The place is moved by up to a hand's breadth, by a pattern that stays where it is in the world: the edge of what has been rained on is ragged, not ruled.)
         float3 p = camRel + WS_CAM_MOD;
         float close = saturate(1.0 - length(camRel) / 80.0);

@@ -6660,7 +6660,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 // What keeps the drops off is found by going back up the very way they go, as they are moved (RainDrops.Flow, with its own
                 // easing into a gust): so the edge of a dry place slants as the drops at it slant, in a gust too. (It used to be put together
                 // apart from that, from the lean as the rain map has it, and in a gust the two differed for a second or so.)
-                FallShadow.Give(RainDrops.Flow);
+                // (And what has been wetted goes by the wind without its gusts: FallShadow.Flow.)
+                Vector3 calm = WeatherState.WindDirection * WeatherState.WindSpeedLand - up * fallingSpeed;
+                FallShadow.Give(RainDrops.Flow, new Vector3(Vector3.Dot(calm, east), Vector3.Dot(calm, north), Vector3.Dot(calm, up)) * Materials.Seen(use, _flakes, m => m.Pace));
                 DripsWeather(bare, RainDrops.Flow, RainDrops.Speed, east, north, up, seconds);
 
 

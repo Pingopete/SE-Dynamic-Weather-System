@@ -277,7 +277,6 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 | Air and haze | every 2nd, 3rd, 4th | 0.21, 0.27, 0.31 of 0.41 on average; the frame that works it out costs as much as ever | shafts beside moving ships come up to 0.05 s late |
 | Haze depth | 96, 64, 48 sheets | 0.10, 0.20, 0.25 of 0.41 | haze a trace brighter, shafts near the camera a little softer: 1 to 2 steps of 255 |
 | Haze detail | 240, 160, 120 across | 0.06, 0.09, 0.10 of 0.41; it is there for the memory | narrow shafts a little softer: 1 step of 255 |
-| Wetness and rain shelter | every 2nd, 4th | 0.30, 0.45 (0.37 on the move) | thin lines along wet edges while moving |
 | Sky light updates | half rate, a quarter, an eighth | 0.14, 0.21, 0.25 (e) | the light follows drifting cloud in small steps |
 | Far cloud refresh | half rate, a quarter | 0.35, 0.5 in flight (e); nothing standing still | far cloud changes in slightly larger steps |
 | Grids with own light | 4, 3, 2 grids | 0.11, 0.19, 0.28; a third of that with bounce and sky light at a quarter | ships left out are lit as if in the open: rooms too bright |
@@ -638,6 +637,26 @@ old may be left. About half of what the lowest step saves
 is on blocks that other blocks are drawn over afterwards; where the game
 draws few of those it saves nearer 0.16. In the one frame after a jump it
 costs 0.09 more than full quality.
+
+What has landed on the blocks is summed since 23 December (`WetField.cs`):
+a byte to a quarter of a block of air for each grid near by, by fifteen
+ways of the fall one after another, 45 s to wet and 135 s to dry. The
+surfaces read eight places of it and not the maps. At the owner's settings,
+alone on the card and in turns with 2adbff8: 0.80 ms a drawing, 1.31
+before. Keeping it takes 0.027 ms a frame (0.06 at the most) for four grids
+while it rains, and nothing when it does not. It holds at most 24 MB, and
+2 MB of maps: 9 MB for a base of 44 x 14 x 44 blocks and three small grids,
+26 for the six grids of the timing. A grid there is no room for, or that has
+only just come, asks the maps as before, at the old price. The figures of
+the steps above are older; with the sum, every second frame saves nothing
+any more (0.83 to 0.86 against 0.81 to 0.83), every fourth about 0.08.
+So the row was taken off the page, and it always stands at full.
+`-Only stand` draws a gusty minute at 0, 5, 12 and 25 m/s before and now
+(`stand12` one of them, `standcost` only the price of keeping it).
+A grid over some 128 000 cells of box has it by half blocks, one over a
+million none: a place as wide as a block let the rain in through a wall a
+quarter of a block thick. `-Only standdoubt` has two huts of such walls, the
+same minute in a wind that wanders, and grids that change places in the list.
 
 Everything a shader could ever need at once decides how many pixels the
 card works on together, whether that part is ever run or not. The old rain

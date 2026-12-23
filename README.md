@@ -268,7 +268,7 @@ powershell -ExecutionPolicy Bypass -File "D:\Projects\Space Engineers Stuff\Plug
 
 `perf-page-check.ps1` looks at the PERFORMANCE page's own rows (PerfPage.cs): what each reads at each step, the slider over them all with the owner's own steps coming back, and `/ws perf levels` run by the clock and over made-up recordings. It needs Node.js.
 
-`wet-check.ps1` looks at what the PERFORMANCE page's "Wetness and rain shelter" and "Grids with own light" do: each step's picture against full quality, standing still and on the move, and with `-Time -Hardware` what each saves.
+`wet-check.ps1` looks at what working out wetness and rain shelter less often does (no longer a row, it saves too little) and at the PERFORMANCE page's "Grids with own light": each step's picture against full quality, standing still and on the move, and with `-Time -Hardware` what each saves.
 
 `menu-check.ps1` lays out every page of the menu with the plugin's own code and the game's own controls and letters, and says what lies over something else, runs out of the page or has been left standing as a heading over nothing. With `-RefDll <an earlier build>` it also compares the pages with that build's (with its switch on, if it had one), control by control: only rows whose names are retired may be gone. `-Picture <folder>` draws the weather page and the cloud page. Nothing of the game is started.
 
