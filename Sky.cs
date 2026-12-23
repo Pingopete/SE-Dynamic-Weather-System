@@ -614,7 +614,8 @@ float DriftBillow(float3 p)
         float share = saturate(gustSmall.w / 0.475), large = wsPocket;
         [branch] if (share < 1.0)
             large = lerp(WsGustNoise(p / 16.0, 256u), wsPocket, share);
-        return 0.62 * large + 0.38 * WsGustNoise(p / 4.0, 1024u);
+        // (A little less of it: where the puffs stand in the gusts that raise them, more would fly on the whole than before.)
+        return 0.62 * (large - 0.08 * share) + 0.38 * WsGustNoise(p / 4.0, 1024u);
     }
 #endif
     return 0.62 * WsGustNoise(p / 16.0, 256u) + 0.38 * WsGustNoise(p / 4.0, 1024u);

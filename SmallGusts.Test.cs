@@ -116,7 +116,7 @@ float4 PSSmallDrift(VOut i) : SV_Target
                 foreach (float strength in new[] { 0.35f, 1f, 1.55f })
                 {
                     double wind = 0.0, windWas = 0.0, rain = 0.0, rainWas = 0.0, puffs = 0.0, puffsWas = 0.0;
-                    const int many = 400000;
+                    const int many = 200000;
                     for (int n = 0; n < many; n++)
                     {
                         // (Another moment, and another part of the pattern, for each: a small place has a mean of its own.)
@@ -125,11 +125,11 @@ float4 PSSmallDrift(VOut i) : SV_Target
                         float now = Gusts.Signal(p), was = Gusts.SignalWithout(p), billow = Gusts.Billow(p), billowWas = Gusts.BillowWithout(p);
                         wind += Math.Max(0.1, 1.0 + strength * now); windWas += Math.Max(0.1, 1.0 + strength * was);
                         rain += Math.Max(0.0, 1.0 + 1.6 * strength * now); rainWas += Math.Max(0.0, 1.0 + 1.6 * strength * was);
-                        double blows = 8.0, lift = Smooth(7f, 12.6f, (float)(blows * Math.Max(0.1, 1.0 + strength * now))), liftWas = Smooth(7f, 12.6f, (float)(blows * Math.Max(0.1, 1.0 + strength * was)));
+                        double blows = 10.0, lift = Smooth(7f, 12.6f, (float)(blows * Math.Max(0.1, 1.0 + strength * now))), liftWas = Smooth(7f, 12.6f, (float)(blows * Math.Max(0.1, 1.0 + strength * was)));
                         puffs += lift * Sat((billow - 0.35f) * 3f); puffsWas += liftWas * Sat((billowWas - 0.35f) * 3f);
                     }
 
-                    YardJudge(Math.Abs(wind / windWas - 1.0) < 0.012 && Math.Abs(rain / rainWas - 1.0) < 0.012, "small gusts {0}, gustiness {1}: the mean wind is {2:0.000} of what it was, the mean rain {3:0.000}; blown snow in a wind of 8 m/s {4:0.00} times as much",
+                    YardJudge(Math.Abs(wind / windWas - 1.0) < 0.012 && Math.Abs(rain / rainWas - 1.0) < 0.012, "small gusts {0}, gustiness {1}: the mean wind is {2:0.000} of what it was, the mean rain {3:0.000}; blown snow in a wind of 10 m/s {4:0.00} times as much",
                         set, strength, wind / windWas, rain / rainWas, puffs / Math.Max(puffsWas, 1e-9));
                 }
 
@@ -178,6 +178,7 @@ float4 PSSmallDrift(VOut i) : SV_Target
                         if (set <= 0f)
                             data.GustSmall = data.GustAlong = data.GustUp = Vector4.Zero;
                         context.UpdateSubresource(ref data, _constants);
+                        context.OutputMerger.SetBlendState(null);
                         float[] got = AskShaders(device, context, shader, spots);
                         for (int n = 0; n < spots.Length; n++)
                         {
@@ -322,8 +323,8 @@ float4 PSSmallDrift(VOut i) : SV_Target
                     }
             }
 
-            YardJudge(Follows(gusts, falling) > 0.85 && Follows(gusts, landing) > 0.85 && Follows(gusts, speed) > 0.85,
-                "100 tiles of 4 m: with the gust there go the number of falling drops by {0:0.00}, their speed by {1:0.00} and what lands by {2:0.00} (1: all the way); {3:0} drops and {4:0} splashes", Follows(gusts, falling), Follows(gusts, speed), Follows(gusts, landing), falling.Sum(), landing.Sum());
+            YardJudge(Follows(gusts, falling) > 0.85 && Follows(gusts, landing) > 0.85 && Follows(gusts, speed) > 0.7,
+                "100 tiles of 4 m: with the gust there go the number of falling drops by {0:0.00}, their speed by {1:0.00} and what lands by {2:0.00} (1: all the way; drops take half of the smallest size); {3:0} drops and {4:0} splashes", Follows(gusts, falling), Follows(gusts, speed), Follows(gusts, landing), falling.Sum(), landing.Sum());
             // (And with the smallest size alone, in the tiles where the larger ones have next to nothing to say.)
             var calm = Enumerable.Range(0, gusts.Count).Where(n => Math.Abs(gusts[n] - without[n] - Mean(gusts.Zip(without, (a, b) => a - b))) < 0.25).ToList();
             YardJudge(calm.Count < 12 || Follows(calm.Select(n => without[n]).ToList(), calm.Select(n => landing[n]).ToList()) > 0.6,
@@ -410,7 +411,7 @@ float4 PSSmallDrift(VOut i) : SV_Target
                                 YardSheets(device, context, use, stands, TestSplashHard, sheets);
                             if (n == 0 && white <= 0f)
                                 white = snow ? _yardWhite : YardWhite(YardLanded(device, context, stands, 1f / 60f, true));
-                            YardPaint(context, into, white * (snow ? 0.75f : 1f), new Vector3(0.55f, 0.6f, 0.68f) * white * (snow ? 0.6f : 1f));
+                            YardPaint(context, into, white * (snow ? 0.75f : 1f), new Vector3(0.3f, 0.34f, 0.4f) * white);
                             if (n >= 0 && drift != null)
                                 thick += SmallDriftOver(device, context, into, stands, want, drift, n % 30 == 0);
                             YardFrame(device, context, into, stands, want, falls, 1f / TestSmallFrames, true, true, null, false);

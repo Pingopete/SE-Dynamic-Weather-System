@@ -228,7 +228,7 @@ namespace WeatherSurfaces
             Pockets on = Volatile.Read(ref _pockets);
             float share = MathHelper.Clamp(on.Ride / RideEach, 0f, 1f), large = share < 1f ? Noise(p / 16f, 256) : 0f;
             if (share > 0f)
-                large = MathHelper.Lerp(large, Pocket(on, p), share);
+                large = MathHelper.Lerp(large, Pocket(on, p), share) - 0.08f * share;
             return 0.62f * large + 0.38f * Noise(p / 4f, 1024);
         }
 
