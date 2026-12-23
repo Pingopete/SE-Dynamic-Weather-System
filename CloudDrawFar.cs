@@ -78,11 +78,11 @@ namespace WeatherSurfaces
         {
             private const int Slot = 9;                                     // (b9: the borders' numbers take it up after this, their own way)
             private const double Reach = 6500.0;                            // FarFlashReach
-            // No more of them at once than are over half the picture together: that is some thirty from two radii, sixteen from one and a half, and a few in a ship among the storms, where the two full lights
+            // No more of them at once than are over two fifths of the picture together: that is some thirty from two radii, a dozen from one and a half, and a few in a ship among the storms, where the two full lights
             // are too. The rest wait until one is over: each lasts a few tenths of a second. One so near that it alone is over more than that is drawn only while neither of the full lights is lit, and besides
             // the others. (It took all there was, and in a storm the lightning along the horizon went out each time.)
-            private const double PicturesMost = 0.5;
-            private const int BoltsMost = 4;
+            private const double PicturesMost = 0.4;
+            private const int BoltsMost = 2;
 
             [StructLayout(LayoutKind.Sequential)]
             private struct Numbers
