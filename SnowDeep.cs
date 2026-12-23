@@ -205,6 +205,8 @@ namespace WeatherSurfaces
                     return;
                 }
 
+                if (runs)
+                    Faults.Trip(Faults.Snow3D);
                 Device device = ShelterFeed.CurrentDevice();
                 if (device == null)
                     return;
@@ -231,7 +233,6 @@ namespace WeatherSurfaces
 
                 if (!Built() || !Visor.Camera(out Matrix view, out Matrix projection))
                     return;
-                Faults.Trip(Faults.Snow3D);
                 _held = true;
                 float seconds = _ticks == 0 ? 0f : (float)Math.Min((ticks - _ticks) / (double)System.Diagnostics.Stopwatch.Frequency, 0.1);
                 _ticks = ticks;

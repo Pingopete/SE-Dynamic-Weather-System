@@ -263,6 +263,33 @@ public static class WsFaultCheck
         sunField.SetValue(null, sunWas); darkField.SetValue(null, darkWas); showField.SetValue(null, showWas);
         Must(Written() == written, "with those put back, the settings file would be written exactly as at the start");
 
+        // ---- the 3D snow -------------------------------------------------------------------------------------------------
+        // (Its real work needs the game: tools\snow3d-whole-check.ps1 sees that an error in the prints leaves the sheet as it is.)
+        Say("the 3D snow, and the prints and drifts in it:");
+        Type snowDeep = plugin.GetType("WeatherSurfaces.SnowDeep", true);
+        MethodInfo snowFrame = Need(snowDeep.GetMethod("OnFrame", All), "SnowDeep.OnFrame"), snowUpdate = Need(snowDeep.GetMethod("Update", All), "SnowDeep.Update");
+        FieldInfo snowOn = _state.GetField("Snow3D", All);
+        object snowWas = snowOn.GetValue(null), snowPart = Part("Snow3D"), printsPart = Part("SnowPrints");
+        Need(snowDeep.GetField("_hooked", All), "SnowDeep._hooked").SetValue(null, true);
+        object[] noCamera = Blank(snowFrame);
+        snowOn.SetValue(null, false);
+        Fault(61, 99);
+        snowFrame.Invoke(null, noCamera);
+        snowUpdate.Invoke(null, null);
+        Must(!Stopped(snowPart) && GetSky("TestFaultTimes") == 99f, "switched off, its work is not entered");
+        Fault(0, 0);
+        snowOn.SetValue(null, true);
+        string writtenSnow = Written();
+        Ladder("3D snow", snowPart, 61, "Snow3D", writtenSnow, delegate { snowFrame.Invoke(null, noCamera); });
+        Ladder("Prints and drifts", printsPart, 62, "Snow3D", writtenSnow, delegate { snowUpdate.Invoke(null, null); });
+        Fault(62, 1);
+        snowUpdate.Invoke(null, null);
+        Must(Stopped(printsPart) && !Stopped(snowPart) && !Stopped(model) && !Stopped(sunShadow) && !Stopped(Part("GroundRecord")), "an error in the prints stops them alone");
+        Fault(0, 0);
+        RetryAll();
+        snowOn.SetValue(null, snowWas);
+        Must(Written() == written, "with that put back, the settings file would be written exactly as at the start");
+
         // ---- the light volume and the air grid, drawn ------------------------------------------------------------------
         if (hardware) SetSky("TestHardware", 1f);
         MethodInfo picture = Need(_sky.GetMethod("Picture", All), "Sky.Picture");
