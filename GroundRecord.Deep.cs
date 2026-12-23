@@ -52,7 +52,7 @@ namespace WeatherSurfaces
         /// </summary>
         internal static float Deepen(ref float water, float cover, float lies, float rains, float warmth, float fades, float days, float pace)
         {
-            float laid = lies * WaterAnHour * 24f * days * pace * Math.Max(1f - water / WaterMost, 0f);
+            float laid = Math.Max(WaterMost - water, 0f) * (1f - (float)Math.Exp(-lies * WaterAnHour * 24f * days * pace / WaterMost));
             float goes = (warmth > 0f ? MeltsADegree * warmth : 0f) + 0.3f * (float)Math.Exp(Math.Min(warmth, 0f) / 10f) + rains * WaterAnHour * 24f * pace * (0.2f + Math.Max(warmth, 0f) / 80f);
             water = Math.Max(water + laid - goes * days, 0f) * Goes(cover, fades);
             if (!(water > 1e-6f))

@@ -184,6 +184,20 @@ namespace WeatherSurfaces
                 for (frames = 0; frames < 30; frames++) { frame.Number++; SnowDeepLies.Step(device, c, frame); }
                 float[][] moved = Read(device, c, SnowDeepLies.View);
                 Expect("the camera moves on and the snow stays where it was", Math.Abs(moved[0][At(20f, 1f)] - lies[0][At(20f, 1f)]) < 1e-3f && moved[0][At(60f, -10f)] > 0.15f || moved[0][At(60f, -10f)] == lies[1][((60 & 255) + (-10 & 255) * 256) * 2]);
+                // A roof over a place, four metres up; one that has only just come down; and off again.
+                float[] Roofed(float stands)
+                {
+                    ShelterCheck.SnowRoof(device, c, frame, new Vector3(50f, 0f, 6f), stands);
+                    SnowDeepLies.TestAll();
+                    for (int n = 0; n < 40; n++) { frame.Number++; SnowDeepLies.Step(device, c, frame); }
+                    float[] now = Read(device, c, SnowDeepLies.View)[0];
+                    return new[] { now[At(50f, 0f)], now[At(58f, 0f)], now[At(50f, 8.5f)], now[At(42f, 0f)], now[At(63f, 0f)], now[At(50f, 13f)] };
+                }
+
+                float[] under = Roofed(1f), young = Roofed(0f);
+                Expect("none under a roof, all of it three metres outside", under[0] + under[1] + under[2] + under[3] == 0f && under[4] > 0.2f && under[5] > 0.2f, string.Join(" ", under.Select(v => F(100 * v))) + " cm");
+                Expect("a grid that is only passing takes none away", young.All(v => v > 0.2f), string.Join(" ", young.Select(v => F(100 * v))) + " cm");
+                FallShadow.Release();
                 Expect("the card is well", device.DeviceRemovedReason.Success);
                 SnowDeepLies.Release();
                 SnowDeepStubs.LetGo();
@@ -325,7 +339,7 @@ namespace WeatherSurfaces
                 double lat = 90.0 - (at / GroundRecord.Wide + 0.5) * 180.0 / GroundRecord.Tall;
                 var line = new StringBuilder("  " + one.Key + " (latitude " + F(lat, "0") + ", " + F(survey.Height[at], "0") + " m, peaks " + F(survey.Height[at] + survey.Relief[at], "0") + " m): ");
                 int skip = Math.Max(1, looks.Count / 16);
-                for (int n = 0; n < looks.Count; n += skip) line.Append(F(hours[n], "0")).Append("h ").Append(F(looks[n][0][at])).Append('/').Append(F(looks[n][1][at])).Append(" cm ").Append(F(looks[n][2][at], "0")).Append("°; ");
+                for (int n = 0; n < looks.Count; n += skip) line.Append(F(hours[n], "0")).Append("h ").Append(F(looks[n][0][at])).Append('/').Append(F(looks[n][1][at])).Append(" cm ").Append(F(looks[n][2][at], "0")).Append(" C; ");
                 say(line.ToString());
             }
 
@@ -382,6 +396,25 @@ namespace WeatherSurfaces
             }
 
             return told;
+        }
+    }
+}
+
+namespace WeatherSurfaces
+{
+    internal static unsafe partial class ShelterCheck
+    {
+        /// <summary>A roof of twenty metres by twenty over a place of the 3D snow's frame, for its check: handed to the card as the shared shadow. `stands`: for how long it has stood there, 0 to 1.</summary>
+        internal static void SnowRoof(Device device, DeviceContext context, SnowFrame frame, Vector3 at, float stands)
+        {
+            var world = MatrixD.CreateWorld(frame.Out(at), (Vector3D)frame.North, (Vector3D)frame.Up);
+            var dims = new Vector3I(8, 2, 8);
+            var roof = new Made { Name = "roof", World = world, Size = 2.5, Min = new Vector3I(-4, 0, -4), Dims = dims, Cells = new ulong[2 * dims.X * dims.Y * dims.Z] };
+            roof.Fill(new Vector3I(0, 1, 0), new Vector3I(7, 1, 7));
+            var blocks = new FallShadow.Blocks { Cells = roof.Cells, X = dims.X, Y = dims.Y, Z = dims.Z };
+            FallShadow.State state = StateOf(new[] { roof }, blocks, frame.Camera, -frame.Up * 8f);
+            state.Grids[0].Stands = stands;
+            FallShadow.Send(device, context, state);
         }
     }
 }
