@@ -24,11 +24,12 @@ public static class WsTestResolver {
     $plugin.GetType("WeatherSurfaces.Sky").GetField("TestGround", $any).SetValue($null, (Resolve-Path $Ground).Path)
     $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $any)
     $words = @("into=$One")
+    $apply.Invoke($null, @("newWeatherTrial", "1")) | Out-Null      # (newWeatherTrial=0 among the names: the weather from before it)
     foreach ($pair in ($Asked -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
         $k, $v = $pair -split "\s*=\s*", 2
         if ($k -eq "set") { foreach ($line in Get-Content $v) { $at = $line.IndexOf("="); if ($at -gt 0 -and -not $line.StartsWith("#")) { $apply.Invoke($null, @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())) | Out-Null } } }
         elseif ($k -like "AirRules.*") { $f = $plugin.GetType("WeatherSurfaces.AirRules").GetField($k.Substring(9), $any); if (-not $f) { throw "there is nothing called $k" }; $f.SetValue($null, [single]::Parse($v, $inv)) }
-        elseif ($k -cmatch "^(model|global)[A-Z]") { $apply.Invoke($null, @($k, $v)) | Out-Null }
+        elseif ($k -cmatch "^(model[A-Z]|newWeatherTrial$)") { $apply.Invoke($null, @($k, $v)) | Out-Null }
         else { $words += "$k=$v" }
     }
     if (-not ($words -match "^days=")) { $words += "days=$($Days.ToString($inv))" }

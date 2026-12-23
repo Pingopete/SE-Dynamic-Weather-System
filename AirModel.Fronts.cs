@@ -4,28 +4,22 @@ using static WeatherSurfaces.Globe;
 
 namespace WeatherSurfaces
 {
-    // Trials for the lows and their fronts (globe\causes\LOWS.md): each off at 0, and then the model is the joint design to the bit.
+    // The numbers of the lows and their fronts (docs-research/refactor/globe/causes/LOWS.md, and LOWS-CHALLENGE.md, which found the last of them).
     internal static partial class AirRules
     {
-        public static float TryGlide = 0f;                          // broad lift where the wind brings warmer air on: it slides up over the colder
-        public static float TryGlideSinks = 0f;                     // and sinking where it brings colder: the same law with its sign turned
-        public static float TryGlideBy = 20f, TryGlideWide = 0.5f;  // K a crossing that a place is warmed by the wind for half of it; over how many depths that is evened out
-        public static float TryGlideAhead = 0f;                     // depths: how far over the cold side of the line the layer it lifts (or lets down) lies. The cold air is a wedge, and what slides up it is the farther ahead the higher it is
-        public static float TryAloft = 0f;                          // share of the lows' own wind that the air higher up has too, and is carried round by
-        public static float TryHeld = 0f, TryHeldUp = 600f;         // s, at the stock depth: how long air that has been lifted as a whole layer stays up, and its cloud with it, after the lift has let go (sinking air takes it down sooner); it goes along with the wind that carries the clouds. And how long it takes to get up there
-        public static float TryFine = 0f;                           // fine rain out of such a sheet where it is lifted too little for steady rain
-        public static float TryFills = 0f;                          // how much fuller air gets by being lifted as a whole layer: it cools as it goes up, so by a share of what it holds (dry air stays dry)
-        public static float TryFillsFrom = 0.12f;                   // (from so much lift on: what is lifted less than that is mixed with the drier air round it as fast as it cools)
-        public static float TryGlideDries = 0f;                     // the same rising and sinking for the air higher up: it gets colder where warm air slides up under it, and warmer and drier where the wind brings colder air
+        public static float TryGlide = 0.85f;                       // broad lift where the wind brings warmer air on: it slides up over the colder
+        public static float TryGlideSinks = 2f;                     // and sinking where it brings colder: the same law with its sign turned
+        public static float TryGlideBy = 30f, TryGlideWide = 0.3f;  // K a crossing that a place is warmed by the wind for half of it; over how many depths that is evened out
+        public static float TryGlideAhead = 0.9f;                   // depths: how far over the cold side of the line the layer it lifts (or lets down) lies. The cold air is a wedge, and what slides up it is the farther ahead the higher it is
+        public static float TryHeld = 2400f, TryHeldUp = 600f;      // s, at the stock depth: how long air that has been lifted as a whole layer stays up, and its cloud with it, after the lift has let go (sinking air takes it down sooner); it goes along with the wind that carries the clouds. And how long it takes to get up there
         public static float TryHeldSinks = 6f;                      // how much sooner sinking air takes a lifted layer down
-        // (Found by the challenge of the above, globe\causes\LOWS-CHALLENGE.md. Each at 0 leaves it as it was.)
-        public static float TryLayerCalm = 0f;                      // how strongly air that would go on rising by itself refuses to rise as a layer: what lifts it there goes into heaps and towers with sinking air between them. Without it the standing lift of the belt at the equator lay there as a grey sheet
-        public static float TryHeldFronts = 0f;                     // share of the lift of air that merely runs together (without a slope of warmth to slide up on) that is not held as a raised layer
-        public static float TryFillsArid = 0.7f;                    // how much less lifted air fills over a desert than its own dryness makes it: a part of the old mask of the deserts, 0 for none
-        public static float TrySteerRound = 0f;                     // share of the wind higher up that a low goes by which is taken from the country round it and not from its middle, where the warm and the cold air it has itself wound up make a wind of their own to the pole
-        public static float TryAloftWarm = 0f;                      // 1: the lows' wind aloft carries the warmth up there too
-        public static float TryLineCools = 0f;                      // K that the air over a cold front's line is colder for being thrown up with the rest: whole layers go up there, and what goes up cools faster than the air round it does with height. (The coarse map of the air higher up, 3 km a cell, can not see so narrow a thing.)
-        public static float TryStalls = 0f;                         // how much of its way a low loses once the warm and the cold air that it lives between are wound up in it: the wind aloft it goes by is made by just that difference
+        public static float TryFine = 0.6f;                         // fine rain out of such a sheet where it is lifted too little for steady rain
+        public static float TryFills = 0.9f, TryFillsFrom = 0.2f;   // how much fuller air gets by being lifted as a whole layer: it cools as it goes up, so by a share of what it holds (dry air stays dry); and from so much lift on: what is lifted less than that is mixed with the drier air round it as fast as it cools
+        public static float TryFillsArid = 0f;                      // how much less lifted air fills over a desert than its own dryness makes it
+        public static float TryGlideDries = 4f;                     // the same rising and sinking for the air higher up: it gets colder where warm air slides up under it, and warmer and drier where the wind brings colder air
+        public static float TryLayerCalm = 6f;                      // how strongly air that would go on rising by itself refuses to rise as a layer: what lifts it there goes into heaps and towers with sinking air between them. Without it the standing lift of the belt at the equator lay there as a grey sheet
+        public static float TrySteerRound = 0.5f;                   // share of the wind higher up that a low goes by which is taken from the country round it and not from its middle, where the warm and the cold air it has itself wound up make a wind of their own to the pole
+        public static float TryStalls = 0.9f;                       // how much of its way a low loses once the warm and the cold air that it lives between are wound up in it: the wind aloft it goes by is made by just that difference
     }
 
     internal sealed unsafe partial class AirModel
@@ -34,7 +28,7 @@ namespace WeatherSurfaces
         public readonly float[] Glides = new float[N];
         /// <summary>How far the air has been lifted as a layer and is still up (0 to 1): what a front has lifted is carried on, and wound up, by the wind of the low.</summary>
         public readonly float[] Raised = new float[N];
-        private readonly float[] _glideC = new float[CN], _glideA = new float[CN], _lowE = new float[CN], _lowN = new float[CN];
+        private readonly float[] _glideC = new float[CN], _glideA = new float[CN];
 
         /// <summary>
         /// Warm air that comes on does not push the cold away: it slides up over it, slowly and over a wide country, and the farther ahead the higher. That is the grey shield ahead of a low, and
@@ -43,7 +37,7 @@ namespace WeatherSurfaces
         /// </summary>
         private void GlideUp()
         {
-            if (AirRules.TryGlide <= 0f && AirRules.TryGlideSinks <= 0f) { return; }
+            if (!By.New) return;
             float to = Crossing / R;
             Bands(cy =>
             {
@@ -77,20 +71,6 @@ namespace WeatherSurfaces
                 Array.Copy(_glideA, _glideC, CN);
             }
             Spread(_glideC, Glides);
-        }
-
-        // The wind of the lows by themselves, along the lines of pressure, on the coarse map: a grown low turns all the way up, and takes the air up there round with it. (The planet's own wind up there is told by the warmth: Pressure.)
-        private void LowsAloft()
-        {
-            Array.Clear(_lowE, 0, CN); Array.Clear(_lowN, 0, CN);
-            for (int y = 0; y < H; y++)
-                for (int x = 0; x < W; x++)
-                {
-                    int i = x + y * W; float fe = ForceE[i], fn = ForceN[i], f2 = fe * fe + fn * fn; if (f2 < 1e-12f) continue;
-                    float f = Turn[i], r = AirRules.RubCloud * (AirRules.Rub + AirRules.RubMore * 8f), den = 0.0625f * By.Wind / (r * r + f * f + 1e-9f); int ci = (y >> 2) * CW + (x >> 2);
-                    _lowE[ci] -= f * fn * den; _lowN[ci] += f * fe * den;
-                }
-            for (int i = 0; i < CN; i++) { float cap = 1f / (float)Math.Sqrt(1f + (_lowE[i] * _lowE[i] + _lowN[i] * _lowN[i]) * (1f / 3600f)); _lowE[i] *= cap; _lowN[i] *= cap; }
         }
     }
 }

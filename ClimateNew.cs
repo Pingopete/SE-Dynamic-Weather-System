@@ -60,6 +60,7 @@ namespace WeatherSurfaces
             public void Step()
             {
                 _model._air.Advance();
+                _model.StormsTake(_model._air);
                 _model._clock = _model._air.Clock;
             }
 

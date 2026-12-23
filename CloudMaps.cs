@@ -669,7 +669,7 @@ namespace WeatherSurfaces
             Nest[0] = new Vector4(view.LowGround, _half, Levels - 1, Texels);
             Nest[1] = new Vector4(view.Depth, _baseRef, big, CloudLooks.On ? 1f : 0f);
             Nest[2] = new Vector4(one, two, inTwo, _outward);
-            Nest[3] = new Vector4(0.025f / big * use.WxCloudSolid, 0.12f, use.WxShowLooks ? 1f : 0f, (float)MathHelper.Clamp(_clock - before, 0.0, 600.0));
+            Nest[3] = new Vector4(0.025f / big * (WeatherMap.ShowsNew ? use.WxCloudSolid : 1f), 0.12f * use.WxHighSolid, use.WxShowLooks ? 1f : 0f, (float)MathHelper.Clamp(_clock - before, 0.0, 600.0));
             for (int k = 0; k < SetMost; k++)
             {
                 ref Square q = ref Squares[Math.Min(k, Levels - 1)];
@@ -696,7 +696,7 @@ namespace WeatherSurfaces
 
             Nest[37] = new Vector4(even, FineSquares, 0f, 0f);
             Turns(_clock, VeilRound, 0.35f, out one, out two, out inTwo);
-            Nest[44] = new Vector4(one, two, inTwo, 0f);
+            Nest[44] = new Vector4(one, two, inTwo, WeatherMap.ShowsNew ? 1f : 0f);
 
             Nest[37].W = CloudLooks.Cell;
             CloudLooks.PutHigh(Nest, 45, big);

@@ -16,15 +16,15 @@ if ($One) {
 }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
-$short = @{ moisture = "globalMoisture"; rain = "modelRain"; wind = "globalWind"; heat = "globalWarmth"; high = "modelHigh"; dust = "modelDust"; spin = "globalSpin"; rising = "modelRising"; instability = "modelInstability"; lid = "modelLid"
-    lows = "globalLows"; lowsize = "globalLowSize"; lowstrength = "globalLowStrength"; size = "globalCloudSize"; life = "globalCloudLife"; depth = "globalWeatherDepth" }
+$short = @{ new = "newWeatherTrial"; moisture = "modelMoisture"; rain = "modelRain"; wind = "modelWind"; heat = "modelHeat"; high = "modelHigh"; dust = "modelDust"; spin = "modelSpin"; rising = "modelRising"; instability = "modelInstability"; lid = "modelLid"
+    lows = "modelLowsLikely"; lowsize = "modelLowsSize"; lowstrength = "modelLowsStrength"; size = "wxCellSize"; life = "wxCellLife"; depth = "weatherDepth" }
 $lines = @(); if ($File) { $lines += Get-Content $File }; if ($Runs) { $lines += $Runs -split ";" }
 $used = Join-Path $Out ("plugin-" + (Get-Date).ToString("MMdd-HHmmss") + ".dll"); Copy-Item $PluginDll $used
 $queue = New-Object Collections.Generic.Queue[object]
 foreach ($line in $lines) {
     $line = ($line -replace "#.*$", "").Trim(); if (-not $line) { continue }
     $name, $what = $line -split ":", 2; $name = $name.Trim()
-    $set = @("# $line"); foreach ($pair in ("$what" -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) { $k, $v = $pair -split "\s*=\s*"; $key = if ($short.ContainsKey($k)) { $short[$k] } else { $k }; $set += "$key=$v" }
+    $set = @("# $line", "newWeatherTrial=1"); foreach ($pair in ("$what" -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) { $k, $v = $pair -split "\s*=\s*"; $key = if ($short.ContainsKey($k)) { $short[$k] } else { $k }; $set += "$key=$v" }
     foreach ($n in ($Seeds -split ",")) {
         $into = Join-Path $Out "$name.s$n"
         if ((Test-Path (Join-Path $into "books.txt")) -and -not $Again) { continue }

@@ -35,7 +35,8 @@ namespace WeatherSurfaces
             public long Key;
             public ulong Seed;
             public double Clock;                    // the moment it is of
-            public float Low, Depth, Size, Life, Rains, Breaks, Storms;      // (Rains, Breaks, Storms: the owner's "Rain and snow" and "Broken tops" and what "Thunderstorms" comes to, which the cells go by: CellRule)
+            public float Low, Depth, Size, Life, Rains, Breaks;      // (Rains, Breaks: the owner's "Rain and snow" and "Broken tops", which the cells go by: CellRule)
+            public bool New;
             public int Showers;                     // how many cells rain
 
             internal bool SamePlace(ConditionsView view) => Key == view.Key && Seed == view.Seed && Low == view.LowGround;
@@ -83,7 +84,7 @@ namespace WeatherSurfaces
                 }
 
                 Map now = _now;
-                if (now != null && now.SamePlace(view) && now.Depth == view.Depth && now.Rains == Resolved.Now.ModelRain && now.Breaks == Resolved.Now.ModelBreaks && now.Storms == CellRule.StormsOf(Resolved.Now.ModelInstability) && now.Clock == Moment(view.Clock) || since < (view.LowGround > 250000f ? 2.0 : 1.0))
+                if (now != null && now.SamePlace(view) && now.Depth == view.Depth && now.Rains == Resolved.Now.ModelRain && now.Breaks == Resolved.Now.ModelBreaks && now.New == WeatherMap.ShowsNew && now.Clock == Moment(view.Clock) || since < (view.LowGround > 250000f ? 2.0 : 1.0))
                     return;
             }
 
@@ -160,7 +161,7 @@ namespace WeatherSurfaces
                 {
                     Key = view.Key, Seed = view.Seed, Clock = Moment(view.Clock), Low = view.LowGround, Depth = view.Depth,
                     // (As CloudCells.Step has them.)
-                    Size = MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), Life = MathHelper.Clamp(use.WxCellLife, 0.1f, 10f), Rains = use.ModelRain, Breaks = use.ModelBreaks, Storms = CellRule.StormsOf(use.ModelInstability),
+                    Size = MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), Life = MathHelper.Clamp(use.WxCellLife, 0.1f, 10f), Rains = use.ModelRain, Breaks = use.ModelBreaks, New = WeatherMap.ShowsNew,
                 };
                 // (Taken to hand once: Clear can let go of them while this is at work.)
                 Map was = _ruleFor;
@@ -173,8 +174,8 @@ namespace WeatherSurfaces
 
                 if (rule.Rains != made.Rains || rule.Breaks != made.Breaks)
                     _rule = rule = rule.Raining(made.Rains, made.Breaks);
-                if (rule.Storms != made.Storms)
-                    _rule = rule = rule.Storming(made.Storms);
+                if (rule.New != made.New)
+                    _rule = rule = rule.As(made.New);
                 CellField field = _field ?? new CellField();
                 CellSet set = _set ?? new CellSet();
                 _field = field;

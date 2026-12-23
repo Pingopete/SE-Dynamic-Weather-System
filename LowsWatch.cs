@@ -221,11 +221,11 @@ namespace WeatherSurfaces
         private static CellRule SatRuleL(ConditionsView view)
         {
             Resolved use = Resolved.Now;
-            var rule = new CellRule(view.LowGround, view.Depth, (uint)(view.Seed ^ (view.Seed >> 32)), MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), MathHelper.Clamp(use.WxCellLife, 0.1f, 10f)).Raining(use.ModelRain);
+            var rule = new CellRule(view.LowGround, view.Depth, (uint)(view.Seed ^ (view.Seed >> 32)), MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), MathHelper.Clamp(use.WxCellLife, 0.1f, 10f)).Raining(use.ModelRain, use.ModelBreaks);
 #if WS_OLD_MODEL
             return rule;
 #else
-            return rule.Storming(CellRule.StormsOf(use.ModelInstability));
+            return rule;
 #endif
         }
     }

@@ -33,7 +33,7 @@ namespace WeatherSurfaces
             using (ConditionsView view = Conditions.Take())
             {
                 Resolved use = Resolved.Now;
-                rule = new CellRule(view.LowGround, view.Depth, (uint)(view.Seed ^ (view.Seed >> 32)), MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), MathHelper.Clamp(use.WxCellLife, 0.1f, 10f)).Raining(use.ModelRain).Storming(CellRule.StormsOf(use.ModelInstability));
+                rule = new CellRule(view.LowGround, view.Depth, (uint)(view.Seed ^ (view.Seed >> 32)), MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), MathHelper.Clamp(use.WxCellLife, 0.1f, 10f)).Raining(use.ModelRain, use.ModelBreaks);
             }
             var field = new CellField(); var set = new CellSet(); float[] reach = { 1e-3f, 1e6f, 1e6f };
             var lows = new StringBuilder("look,born,x,y,z,size,blows,turns,age,moist\n"); var storms = new StringBuilder("look,key,x,y,z,radius,charge,rain,kind\n");

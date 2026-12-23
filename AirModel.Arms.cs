@@ -26,7 +26,9 @@ namespace WeatherSurfaces
 
             // What the air itself has of arms, bands and lumps, against the country round it.
             // (What is evened out over kilometres is done on the coarse map: it is some thirty times as quick.)
-            Mean(Steady, _armC); Smooth(_armC, CW, CH, CCos, 0.45f * room, 2); Spread(_armC, _shield);
+            // (The shield is the steady rain of the lows, and not what air blown up a slope sheds: with that in it every mountain kept its sky closed.)
+            for (int i = 0; i < N; i++) _scratch[i] = Steady[i] - Slopes[i];
+            Mean(_scratch, _armC); Smooth(_armC, CW, CH, CCos, 0.45f * room, 2); Spread(_armC, _shield);
             for (int i = 0; i < N; i++) _own[i] = AirRules.OwnFull * Math.Min(TopFull[i], 1.3f) + AirRules.OwnRain * Steady[i] + AirRules.OwnRises * Math.Min(Rises[i], 1.5f);
             Smooth(_own, W, H, Cos, Math.Max(0.12f * room, 0.8f * Step), 1);       // (the ground stands in it, cell by cell)
             Mean(_own, _armC); Smooth(_armC, CW, CH, CCos, 0.55f * room, 2); Spread(_armC, _scratch);
@@ -39,7 +41,8 @@ namespace WeatherSurfaces
                 ref Low low = ref Lows[n];
                 float size = low.Size * Sizes, grown = Ease(0f, 1f, low.Grown), blows = low.Want * grown * By.LowsStrength;
                 // (One that is born strong, with the lows' strength turned up, has none yet either: they came at a stroke.)
-                float strong = Ease(4f, 11f, blows) * Ease(0f, 0.15f, low.Turns) * Ease(1.8f, 3.2f, size / Step) * Math.Min(arms, 1f);
+                // (A wave of the trades, which lives on rain, blows some 7 m/s and has none: only a real cyclone of the warm seas does.)
+                float strong = Ease(4f + 5f * low.Moist, 11f + 5f * low.Moist, blows) * Ease(0f, 0.15f, low.Turns) * Ease(1.8f, 3.2f, size / Step) * Math.Min(arms, 1f);
                 if (strong <= 0f) continue;
                 ref ArmsOf a = ref of[count++];
                 a.At = low.At; Axes(low.At, out a.East, out a.North); a.Size = size; a.Strong = strong; a.Turns = low.Turns; a.Dir = -low.Way;
@@ -134,7 +137,7 @@ namespace WeatherSurfaces
             // With the owner's control over 1 the arms have the say altogether.)
             float over = MathHelper.Clamp(By.Arms - 1f, 0f, 1f), yields = AirRules.OwnYields * (1f + (1f / Math.Max(AirRules.OwnYields, 1e-3f) - 1f) * over);
             float D = Depth, of = _armOf[i], arm = MathHelper.Clamp(_arm[i] * of + _own[i] * (1f - yields * _armHas[i]), -1f, 1.4f), breaks = MathHelper.Clamp(By.Breaks, 0f, 2f), eye = _eye[i];
-            float shield = Math.Max(Sat(2.5f * c.Steady), Ease(0.06f, 0.30f, _shield[i]));
+            float shield = Math.Max(Sat(2.5f * Math.Max(c.Steady - Slopes[i] * By.Rain, 0f)), Ease(0.06f, 0.30f, _shield[i]));
             if (of > 0f)
             {
                 float keep = of * (1f - AirRules.ShieldHolds * shield), low = MathHelper.Clamp(c.Low, 1e-4f, 0.9985f);

@@ -151,7 +151,7 @@ namespace WeatherSurfaces
             float natural = 0f;
             for (int k = 0; k < 3; k++)
             {
-                float wide = Math.Min(Wide(High(k, rising * Middling[k], lid, room, CellRule.Goes(unstable, CellRule.StormsNow))), 0.45f * Spacing[k]) / Spacing[k];
+                float wide = Math.Min(Wide(High(k, rising * Middling[k], lid, room, unstable)), 0.45f * Spacing[k]) / Spacing[k];
                 natural += 3.1416f * 0.42f * wide * wide;
             }
 
@@ -160,14 +160,8 @@ namespace WeatherSurfaces
             float active = 1f - (float)Math.Exp(-1.6f * asked), swollen = Math.Min((float)Math.Sqrt(Math.Max(asked / Math.Max(active, 0.05f), 1f)), 1.35f);
             float edge = active * 1.24f - 0.12f, ice = (c.Base - c.Freeze) / depth;
 
-            // (Few of the cells that could become a storm do: CellRule.Few.cs. So each is taken twice over, once as one of those and once as one of the others.)
             double rain = 0.0, storms = 0.0, flashes = 0.0;
-            float few = CellRule.StormsNow;
-            for (int does = 0; does < 2; does++)
-            {
-                float part = does == 1 ? few : 1f - few, goes = CellRule.Goes(unstable, does);
-                if (part <= 0f)
-                    continue;
+            bool isNew = WeatherMap.ShowsNew;
             for (int k = 1; k < 3; k++)     // (the small ones never get high enough to rain)
             {
                 float perPatch = 1f / (Spacing[k] * Spacing[k]), widest = 0.45f * Spacing[k];
@@ -181,13 +175,13 @@ namespace WeatherSurfaces
                         if (kept <= 0f)
                             continue;
 
-                        float keep = Keep[s], strength = drawn * (0.5f + 0.5f * keep), high = High(k, strength, lid, room, goes);
+                        float keep = Keep[s], strength = drawn * (0.5f + 0.5f * keep), high = High(k, strength, lid, room, unstable);
                         float tall = high * (0.4f + 0.6f * keep);
                         if (tall < rainsFrom)
                             continue;
 
                         float radius = Math.Min(Wide(high), widest) * swollen * (float)Math.Sqrt(keep);
-                        double counts = (double)part * BellShare[b] * kept * (AgeTo - AgeFrom) / Ages * perPatch;
+                        double counts = (double)BellShare[b] * kept * (AgeTo - AgeFrom) / Ages * perPatch;
                         for (int a = 0; a < Ages; a++)
                         {
                             float stands = tall * Grown[a], across = radius * Widened[a];
@@ -197,9 +191,9 @@ namespace WeatherSurfaces
 
                             // (It must stand well over its base and over the freezing height, tower clear of the lid with the height it has climbed itself,
                             // and have a good part of it in the cold. A freezing height under the base helps it no further than one at the base.)
-                            if (does == 0)
-                                continue;
-                            float charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f) * CellRule.GoesOn(unstable) * CellRule.Flashes(AgeFrom + (AgeTo - AgeFrom) * (a + 0.5f) / Ages);
+                            float charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f) * CellRule.GoesOn(unstable);
+                            if (isNew)
+                                charge *= CellRule.Flashes(AgeFrom + (AgeTo - AgeFrom) * (a + 0.5f) / Ages);
                             charge *= charge;
                             if (charge < LeastCharge)
                                 continue;
@@ -208,7 +202,6 @@ namespace WeatherSurfaces
                         }
                     }
                 }
-            }
             }
 
             odds.Rain = (float)Math.Min(rain, 1.0);
@@ -221,7 +214,7 @@ namespace WeatherSurfaces
         public static float Ordinary(ref Condition c, float depth)
         {
             float lid = Math.Max((c.Lid - c.Base) / depth, 0.02f), room = Math.Max((c.Top - c.Base) / depth, lid);
-            return High(1, Math.Max(c.Rising, Still) * Middling[1], lid, room, CellRule.Goes(Math.Max(c.Unstable, 0f), CellRule.StormsNow));
+            return High(1, Math.Max(c.Rising, Still) * Middling[1], lid, room, Math.Max(c.Unstable, 0f));
         }
 
         /// <summary>How charged the strong ones among the large cells get here, 0 to 1: the one in twenty that is strongest, at its best. A quick question, for many places at once.</summary>
@@ -308,7 +301,10 @@ namespace WeatherSurfaces
         /// <summary>How high the low cloud stands where it fills the sky, metres over the low ground, floor and towers together (CellRule.BodyTop).</summary>
         public static float SheetTop(ref Condition c)
         {
-            return c.Base + Math.Max(0.86f * Math.Max(c.Lid - c.Base, 0f), c.Deck);
+            float lid = 0.86f * Math.Max(c.Lid - c.Base, 0f);
+            if (WeatherMap.ShowsNew)
+                return c.Base + Math.Max(lid, c.Deck);
+            return c.Base + lid + (Math.Max(lid, 0.88f * c.Deck) - lid) * MathHelper.Clamp(c.Layered, 0f, 1f);
         }
 
         /// <summary>How much of the sky the high sheet hides: a thin one lets the sun and the blue through and is hardly cloud to whoever stands under it.</summary>

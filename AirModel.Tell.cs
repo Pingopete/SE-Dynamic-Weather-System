@@ -152,6 +152,7 @@ namespace WeatherSurfaces
         /// <summary>The weather as everything else is told of it: every number of every cell, from what the last step found.</summary>
         public void Tell(Condition[] cells)
         {
+            if (!By.New) { TellBefore(cells); return; }
             Spread(CSteerE, _upE, windComponent: true);
             Spread(CSteerN, _upN, windComponent: true);
             Dips(); Level(); Arms();

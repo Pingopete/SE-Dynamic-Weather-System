@@ -9,25 +9,6 @@ using static WeatherSurfaces.Globe;
 
 namespace WeatherSurfaces
 {
-    // Trials: each 0 or 1 as said is the model as it is. Only in the plain form of the sums (Plain).
-    internal static partial class AirRules
-    {
-        public static float TryDampLow = 0f;        // share of the low wind itself, with what flows across the belts, in what carries the water (0: the air mass's wind, as warmth)
-        public static float TryRelease = 0f;        // K of warmth the pressure at the ground feels for rain over the whole of a place
-        public static float TryReleaseLasts = 0f;   // crossings that the warmth of rain lasts in the air (0: it is gone with the rain), while the low wind carries it on
-        public static float TryReleaseWide = 0.08f; // radians it is evened over
-        public static float TryArid = 1f;           // times the deserts' own dryness and sinking
-        public static float TryFlatTropics = 0f;    // share of the way to the first clear belt where the air higher up can keep half of its slope of warmth (0: everywhere all of it, so that high cloud and lows of the hot lands go east against the trades)
-        public static float TryLowSteer = 0f;       // how far a low that lives on rain goes with the low wind round it and not with the wind higher up (0: all lows go with that)
-        public static float TrySlope = 1f;          // how much the lift and the sinking on slopes count (1: 1.5 m/s of rise is all there is)
-        public static float TryThins = 0f;          // how far the water of the low air thins out with the height of the land as the air's own coldness has it (0: air over high land holds as much as low down, and is the fuller for the cold)
-        public static float TryConvWets = 0f;       // share of what runs together that stays in the low air as water
-        public static float TryHighTells = 0f;      // fullness at the top of the stirred air for each 1 of fullness higher up
-        public static float TryRainDries = 1f;      // times the rain that a place's rain takes from the air
-        public static float TryMoistBorn = 0.5f, TryMoistSize = 0.6f, TryMoistWind = 1.35f; // lows that damp warm air bears: how readily, how large, how strong
-        public static float TrySoil = 0.6f, TrySoilDries = 1f; // how far wet ground gives water as open water does; and how fast it dries, times
-    }
-
     // THE GROUND AND THE WINDS (docs-research/refactor/globe/causes): counters in the model, and a run that writes them out. Test code: nothing in the game asks for it. With Spent null the model does nothing of it.
     internal sealed unsafe partial class AirModel
     {
@@ -36,7 +17,7 @@ namespace WeatherSurfaces
         public float[][] Spent; public double[,,] SpentHour; public double[,] SpentArea;
         public static readonly string[] HighNames = { "carried", "heaps bring", "broad lift brings", "dries of itself", "rain takes", "sinking dries" };
         public float[][] SpentHigh; private float[] _dampWas, _highWas; private readonly float[] _heapsUp = new float[CN];
-        private int[] _hourOf; public readonly float[] Thins = new float[N];
+        private int[] _hourOf;
         public void Counts()
         {
             Spent = SpentNames.Select(n => new float[N]).ToArray(); SpentHour = new double[SpentNames.Length, 36, 24]; SpentArea = new double[36, 24];
@@ -51,44 +32,6 @@ namespace WeatherSurfaces
                 for (int y = 0; y < H; y++) _hourOf[x + y * W] = k;
             }
             for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) SpentArea[y * 36 / H, _hourOf[x + y * W]] += Cos[y];
-        }
-        // ---- trials
-        private readonly float[] _released = new float[CN], _held = new float[CN], _held2 = new float[CN], _goesE = new float[CN], _goesN = new float[CN];
-        private float[] _dampE, _dampN, _dampX, _dampY;
-        private bool Release()
-        {
-            if (AirRules.TryRelease == 0f) return false;
-            double all = 0.0, area = 0.0;
-            if (AirRules.TryReleaseLasts <= 0f) for (int i = 0; i < CN; i++) _released[i] = Math.Min(CRain[i], 1f);
-            else
-            {
-                Mean(CarryE, _goesE); Mean(CarryN, _goesN);
-                float take = 1f - (float)Math.Exp(-Dt / (AirRules.TryReleaseLasts * Crossing)), per = Dt / R;
-                for (int y = 0; y < CH; y++)
-                    for (int x = 0; x < CW; x++)
-                    {
-                        int i = x + y * CW; Vector3 n = CWay(x, y);
-                        Vector3 e = new Vector3(-CSinLon[x], 0f, CCosLon[x]), u = new Vector3(-CSin[y] * CCosLon[x], CCos[y], -CSin[y] * CSinLon[x]);
-                        Place(Vector3.Normalize(n - (e * _goesE[i] + u * _goesN[i]) * per), CW, CH, out float px, out float py);
-                        _held2[i] = At(_held, CW, CH, px, py); _held2[i] += (Math.Min(CRain[i], 1f) - _held2[i]) * take;
-                    }
-                Array.Copy(_held2, _held, CN); Array.Copy(_held, _released, CN);
-            }
-            Smooth(_released, CW, CH, CCos, AirRules.TryReleaseWide, 2);
-            for (int i = 0; i < CN; i++) { all += _released[i] * CCos[i / CW]; area += CCos[i / CW]; }
-            for (int i = 0; i < CN; i++) _released[i] = AirRules.TryRelease * (_released[i] - (float)(all / area));
-            return true;
-        }
-        private void DampLow(float back, int cy)
-        {
-            if (cy == 0 || _dampE == null)
-                lock (_released)
-                    if (_dampE == null) { _dampE = new float[N]; _dampN = new float[N]; _dampX = new float[N]; _dampY = new float[N]; }
-            float s = AirRules.TryDampLow;
-            // (Threads = 1 in the trials: the first band makes the wind of all of them.)
-            if (cy == 0) for (int i = 0; i < N; i++) { _dampE[i] = CarryE[i] * (1f - s) + (0.5f * GroundE[i] + 0.5f * CloudE[i]) * s; _dampN[i] = CarryN[i] * (1f - s) + (0.5f * GroundN[i] + 0.5f * CloudN[i]) * s; }
-            Carry.Paths(_dampE, _dampN, R, back, _dampX, _dampY, cy * 4, cy * 4 + 4);
-            Carry.Cubic(DampKept, Damp, _dampX, _dampY, cy * 4, cy * 4 + 4);
         }
         private void Spend(int k, int i, float v) { Spent[k][i] += v; int y = i / W; SpentHour[k, y * 36 / H, _hourOf[i]] += v * Cos[y]; }
     }

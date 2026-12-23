@@ -30,7 +30,7 @@ namespace WeatherSurfaces
         public static float Steer = 0.45f;                          // lows go at this share of the wind higher up
         public static float TurnLeast = 1.2e-3f;                    // /s: the turning a low's own wind has at the least, where the planet spins
         // lows
-        public static float LowSize = 0.055f, LowSpread = 0.38f;    // radians from its middle to its strongest wind, and how unequal they are
+        public static float LowSize = 0.0935f, LowSpread = 0.38f;   // radians from its middle to its strongest wind, and how unequal they are
         public static float LowWind = 15f, LowWindSpread = 0.35f;   // m/s, strongest wind of a middling low when grown
         public static float Births = 30f;                           // lows born in a crossing over the whole planet, if all of it were as ready as a middling front
         public static float LowReach = 4.5f;                        // how far its wind goes, in sizes
@@ -50,17 +50,16 @@ namespace WeatherSurfaces
         // the air above
         // K: how much colder than the air mass under it the air above would be by itself, over cold ground, and how much more over the hottest. Under 0 it lies warmer: that is the lid which most days
         // have in a temperate or cold country, so that low air wants more than its own warmth, a front or a wet hot day, to break through. (At 1.5 and 6 it thundered on 62 of 100 days there.)
-        // (13 over the hottest and not 10.5: the low air of the hot lands was worth less than nothing against the air above it, on the mean of a day, so the towers there stopped half way up. At 14 thunder was heard in 28 of 100 hours at the equator. At 11.5 fewer towers carry the low air's water up, and the nights there close over twice as often.)
-        public static float HighCools = -7f, HighCoolsWarm = 13f;
+        // (The number the count of storms hangs on most: at 9, 10, 11 over the hottest it thunders near the equator for 2.5, 4.9, 7.9 % of the time.)
+        public static float HighCools = -7f, HighCoolsWarm = 10.5f;
         public static float HighSinks = 7f, HighLifts = 3f;         // K: how much warmer air that sinks broadly gets it, and how much colder air that is lifted
-        public static float HighWarms = 90f;                        // K a crossing that showers over the whole of a place would warm it
         public static float HighDries = 1f;                      // share a crossing in which it dries of itself
         // water
         public static float WetAt15 = 9f, WetSteep = 0.05f;         // g/kg that fills air of 15 C, and how much steeper for each K
-        public static float GivesOff = 0.36f;                        // crossings for open water to fill the air over it
+        public static float GivesOff = 0.5f;                         // crossings for open water to fill the air over it
         public static float GivesDark = 1.05f, GivesSun = 0.1f;      // how fast that goes without sun, and how much faster in full sun (warm air takes up more by itself: it goes by what would fill air as warm as the ground)
-        public static float Dries = 0.42f;                           // share a crossing of the low water lost by stirring in the air above, by full heating
-        public static float HighLandFrom = 10f, HighLandDries = 0.25f;  // K colder: land that is higher than that stands up into that drier air. How much more of it is lost there, for each K beyond: without it such land lies in cloud for good
+        public static float Dries = 0.3f;                            // share a crossing of the low water lost by stirring in the air above, by full heating
+        public static float HighLandFrom = 10f, HighLandDries = 0f;  // K colder: land that is higher than that stands up into that drier air, and how much more of it is lost there, for each K beyond. (0: the low air thins out with height, TryThins, and that keeps such land from lying in cloud for good.)
         public static float Scale = 2500f;                          // m: height of the cloud base over ground with quite dry air, on the stock depth
         public static float CloudFrom = 0.61f, CloudFull = 0.89f;    // fullness at the top of the stirred air where cloud begins, and where it closes
         public static float DryEats = -0.5f, DampFeeds = 2.4f;      // an instability under upper air of a fullness h counts so much: DryEats + DampFeeds x h, none under 0 (dry air up there eats what rises through it)
@@ -76,38 +75,26 @@ namespace WeatherSurfaces
         public static float LidMoist = 4f;                          // and so much more again where the air round the cloud is moist (fully where Condition.Dry is 0.3 and under, none from 0.5, and none over a desert): dry air mixed into a heap from above stops it, moist air lets it grow on, high enough to shower
         // storms by the hour
         public static float NightKept = 0.6f;                       // share of the ground's cooling at night that the air a storm feeds on does not have: only what lies on the ground cools so far, and the day's air keeps over it
-        public static float StormsKeep = 0.7f;                      // rising air that is left where the air goes on by itself (CellRule.GoesOn), when no sun stirs it: storms go on into the night
         public static float StirsLag = 0.8f, StirsDeep = 3.3f;      // how much of the rising air over sunny ground goes by how high the air is stirred by now (1/StirsDeep of the depth for all of it): so heaps are strongest some hours after noon
         public static float CellRides = 1f;                         // ordinary lives: how far from the middle of its life a cell's way with the wind is reckoned at the most (CellRule.Rides)
-        // few storms (CellRule.Few.cs)
-        public static float StormsFew = 0.4f;                       // of the cells that could go through the lid and flash, how many do, with Thunderstorms at 1 (at 3: all of them)
-        public static float StormsElse = 0.2f;                      // the share of the instability above the lid that the others get: they stay heaps, some with a shower
-        public static float StormsMore = 0.25f;                     // how much more the low air is worth for each 1 of Thunderstorms over 1
         public static float FlashFrom = 0.5f, FlashTo = 0.68f;      // share of a storm's life at which its lightning begins to go, and is gone: its rain has choked what rose into it
-        // (trials of the water of the air higher up: at these values the model is as it was)
+        // the water of the air higher up
         public static float TryHighGo = 0.6f;                       // share of the wind up there that carries that air
-        public static float TryBack = 0f;                           // how much of what flows across the lines of pressure low down comes back higher up and carries that air
-        public static float TryBackLows = 0f;                       // the same with the lows' own inflow in it
-        public static float TryKeen = 0f;                           // 1: that air is read off a smooth curve when it is carried (cubic, held between its neighbours) and so is not smeared out
-        public static float TryEvery = 1f;                          // it is carried once in so many steps
-        public static float TryFreeze = 0f;                         // how much of the water itself, not of the fullness, is what is carried: air that gets into colder country fills up
-        public static float TryHighFrom = 0.45f, TryHighFull = 1f;   // fullness from which there is high cloud, and where it closes
+        public static float TryBack = 1f;                           // how much of what flows across the lines of pressure low down comes back higher up and carries that air
+        public static float TryEvery = 4f;                          // it is carried once in so many steps
+        public static float TryHighFrom = 0.3f, TryHighFull = 1f;   // fullness from which there is high cloud, and where it closes
         public static float TryHighLift = 4f, TryHighTo = 1.15f, TryHighRest = 0.25f, TryHighRain = 1.2f, TryHighSink = 0.8f;
-        public static float TryGets = 0f;                           // share of the water the low air loses by stirring that the air higher up gets
-        // (trials of the low water and the low sheets)
-        public static float TryClimbs = 0.25f;                      // how much of the broad lift is air blown up a slope
-        public static float TrySlopeRain = 0f;                      // how much of the water that air blown up a slope can no longer hold falls there
-        public static float TryVents = 0.5f;                        // water that the heaps take up out of the low air
-        public static float TrySource = 0f;                         // 1: the control Moisture says how much water the ground has to give, and not how full it can fill the air
-        public static float TryHighRoot = 0f;                       // 1: how much of the sky the high cloud hides goes by the usual rule for cloud in air that is not equally full everywhere, 1 - root((1 - h) / (1 - from)), and not by an S curve
-        public static float TryBackWarm = 1f;                       // the warmth up there goes with that return flow too (0: what the flow brings and what its sinking and rising do to the warmth cancel out)
-        public static float TrySlopeShown = 0f;                     // over 0: what of that rain of the slopes goes over this much is told as steady rain too
-        public static float TryPlain = 0f;                          // (trial: the plain form only, for what has not been put into the wide one)
+        public static float TryRestBy = 0.6f;                       // what it dries towards goes by how full the planet's low air is on the mean, and is all of TryHighRest where that is so full
+        public static float TryLevel = 0.3f, TryWave = 40f;         // radians: how far round waves even out its warmth where the planet turns the air little; and how fast those go, m/s on the stock radius (on another they go by the radius, as the winds' belts do)
+        // the low water and the low sheets
+        public static float TryThins = 0.6f;                        // how far the water of the low air thins out with the height of the land as the air's own coldness has it (0: air over high land holds as much as low down, and is the fuller for the cold)
+        public static float TrySlopeRain = 0.5f;                    // how much of the water that air blown up a slope can no longer hold falls there
+        public static float TrySlopeShown = 0.3f;                   // what of that rain goes over this much is told as steady rain too
         // anvils
         public static float AnvilFrom = 0.55f;                      // share of the room under the top of the weather from which a tower through its lid begins to spread
         public static float AnvilBegins = 1.2f, AnvilSpreads = 0.6f, AnvilStretch = 4f; // half-widths of its tower that it begins with, and that it grows by while that stands; and how much longer it gets down the wind for each of its lean
         // rain
-        public static float SteadyFrom = 0.21f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
+        public static float SteadyFrom = 0.3f, SteadyBy = 2.2f;    // broad lift where steady rain begins, and how fast it comes to full
         public static float DrizzleFrom = 0.9f;                     // fullness at the top of the stirred air where a sheet begins to drizzle
         public static float DrizzleClosed = 0.85f;                  // cover from which a sheet is closed enough to drizzle: what the sun has broken up into heaps does not
         // fronts
@@ -118,38 +105,21 @@ namespace WeatherSurfaces
         public static float FrontLifts = 1.8f;                      // rising air before a strong cold front, on top of what any front gives
         public static float FrontRaises = 0.04f;                    // depths that the lid is raised there for each g/kg the air holds: heaps under it get high enough to rain. It is the lid alone that rises, not the stirred layer: that keeps for an hour and more, and left grey drizzle behind every front on a long day
         public static float FrontFeeds = 5f;                        // K that low air is worth more there for each g/kg it holds: the warmest and wettest of it goes first, and here and there breaks through
-        // ---- TRIALS (part heat, 22 December): each off at 0, and then the model is the old one to the bit
-        public static float TryClimb = 0f;                          // s, at the stock depth: how long the air of a tower is on its way up. A storm goes by the air that went into it then, not by the air of this moment
-        public static float TryLid = 0f, TryLidWorn = 0.25f, TryLidLift = 2f, TryLidSinks = 0.5f;   // K that low air wants to get through the lid; the stirred depth (share of the weather's) at which it is worn away; how lift thins it; and what sinking air adds
-        public static float TryStorms = 0f;                         // 1: the storms that stand (the cells' own rule) dry and cool the low air under them and warm the air above, there and then, in place of a mean over the country
+        // the storms and the air they stand on (AirModel.StormsTook)
+        public static float TryClimb = 720f, TryRise = 600f;        // s, at the stock depth: how long the air of a tower is on its way up (a storm goes by the air that went into it then, not by the air of this moment); and the same for how strongly the air rises that the cells are told of
         public static float TryPool = 9f, TryDries = 0.3f;          // K of the cold air under a storm at the most, and the share of the low air's water that its downdraughts take
-        public static float TryEven = 0f, TryEvenBy = 0.35f, TryWave = 40f;     // times a crossing that the warmth of the air above is evened out by waves, over how many radians, and how fast those go (m/s): where the planet turns the air little, far
-        public static float TryCools = 0f, TryHolds = 0.15f;        // K a crossing that the sky takes from the air above, everywhere the same, in place of following the ground under it; and what is left of that following where the air is not turned
-        public static float TryGust = 0f, TryGustLasts = 900f;      // rising air where the cold air of a storm pushes out under the warm, all round it; and s that it goes on after the storm
-        public static float TryChokes = 0f;                         // times in 900 s that the cold air under a storm takes the place of the warm air that was on its way up there
-        public static float TryGustTurn = 0f;                       // how much less of that rising air there is where the wind hardly changes with height
-        public static float TryRise = 0f;                           // s, as TryClimb: the same for how strongly the air rises that the cells are told of
-        public static float TryLobes = 0f;                          // 1: the cold air under a storm runs out in lobes and farther down the wind, and thins toward its edge, in place of an even round
-        public static float TryCarried = 0f;                        // 1: what TryClimb and TryRise remember goes along with the wind that carries the clouds (a front's storms go with the front)
-        // ---- TRIALS (the challenge of the joint design)
-        public static float TryGustEdge = 0f;                       // over 0: the rising air at the rim of a storm's cold air goes by how steeply that cold air ends (K a km for all of it), and lasts as long as that lies there; no memory of its own
-        public static float TryBooks = 0f;                          // 1: a storm warms the air above by the warmth of the water that its rain takes, and by nothing else (HighWarms out of use for it)
-        public static float TryRoom = 1f;                           // the bounds of a low's size times so much (they were set for LowSize 0.055)
-        public static float TryRestBy = 0f;                         // over 0: what the air higher up dries towards goes by how full the planet's low air is on the mean, and is all of TryHighRest where that is so full: a dry planet, or thin air, has no water up there out of nothing
-        public static float TrySinks = 0f;                          // how much more the low air dries where air sinks (times 0.8)
-        // ---- TRIALS (the joint design)
-        public static float TryUpWind = 0f, TryUpSlope = 1.6f;      // how far the wind higher up goes by the warmth of the air up there itself, and not by the low air's; and how much more each K of it counts (its slope is so much less)
-        public static float TryMoistBy = 0f;                        // 1: lows that live on rain are born and fed where low air is worth more than the air above it and that is moist, whatever the degrees and g/kg; 0: by fixed degrees and g/kg
-        public static float TryLevel = 0f;                          // radians: how far round waves even out the warmth of the air above where the planet turns the air little (TryWave: how fast they go)
-        public static float TryRound = 0f;                          // m/s: air that meets high ground goes round it in a wind much weaker than this and over it in a stronger one (cold and still it can not climb): so the lift on slopes comes with the wind of lows and not from every steady breeze
-        public static float TrySteadyWarms = 0f;                    // K a crossing that steady rain over the whole of a place would warm the air above
-        public static bool Trying => TryGust > 0f || TryRise > 0f || TryClimb > 0f || TryLid > 0f || TryStorms > 0f || TryEven > 0f || TryCools > 0f || TryGlide > 0f || TryGlideSinks > 0f || TryHeld > 0f || TryFine > 0f || TryLineCools > 0f;
+        public static float TryGust = 4f, TryGustEdge = 3f;         // rising air where that cold air pushes out under the warm, and how steeply it has to end for all of it (K a km, on planets up to the stock radius: Rims)
+        // lows that live on rain: broad slow waves of the trades
+        public static float TryMoistBorn = 1.5f, TryMoistSize = 1.4f, TryMoistWind = 0.45f;     // how readily they are born, how large, how strong
+        public static float TryLowSteer = 1f;                       // how far one goes with the low wind round it and not with the wind higher up
+        public static float TryRoom = 1.7f;                         // the bounds of a low's size times so much (they were set for lows of 0.055)
     }
 
     /// <summary>The owner's hand on the mechanisms: each 1 as the planet gives it, 0 for none of it. (They come in by Take: AirControls.cs.)</summary>
     internal sealed partial class AirControls
     {
         public float Moisture = 1f, Rising = 1f, Lid = 1f, Instability = 1f, Dust = 1f, Wind = 1f, Spin = 1f, LowsLikely = 1f, LowsSize = 1f, LowsStrength = 1f, High = 1f, Rain = 1f, Heat = 1f, Arms = 1f, Breaks = 1f;
+        public bool New;        // the new weather, or the one from before it (WeatherState.ModelNew)
     }
 
     /// <summary>A low: a dip in the pressure, with what bore it and how far it has come.</summary>
@@ -203,6 +173,7 @@ namespace WeatherSurfaces
         public readonly float[] HighWarm = new float[CN];   // C: the air higher up, brought down to the low ground as the mean air cools with height
         public readonly float[] SunLag = new float[CN];     // the sun of the hour as the air mass feels it, 1 = the equator's mean
         public readonly float[] Tide = new float[CN];       // K: the ground's daily warmth as the pressure feels it
+        // (CShow: K a crossing that the storms' rain warms the air above by; in the old weather the share of the ground that is under towers.)
         public readonly float[] CHeat = new float[CN], CShow = new float[CN], CDamp = new float[CN];               // coarse means of the last step that the next one uses
         public readonly Low[] Lows = new Low[64]; public int LowCount;
 
@@ -282,8 +253,9 @@ namespace WeatherSurfaces
                     Grad(_scratch, x, y, out float ge, out float gn);
                     RiseE[i] = ge / R; RiseN[i] = gn / R;
                     Colder[i] = fall * Math.Min(Region[i], 1.35f * deep);
-                    Richer[i] = (float)Math.Exp(AirRules.WetSteep * Colder[i]); Thins[i] = AirRules.TryThins > 0f ? (float)Math.Exp(-AirRules.TryThins * AirRules.WetSteep * Colder[i]) : 1f;
+                    Richer[i] = (float)Math.Exp(AirRules.WetSteep * Colder[i]);
                 }
+            Goes();
             Mean(RiseE, _cRiseE); Mean(RiseN, _cRiseN);
 
             // The stirred air mixes what comes off the ground over about a third of the weather's depth; rough ground slows the wind for some way beyond it (or the wind would jump from cell to cell and pile air up at every wood's edge).
@@ -385,6 +357,7 @@ namespace WeatherSurfaces
             Chance = seed == 0 ? 0x9E3779B97F4A7C15UL : seed; for (int i = 0; i < 8; i++) Draw();
             Clock = clock; Steps = 0; SinceKept = 0; LowCount = 0; Array.Clear(Raised, 0, N); Array.Clear(Loaded, 0, N); Array.Clear(LoadedRise, 0, N); Array.Clear(Gust, 0, N);
             // The low air is as full as the ground of the land round about keeps it in the long run (what it gives against what is lost): the wind mixes it that far.
+            _newState = By.New;
             float holds = Holds, rains = Sat((Supply - 0.88f) * 10f);       // (rains: 0 on a planet with hardly any water, 1 on one like the stock planet)
             Mean(Land.Water, _scratchC); Smooth(_scratchC, CW, CH, CCos, 0.25f, 2); Spread(_scratchC, _scratch);
             for (int i = 0; i < CN; i++) { SunLag[i] = _climeC[i]; Tide[i] = 0; HighDamp[i] = 0.5f; CShow[i] = 0f; }
@@ -401,15 +374,36 @@ namespace WeatherSurfaces
                 }
             Mean(Warm, CWarm); Mean(Damp, CDamp); Mean(Heat, CHeat); for (int i = 0; i < CN; i++) CHeat[i] *= 0.45f;
             Array.Copy(CWarm, HighWarm, CN); Smooth(HighWarm, CW, CH, CCos, 0.15f, 2);
-            for (int i = 0; i < CN; i++) HighWarm[i] -= AirRules.HighCools + AirRules.HighCoolsWarm * Sat((HighWarm[i] + 5f) / 35f);
+            for (int i = 0; i < CN; i++) HighWarm[i] -= AirRules.HighCools + (By.New ? By.StormsColder : 0f) + AirRules.HighCoolsWarm * Sat((HighWarm[i] + 5f) / 35f);
             // Lows of every age, where they would be born: so there is weather at once.
             Pressure(); float dt = Dt; Dt = Crossing;
             for (int k = 0; k < 22; k++) { int had = LowCount; Bear(); if (LowCount == had) continue; ref Low low = ref Lows[had]; low.Grown = 0.3f + 0.6f * (float)Draw(); low.Turns = 2f * (float)Draw(); low.Age = 0.3f * low.Turns * Crossing; }
             Dt = dt;
         }
 
+        // ---- over from the old weather to the new, and back ------------------------------------------------------
+        private bool _newState;     // which of the two the state is of
+        public readonly float[] Thins = new float[N];       // how much thinner the water of the low air is up here than at the low ground: the new weather carries it as it would be down there. (1 in the old one.)
+
+        // How the water thins, and the state brought over if it is of the other weather: the same water in the other's measure, and what the other did not know begun afresh.
+        private void Goes()
+        {
+            bool over = _newState != By.New;
+            for (int i = 0; i < N; i++)
+            {
+                float thins = (float)Math.Exp(-AirRules.TryThins * AirRules.WetSteep * Colder[i]);
+                Thins[i] = By.New ? thins : 1f;
+                if (!over) continue;
+                float by = By.New ? 1f / thins : thins; Damp[i] *= by; DampKept[i] *= by; DampSince[i] *= by;
+            }
+            if (!over) return;
+            _newState = By.New; _begins = By.New;
+            Mean(Damp, CDamp); Array.Clear(CShow, 0, CN);
+            if (!By.New) { Array.Clear(Loaded, 0, N); Array.Clear(LoadedRise, 0, N); Array.Clear(Raised, 0, N); Array.Clear(Gust, 0, N); Array.Clear(Slopes, 0, N); }
+        }
+
         private float Sizes => Math.Max(By.LowsSize, 0.1f);
         /// <summary>How near to full the ground can bring the air: less in thin air and on a planet with little water, more by the owner's moisture.</summary>
-        private float Holds => Math.Min(0.9f * (float)Math.Sqrt(Math.Min(Air, 1f)) * Supply * (AirRules.TrySource > 0f ? 1f : By.Moisture), 1.25f);
+        private float Holds => Math.Min(0.9f * (float)Math.Sqrt(Math.Min(Air, 1f)) * Supply * (By.New ? 1f : By.Moisture), 1.25f);
     }
 }

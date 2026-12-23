@@ -25,7 +25,7 @@ namespace WeatherSurfaces
         private static Vector3 WayOf(int at) => Conditions.Way(at % Conditions.Wide, at / Conditions.Wide);
 
         // How high the even sheet stands over its base at a place: PSFloor (CloudMaps.hlsl), without the swells.
-        private static float SheetOf(in Condition c) => c.Deck;
+        private static float SheetOf(in Condition c) => WeatherMap.ShowsNew ? c.Deck : MathHelper.Lerp(0.86f * (c.Lid - c.Base), Math.Max(0.86f * (c.Lid - c.Base), 0.88f * c.Deck), c.Layered);
 
         private static float Closing(float low)
         {

@@ -46,9 +46,23 @@ namespace WeatherSurfaces
                 new KeyValuePair<string, float[]>("new.highDamp", HighDamp), new KeyValuePair<string, float[]>("new.highWarm", HighWarm), new KeyValuePair<string, float[]>("new.sunLag", SunLag), new KeyValuePair<string, float[]>("new.tide", Tide),
                 new KeyValuePair<string, float[]>("new.coarseHeat", CHeat), new KeyValuePair<string, float[]>("new.coarseShowers", CShow), new KeyValuePair<string, float[]>("new.coarseDamp", CDamp),
             };
-            if (AirRules.TryHeld > 0f) { Array.Resize(ref all, all.Length + 1); all[all.Length - 1] = new KeyValuePair<string, float[]>("new.raised", Raised); }      // (as in Carries: without it a hot reload let every raised layer fall)
+            if (!_newState)
+                return all;
+            // (What the new weather has besides. Its presence tells which of the two a state is of: StateHas.)
+            Array.Resize(ref all, all.Length + 3);
+            all[all.Length - 3] = new KeyValuePair<string, float[]>(NewsName, Raised);
+            all[all.Length - 2] = new KeyValuePair<string, float[]>("new.loaded", Loaded);
+            all[all.Length - 1] = new KeyValuePair<string, float[]>("new.loadedRise", LoadedRise);
             return all;
         }
+
+        private const string NewsName = "new.raised";
+
+        /// <summary>Whether the state is one of the new weather. (For the checks.)</summary>
+        internal bool StateIsNew => _newState;
+
+        /// <summary>Before a kept state is read into the fields of State: which blocks there are, and so whether it is one of the new weather or of the old. (Measure brings it over to the one that is asked for.)</summary>
+        public void StateHas(Func<string, bool> block) { _newState = block(NewsName); }
 
         /// <summary>The rest of the state: what the model is told, its clock, its chance.</summary>
         public void Write(BinaryWriter to)

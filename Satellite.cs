@@ -608,7 +608,7 @@ namespace WeatherSurfaces
         private static CellRule SatRule(ConditionsView view)
         {
             Resolved use = Resolved.Now;
-            return new CellRule(view.LowGround, view.Depth, (uint)(view.Seed ^ (view.Seed >> 32)), MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), MathHelper.Clamp(use.WxCellLife, 0.1f, 10f)).Raining(use.ModelRain).Storming(CellRule.StormsOf(use.ModelInstability));
+            return new CellRule(view.LowGround, view.Depth, (uint)(view.Seed ^ (view.Seed >> 32)), MathHelper.Clamp(use.WxCellSize, 0.25f, 4f), MathHelper.Clamp(use.WxCellLife, 0.1f, 10f)).Raining(use.ModelRain, use.ModelBreaks);
         }
 
         // How far off cells are asked for, metres: so far that it is the whole planet and nothing fades toward the end of the reach. With the cloud size or the weather depth far down there are millions of the small ones,

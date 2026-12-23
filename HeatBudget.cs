@@ -73,25 +73,6 @@ namespace WeatherSurfaces
 
     internal sealed partial class WeatherMap
     {
-        private CellField _takeField; private CellSet _takeSet; private CellRule _takeRule;
-        private static readonly float[] TakeReach = { 1e-3f, 1e-3f, 1e6f };
-
-        // Trial TryStorms: the large cells of this moment, by the cells' own rule, and what they do to the air.
-        private void StormsTake()
-        {
-            var watch = Stopwatch.StartNew();
-            if (_takeField == null) { _takeField = new CellField(); _takeSet = new CellSet(); }
-            using (ConditionsView view = SatTold())
-            {
-                if (_takeRule == null) _takeRule = SatRule(view);
-                double told = watch.Elapsed.TotalMilliseconds;
-                _takeField.Make(view, _air.Clock);
-                _takeRule.Find(_takeField, Vector3.Up, TakeReach, _takeSet);
-                _air.StormsTook(_takeSet);
-                _air.Took += watch.Elapsed.TotalMilliseconds - told; _air.Taken++;
-            }
-        }
-
         public static string HeatBudget(string asked)
         {
             CultureInfo c = CultureInfo.InvariantCulture;
@@ -203,7 +184,7 @@ namespace WeatherSurfaces
             }
 
             dayFile.Dispose();
-            string challenge = "\nchallenge: lows at the cap of size % " + (100 * lowsFull / Math.Max(lowsSeen, 1)).ToString("0.0", c) + "; water-taking at its cap % " + (100.0 * air.WetCapped / Math.Max(air.WetAsked, 1)).ToString("0.00", c) + "; storms warm the air above K for each K that their rain gives " + (air.ShownAll * AirRules.HighWarms / Math.Max(air.FellAll * 2.5 / 3.0, 1e-9)).ToString("0.00", c) + "\n";
+            string challenge = "\nchallenge: lows at the cap of size % " + (100 * lowsFull / Math.Max(lowsSeen, 1)).ToString("0.0", c) + "\n";
             var csv = new StringBuilder("run,place,what,value\n");
             var text = new StringBuilder();
             string F(double v) => double.IsNaN(v) ? "-" : Math.Abs(v) >= 100 ? v.ToString("0", c) : Math.Abs(v) >= 10 ? v.ToString("0.0", c) : v.ToString("0.00", c);

@@ -75,7 +75,6 @@ namespace WeatherSurfaces
             double days = plan.Number("days", 21f), runIn = plan.Number("runin", 12f);
             int every = (int)plan.Number("every", 10f);
             Resolved.Fresh();
-            AirModel.Plain = AirRules.TryPlain > 0f;
             WeatherMap map = MadeUpNew();
             _now = map;
             AirModel air = map._air;
@@ -97,7 +96,7 @@ namespace WeatherSurfaces
             AirBooks.Begin();
             for (int n = 1; n <= steps; n++)
             {
-                AirModel.Plain = AirRules.TryPlain > 0f || n % 5 == 0; AirBooks.On = n % 5 == 0;      // (a step in five is written down: 24 to a day)
+                AirModel.Plain = n % 5 == 0; AirBooks.On = n % 5 == 0;      // (a step in five is written down: 24 to a day)
                 map.Followed(1, 1);
                 if (n % every != 0)
                     continue;

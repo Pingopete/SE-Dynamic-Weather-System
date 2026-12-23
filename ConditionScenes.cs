@@ -308,6 +308,7 @@ namespace WeatherSurfaces
             if (what == null)
                 return null;
 
+            WeatherMap.ShowsNew = Resolved.Now.ModelNew;
             Conditions into = Conditions.Blank();
             into.Key = 0L;
             into.Seed = 0x5CE4E5UL + (ulong)scene;
@@ -339,7 +340,8 @@ namespace WeatherSurfaces
                     here.Steady *= MathHelper.Clamp((here.Deck / depth - 0.14f) / 0.12f, 0f, 1f) * MathHelper.Clamp((here.Layered - 0.5f) / 0.1f, 0f, 1f);
                     // (Told as how deep the layered part is; from here on it is how high the even sheet stands: the lid's height, or that layer's where that is what there is.)
                     float stands = 0.86f * Math.Max(here.Lid - here.Base, 0.02f * depth);
-                    here.Deck = stands + (Math.Max(stands, 0.88f * here.Deck) - stands) * here.Layered;
+                    if (WeatherMap.ShowsNew)
+                        here.Deck = stands + (Math.Max(stands, 0.88f * here.Deck) - stands) * here.Layered;
                     Vector3 east = Conditions.East(way), north = Conditions.North(way), along = Vector3.Cross(toRightTurn, way), across = Vector3.Cross(toAwayTurn, way);
                     Vector3 wind = along * here.WindE + across * here.WindN, shear = along * here.ShearE + across * here.ShearN;
                     here.WindE = Vector3.Dot(wind, east); here.WindN = Vector3.Dot(wind, north);

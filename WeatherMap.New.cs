@@ -265,7 +265,7 @@ namespace WeatherSurfaces
         // The planet and the owner's settings. True if any of it is another than it was.
         private bool Inputs(Resolved use)
         {
-            bool turned = _air.By.Take(use);        // (the owner's controls)
+            bool turned = _air.By.Take(use, KeepsWeather(use));     // (the owner's controls)
             PlanetFacts facts = Planets.Now.Sky;
             if (facts == null || _key != 0L && facts.Key != _key)
                 return turned;
@@ -352,7 +352,8 @@ namespace WeatherSurfaces
             if (!_fresh)
                 return;
             _fresh = false;
-            _air.By.Take(Resolved.Fresh());     // (they are not in the state: what is told first would be told with every one of them at 1)
+            Resolved use = Resolved.Fresh();
+            _air.By.Take(use, KeepsWeather(use));   // (they are not in the state: what is told first would be told with every one of them at 1)
             _air.Measure();
             _air.FindOut();
         }
@@ -364,6 +365,7 @@ namespace WeatherSurfaces
             long began = Stopwatch.GetTimestamp();
             Ready();
             _air.Advance();
+            StormsTake(_air);       // (WeatherMap.Storms.cs)
             _clock = _air.Clock;
             Sound();
             for (int at = 0; at < FN; at++)
@@ -398,6 +400,7 @@ namespace WeatherSurfaces
         private void FillNew(Conditions into)
         {
             Ready();
+            ShowsNew = _air.By.New;
             TellNew(into, _air, _clock);
         }
 
@@ -454,7 +457,7 @@ namespace WeatherSurfaces
                 {
                     ice = Vector3.Lerp(history[i], ice, by);
                     c.High = ice.X;
-                    c.HighBase = Math.Max(ice.Y, Math.Min(c.HighBase, c.Base + c.Deck));
+                    c.HighBase = Math.Max(ice.Y, ShowsNew ? Math.Min(c.HighBase, c.Base + c.Deck) : c.Base + c.Deck);
                     c.HighDeep = Math.Max(0f, Math.Min(ice.Z, c.Top - c.HighBase));
                 }
                 history[i] = ice;
@@ -569,7 +572,7 @@ namespace WeatherSurfaces
                     Updraft[at] = 0.10f * Math.Min(rises, 1.5f) + 0.30f * Math.Min(rises * air.Breaks[at], 2.5f) * AirModel.Sat(40f * air.Showers[at]);
                     // Lift.a used to carry slope lift, which the drawing no longer reads. The cloud's Dry
                     // mixes in the upper air and would hide a humid valley under a dry layer.
-                    GroundHumidity[at] = (byte)(255f * air.MistHumidity(at, air.Damp[at] / AirModel.Full(ts)) + 0.5f);
+                    GroundHumidity[at] = (byte)(255f * air.MistHumidity(at, air.Damp[at] * air.Thins[at] / AirModel.Full(ts)) + 0.5f);
                     Warm[at] = ts;
                     float dry = AirModel.Sat(air.Over[at] * perDry);
                     _humid[at] = (1f - dry) * MathHelper.Clamp(Saturation(ts), 0.05f, 1f);
@@ -607,7 +610,7 @@ namespace WeatherSurfaces
         // How damp the air is at the ground where the camera is: the water in it against what would fill it.
         private float DampNew(float fx, float fy)
         {
-            return MathHelper.Clamp(Between(_air.Damp, FineW, FineH, fx, fy) / Math.Max(AirModel.Full(HereGround), 0.05f), 0f, 1.2f);
+            return MathHelper.Clamp(Between(_air.Damp, FineW, FineH, fx, fy) * Between(_air.Thins, FineW, FineH, fx, fy) / Math.Max(AirModel.Full(HereGround), 0.05f), 0f, 1.2f);
         }
 
         private void StatusNew(float lat, float fx, float fy)
@@ -738,6 +741,7 @@ namespace WeatherSurfaces
 
             using (BinaryReader b = Open(blocks, "new.lows"))
                 model._air.ReadLows(b);
+            model._air.StateHas(blocks.ContainsKey);
             foreach (KeyValuePair<string, float[]> field in model.KeptNew())
             {
                 if (!blocks.TryGetValue(field.Key, out byte[] bytes) || bytes.Length != field.Value.Length * 4)

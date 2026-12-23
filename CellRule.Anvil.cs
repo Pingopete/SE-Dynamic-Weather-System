@@ -53,6 +53,9 @@ namespace WeatherSurfaces
         // and that hardly matters to one in the middle of its ground, as large cells are.)
         private AnvilShape Anvil(CellField air, CellSet set, Vector3 way, uint draw, double period, float age, float tower, int[] near)
         {
+            if (!New)
+                return AnvilBefore(air, set, way, draw, period, age, tower, near);
+
             var anvil = default(AnvilShape);
             air.At(way, out Condition at, out _, out _);
             float lid = Math.Max(at.Lid - at.Base, 0.02f * Depth), room = Math.Max(at.Top - at.Base, lid);
@@ -67,14 +70,14 @@ namespace WeatherSurfaces
                 keep *= Mixed(1f, Ease(0.3f, 0.7f, Row(way, near)), rows);
             keep = Sat(keep);
 
-            float storm = Storm(draw), strength = rising * Middling[2] * (float)Math.Exp(Uneven[2] * Bell(draw, 6u)) * Mixed(0.5f, 1f, keep);
-            float widest = 0.45f * Spacing[2], own = Held(Climb(strength, lid, room, Goes(at.Unstable, storm)), Tallest[2] * widest);
+            float strength = rising * Middling[2] * (float)Math.Exp(Uneven[2] * Bell(draw, 6u)) * Mixed(0.5f, 1f, keep);
+            float widest = 0.45f * Spacing[2], own = Held(Climb(strength, lid, room, at.Unstable), Tallest[2] * widest);
             // The greatest height it has got to by this age: it climbs until nearly half its life, then stands, then falls together; what it got to stays.
             float reached = own * Mixed(0.4f, 1f, keep) * Mixed(Ease(-0.05f, 0.42f, age), (float)Math.Sqrt(Ease(0f, 0.14f, age)), filled);
             // (It comes as the tower nears the top of the weather, and spreads out over some minutes: by its height alone it came in two and a half.)
             // (And only a tower that has gone through its lid has one: that is what brings it up against the top. Where the lid itself stood just under the top, as over high ground in the north and south, every
             // plain heap that stopped at its lid had an anvil: three of four belonged to no storm. The towers of the warm lands, with far more room over them, stopped at six tenths of it and had none.)
-            float amount = Sky.Less(8) ? 0f : Capped(reached, own, lid, room) * Ease(0.25f, 0.5f, age) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low) * storm;
+            float amount = Sky.Less(8) ? 0f : Capped(reached, own, lid, room) * Ease(0.25f, 0.5f, age) * (1f - Ease(1f, 1f + AnvilOutlives, age)) * Ease(0.002f, 0.02f, low);
             float there = 1f - Ease(0.6f, 1f, (way - set.Foot).Length() * Radius / Math.Max(set.Reach[2], 1f));
             // (Where it is and how large are worked out also before there is any of it, so that the interval it comes in knows where it begins: CloudInterval.Hang.)
             if (there <= 0f)
@@ -106,6 +109,9 @@ namespace WeatherSurfaces
         // to track the maximum rise and shear independently of the live column.
         internal AnvilShape DrawAnvil(ref Cell cell)
         {
+            if (!New)
+                return DrawAnvilBefore(ref cell);
+
             AnvilShape cap = cell.OwnAnvil;
             float radius = Math.Min(cell.Radius, cap.Core), old = cap.Old;
             cap.Core = 0f;

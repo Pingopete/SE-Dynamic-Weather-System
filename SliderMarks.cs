@@ -65,9 +65,11 @@ namespace WeatherSurfaces
             Row(1f, 0.7625f, 0.875f, 1.125f, 1.2375f),
             Row(4f, 3.05f, 3.5f, 4.5f, 4.95f));
 
-        /// <summary>The same for a slider that works by a curve (SettingCurve): the tables are of what the model is given, and the marks stand where the slider would have to stand for each outcome.</summary>
+        /// <summary>The same for a slider that works by a curve under the new weather (SettingCurve): the tables are of what the model is given, and the marks stand where the slider would have to stand for each outcome.</summary>
         public bool OnSlider(float value, SettingCurve curve, out float outerLow, out float innerLow, out float innerHigh, out float outerHigh)
         {
+            if (!WeatherState.ModelNew)
+                curve = null;
             bool any = At(curve == null ? value : curve.Used(value), out outerLow, out innerLow, out innerHigh, out outerHigh);
             if (curve == null)
                 return any;
