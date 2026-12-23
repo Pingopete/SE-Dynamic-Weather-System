@@ -45,7 +45,7 @@ float2 WS_RippleLean(float2 q, float clock, float rain, float2 seen, float acros
     {
         float4 l = WS_RipLayers[n];
         // (Finer than a pixel both ways: nothing of it is to be seen.)
-        [branch] if (l.x <= 0.0 || across * 2.0 > l.z)
+        [branch] if (across * 2.0 > l.z)
             continue;
         // (Turned by some 2.4 of a round from one layout to the next, and every row shifted by its own amount, so that the squares are not to be made out.)
         float2 turn = WS_RipTurns[n];
@@ -77,13 +77,10 @@ float2 WS_RippleLean(float2 q, float clock, float rain, float2 seen, float acros
         lean += out2 * steep;
     }
 
-    [branch] if (how.z > 0.0)
-    {
-        const float wide = 0.050;
-        float shows = saturate(1.5 - (across + length(seen)) / (0.9 * wide));
-        [branch] if (shows > 0.0)
-            lean += WS_RipChop(q, clock) * (how.z * rain * shows);
-    }
+    // (No "if" on how.z: it is a constant, and the compiler then finds two [branch] on the one below and builds nothing.)
+    float shows = saturate(1.5 - (across + length(seen)) / (0.9 * 0.050));
+    [branch] if (shows > 0.0)
+        lean += WS_RipChop(q, clock) * (how.z * rain * shows);
 
     return lean;
 }
