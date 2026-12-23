@@ -319,17 +319,19 @@ float3 WS_ShownSmallAt(float2 at, float level)
     return min(max(WS_SkyShownSmall.SampleLevel(DefaultSampler, float2(at.x * abs(wsShownSmall.x), row * wsShownSmall.w), 0).rgb, 0.0), 1e4);
 }
 
-// What water shows of that picture. Rings of rain too fine to be seen (Ripples.hlsli) are not drawn, and what is mirrored is drawn out up and down instead, as it is in water that
-// stirs. The gloss says that it rains on this water (WS_RIP_GLOSS); how much of the rings is lost goes by how much of the water a pixel covers.
-#define WS_SHOWN_READS 6
-float4 WS_ShownSpread(float3 mirrored, float3 N, float3 V, float gloss, float3 position)
+// Rings of rain too fine for the picture to show (Ripples.hlsli) are not drawn, and what is mirrored is drawn out up and down instead, as it is in water that stirs: by how much.
+// The gloss says that it rains on this water (WS_RIP_GLOSS); how much of the rings is lost goes by how much of the water a pixel covers.
+float WS_ShownWide(float3 N, float3 V, float gloss, float3 position)
 {
     float rained = saturate((0.9592 - gloss) / 0.0056) * saturate((gloss - 0.9445) / 0.0056) * wsShownY.w, wide = 0.0;
     [branch] if (rained > 0.01)
         wide = 0.13 * rained * smoothstep(0.006, 0.03, length(position) * wsShownW.w / max(dot(N, V), 0.03));
-    [branch] if (wide <= 0.002)
-        return WS_ShownAt(mirrored);
+    return wide;
+}
 
+// And what is mirrored, drawn out by that much.
+float4 WS_ShownSpread(float wide, float3 N, float3 V, float3 position)
+{
     float3 lies = V - N * dot(N, V);
     lies /= max(length(lies), 1e-3);
     // (Where the few places looked at lie goes a little by the pixel, or the picture would stand in the water several times over.)
@@ -341,16 +343,19 @@ float4 WS_ShownSpread(float3 mirrored, float3 N, float3 V, float gloss, float3 p
     // From the big picture it stood there as a pattern of dots, less so the more readings there were.)
     float nv = dot(N, V), lv = dot(lies, V);
     float3 a = WS_ShownPlace(2.0 * nv * N - V), b = WS_ShownPlace(2.0 * (nv * lies + lv * N)), c = WS_ShownPlace(2.0 * lv * lies - V), under = WS_ShownPlace(N);
-    float apart = abs(b.y - a.y / max(a.z, 1e-2) * b.z) / max(a.z, 1e-2) * wide * (1.5 / WS_SHOWN_READS) * wsShownSmall.y;
+    // (Leave the number of readings one that only the card knows: with a fixed one its compiler makes the whole lighting 0.07 ms dearer at 4K, on dry ground as well.)
+    int reads = (int)clamp(4.0 + 60.0 * wide, 4.0, 8.0);
+    float each = 1.0 / reads;
+    float apart = abs(b.y - a.y / max(a.z, 1e-2) * b.z) / max(a.z, 1e-2) * wide * (1.5 * each) * wsShownSmall.y;
     float level = wsShownSmall.x < 0.0 ? clamp(floor(log2(max(apart, 1e-3)) + 0.5), 0.0, 5.0) : 0.0;
     float4 sum = 0.0;
-    [unroll] for (int n = 0; n < WS_SHOWN_READS; n++)
+    [loop] for (int n = 0; n < reads; n++)
     {
-        float t = (n + by) * (2.0 / WS_SHOWN_READS) - 1.0, k = t * 1.5 * wide;
+        float t = (n + by) * (2.0 * each) - 1.0, k = t * 1.5 * wide;
         // (What would lie under the water is turned up again.)
         float3 to = a + k * (b + k * c) - under * (2.0 * min(nv + k * (2.0 * lv - k * nv), 0.0));
         float2 at = to.xy / max(to.z, 1e-4) * float2(0.5, -0.5) + 0.5, rim = min(at, 1.0 - at);
-        float on = to.z > 1e-4 ? saturate(min(rim.x, rim.y) * 10.0) : 0.0, much = on * (1.0 - t * t) * (1.5 / WS_SHOWN_READS);
+        float on = to.z > 1e-4 ? saturate(min(rim.x, rim.y) * 10.0) : 0.0, much = on * (1.0 - t * t) * (1.5 * each);
         sum += float4(WS_ShownSmallAt(at, level) * much, much);
     }
     return float4(sum.rgb / max(sum.w, 1e-4), sum.w);
@@ -418,8 +423,9 @@ float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farF
         WS_SkyShown.GetDimensions(shownW, shownH);
         if (shownW > 8 && sharp > 0.05)
         {
-            [branch] if (wsShownY.w > 0.0)
-                screen = WS_ShownSpread(mirrored, N, V, gloss, position);
+            float wide = WS_ShownWide(N, V, gloss, position);
+            [branch] if (wide > 0.002)
+                screen = WS_ShownSpread(wide, N, V, position);
             else
                 screen = WS_ShownAt(mirrored);
         }
