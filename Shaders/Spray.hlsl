@@ -8,6 +8,7 @@
 //
 //   CSSprayFrom   for each sixteen pixels: how far off what is solid there is, how flat it is looked at, and how deep the layer lies on it. The layer stands for the drops that land there and are NOT drawn as
 //                 splashes (SprayDrawn, the same sum as thins the splashes): none at one's feet, more as they thin out, so the one grows out of the other with no ring to be seen.
+//   CSSprayWork   which parts of the picture have any of it on what is seen there or up to so many places further down: only for those are the next two sums done.
 //   CSSprayNear   for each of them, which of it and the next three down the picture has most.
 //   CSSprayLight  how much of it is before each of them: over its own surface, or over one further down the picture that the look has passed; and what light comes from it.
 //   CSSprayTiles  which parts of the picture have any; only those are drawn.
@@ -24,14 +25,19 @@ cbuffer SprayFrame : register(b2)
 
 #define SPRAY_CELL 4                // pixels to a place of the small pictures, each way
 #define SPRAY_TILE 8                // and places of those to a tile
+static const float SprayLeast = 0.015;       // what hides less than this of what is behind it is left out: nobody sees it, and from above it would be all over the picture
 static const float SprayLongest = 60.0;     // so many times the layer's height a look goes through it at the most
 
 Texture2D<float4> SprayLies : register(t78);        // the game's GBuffer1. a: what the surface is, as this plugin marks it (SplashLies in Splashes.hlsl): a third for all that grows
 Texture2D<uint> SprayFrom : register(t79);          // see SprayPacked
 Texture2D<float3> SprayGives : register(t80);       // the light that comes from it
 Texture2D<float> SprayHides : register(t81);        // and how much it hides of what is behind it
-StructuredBuffer<uint> SprayTiles : register(t82);
+StructuredBuffer<uint> SprayTiles : register(t82);     // the tiles to be worked out, or those to be drawn
+Texture2D<float> SprayAny : register(t80);          // for each tile: the most of it on anything there
+Texture2D<float> SprayGusty : register(t80);        // how gusty it is round the camera, seen along the falling rain: SPRAY_GUSTS metres to a place (CSSprayGusts)
+RWTexture2D<snorm float> SprayGustyOut : register(u0);
 RWTexture2D<uint> SprayFromOut : register(u0);
+RWTexture2D<unorm float> SprayAnyOut : register(u1);
 RWTexture2D<float3> SprayGivesOut : register(u0);
 RWTexture2D<unorm float> SprayHidesOut : register(u1);
 RWStructuredBuffer<uint> SprayTilesOut : register(u0);
@@ -82,57 +88,87 @@ float SprayDrawn(float away)
     return min(max(full * full, sprayReach.y * close * close * close * close), 1.0) * saturate((sprayReach.w - away) / (0.45 * sprayReach.w));
 }
 
-// How deep the layer lies at a place (from the camera, along the world's axes) on a surface that faces `normal`. `what`: as SprayLies has it.
-float SprayDeep(float3 at, float3 normal, float away, float what)
+// How high a place (from the camera, along the world's axes) is over the ground, metres, by the maps of it, and how well that is known. False where there is no map.
+bool SprayOver(float3 at, out float over, out float rough)
 {
-    float deep = sprayLook.y * (1.0 - SprayDrawn(away)) * smoothstep(sprayLook.w, sprayLook.z, away);
-    bool grows = what > 0.15 && what < 0.5;
-
-    // (Water runs off what is steep, and is thrown from it to the side. Of what grows, which faces every way, only what is near the ground counts: see below.)
-    deep *= grows ? 1.0 : smoothstep(0.35, 0.75, dot(normal, fallsUp.xyz));
-    [branch] if (deep <= 1e-5)
-        return 0.0;
-
-    // How hard it rains there. (A little more than in step with how many drops there are: in light rain they are small as well as few.)
-    float3 p = float3(dot(at, fallsSide.xyz), dot(at, fallsNorth.xyz), dot(at, fallsUp.xyz));
-    float many = falls.z > 0.5 ? DropsFor(DropFallen(p)) : sprayMore.w;
-    deep *= many * sqrt(many);
-
-    // With the gusts: that of the sheet of falling rain that lands there, as thickens the sheet in the air (RainIn in Sky.cs). So it is the same pattern, at the same place and moment.
-    [branch] if (sprayFoot.w > 0.001)
-    {
-        float2 q = p.xy - falls.xy * (p.z * 0.9 * rooms.z);
-        deep *= max(1.0 + sprayFoot.w * WsGustSignal(fallsSide.xyz * q.x + fallsNorth.xyz * q.y + sprayFoot.xyz + herePos.xyz - gusty.xyz), 0.1);
-    }
-    [branch] if (deep <= 1e-5)
-        return 0.0;
-
-    // Does the rain get there? Past the ground first, whose map says of what grows how high it is as well.
-    float reaches = 1.0, over = 0.0, rough = 0.5;
+    over = 0.0;
+    rough = 0.3;
     bool known = false;
     [loop] for (uint m = FALL_NOW * 2; m < FALL_NOW * 2 + 2 && !known; m++)
     {
         [branch] if (fallLies[m].x > 0.5)
         {
-            float4 from = float4(at + normal * (grows ? 0.0 : fallLies[m].y), 1.0);
+            float4 from = float4(at, 1.0);
             float3 on = float3(dot(fallMap[m * 3], from), dot(fallMap[m * 3 + 1], from), dot(fallMap[m * 3 + 2], from));
-            [branch] if (all(on.xy >= 0.0) && all(on.xy < (float)FALL_PLACES))
+            [branch] if (all(on.xy >= 0.5) && all(on.xy < FALL_PLACES - 0.5))
             {
-                float top = FallGround.Load(int4((int2)on.xy, m, 0));
+                float top = FallGround.SampleLevel(Smooth, float3(on.xy / FALL_PLACES, m), 0);       // (evenly between the places: on a slope the next one is metres higher)
                 known = true;
-                over = top > -9000.0 ? on.z - top - ((m & 1) != 0 ? 2.0 : 0.5) : 100.0;      // (the maps have the ground so much too low: RainTops, Sunk)
-                rough = (m & 1) != 0 ? 0.8 : 0.5;
-                reaches = top > on.z && !grows ? 0.0 : 1.0;
+                over = top > -2000.0 ? on.z - top - ((m & 1) != 0 ? 2.0 : 0.5) : 100.0;      // (the maps have the ground so much too low: RainTops, Sunk)
+                rough = (m & 1) != 0 ? 0.35 : 0.15;
             }
         }
     }
+    return known;
+}
 
-    // Grass throws up less, for it breaks the drops' fall; a crown of leaves is no ground at all. (Far off, where nobody can tell how much of what is seen is grass, it is the ground's all the same: with less over
-    // grass everywhere there was a line where the grass ends.)
-    if (grows)
-        reaches = known ? smoothstep(2.4 * rough, rough, abs(over)) * lerp(0.6, 1.0, saturate((away - 10.0) / 25.0)) : 0.0;
-    [branch] if (reaches <= 0.0)
-        return 0.0;
+// The way the ground faces round a place, over sixteen metres, by the coarse map: how a hillside lies. The picture itself cannot say it where grass stands on it, and says it in facets where the ground is bare.
+float3 SprayLeans(float3 at)
+{
+    const uint m = FALL_NOW * 2 + 1;
+    float3 faces = fallsUp.xyz;
+    [branch] if (fallLies[m].x > 0.5)
+    {
+        float4 from = float4(at, 1.0);
+        float2 on = float2(dot(fallMap[m * 3], from), dot(fallMap[m * 3 + 1], from));
+        [branch] if (all(on >= 3.0) && all(on < FALL_PLACES - 3.0))
+        {
+            float3 uv = float3(on / FALL_PLACES, m), e = float3(2.0 / FALL_PLACES, 0.0, 0.0);
+            float4 tops = float4(FallGround.SampleLevel(Smooth, uv + e.xyz, 0), FallGround.SampleLevel(Smooth, uv - e.xyz, 0), FallGround.SampleLevel(Smooth, uv + e.yxz, 0), FallGround.SampleLevel(Smooth, uv - e.yxz, 0));
+            if (min(min(tops.x, tops.y), min(tops.z, tops.w)) > -2000.0)       // (a hole in it, or the sea: as if level)
+                faces = normalize(fallMap[m * 3 + 2].xyz - fallMap[m * 3].xyz * (0.25 * (tops.x - tops.y)) - fallMap[m * 3 + 1].xyz * (0.25 * (tops.z - tops.w)));
+        }
+    }
+    return faces;
+}
+
+#define SPRAY_GUSTS 2.0
+#define SPRAY_GUSTS_WIDE 256.0
+
+// The gusts, worked out for a net of places round the camera and not for each place of the picture: on a screen of 3840 by 2160 an eighth as many, and the smallest of the gusts are several times as large as its meshes.
+[numthreads(8, 8, 1)]
+void CSSprayGusts(uint3 id : SV_DispatchThreadID)
+{
+    float2 q = (id.xy + 0.5 - SPRAY_GUSTS_WIDE * 0.5) * SPRAY_GUSTS;
+    SprayGustyOut[id.xy] = WsGustSignal(fallsSide.xyz * q.x + fallsNorth.xyz * q.y + sprayFoot.xyz + herePos.xyz - gusty.xyz);
+}
+
+// How deep the layer lies at a place (from the camera, along the world's axes) on a surface that faces `normal`. `what`: as SprayLies has it.
+float SprayDeep(float3 at, float3 normal, float sine, float away, float what, float deep)
+{
+    // How hard it rains there. (A little more than in step with how many drops there are: in light rain they are small as well as few.)
+    float3 p = float3(dot(at, fallsSide.xyz), dot(at, fallsNorth.xyz), dot(at, fallsUp.xyz));
+    float many = falls.z > 0.5 ? DropsFor(DropFallen(p)) : sprayMore.w;
+    deep *= many * sqrt(many);
+    [branch] if (deep * (1.0 + sprayFoot.w) < SprayLeast * max(sine, 1.0 / SprayLongest))
+        return 0.0;         // (too little to be seen in the fullest gust: near the camera, and from above)
+
+    // With the gusts: that of the sheet of falling rain that lands there, as thickens the sheet in the air (RainIn in Sky.cs). So it is the same pattern, at the same place and moment.
+    [branch] if (sprayFoot.w > 0.001)
+    {
+        float2 q = p.xy - falls.xy * (p.z * 0.9 * rooms.z);
+        deep *= max(1.0 + sprayFoot.w * SprayGusty.SampleLevel(Smooth, q / (SPRAY_GUSTS * SPRAY_GUSTS_WIDE) + 0.5, 0), 0.1);
+    }
+    [branch] if (deep < SprayLeast * max(sine, 1.0 / SprayLongest))
+        return 0.0;         // (too little to be seen: the shelter need not be asked)
+
+    // Does the rain get there? What stands on the ground, or is dug into it, may have ground over it.
+    [branch] if (what < 0.15)
+    {
+        float over, rough;
+        [branch] if (SprayOver(at + normal, over, rough) && over < -1.5)
+            return 0.0;
+    }
 
     // Then past the blocks. (Asked just off the surface, clear of the part of a block that has the face: as for a splash.)
     [branch] if (fallHead.x > 0.5)
@@ -162,26 +198,27 @@ float SprayDeep(float3 at, float3 normal, float away, float what)
             }
         }
         [branch] if (FallProjection[0].x != 0.0)
-            reaches *= FallProjectedDrops(clear, normal);
+            deep *= FallProjectedDrops(clear, normal);
         else
-            reaches *= FallPastBlocks(clear, fallGoes[FALL_NOW].xyz);
+            deep *= FallPastBlocks(clear, fallGoes[FALL_NOW].xyz);
     }
-    return deep * reaches;
+    return deep;
 }
 
 // How fast one over the distance goes from place to place, of the two sides of it: that which goes less where they are far apart (at the edge of a thing the other is what is behind it), the mean of the two where they are not.
-float SpraySlope(float before, float middle, float after, inout bool even)
+float SpraySlope(float before, float middle, float after, inout bool even, inout bool thin)
 {
     float a = middle - before, b = after - middle;
     bool alike = abs(a - b) < 0.04 * middle;
     even = even && alike;
+    thin = thin || !alike && min(abs(a), abs(b)) > 0.04 * middle;
     return alike ? 0.5 * (a + b) : abs(a) < abs(b) ? a : b;
 }
 
-[numthreads(8, 8, 1)]
-void CSSprayFrom(uint3 id : SV_DispatchThreadID)
+uint SprayOf(int2 place, out float has)
 {
-    int2 pixel = SprayPixel(id.xy);
+    has = 0.0;
+    int2 pixel = SprayPixel(place);
     float near = SprayNear(pixel);
     float3 v = SprayWay(pixel + 0.5);
 
@@ -200,29 +237,73 @@ void CSSprayFrom(uint3 id : SV_DispatchThreadID)
 
     float away = length(v) / max(near, 1e-9);
     [branch] if (near <= 0.0 || away >= sprayLook.w || away < 1.0)
-    {
-        SprayFromOut[id.xy] = SprayPacked(near, 1.0, 0.0);
-        return;
-    }
+        return SprayPacked(near, 1.0, 0.0);
+    float deep = sprayLook.y * (1.0 - SprayDrawn(away)) * smoothstep(sprayLook.w, sprayLook.z, away);
+    [branch] if (deep <= 1e-5)
+        return SprayPacked(near, 1.0, 0.0);
 
-    float3 at = SprayWorld(v) / near, normal;
+    float3 at = SprayWorld(v) / near, normal = fallsUp.xyz;
     float what = sprayMore.x > 0.5 && !sea ? SprayLies.Load(int3(pixel, 0)).a : 0.0;
     [branch] if (sea)
         normal = normalize(at - planet.xyz);
-    else if (what > 0.15 && what < 0.5)
-        normal = fallsUp.xyz;       // (a blade says nothing of how the ground lies under it)
     else
     {
-        bool even = true;
-        float2 slopes = float2(SpraySlope(SprayNear(pixel - int2(6, 0)), near, SprayNear(pixel + int2(6, 0)), even), SpraySlope(SprayNear(pixel - int2(0, 4)), near, SprayNear(pixel + int2(0, 4)), even)) * float2(1.0 / 6.0, -0.25) * spraySize.xy / (2.0 * lens.xy);
-        normal = SprayWorld(-normalize(float3(slopes, near - dot(slopes, v.xy))));
-        if (what > 0.5 && !even)
-            normal = fallsUp.xyz;       // (bare ground between tufts of grass: their edges say nothing of how it lies)
-        normal = normalize(normal);
+        // The planet's ground, and what grows on it. Grass throws up less, for it breaks the drops' fall, and a crown of leaves is no ground at all. (Far off, where nobody can tell how much of what is seen is grass, it is
+        // the ground's all the same: with less over grass everywhere there was a line where the grass ends.)
+        bool natural = what > 0.15, thin = false, even = true;
+        [branch] if (natural)
+        {
+            float over, rough;
+            bool known = SprayOver(at, over, rough);
+            if (what < 0.5)
+                deep *= known ? smoothstep(1.2, 0.4, -over) * exp(max(over - rough, 0.0) / (-1.5 * sprayLook.x)) * lerp(0.6, 1.0, saturate((away - 10.0) / 25.0)) : 0.0;
+            else if (known && over < -3.0)
+                deep = 0.0;         // (in a cave)
+            normal = SprayLeans(at);
+        }
+        [branch] if (what < 0.15 || what > 0.5)
+        {
+            float2 slopes = float2(SpraySlope(SprayNear(pixel - int2(6, 0)), near, SprayNear(pixel + int2(6, 0)), even, thin), SpraySlope(SprayNear(pixel - int2(0, 4)), near, SprayNear(pixel + int2(0, 4)), even, thin)) * float2(1.0 / 6.0, -0.25) * spraySize.xy / (2.0 * lens.xy);
+            float3 seen = normalize(SprayWorld(-normalize(float3(slopes, near - dot(slopes, v.xy)))));
+            if (!natural)
+                normal = seen;
+            else if (even)
+                normal = normalize(normal + seen);      // (bare ground: as much by the picture as by the map. Between tufts of grass the picture says nothing of it.)
+            if (thin && !natural)
+                deep = 0.0;         // (a rail, a wire, the edge of a grating: what is on either side of it is something else, and nothing to speak of lies on it)
+        }
     }
+
+    // (Water runs off what is steep, and is thrown from it to the side.)
     float sine = -dot(normal, SprayWorld(v)) / length(v);
-    SprayFromOut[id.xy] = SprayPacked(near, sine, sine > 0.0 ? SprayDeep(at, normal, away, what) : 0.0);
+    deep *= smoothstep(0.35, 0.75, dot(normal, fallsUp.xyz));
+    [branch] if (sine <= 0.0 || deep <= 1e-5)
+        return SprayPacked(near, 1.0, 0.0);
+    deep = SprayDeep(at, normal, sine, away, what, deep);
+    has = deep * min(1.0 / max(sine, 1e-4), SprayLongest);
+    return SprayPacked(near, sine, deep);
 }
+
+groupshared uint sprayMost;
+
+[numthreads(SPRAY_TILE, SPRAY_TILE, 1)]
+void CSSprayFrom(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint n : SV_GroupIndex)
+{
+    if (n == 0)
+        sprayMost = 0;
+    GroupMemoryBarrierWithGroupSync();
+    [branch] if (all(id.xy < (uint2)spraySize.zw))
+    {
+        float has;
+        SprayFromOut[id.xy] = SprayOf(id.xy, has);
+        [branch] if (has > 0.0)
+            InterlockedMax(sprayMost, (uint)(saturate(has) * 254.0) + 1);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (n == 0)
+        SprayAnyOut[tile.xy] = sprayMost / 255.0;
+}
+
 
 // How much of the layer a look goes through that meets the surface it lies on at such an angle, for the depth of it there (`from`: how far off the camera is over the surface's own plane, metres: from within the layer less).
 float SprayLong(float sine, float from)
@@ -239,11 +320,43 @@ float2 SprayDown(int2 here)
     return most > 1.0 ? falls2d / most : 0.0;
 }
 
-// For the looks down the picture (CSSprayLight), so that they need take only every fourth place and miss none: which of this one and the three below it has most. Written into the two bits left for it, which nobody else reads here.
+// Which tiles have any of it on what is seen in them, or so far down the picture from them as is looked (below). Those are listed, one group of work each.
 [numthreads(8, 8, 1)]
-void CSSprayNear(uint3 id : SV_DispatchThreadID)
+void CSSprayWork(uint3 id : SV_DispatchThreadID)
 {
-    int2 here = (int2)id.xy, last = (int2)spraySize.zw - 1;
+    int2 many = ((int2)spraySize.zw + SPRAY_TILE - 1) / SPRAY_TILE;
+    if (any((int2)id.xy >= many))
+        return;
+    float2 down = SprayDown((int2)id.xy * SPRAY_TILE + SPRAY_TILE / 2);
+    float most = SprayAny.Load(int3(id.xy, 0));
+    [loop] for (int n = 1; n <= 6 && most <= 0.0 && any(down != 0.0); n++)
+    {
+        float2 there = id.xy + down * n;
+        if (any(there < -1.0) || any(there > many))
+            break;
+        // (All four that a tile moved so far lies over: with the camera on its side that is as many.)
+        int3 low = int3((int2)floor(there), 0), high = int3((int2)ceil(there), 0);
+        most = max(max(SprayAny.Load(low), SprayAny.Load(high)), max(SprayAny.Load(int3(low.x, high.y, 0)), SprayAny.Load(int3(high.x, low.y, 0))));
+    }
+    [branch] if (most > 0.0)
+    {
+        uint place;
+        SprayOrders.InterlockedAdd(16, 1, place);
+        SprayTilesOut[place] = id.x | (id.y << 16);
+    }
+}
+
+int2 SprayAtWork(uint group, uint2 within)
+{
+    uint tile = SprayTiles[group];
+    return int2(tile & 0xFFFF, tile >> 16) * SPRAY_TILE + within;
+}
+
+// For the looks down the picture (CSSprayLight), so that they need take only every fourth place and miss none: which of this one and the three below it has most. Written into the two bits left for it, which nobody else reads here.
+[numthreads(SPRAY_TILE, SPRAY_TILE, 1)]
+void CSSprayNear(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
+{
+    int2 here = SprayAtWork(group.x, within.xy), last = (int2)spraySize.zw - 1;
     if (any(here > last))
         return;
     uint own = SprayFromOut[here], which = 0;
@@ -320,10 +433,12 @@ float SprayBack(int2 here, float3 x, float3 way, float3 upIs, float deep, float 
     return mean;
 }
 
-[numthreads(8, 8, 1)]
-void CSSprayLight(uint3 id : SV_DispatchThreadID)
+[numthreads(SPRAY_TILE, SPRAY_TILE, 1)]
+void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
 {
-    int2 here = (int2)id.xy, last = (int2)spraySize.zw - 1;
+    int2 here = SprayAtWork(group.x, within.xy), last = (int2)spraySize.zw - 1;
+    if (any(here > last))
+        return;
     SprayAt own = SprayUnpacked(SprayFrom.Load(int3(here, 0)));
     float3 v = SprayWay(SprayPixel(here) + 0.5);
     float slant = length(v), solid = own.near > 0.0 ? 1.0 / own.near : 1e6;
@@ -403,6 +518,7 @@ void CSSprayLight(uint3 id : SV_DispatchThreadID)
 
     float hides = 1.0 - exp(-most);
     float3 light = 0.0;
+    hides = max(hides - SprayLeast, 0.0) / (1.0 - SprayLeast);
     [branch] if (hides > 0.003)
     {
         float3 at = SprayWorld(v) * ahead, dir = at / max(length(at), 1e-3);
@@ -412,8 +528,8 @@ void CSSprayLight(uint3 id : SV_DispatchThreadID)
         if (BadWeatherPixel(float4(light, hides)))
             hides = 0.0;
     }
-    SprayGivesOut[id.xy] = min(light, 30000.0) * hides;
-    SprayHidesOut[id.xy] = hides > 0.003 ? hides : 0.0;
+    SprayGivesOut[here] = min(light, 30000.0) * hides;
+    SprayHidesOut[here] = hides > 0.003 ? hides : 0.0;
 }
 
 // Which tiles have any in them, or right beside them: from there their pixels take some.

@@ -1,5 +1,5 @@
 # The haze that hard rain throws up along the ground, outside the game (Spray.Test.cs, Spray.Check.cs): a made-up base on made-up country, with a hangar, a ship on her legs, people, grass, trees and hills.
-#   -What  off+far+dry+rain+edges+still+ship+leaves+time, any of them, joined by +.   -Hardware  on the graphics card (never while the game runs; through card.ps1; time by itself, alone on the card).
+#   -What  off+far+dry+rain+edges+still+ship+leaves+time, any of them, joined by + (time1 and time2: half the places each, time3 to time8 one of them, as nobody has the card alone for longer than four minutes).   -Hardware  on the graphics card (never while the game runs; through card.ps1; time by itself, alone on the card).
 #   off: at 0, without rain and in snow nothing is run and the picture is the same to the byte.   far: none at the feet, and as much as is not drawn as splashes; hardly any from above.   dry: none in the hangar, under the ship, on walls.
 #   rain: with how hard it rains, the two controls, wet snow and the gusts.   edges: none on what stands before it, no rims.   still: nothing jumps as the camera moves.   ship: a deck under way carries hers, and loses it at speed.
 #   leaves: nothing left on the stages, an error stops it alone, and how much memory it takes.   time: what it costs, on and off in turns.
