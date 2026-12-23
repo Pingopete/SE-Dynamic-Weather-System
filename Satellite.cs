@@ -262,6 +262,7 @@ namespace WeatherSurfaces
                 count.Narrow[five, 5] += area * share[10];
                 count.Narrow[five, 6] += area * share[12];
                 count.Narrow[five, 9] += area * (kind == 2 || kind == 3 ? c.Low : 0f);
+                count.Narrow[five, 8] += area * c.Low;
                 count.MapLow[at] += c.Low;
                 count.MapHigh[at] += c.High;
                 count.MapThunder[at] += air.Thunder[at];

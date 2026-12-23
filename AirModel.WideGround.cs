@@ -166,7 +166,7 @@ namespace WeatherSurfaces
                     V high1 = Vector.Min(Of(highF + i), one), act = Vector.Min(rises * new V(1.4f), one), rs = Of(r + RRs), ra = Of(r + RRa), arid = Of(aridA + i);
                     V rb = ra + (rs - ra) * act, thin = Sat8((mixed * perD - new V(0.2f)) * four);
                     Into(outBase + i, If(Vector.LessThan(rb, one), scale * (one - rb), none));
-                    V top = ra + (half - new V(0.3f) * thin * (one - high1)) * mixed * perScale * If(Vector.LessThan(ra, one), one, none) + new V(0.22f) * broad
+                    V top = ra + (half - new V(0.3f) * thin * (one - high1)) * mixed * perScale * If(Vector.LessThan(ra, one), one, none) + new V(0.22f) * broad * (new V(1f - AirRules.TryShare) + new V(AirRules.TryShare) * ra * new V(1f / 0.7f))
                         + fills * Vector.Max(Of(r + RHeld) - fillsFrom, none) * ra * (one - fillsArid * arid) - new V(0.18f) * sink - aridDries * arid;
                     V cover = Sat8((top - from) * perFull); cover = cover * cover * (three - two * cover);
                     cover *= Vector.Max(new V(0.25f) + new V(0.75f) * act, Sat8((top - sheetFrom) * sheetBy));
