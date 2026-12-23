@@ -29,6 +29,7 @@ param(
     [int]$First = 400,
     [int]$Then = 400,
     [switch]$New,
+    [switch]$Threads,              # with -New: only the last part, the weather on its own thread
     [string]$Ground = "",
     [string]$SettingsFile = ""     # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
 )
@@ -85,7 +86,7 @@ if ($New) {
 }
 
 Write-Output "The made-up planet's weather, $First steps, copied out and put back, then $Then steps more:"
-$said = [string]$check.Invoke($null, @([int]$First, [int]$Then))
+if ($Threads) { $wanted = 13; $said = "" } else { $said = [string]$check.Invoke($null, @([int]$First, [int]$Then)) }
 if ($New) { $said += "The weather run on its own thread, stopped by an error and begun again, and a planet left and come back to:`n" + [string]$map.GetMethod("SwitchCheck", $all).Invoke($null, @()) }
 $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }

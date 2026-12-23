@@ -109,7 +109,7 @@ namespace WeatherSurfaces
                 {
                     int i = mistAt + k;
                     on._air.Ts[i] = k == 2 ? -5f : 15f;
-                    on._air.Damp[i] = AirModel.Full(on._air.Ts[i]) * (k == 0 ? 0f : k == 3 ? 1.1f : 0.5f);
+                    on._air.Damp[i] = AirModel.Full(on._air.Ts[i]) * (k == 0 ? 0f : k == 3 ? 1.1f : 0.5f) / on._air.Thins[i];
                     on._air.HighDampF[i] = k < 2 ? 1f : 0f;
                 }
                 on._toldClock = double.NaN;
@@ -358,8 +358,15 @@ namespace WeatherSurfaces
                 double then = here._clock;
                 Until(() => here._clock >= then + 5.0 * here._ordinary, 20.0);
                 WeatherState.SkySpeed = 0f;
+                // (Until the step in hand is done and told: the new weather's takes longer than one pause.)
                 Thread.Sleep(700);
-                string stands = TestShown();
+                string stands = TestShown(), later = stands;
+                Until(() =>
+                {
+                    stands = later;
+                    Thread.Sleep(700);
+                    return (later = TestShown()) == stands;
+                }, 20.0);
                 var kept = (SeenWeather)CopySeen(here._key, here._seed);
                 var bytes = new MemoryStream();
                 kept.Write(new BinaryWriter(bytes));
@@ -374,7 +381,7 @@ namespace WeatherSurfaces
                 Task.Factory.StartNew(() => back.Run(again, back._seed, true), TaskCreationOptions.LongRunning);
                 there = Until(() => Told(back), 30.0);
                 took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
-                Line(there && TestShown() == stands, "a planet left and come back to is seen as it was, to the bit (" + (bytes.Length / 1048576.0).ToString("0.0", c) + " MB, " + kept.Steps.Length + " steps), after " + took.ToString("0.00", c) + " s");
+                Line(there && TestShown() == stands, "a planet left and come back to is seen as it was, to the bit (" + (bytes.Length / 1048576.0).ToString("0.0", c) + " MB, " + kept.Steps.Length + " steps), after " + took.ToString("0.00", c) + " s" + (TestShown() == stands ? string.Empty : ": it was " + stands + ", and is " + TestShown()));
                 using (ConditionsView now = Conditions.Take())
                     Line(now.Weather, "(" + Conditions.Keeps() + ")");
             }
