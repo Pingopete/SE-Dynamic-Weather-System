@@ -195,7 +195,7 @@ namespace WeatherSurfaces
             return piece;
         }
 
-        internal static SkinJob JobFor(List<SkinPiece> pieces, Vector3 down, float size, int most) => new SkinJob { Pieces = pieces, Down = down, Most = most, Cell = size > 1f ? 0.05f : 0.025f, Join = size > 1f ? 0.04f : 0.02f, JoinMost = size > 1f ? 0.14f : 0.05f };
+        internal static SkinJob JobFor(List<SkinPiece> pieces, Vector3 down, float size, int most) => new SkinJob { Pieces = pieces, Down = down, Most = most, Cell = size > 1f ? 0.05f : 0.025f, Join = size > 1f ? 0.04f : 0.02f, JoinMost = size > 1f ? 0.21f : 0.07f };
 
         // Ways it is looked at from below: straight, and leaning, so that it holds until the thing stands on another of its sides (half the way to the next: 55 degrees at a corner).
         private static readonly float[] Lean = { 0f, 25f, 25f, 25f, 25f, 50f, 50f, 50f, 50f };
@@ -344,6 +344,8 @@ namespace WeatherSurfaces
             }
         }
 
+        private const float InSnow = 3f;        // metres over the lowest that are joined finely
+
         internal const int CellsLooked = 1500000;
 
         /// <summary>The worker's work, whole.</summary>
@@ -410,13 +412,21 @@ namespace WeatherSurfaces
                         kept[which[n]] = true;
             }
 
-            // Joined: corners that fall together are one, triangles that have shrunk to nothing are gone.
+            // Joined: corners that fall together are one, triangles that have shrunk to nothing are gone. Finely where it can stand in snow (the lowest metres for one of the ways it may lean), the rest over more
+            // when it has too many.
             float join = job.Join;
+            Vector3[] ways = Ways(job.Down).ToArray();
+            var floors = new float[ways.Length];
+            for (int w = 0; w < ways.Length; w++)
+                floors[w] = float.MaxValue;
+            for (int n = 0; n < many; n++)
+                for (int w = 0; w < ways.Length; w++)
+                    floors[w] = Math.Min(floors[w], -Vector3.Dot((lows[n] + highs[n]) * 0.5f, ways[w]) - Vector3.Dot((highs[n] - lows[n]) * 0.5f, Vector3.Abs(ways[w])) + InSnow);
             for (int tries = 0; ; tries++)
             {
                 if (job.Cancelled)
                     return;
-                Join(job, pieces, firsts, kept, placed, join, low);
+                Join(job, pieces, firsts, kept, placed, join, low, ways, floors);
                 job.Joined = join;
                 if (job.Corners.Length <= job.Most * 3 || join * 1.5f > job.JoinMost)
                     break;
@@ -434,13 +444,14 @@ namespace WeatherSurfaces
             job.Ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
         }
 
-        private static void Join(SkinJob job, List<SkinPiece> pieces, int[] firsts, bool[] kept, Vector3[] placed, float join, Vector3 low)
+        private static void Join(SkinJob job, List<SkinPiece> pieces, int[] firsts, bool[] kept, Vector3[] placed, float join, Vector3 low, Vector3[] ways, float[] floors)
         {
             var points = new List<Vector3>();
             var corners = new List<int>();
             var at = new Dictionary<long, int>();
             var had = new HashSet<(int, int, int)>();
-            float per = 1f / join;
+            float per = 1f / join, perFine = 1f / Math.Min(join, job.Join * 1.5f);
+            bool alike = per == perFine;
             for (int n = 0; n < pieces.Count; n++)
             {
                 SkinPiece piece = pieces[n];
@@ -471,8 +482,11 @@ namespace WeatherSurfaces
 
             int One(Vector3 p)
             {
-                Vector3 q = (p - low) * per;
-                long key = (long)(q.X + 1.5f) | (long)(q.Y + 1.5f) << 21 | (long)(q.Z + 1.5f) << 42;
+                bool fine = alike;
+                for (int w = 0; w < ways.Length && !fine; w++)
+                    fine = -Vector3.Dot(p, ways[w]) < floors[w];
+                Vector3 q = (p - low) * (fine ? perFine : per);
+                long key = (long)(q.X + 1.5f) | (long)(q.Y + 1.5f) << 21 | (long)(q.Z + 1.5f) << 42 | (fine ? 0L : 1L << 63);
                 if (!at.TryGetValue(key, out int which))
                 {
                     at.Add(key, which = points.Count);
