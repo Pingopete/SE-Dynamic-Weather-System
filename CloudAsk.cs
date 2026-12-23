@@ -291,7 +291,7 @@ namespace WeatherSurfaces
                         var storm = new Storm
                         {
                             Way = one.Way, Charge = one.Charge, Base = one.Base, Height = one.Height, Radius = one.Radius, Lean = one.Lean,
-                            Moves = now.A.Cells[kind][n].Round == now.B.Cells[kind][n].Round ? (now.B.Cells[kind][n].Way - now.A.Cells[kind][n].Way) * (rule.Radius / (float)Math.Max(now.To - now.From, 1e-3)) : one.Drift * rule.Radius,
+                            Moves = now.Moves(kind, n, one),
                         };
                         // (With no room left the weakest makes way for it, or it is passed over. What was in the caller's array before is never looked at: it used to be taken for a storm of now.)
                         bool full = found == into.Length;

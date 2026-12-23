@@ -5793,6 +5793,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 }
                 if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, _peakView);
                 _context.Draw(3, 0);
+                if (drawnNew)
+                    CloudDraw.Distant(device, _context, camera, width, height);
+                else
+                    WeatherSurfaces.Lightning.FarDrawn = false;
                 if (drawnNew && peaks > 0) _context.PixelShader.SetShaderResource(88, null);
                 if (plumeShadows)
                 {
@@ -7041,7 +7045,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     Vector3 right = Vector3.Normalize(Vector3.Cross(forward, tour != null && tour.Up != Vector3.Zero ? tour.Up : place == 0 ? north : Math.Abs(upness) > 0.999999f ? north * -Math.Sign(upness) : out_));
                     Vector3 up = Vector3.Cross(right, forward);
                     // The weather for whatever is drawn from the conditions: a made-up scene round what the picture looks at (TestScene), or today's model.
-                    ConditionScenes.ForPicture(stormView ? stormWay : out_, right, low, depthOfCloud);
+                    ConditionScenes.ForPicture(stormView ? stormWay : TestSceneAt != Vector3.Zero ? TestSceneAt : out_, TestSceneAt != Vector3.Zero ? TestSceneRight : right, low, depthOfCloud);
                     if (ConditionViews.Paint((int)TestShow, Cells))
                     {
                         context.UpdateSubresource(Cells, _map, 0, WeatherMap.FineW * 4);
@@ -7693,6 +7697,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         }
 
                         context.Draw(3, 0);
+                        if (drawnNew)
+                            TestDistant(device, context, middleExact, wide, tall, picture, floaty);
                         if (flicker)
                         {
                             parts?.Mark("laid over the world");

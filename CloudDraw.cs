@@ -44,7 +44,7 @@ namespace WeatherSurfaces
         internal static string DrawSaid => CloudDraw.Said;
 
         // (Private to Sky: it hands Sky's own Constants to the near rays.)
-        private static class CloudDraw
+        private static partial class CloudDraw
         {
             /// <summary>The views of drawShow, in the menu's order.</summary>
             public static readonly string[] ShowNames = { "Off: the cloud", "Near rays blue, map orange", "Cloud both have (test)", "Far cloud alone (test)", "Map off", "No new photographs" };
@@ -566,6 +566,7 @@ namespace WeatherSurfaces
             {
                 _idle = 0;
                 Dispose(ref _nearRays);
+                DistantRelease();
                 _filled = null;
                 ForgetPlanet();
                 ReleaseCut();

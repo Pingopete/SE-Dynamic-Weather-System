@@ -559,6 +559,7 @@ namespace WeatherSurfaces
             Number("planetShine", nameof(WeatherState.PlanetShine), () => WeatherState.PlanetShine, v => WeatherState.PlanetShine = v, 1f, 0f, 10f).Slider(MenuPage.Lighting, "Planet light (x)", 0f, 5f, 2);
             Number("starBright", nameof(WeatherState.StarBright), () => WeatherState.StarBright, v => WeatherState.StarBright = v, 1f, 0f, 20f).Slider(MenuPage.Lighting, "Starlight (x)", 0f, 5f, 2);
             Number("starBlue", nameof(WeatherState.StarBlue), () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, 0f, 1f).Slider(MenuPage.Lighting, "Starlight blue", 0f, 1f, 2);
+            Number("lightningFar", nameof(WeatherState.LightningFar), () => WeatherState.LightningFar, v => WeatherState.LightningFar = v, 1f, 0f, 2f).Slider(MenuPage.Lighting, "Distant lightning", 0f, 2f, 2);
             Number("moonBright", nameof(WeatherState.MoonBright), () => WeatherState.MoonBright, v => WeatherState.MoonBright = v, 1f, 0f, 20f).Slider(MenuPage.Lighting, "Moonlight (x)", 0f, 5f, 2);
             Number("cloudAmbientColour", nameof(WeatherState.CloudAmbientColour), () => WeatherState.CloudAmbientColour, v => WeatherState.CloudAmbientColour = v, 0.6444f, 0f, 4f);
             Number("stepNear", nameof(WeatherState.StepNear), () => WeatherState.StepNear, v => WeatherState.StepNear = v, 20f, 20f, 500f).Slider(MenuPage.Performance, "Near step (m)", 20f, 300f, 0).In("m").ByPlanet(PlanetRule.AirDepthLess);

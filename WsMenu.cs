@@ -880,6 +880,8 @@ namespace WeatherSurfaces
                 "How strongly planets and moons light things.");
             AddSlider(ref y, "Moonlight (x)", 0f, 5f, 2, () => WeatherState.MoonBright, v => WeatherState.MoonBright = v, 1f, null,
                 "How strongly moons light the night.");
+            AddSlider(ref y, "Distant lightning", 0f, 2f, 2, () => WeatherState.LightningFar, v => WeatherState.LightningFar = v, 1f, null,
+                "How bright far storms flash, seen from the ground or from space. 0: only storms near you flash.");
             AddSlider(ref y, "Starlight (x)", 0f, 5f, 2, () => WeatherState.StarBright, v => WeatherState.StarBright = v, 1f, null,
                 "Faint light of the stars at night. 0: black.");
             AddSlider(ref y, "Starlight blue", 0f, 1f, 2, () => WeatherState.StarBlue, v => WeatherState.StarBlue = v, 0.5f, null,

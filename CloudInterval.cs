@@ -146,6 +146,10 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>Which way a cell goes, m/s of the weather's time in the world. `one`: the cell as At gives it.</summary>
+        public Vector3 Moves(int kind, int n, in Cell one) => A.Cells[kind][n].Round == B.Cells[kind][n].Round
+            ? (B.Cells[kind][n].Way - A.Cells[kind][n].Way) * (Rule.Radius / (float)Math.Max(To - From, 1e-3)) : one.Drift * Rule.Radius;
+
         /// <summary>A cell as it is at a moment within the interval: between what it is at the two ends of it, or the one of the two whose time it is.</summary>
         public Cell At(int kind, int n, double clock)
         {
