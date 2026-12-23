@@ -553,7 +553,7 @@ namespace WeatherSurfaces
         public bool DropsAuto, FlakesAuto, GlassAuto, VisorAuto, ShelterView, GlassShadow;
 
         // The switches.
-        public bool ModelNew, FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld, LightRecord, CloudLetsDown,
+        public bool FallSpeedAuto, WindDirectionAuto, WindSpeedAuto, RainDropAmountAuto, RainDetailedSurfaces, RainVisor, VisorBreathAuto, RoofShelter, SkyModel, KeepWithWorld, LightRecord, CloudLetsDown,
             HideStock, TypeAuto, IntensityAuto, BuildAuto, FadeAuto, SkyBeforeGlass, RunWhilePaused, ThunderMade, ThunderHeadphones, SkyDrive, OwnAir,
             TintGameSun, CloudSunShadow, MoonShadows, WxEdges, WxShowLooks, LightVolume, GroundShadowFromVolume, TrustKeptStill, SteadyJoin, SmoothThinOutlines, SmoothOutlines,
             AirGrid, PrecipSlantAuto, StarFade, RainGlassOnly, VanillaIndoors, ShelterEnabled, TerrainEnabled, DebugView, Lattice;
@@ -634,8 +634,8 @@ namespace WeatherSurfaces
             }
         }
 
-        // (Under the new weather the sliders of the weather as a whole come to less at their ends than they say: SettingCurve.)
-        private static float Works(SettingDef def, float value) => def.Curve == null || !WeatherState.ModelNew ? value : def.Curve.Used(value);
+        // (The sliders of the weather as a whole come to less at their ends than they say: SettingCurve.)
+        private static float Works(SettingDef def, float value) => def.Curve == null ? value : def.Curve.Used(value);
 
         /// <summary>
         /// How far the driest air raises the base of a cloud here, metres. (The weather model gives how dry the air is as a

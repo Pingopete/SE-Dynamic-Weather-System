@@ -53,9 +53,6 @@ namespace WeatherSurfaces
         // and that hardly matters to one in the middle of its ground, as large cells are.)
         private AnvilShape Anvil(CellField air, CellSet set, Vector3 way, uint draw, double period, float age, float tower, int[] near)
         {
-            if (!New)
-                return AnvilBefore(air, set, way, draw, period, age, tower, near);
-
             var anvil = default(AnvilShape);
             air.At(way, out Condition at, out _, out _);
             float lid = Math.Max(at.Lid - at.Base, 0.02f * Depth), room = Math.Max(at.Top - at.Base, lid);
@@ -109,9 +106,6 @@ namespace WeatherSurfaces
         // to track the maximum rise and shear independently of the live column.
         internal AnvilShape DrawAnvil(ref Cell cell)
         {
-            if (!New)
-                return DrawAnvilBefore(ref cell);
-
             AnvilShape cap = cell.OwnAnvil;
             float radius = Math.Min(cell.Radius, cap.Core), old = cap.Old;
             cap.Core = 0f;

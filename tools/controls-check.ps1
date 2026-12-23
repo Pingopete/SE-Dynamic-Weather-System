@@ -18,7 +18,6 @@
 #      two thirds of what it changes is shown within 5 s of letting go (WeatherMap.Turn.cs brings the weather round to it), the same
 #      cells stand round a stormy place before and after, and the clock that is shown runs at 1 all through. (A step of the model is
 #      taken to be 30 ms there; in the game a hundred quick steps took 2.1 to 2.4 s.)
-#   5. "New weather (trial)" switched on and off in a running weather, at three time speeds: it goes over once, nothing jumps, and a copy of its state is of the weather that is on.
 #
 # (The model as the design had it was held against the design's own table first, every control at 0, 0.5 and 2, and against the
 # design's own program, bit for bit: both on 15 December 2026, before the tuning.)
@@ -38,7 +37,7 @@ param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Ground = "",
-    [string]$Part = "1,2,3,4,5",
+    [string]$Part = "1,2,3,4",
     [string]$Only = "",
     [string]$Values = "0,0.5,2",
     [int]$Steps = 600,
@@ -231,11 +230,6 @@ if ($parts -contains "2") {
 if ($parts -contains "4") {
     Write-Host "a control moved at time speed 1:"
     Show-Lines ([string]$map.GetMethod("ControlsAtOnce", $all).Invoke($null, @([string]$Only, [single]2, [single]$AtSpeed)))
-}
-
-if ($parts -contains "5") {
-    Write-Host "the new weather switched on and off in a running weather:"
-    foreach ($pace in 1, 60, 2000) { Show-Lines ([string]$map.GetMethod("WeatherSwitched", $all).Invoke($null, @([single]$pace))) }
 }
 
 if ($parts -contains "3") {

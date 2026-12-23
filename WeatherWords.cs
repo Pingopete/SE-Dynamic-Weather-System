@@ -85,9 +85,9 @@ namespace WeatherSurfaces
             float shower = known && below && CloudAsk.Over(compass.Up, out CloudHere cells) ? cells.Shower : 0f;
             string falls = Falling(ref c, ref odds, below, shower);
             text.Append(", ").Append(falls.Length > 0 ? falls : "dry");
-            // (In the new weather few cells become a storm. Where the single ones are not known, thunder is told only where there is as likely as not one within hearing.)
+            // (Few cells become a storm. Where the single ones are not known, thunder is told only where there is as likely as not one within hearing.)
             float heard = known ? 0f : odds.Storms * MathHelper.Pi * KindLimit.Hearing * KindLimit.Hearing;
-            float flashes = known ? CloudAsk.Flashes(compass.Up, KindLimit.Hearing * depth) : heard >= 0.5f || !WeatherMap.ShowsNew ? heard * odds.Flashes : 0f;
+            float flashes = known ? CloudAsk.Flashes(compass.Up, KindLimit.Hearing * depth) : heard >= 0.5f ? heard * odds.Flashes : 0f;
             if (flashes >= KindLimit.Frequent)
                 text.Append(", thunder again and again");
             else if (flashes >= 0.1f)
@@ -131,7 +131,7 @@ namespace WeatherSurfaces
             string amount = low < KindLimit.Broken ? "Scattered" : full ? "Overcast" : "Broken";
             if (c.Layered >= 0.5f)
             {
-                string kind = c.Deck >= 0.3f * depth || c.Steady > 0.05f && WeatherMap.ShowsNew ? "deep layer of cloud" : "low sheet of cloud";
+                string kind = c.Deck >= 0.3f * depth || c.Steady > 0.05f ? "deep layer of cloud" : "low sheet of cloud";
                 return full ? "Overcast, a " + kind : low < KindLimit.Broken ? "Patches of a " + kind + high : "A broken " + kind + high;
             }
 
@@ -249,10 +249,8 @@ namespace WeatherSurfaces
             Condition here = spots[Half + Half * Side].Air;
             if (CloudAsk.Knows(compass.Up))
                 StormNear(found, compass.Up, reach, radius);
-            else if (WeatherMap.ShowsNew)
+            else
                 Put(found, spots, Storming(spots, depth, apart), c => "thunderstorms", ref compass, survey, hills);
-            else if (!Towering(ref here, depth))
-                Put(found, spots, Nearest(spots, c => Towering(ref c, depth)), c => "thunderstorms", ref compass, survey, hills);
             Front(found, spots, ref compass, apart);
             if (here.Steady < KindLimit.Steady)
                 Put(found, spots, Nearest(spots, c => c.Steady >= KindLimit.Steady), c => c.Snow >= KindLimit.Snow ? "snow" : "steady rain", ref compass, survey, hills);
@@ -313,12 +311,6 @@ namespace WeatherSurfaces
         {
             Vector3 along = spot.Outward - compass.Up * Vector3.Dot(spot.Outward, compass.Up);
             return along.LengthSquared() > 1e-8f ? Vector3.Normalize(along) : compass.North;
-        }
-
-        // Whether cells grow here that make lightning: by the one large cell in twenty that is strongest. (Asked at six hundred places at once, so it is a quicker question than CellOdds.Of. The old weather goes by it.)
-        private static bool Towering(ref Condition c, float depth)
-        {
-            return c.Low > 0.05f && CellOdds.Charged(ref c, depth) > 0.1f;
         }
 
         // About how far off the nearest storm is, where the single ones are not known (-1: too far, or it is about the place itself and told with that): from the place outward, the spot up to which there is as likely as not one of them.

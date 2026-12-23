@@ -17,7 +17,7 @@ namespace WeatherSurfaces
     // radius of the planet), nearly all after 2.4. At Time speed 1 that is hours of the player's, and a control that does nothing
     // for hours is taken for broken.
     //
-    // So the model keeps a copy of its state about once a crossing, the last five of them. When one of the thirteen controls has
+    // So the model keeps a copy of its state about once a crossing, the last five of them. When one of the controls has
     // been moved and then left alone for a moment, the copy from three crossings back or a little more is taken, the controls are
     // set as they stand now, and it is stepped up to the present in quick steps, as the run-in does: the weather as it would be
     // had the controls stood so all that time. It is stepped on the stepping thread, between the steps of the weather that is shown, so that one keeps its
@@ -42,7 +42,7 @@ namespace WeatherSurfaces
 
         private readonly List<AirState> _past = new List<AirState>();       // the oldest first
         private readonly List<StepTaken> _ran = new List<StepTaken>();      // the last steps of the weather, the oldest first
-        private readonly float[] _controls = new float[16], _controlsNow = new float[16];
+        private readonly float[] _controls = new float[15], _controlsNow = new float[15];
         private bool _controlsKnown;
         private long _movedAt;                          // when the controls were last seen to change, and the weather has not been brought round to them since (0: it has)
         private Turning _turning;                       // the run under way
@@ -54,7 +54,7 @@ namespace WeatherSurfaces
         private sealed class Turning
         {
             public AirModel Air;                        // the weather as it would be with them, on its way to the present
-            public readonly float[] Controls = new float[16];
+            public readonly float[] Controls = new float[15];
             public int Quick;                           // quick steps still to go,
             public double To;                           // to this moment: a step of the weather that is shown, at or before what was shown when it began
             public AirState From;                       // its state at that moment, for the world's save
@@ -125,15 +125,8 @@ namespace WeatherSurfaces
             into[0] = use.ModelMoisture; into[1] = use.ModelRising; into[2] = use.ModelLid; into[3] = use.ModelInstability; into[4] = use.ModelWind; into[5] = use.ModelSpin; into[6] = use.ModelLowsLikely;
             into[7] = use.ModelLowsSize; into[8] = use.ModelLowsStrength; into[9] = use.ModelHigh; into[10] = use.ModelRain; into[11] = use.ModelHeat; into[12] = use.ModelDust;
             // (These two are only the shape its cloud is told in; the way round is the quickest to show them.)
-            // (And only the new weather has them.)
-            into[13] = use.ModelNew ? use.ModelArms : 1f; into[14] = use.ModelNew ? use.ModelBreaks : 1f;
-            into[15] = use.ModelNew ? 1f : 0f;
+            into[13] = use.ModelArms; into[14] = use.ModelBreaks;
         }
-
-        // The new weather switched on or off is a control like the others, and the weather is brought round to it as to them. But while that run is to come or under way what is shown stays the weather it is, and only then
-        // goes over: a state taken over on the spot has the one's warmth and water and the other's rules, and wants a day to settle. (Where no such run is made, with the clock running very fast, it is taken over on the spot.)
-        private bool KeepsWeather(Resolved use)
-            => _controlsKnown && _runInNew <= 0 && use.ModelNew != _air.By.New && (_turning != null || _movedAt != 0L || use.ModelNew != _controls[15] > 0.5f);
 
         private static bool Alike(float[] one, float[] other)
         {
@@ -375,7 +368,6 @@ namespace WeatherSurfaces
 
                 // The weather that is shown is this one from now on.
                 _air = t.Air;
-                ShowsNew = _air.By.New;
             _cirrusTime = double.NaN; // A moved weather control has its own transition.
                 _sky = t.Air.Sun;
                 _air.Threads = 1;
@@ -474,7 +466,7 @@ namespace WeatherSurfaces
         /// </summary>
         internal void TakeUp(AirState state)
         {
-            _newState = state.New;
+            _older = state.Older;
             float[][] to = Carries(state.Whole);
             for (int n = 0; n < to.Length; n++)
                 Array.Copy(state.Fields[n], to[n], to[n].Length);

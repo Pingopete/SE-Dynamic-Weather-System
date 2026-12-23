@@ -21,9 +21,7 @@ float RainSetsOut(float3 rel, float t, out float3 from, out float fallen, out fl
         if (!rainNearToo)
             return 0.0;
         // (Up in the cloud there falls what has formed over the place: all of it at the base, nothing at the top of the cloud, towers and all: CellRule.BodyTop. Mountains stand in the cloud, and have their snow there.)
-        float4 heights = 0.0;
-        [branch] if (NewClouds)
-            heights = CondHeights.SampleLevel(CondRound, ConditionPlace(s.w), 0.0) * 1000.0;
+        float4 heights = CondHeights.SampleLevel(CondRound, ConditionPlace(s.w), 0.0) * 1000.0;
         rainRamp = saturate(1.0 + fallen / max(0.12 * nestH.x, max(sheet.y, 0.86 * (heights.y - heights.x))));
         if (rainRamp <= 0.0)
             return 0.0;

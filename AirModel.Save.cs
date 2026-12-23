@@ -25,8 +25,8 @@ namespace WeatherSurfaces
             float[][] all = whole
                 ? new[] { Warm, Damp, Chill, Heat, Mixed, Shade, Soil, HighDamp, HighWarm, SunLag, Tide, CHeat, CShow, CDamp, WarmKept, DampKept, ChillKept, WarmSince, DampSince, ChillSince }
                 : new[] { Warm, Damp, Chill, Heat, Mixed, Shade, Soil, HighDamp, HighWarm, SunLag, Tide, CHeat, CShow, CDamp };
-            // (The new weather has three fields more: how far air is still raised, and what is on its way up. So the count tells which of the two a state is of.)
-            if (_newState)
+            // (Three fields more than the weather before this one had: how far air is still raised, and what is on its way up. So the count tells a state of that one.)
+            if (!_older)
             {
                 Array.Resize(ref all, all.Length + More);
                 all[all.Length - 3] = Raised;
@@ -40,7 +40,7 @@ namespace WeatherSurfaces
         /// <summary>The state as it was when it was copied out. What follows from it is still to be worked out: Measure, and FindOut.</summary>
         internal void PutBack(AirState state)
         {
-            _newState = state.New;
+            _older = state.Older;
             float[][] to = Carries(state.Whole);
             for (int n = 0; n < to.Length; n++)
                 Array.Copy(state.Fields[n], to[n], to[n].Length);
@@ -75,8 +75,8 @@ namespace WeatherSurfaces
         public bool Whole;                      // it was taken between two keepings of the carried fields (see AirModel.Carries)
         public float[][] Fields;
 
-        /// <summary>Whether it is a state of the new weather or of the old one: by how many fields it has (AirModel.Carries).</summary>
-        public bool New => Fields.Length == (Whole ? 20 : 14) + AirModel.More;
+        /// <summary>Whether it is a state of the weather before this one, by how many fields it has (AirModel.Carries). It is brought over as it is taken up (AirModel.Goes).</summary>
+        public bool Older => Fields.Length == (Whole ? 20 : 14);
 
         public byte[] Numbers;                  // what the model was told, its chance, its lows and its sun
         public float[][] Ground;                // shared by all the copies taken while the ground did not move: nobody writes to it
@@ -144,10 +144,10 @@ namespace WeatherSurfaces
 
         private const int Own = 2;              // of the ground's fields, the first two (its height, its slope) are each place's own; the others go by what it is made of
 
-        /// <summary>Whether it has all the fields of this build's model, in this build's sizes. (As AirModel.Carries has them: seven of the fine map, seven of the coarse, and six more of the fine one if it is whole.)</summary>
+        /// <summary>Whether it has all the fields of this build's model, or of the weather before it, in this build's sizes. (As AirModel.Carries has them: seven of the fine map, seven of the coarse, six more of the fine one if it is whole, and this weather's own three.)</summary>
         public bool Fits()
         {
-            if (Fields.Length != (Whole ? 20 : 14) && !New || Ground.Length != AirGround.Names.Length)
+            if (!Older && Fields.Length != (Whole ? 20 : 14) + AirModel.More || Ground.Length != AirGround.Names.Length)
                 return false;
             for (int n = 0; n < Fields.Length; n++)
                 if (Fields[n].Length != (n >= 7 && n < 14 ? CN : N))

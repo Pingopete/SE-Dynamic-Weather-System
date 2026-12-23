@@ -19,7 +19,6 @@ public static class WsTestResolver { public static string Bin; static readonly D
     $plugin.GetType("WeatherSurfaces.Sky").GetField("TestGround", $all).SetValue($null, $ground)
     $plugin.GetType("WeatherSurfaces.ShaderBin").GetField("_folder", $all).SetValue($null, (Resolve-Path (Join-Path $PSScriptRoot "..\obj\test-shaders")).Path)
     $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
-    $apply.Invoke($null, @("newWeatherTrial", "1")) | Out-Null      # (newWeatherTrial=0 among the settings: the weather from before it)
     foreach ($pair in ($Set -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
         $n, $v = $pair -split "\s*=\s*"
         if ($n -like "AirRules.*") { $f = $plugin.GetType("WeatherSurfaces.AirRules").GetField($n.Substring(9), $all); if (-not $f) { throw "no $n" }; $f.SetValue($null, [single]::Parse($v, $inv)) }

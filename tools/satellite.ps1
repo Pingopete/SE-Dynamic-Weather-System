@@ -7,7 +7,7 @@
 #
 #   satellite.ps1 -Out <folder> -Runs "ones; windy: wind=2; owner: owner; owner-calm: owner, wind=1, lid=1"
 #       Runs with ; between: a name, and after a colon its settings. The word owner begins from the owner's settings (-OwnerFile), otherwise it begins from the built-in ones. Names of settings: as in settings.txt (modelWind), or short:
-#       The runs are of the new weather; new=0 for the one from before it. (Under the new one ten of the sliders work by a curve, as in the menu: SettingCurve.)
+#       (Ten of the sliders work by a curve, as in the menu: SettingCurve.)
 #       moisture rain wind heat high dust spin rising instability lid lows lowsize lowstrength size life depth   (rising: Heaps and showers; instability: Thunderstorms; size, life: Cloud size, Cloud life)
 #       and AirRules.NightKept and the like: a number of the model itself, for trying another (AirModel.cs)
 #   satellite.ps1 -Out <folder> -File runs.txt      the same from a file, a run to a line (# begins a remark)
@@ -225,7 +225,7 @@ if ($Real) {
 if (-not $Out) { throw "Give -Out, the folder for the runs." }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
-$short = @{ new = "newWeatherTrial"; moisture = "modelMoisture"; rain = "modelRain"; wind = "modelWind"; heat = "modelHeat"; high = "modelHigh"; dust = "modelDust"; spin = "modelSpin"; rising = "modelRising"; instability = "modelInstability"; lid = "modelLid"
+$short = @{ moisture = "modelMoisture"; rain = "modelRain"; wind = "modelWind"; heat = "modelHeat"; high = "modelHigh"; dust = "modelDust"; spin = "modelSpin"; rising = "modelRising"; instability = "modelInstability"; lid = "modelLid"
     lows = "modelLowsLikely"; lowsize = "modelLowsSize"; lowstrength = "modelLowsStrength"; size = "wxCellSize"; life = "wxCellLife"; depth = "weatherDepth" }
 $lines = @()
 if ($File) { $lines += Get-Content $File }
@@ -246,11 +246,11 @@ foreach ($line in $lines) {
     if (-not $line) { continue }
     $name, $what = $line -split ":", 2
     $name = $name.Trim() -replace "[^\w.\-]", "_"
-    $text = @("# $line", "newWeatherTrial=1")      # (new=0: the weather from before it)
+    $text = @("# $line")
     foreach ($pair in ("$what" -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
-        if ($pair -eq "owner") { $text += Get-Content $OwnerFile; $text += "newWeatherTrial=1"; continue }
+        if ($pair -eq "owner") { $text += Get-Content $OwnerFile; continue }
         $k, $v = $pair -split "\s*=\s*"
-        $key = if ($short.ContainsKey($k)) { $short[$k] } elseif ($k -cmatch "^(model[A-Z]|wx[A-Z]|weather[A-Z]|newWeatherTrial$|AirRules\.)") { $k } else { throw "there is no setting called '$k' (in '$line')" }
+        $key = if ($short.ContainsKey($k)) { $short[$k] } elseif ($k -cmatch "^(model[A-Z]|wx[A-Z]|weather[A-Z]|AirRules\.)") { $k } else { throw "there is no setting called '$k' (in '$line')" }
         [void][double]::Parse($v, $inv)
         $text += "$key=$v"
     }

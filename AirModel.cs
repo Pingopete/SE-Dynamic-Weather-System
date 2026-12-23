@@ -119,7 +119,6 @@ namespace WeatherSurfaces
     internal sealed partial class AirControls
     {
         public float Moisture = 1f, Rising = 1f, Lid = 1f, Instability = 1f, Dust = 1f, Wind = 1f, Spin = 1f, LowsLikely = 1f, LowsSize = 1f, LowsStrength = 1f, High = 1f, Rain = 1f, Heat = 1f, Arms = 1f, Breaks = 1f;
-        public bool New;        // the new weather, or the one from before it (WeatherState.ModelNew)
     }
 
     /// <summary>A low: a dip in the pressure, with what bore it and how far it has come.</summary>
@@ -173,7 +172,7 @@ namespace WeatherSurfaces
         public readonly float[] HighWarm = new float[CN];   // C: the air higher up, brought down to the low ground as the mean air cools with height
         public readonly float[] SunLag = new float[CN];     // the sun of the hour as the air mass feels it, 1 = the equator's mean
         public readonly float[] Tide = new float[CN];       // K: the ground's daily warmth as the pressure feels it
-        // (CShow: K a crossing that the storms' rain warms the air above by; in the old weather the share of the ground that is under towers.)
+        // (CShow: K a crossing that the storms' rain warms the air above by.)
         public readonly float[] CHeat = new float[CN], CShow = new float[CN], CDamp = new float[CN];               // coarse means of the last step that the next one uses
         public readonly Low[] Lows = new Low[64]; public int LowCount;
 
@@ -357,7 +356,7 @@ namespace WeatherSurfaces
             Chance = seed == 0 ? 0x9E3779B97F4A7C15UL : seed; for (int i = 0; i < 8; i++) Draw();
             Clock = clock; Steps = 0; SinceKept = 0; LowCount = 0; Array.Clear(Raised, 0, N); Array.Clear(Loaded, 0, N); Array.Clear(LoadedRise, 0, N); Array.Clear(Gust, 0, N);
             // The low air is as full as the ground of the land round about keeps it in the long run (what it gives against what is lost): the wind mixes it that far.
-            _newState = By.New;
+            _older = false; _begins = true;
             float holds = Holds, rains = Sat((Supply - 0.88f) * 10f);       // (rains: 0 on a planet with hardly any water, 1 on one like the stock planet)
             Mean(Land.Water, _scratchC); Smooth(_scratchC, CW, CH, CCos, 0.25f, 2); Spread(_scratchC, _scratch);
             for (int i = 0; i < CN; i++) { SunLag[i] = _climeC[i]; Tide[i] = 0; HighDamp[i] = 0.5f; CShow[i] = 0f; }
@@ -374,36 +373,34 @@ namespace WeatherSurfaces
                 }
             Mean(Warm, CWarm); Mean(Damp, CDamp); Mean(Heat, CHeat); for (int i = 0; i < CN; i++) CHeat[i] *= 0.45f;
             Array.Copy(CWarm, HighWarm, CN); Smooth(HighWarm, CW, CH, CCos, 0.15f, 2);
-            for (int i = 0; i < CN; i++) HighWarm[i] -= AirRules.HighCools + (By.New ? By.StormsColder : 0f) + AirRules.HighCoolsWarm * Sat((HighWarm[i] + 5f) / 35f);
+            for (int i = 0; i < CN; i++) HighWarm[i] -= AirRules.HighCools + By.StormsColder + AirRules.HighCoolsWarm * Sat((HighWarm[i] + 5f) / 35f);
             // Lows of every age, where they would be born: so there is weather at once.
             Pressure(); float dt = Dt; Dt = Crossing;
             for (int k = 0; k < 22; k++) { int had = LowCount; Bear(); if (LowCount == had) continue; ref Low low = ref Lows[had]; low.Grown = 0.3f + 0.6f * (float)Draw(); low.Turns = 2f * (float)Draw(); low.Age = 0.3f * low.Turns * Crossing; }
             Dt = dt;
         }
 
-        // ---- over from the old weather to the new, and back ------------------------------------------------------
-        private bool _newState;     // which of the two the state is of
-        public readonly float[] Thins = new float[N];       // how much thinner the water of the low air is up here than at the low ground: the new weather carries it as it would be down there. (1 in the old one.)
+        // ---- over from the weather before this one ------------------------------------------------------
+        private bool _older;        // the state is one of the weather before this one (up to 22 December 2026): it lacks what that did not know (Raised, Loaded, LoadedRise), and carries its water in another measure
+        public readonly float[] Thins = new float[N];       // how much thinner the water of the low air is up here than at the low ground: it is carried as it would be down there.
 
-        // How the water thins, and the state brought over if it is of the other weather: the same water in the other's measure, and what the other did not know begun afresh.
+        // How the water thins, and a state of the older weather brought over: the same water in this one's measure, and what that one did not know begun afresh.
         private void Goes()
         {
-            bool over = _newState != By.New;
             for (int i = 0; i < N; i++)
             {
                 float thins = (float)Math.Exp(-AirRules.TryThins * AirRules.WetSteep * Colder[i]);
-                Thins[i] = By.New ? thins : 1f;
-                if (!over) continue;
-                float by = By.New ? 1f / thins : thins; Damp[i] *= by; DampKept[i] *= by; DampSince[i] *= by;
+                Thins[i] = thins;
+                if (!_older) continue;
+                float by = 1f / thins; Damp[i] *= by; DampKept[i] *= by; DampSince[i] *= by;
             }
-            if (!over) return;
-            _newState = By.New; _begins = By.New;
+            if (!_older) return;
+            _older = false; _begins = true;
             Mean(Damp, CDamp); Array.Clear(CShow, 0, CN);
-            if (!By.New) { Array.Clear(Loaded, 0, N); Array.Clear(LoadedRise, 0, N); Array.Clear(Raised, 0, N); Array.Clear(Gust, 0, N); Array.Clear(Slopes, 0, N); }
         }
 
         private float Sizes => Math.Max(By.LowsSize, 0.1f);
-        /// <summary>How near to full the ground can bring the air: less in thin air and on a planet with little water, more by the owner's moisture.</summary>
-        private float Holds => Math.Min(0.9f * (float)Math.Sqrt(Math.Min(Air, 1f)) * Supply * (By.New ? 1f : By.Moisture), 1.25f);
+        /// <summary>How near to full the ground can bring the air: less in thin air and on a planet with little water.</summary>
+        private float Holds => Math.Min(0.9f * (float)Math.Sqrt(Math.Min(Air, 1f)) * Supply * 1f, 1.25f);
     }
 }

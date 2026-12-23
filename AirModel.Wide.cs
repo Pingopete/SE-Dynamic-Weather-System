@@ -94,7 +94,7 @@ namespace WeatherSurfaces
             sums[0] = a; sums[1] = b;
         }
 
-        // (The physics of every cell, GroundBand, are in this form for the old weather only: GroundWideBefore, AirModel.Before.cs. The new weather's is still to be written, from GroundBand in AirModel.Step.cs.)
+        // (The physics of every cell, GroundBand, are still to be written in this form.)
 
         // ---- the winds, and where they meet (WindRow and MeetRow, AirModel.Winds.cs) ----------------------------------
 

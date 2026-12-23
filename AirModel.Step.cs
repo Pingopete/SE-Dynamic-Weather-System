@@ -18,7 +18,6 @@ namespace WeatherSurfaces
         /// <summary>One step of the weather.</summary>
         public void Advance()
         {
-            if (!By.New) { AdvanceBefore(); return; }
             _watch.Restart(); _at = 0;
             Clock += Dt; Steps++; SinceKept++; Looked = false;
             Vector3 sun = Sun.At(Clock);
@@ -68,13 +67,13 @@ namespace WeatherSurfaces
             LiveLows(); Mark(9);
         }
 
-        // What the new weather remembers of its rising air (saved with the state): how unstable the air was that is now on its way up a tower, how strongly it rises, and how far air is still raised as a layer (AirModel.Fronts.cs).
+        // What the weather remembers of its rising air (saved with the state): how unstable the air was that is now on its way up a tower, how strongly it rises, and how far air is still raised as a layer (AirModel.Fronts.cs).
         public readonly float[] Loaded = new float[N], LoadedRise = new float[N];
         /// <summary>Rising air along the rim of the storms' cold air, 0 to 1: Rims.</summary>
         public readonly float[] Gust = new float[N];
         /// <summary>Of the steady rain that is told, what only comes of air blown up a slope.</summary>
         public readonly float[] Slopes = new float[N];
-        private bool _begins;           // these begin at what the air gives at the moment (after a change over from the old weather, whose state has none of them)
+        private bool _begins;           // these begin at what the air gives at the moment (after a state of the older weather was taken up, which has none of them)
 
         // Where the cold air under storms ends it pushes the warm air up: by how steeply it ends there, all of it at GustEdge.
         private void Rims()
@@ -117,7 +116,7 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// What the storms that stand do to the air, there and then: rain and cold dry air that comes down under them, in lobes and farther down the wind, and the warmth of that rain laid into the air above. After every step
-        /// of a model that goes by the new weather, whoever steps it (WeatherMap.StormsTake).
+        /// of a model, whoever steps it (WeatherMap.StormsTake).
         /// </summary>
         internal void StormsTook(CellSet set)
         {
@@ -164,7 +163,7 @@ namespace WeatherSurfaces
         public void FindOut()
         {
             Pressure(); Push(); Winds(); Meetings(); GlideUp();
-            Spread(HighDamp, HighDampF); Spread(HighWarm, HighWarmF); Spread(SunLag, SunLagF); if (By.New) Rims();
+            Spread(HighDamp, HighDampF); Spread(HighWarm, HighWarmF); Spread(SunLag, SunLagF); Rims();
             var show = (float[])CShow.Clone(); var heat = (float[])CHeat.Clone();
             Vector3 sun = Sun.At(Clock);
             Bands(cy => GroundBand(cy, sun, false, 0f)); _begins = false;
@@ -253,7 +252,6 @@ namespace WeatherSurfaces
         /// <summary>What sun, ground and air do to each other at every place of four rows: the heating of the ground, how high the air is stirred, cloud, rising air, rain, and what that does back. With dt = 0 it only looks.</summary>
         private void GroundBand(int cy, Vector3 sun, bool keep, float dt)
         {
-            if (!By.New) { GroundBandBefore(cy, sun, keep, dt); return; }
             bool moves = dt > 0f, dayLong = Sun.Day > 0;
             float D = Depth, tall = D / 5700f, scale = AirRules.Scale * tall, perScale = 1f / scale, perD = 1f / D, heatBy = By.Heat, day = DayShare * AirRules.HourWarms * heatBy, per = dt / Crossing;
             float grow = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.07 * Sun.Day : 1200.0)) : 0f, sinks = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.06 * Sun.Day : 1200.0)) : 0f;

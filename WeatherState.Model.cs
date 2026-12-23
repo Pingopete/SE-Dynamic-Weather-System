@@ -19,8 +19,6 @@ namespace WeatherSurfaces
         public static float ModelRain = 1f;             // how hard it rains and snows
         public static float ModelHeat = 1f;             // how much the sun warms the planet
         public static float ModelDust = 1f;             // how much dust the wind lifts
-        public static bool ModelNew;                    // the new weather, or the one from before it
-        // Of the new weather alone:
         public static float ModelArms = 1f;             // how far the cloud of a low is wound into arms with gaps between (AirModel.Arms.cs)
         public static float ModelBreaks = 1f;           // how far the cloud of a full sky is a thin floor with towers on it, and not one slab as high as the lid
     }

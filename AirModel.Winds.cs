@@ -17,7 +17,6 @@ namespace WeatherSurfaces
 
         private void Pressure()
         {
-            if (!By.New) { PressureBefore(); return; }
             Mean(Warm, CWarm);
             Array.Copy(CWarm, CSmooth, CN);
             Smooth(CSmooth, CW, CH, CCos, 0.07f, 2);
@@ -228,7 +227,6 @@ namespace WeatherSurfaces
 
         private void LiveLows()
         {
-            if (!By.New) { LiveLowsBefore(); return; }
             int keep = 0;
             for (int n = 0; n < LowCount; n++)
             {
@@ -299,7 +297,6 @@ namespace WeatherSurfaces
         /// <summary>New lows: how ready each part of the planet is for one, and the draw for whether, where and how large. Two draws a step whatever comes of them, and more when one is born.</summary>
         private void Bear()
         {
-            if (!By.New) { BearBefore(); return; }
             // The chance is the same whatever the step: so many in a crossing for so much ready ground.
             double sum = 0; float per = AirRules.Births * Dt / Crossing / (4f * (float)Math.PI) * BirthsFor(By.LowsLikely);
             for (int y = 0; y < CH; y++)

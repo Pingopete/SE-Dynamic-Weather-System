@@ -212,13 +212,13 @@ public static class WsMenuCheck
         { "TABS", "MainTabs", "-2", null, "0" },
     };
 
-    static List<Page> AllOf(Build build, bool on, bool nearAndFar = true, bool newWeather = true)
+    static List<Page> AllOf(Build build, bool on, bool nearAndFar = true)
     {
         build.Switch(on);
         FieldInfo mode = build.T("WeatherState").GetField("CloudDrawNew", All);
         if (mode != null) mode.SetValue(null, nearAndFar);
-        FieldInfo weather = build.T("WeatherState").GetField("ModelNew", All);        // (its rows and its hints, or the ones of the weather from before it)
-        if (weather != null) weather.SetValue(null, newWeather);
+        FieldInfo weather = build.T("WeatherState").GetField("ModelNew", All);        // (a reference of the evening of 22 December, when the weather there is now was on trial: with it on)
+        if (weather != null) weather.SetValue(null, true);
         var pages = new List<Page>();
         for (int n = 0; n < Pages.GetLength(0); n++)
         {
@@ -420,7 +420,6 @@ public static class WsMenuCheck
 
         // (There is one weather. A reference from before the old weather was taken out is laid out with its switch on, as the owner had it.)
         List<Page> classic = AllOf(now, true, false);
-        List<Page> withOld = AllOf(now, true, true, false);
         List<Page> on = AllOf(now, true);
         // Exercise both sizes and the actual line wrapper, without calling game-only readouts.
         {
@@ -495,7 +494,7 @@ public static class WsMenuCheck
 
         // ---- 1. nothing lies over anything else, nothing runs out of the page
         {
-            List<Page> pages = on.Concat(classic.Where(p => p.Name == "SETTINGS" || p.Name == "PERFORMANCE" || p.Name == "PRECIPITATION rain")).Concat(withOld.Where(p => p.Name == "GLOBAL")).Concat(asBuilt).ToList();
+            List<Page> pages = on.Concat(classic.Where(p => p.Name == "SETTINGS" || p.Name == "PERFORMANCE" || p.Name == "PRECIPITATION rain")).Concat(asBuilt).ToList();
             int controls = 0, over = 0, wide = 0, empty = 0, known = 0;
             for (int n = 0; n < pages.Count; n++)
             {
@@ -524,8 +523,6 @@ public static class WsMenuCheck
         // ---- 2. every row of the table is on its page (but for one marked as the old weather's alone, while such marks are still there)
         int rows = 0;
         var hidden = new List<string>();
-        foreach (string label in new[] { "Spiral arms (x)", "Broken tops (x)" })
-            if (withOld.Any(p => p.Items.Any(i => i.Kind == "label" && i.Text == label))) Fault("the row '" + label + "' is there with the new weather off, which has nothing of it");
         var classicOnly = new HashSet<string> { "cloudScale", "cloudFrames", "pixelShare", "steadyJoin", "trustKeptStill",
             "smoothOutlines", "smoothThinOutlines", "outlineSoftness", "outlineSharpness", "rainSoften" };
         var splitOnly = new HashSet<string> { "drawDetail", "drawSlide", "drawShow", "perfRain", "perfCloudCoarse", "perfCloudRefresh" };
@@ -746,7 +743,7 @@ public static class WsMenuCheck
             object[] was = Screen(sx, sy, triple);
             try
             {
-                List<Page> alternate = AllOf(now, true, false).Concat(AllOf(now, true, true, false)).ToList();
+                List<Page> alternate = AllOf(now, true, false);
                 List<Page> pages = AllOf(now, true);
                 pages.AddRange(alternate.Where(p => p.Name == "SETTINGS" || p.Name == "PERFORMANCE" || p.Name == "PRECIPITATION rain"));
                 List<Item> mine = pages.SelectMany(p => p.Items).Where(i => i.Help != null).ToList(), theirs = old == null ? null : AllOf(old, true).SelectMany(p => p.Items).Where(i => i.Help != null).ToList();

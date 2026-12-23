@@ -37,7 +37,7 @@ namespace WeatherSurfaces
         /// </summary>
         public KeyValuePair<string, float[]>[] State()
         {
-            var all = new[]
+            var all = new List<KeyValuePair<string, float[]>>
             {
                 new KeyValuePair<string, float[]>("new.warmKept", WarmKept), new KeyValuePair<string, float[]>("new.dampKept", DampKept), new KeyValuePair<string, float[]>("new.chillKept", ChillKept),
                 new KeyValuePair<string, float[]>("new.warmSince", WarmSince), new KeyValuePair<string, float[]>("new.dampSince", DampSince), new KeyValuePair<string, float[]>("new.chillSince", ChillSince),
@@ -46,23 +46,24 @@ namespace WeatherSurfaces
                 new KeyValuePair<string, float[]>("new.highDamp", HighDamp), new KeyValuePair<string, float[]>("new.highWarm", HighWarm), new KeyValuePair<string, float[]>("new.sunLag", SunLag), new KeyValuePair<string, float[]>("new.tide", Tide),
                 new KeyValuePair<string, float[]>("new.coarseHeat", CHeat), new KeyValuePair<string, float[]>("new.coarseShowers", CShow), new KeyValuePair<string, float[]>("new.coarseDamp", CDamp),
             };
-            if (!_newState)
-                return all;
-            // (What the new weather has besides. Its presence tells which of the two a state is of: StateHas.)
-            Array.Resize(ref all, all.Length + 3);
-            all[all.Length - 3] = new KeyValuePair<string, float[]>(NewsName, Raised);
-            all[all.Length - 2] = new KeyValuePair<string, float[]>("new.loaded", Loaded);
-            all[all.Length - 1] = new KeyValuePair<string, float[]>("new.loadedRise", LoadedRise);
-            return all;
+            // (The weather up to 22 December 2026 had none of these three: by that a state of it is known, StateHas.)
+            if (!_older)
+            {
+                all.Add(new KeyValuePair<string, float[]>(NewsName, Raised));
+                all.Add(new KeyValuePair<string, float[]>("new.loaded", Loaded));
+                all.Add(new KeyValuePair<string, float[]>("new.loadedRise", LoadedRise));
+            }
+
+            return all.ToArray();
         }
 
         private const string NewsName = "new.raised";
 
-        /// <summary>Whether the state is one of the new weather. (For the checks.)</summary>
-        internal bool StateIsNew => _newState;
+        /// <summary>Whether the state is one of the weather before this one and has not been brought over yet. (For the checks.)</summary>
+        internal bool StateIsOlder => _older;
 
-        /// <summary>Before a kept state is read into the fields of State: which blocks there are, and so whether it is one of the new weather or of the old. (Measure brings it over to the one that is asked for.)</summary>
-        public void StateHas(Func<string, bool> block) { _newState = block(NewsName); }
+        /// <summary>Before a kept state is read into the fields of State: which blocks there are, and so whether it is one of the older weather. (Measure then brings it over.)</summary>
+        public void StateHas(Func<string, bool> block) { _older = !block(NewsName); }
 
         /// <summary>The rest of the state: what the model is told, its clock, its chance.</summary>
         public void Write(BinaryWriter to)

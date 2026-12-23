@@ -158,7 +158,7 @@ if ($Real) {
 if (-not $Out) { throw "Give -Out, the folder for the runs." }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
-$short = @{ new = "newWeatherTrial"; moisture = "modelMoisture"; rain = "modelRain"; wind = "modelWind"; heat = "modelHeat"; high = "modelHigh"; dust = "modelDust"; spin = "modelSpin"; rising = "modelRising"; instability = "modelInstability"; lid = "modelLid"
+$short = @{ moisture = "modelMoisture"; rain = "modelRain"; wind = "modelWind"; heat = "modelHeat"; high = "modelHigh"; dust = "modelDust"; spin = "modelSpin"; rising = "modelRising"; instability = "modelInstability"; lid = "modelLid"
     lows = "modelLowsLikely"; lowsize = "modelLowsSize"; lowstrength = "modelLowsStrength"; size = "wxCellSize"; life = "wxCellLife"; depth = "weatherDepth" }
 $lines = @()
 if ($File) { $lines += Get-Content $File }
@@ -179,11 +179,11 @@ foreach ($line in $lines) {
     if (-not $line) { continue }
     $name, $what = $line -split ":", 2
     $name = $name.Trim() -replace "[^\w.\-]", "_"
-    $text = @("# $line", "newWeatherTrial=1")      # (new=0: the weather from before it)
+    $text = @("# $line")
     foreach ($pair in ("$what" -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
-        if ($pair -eq "owner") { $text += Get-Content $OwnerFile; $text += "newWeatherTrial=1"; continue }
+        if ($pair -eq "owner") { $text += Get-Content $OwnerFile; continue }
         $k, $v = $pair -split "\s*=\s*"
-        $key = if ($short.ContainsKey($k)) { $short[$k] } elseif ($k -cmatch "^(model[A-Z]|wx[A-Z]|weather[A-Z]|newWeatherTrial$|AirRules\.)") { $k } else { throw "there is no setting called '$k' (in '$line')" }
+        $key = if ($short.ContainsKey($k)) { $short[$k] } elseif ($k -cmatch "^(model[A-Z]|wx[A-Z]|weather[A-Z]|AirRules\.)") { $k } else { throw "there is no setting called '$k' (in '$line')" }
         [void][double]::Parse($v, $inv)
         $text += "$key=$v"
     }

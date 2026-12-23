@@ -336,10 +336,10 @@ Targets PSDomes(Drawn i)
     [branch] if (plain > 0.01)
     {
         float3 own = frac(i.c.z * float3(1.0, 3.7, 7.3));
-        float lump = VeilNoise.SampleLevel(Tile, off / (2.6 * radius) + own, max(log2(holds * 128.0 / (2.6 * radius)), 0.0)).y - (NewClouds ? 0.5 : 0.47);
+        float lump = VeilNoise.SampleLevel(Tile, off / (2.6 * radius) + own, max(log2(holds * 128.0 / (2.6 * radius)), 0.0)).y - 0.5;
         lump += 0.5 * (VeilNoise.SampleLevel(Tile, off / (1.1 * radius) + own.zxy, max(log2(holds * 128.0 / (1.1 * radius)), 0.0)).y - 0.5);
         float room = 1.0 + max(i.c.w - nestT.w, 0.0) / radius, most = min(0.75, room * room - 1.0);
-        float warp = NewClouds ? 1.0 - rsqrt(1.0 + clamp(5.2 * plain * lump, -most, most)) : clamp(2.6 * plain * lump, -0.5, min(0.45, max(i.c.w - nestT.w, 0.0) / radius));
+        float warp = 1.0 - rsqrt(1.0 + clamp(5.2 * plain * lump, -most, most));
         off = RoughOffset(off, i.b.xyz, offLean, lean2, height, warp);
         off2 = dot(off, off);
         offLean = dot(off, i.b.xyz);
@@ -446,7 +446,7 @@ DrawnSwell VSSwells(uint corner : SV_VertexID, uint which : SV_InstanceID)
     // and length of a cap. Ordinary swells have zero direction and rate.
     float stretch = max(one.stretch + one.stretchGrows * since, 0.0);
     float3 along = one.along + one.alongGrows * since;
-    float radius = max(one.radius + one.radiusGrows * since, 0.0), reach = radius * max(stretch, 1.0) * (NewClouds && dot(one.along, one.along) > 1e-6 ? AnvilRing : 1.0);
+    float radius = max(one.radius + one.radiusGrows * since, 0.0), reach = radius * max(stretch, 1.0) * (dot(one.along, one.along) > 1e-6 ? AnvilRing : 1.0);
     o.a = float4(way, radius);
     o.b = float4(one.more + one.moreGrows * since, one.top + one.topGrows * since, stretch, 0);
     o.c = float4(dot(along, along) > 1e-6 ? normalize(along) : one.along, max(one.core + one.coreGrows * since, 0.0));
@@ -488,14 +488,6 @@ AnvilSums PSAnvils(DrawnSwell i)
     // (The flare and the clear sky round it go together as its tower lets go of it: a flare that the cirrus had closed over hung from it as a wedge of haze.)
     float fed = 1.0 - smoothstep(0.3, 0.8, old), deep = sheet + min(0.2 * nestH.x, core) * standing * fed * out2 * out2;
     float amount = i.b.x * (3.2 * (1.0 - 0.8 * old) * in1 * sqrt(in1) + 0.8 * stem) * smoothstep(0.0, 0.12, in1), clears = saturate(4.0 * i.b.x) * fed * (1.0 - smoothstep(1.0, AnvilRing, out1));
-    [branch] if (!NewClouds)
-    {
-        // (The old weather's: an underside like a lens, and a shallow shoulder at the tower.)
-        deep = nestH.x * (0.025 + 0.13 * (1.0 - 0.6 * old) * in1 * smoothstep(0.0, 0.5, in1)) + min(0.065 * nestH.x, 0.35 * core) * stem;
-        amount = i.b.x * (3.2 * (1.0 - 0.4 * old) * in1 * sqrt(in1) + 0.8 * stem) * smoothstep(0.0, 0.12, in1);
-        clears = 0.0;
-    }
-
     // (Its ice streams out from the tower while that stands, and goes down the wind when it is gone: streaming out from nothing it looked like iron filings round a magnet.)
     float3 blows = normalize(off / (far + 0.5 * core) * standing + 0.9 * i.c.xyz);
     AnvilSums o;
@@ -537,7 +529,7 @@ Floors PSFloor(float4 at : SV_Position)
     float2 place = ConditionPlace(way);
     Condition air = ConditionAt(way);
     // (How high the even sheet stands over the base: CellRule.SheetTop works out the same.)
-    float lid = max(air.Lid - air.Base, 0.02 * nestH.x) * 0.86, sheet = NewClouds ? max(air.Deck, 0.017 * nestH.x) : lerp(lid, max(lid, air.Deck * 0.88), air.Layered);
+    float sheet = max(air.Deck, 0.017 * nestH.x);
     float4 sum = SwellSum.SampleLevel(Smooth, float3(at.xy / passX.w, passY.x), 0);
     // (The line where the sheet closes goes round the swells, out where it is thick and in where it is thin: by the filling of the sky alone it was a straight cliff.)
     float swell = sum.x / max(sum.y, 0.35), closing = smoothstep(0.93, 0.995, air.Low + 0.035 * swell * saturate(8.0 * (1.0 - air.Low)));
@@ -560,7 +552,7 @@ Floors PSFloor(float4 at : SV_Position)
     // any sooner, and the sky from 2.2 radii was fuller than the weather says.)
     // Its middle column always stays, and with it half of the ground that a small cell covers, and four tenths of a medium one's: so only the rest is laid out evenly, never the whole cell. Laid out whole beside
     // the middle columns, the cloud was there twice over, and from orbit the gaps between small heaps were grey.)
-    left = max(left, NewClouds ? float2(0.48, 0.61) * smoothstep(1.2, 2.4, 2.0 * least / max(passE.zw, 1.0)) : smoothstep(1.2, 3.6, 2.0 * least / max(passE.zw, 1.0)));
+    left = max(left, float2(0.48, 0.61) * smoothstep(1.2, 2.4, 2.0 * least / max(passE.zw, 1.0)));
     // Even without the distance fade, unresolved small cells used to make a continuous
     // slab. In Off mode keep their aggregate coverage only when looking down from above
     // the weather. Apply the weight after the nonlinear noise and opacity calculation.
@@ -605,9 +597,8 @@ Floors PSFloor(float4 at : SV_Position)
     float amount = -log(1.0 - min(air.High, 0.95));
     // Cirrus belongs to the air column, even when the eye is level with it.
     // HighPart integrates the path through the sheet, including grazing rays.
-    // (In the new weather its height is the condition's: PSVeil. Only the anvils add theirs up.)
-    // (In the old weather the cirrus adds its own to theirs, and the height is the mean of the two.)
-    o.high = NewClouds ? float4(amount, 0.0, 0.0, 0.0) : float4(amount, amount * air.HighBase * 0.001, amount * air.HighDeep * 0.001, 0.0);
+    // (Its height is the condition's: PSVeil. Only the anvils add theirs up.)
+    o.high = float4(amount, 0.0, 0.0, 0.0);
     // (Drawn, not cleared: a clear between these passes left out blocks of it, and there the anvils of the level before stood as square white cloud.)
     o.flow = 0.0;
     return o;
@@ -636,13 +627,6 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
     float ice = max(sum.x - flow.z, 0.0) * (1.0 - saturate(sum.w)), all1 = flow.z + ice;
     float share = 1.0 - exp(-all1), least = max(all1, 1e-4), own = flow.z / least, cap1 = max(flow.z, 1e-5);
     float4 o = float4(0.0, lerp(high.y, sum.y / cap1 * 1000.0, own), max(lerp(high.z, sum.z / cap1 * 1000.0, own), 1.0), 0.0);
-    [flatten] if (!NewClouds)
-    {
-        float known = saturate(sum.x * 100.0);
-        share = 1.0 - exp(-sum.x); least = max(sum.x, 1e-4);
-        o = float4(0.0, lerp(high.y, sum.y / least * 1000.0, known), max(lerp(high.z, sum.z / least * 1000.0, known), 1.0), 0.0);
-    }
-
     [branch] if (share < 0.004)
         return o;
 

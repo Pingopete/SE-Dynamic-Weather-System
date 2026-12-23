@@ -161,7 +161,6 @@ namespace WeatherSurfaces
             float edge = active * 1.24f - 0.12f, ice = (c.Base - c.Freeze) / depth;
 
             double rain = 0.0, storms = 0.0, flashes = 0.0;
-            bool isNew = WeatherMap.ShowsNew;
             for (int k = 1; k < 3; k++)     // (the small ones never get high enough to rain)
             {
                 float perPatch = 1f / (Spacing[k] * Spacing[k]), widest = 0.45f * Spacing[k];
@@ -192,8 +191,7 @@ namespace WeatherSurfaces
                             // (It must stand well over its base and over the freezing height, tower clear of the lid with the height it has climbed itself,
                             // and have a good part of it in the cold. A freezing height under the base helps it no further than one at the base.)
                             float charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f) * CellRule.GoesOn(unstable);
-                            if (isNew)
-                                charge *= CellRule.Flashes(AgeFrom + (AgeTo - AgeFrom) * (a + 0.5f) / Ages);
+                            charge *= CellRule.Flashes(AgeFrom + (AgeTo - AgeFrom) * (a + 0.5f) / Ages);
                             charge *= charge;
                             if (charge < LeastCharge)
                                 continue;
@@ -301,10 +299,7 @@ namespace WeatherSurfaces
         /// <summary>How high the low cloud stands where it fills the sky, metres over the low ground, floor and towers together (CellRule.BodyTop).</summary>
         public static float SheetTop(ref Condition c)
         {
-            float lid = 0.86f * Math.Max(c.Lid - c.Base, 0f);
-            if (WeatherMap.ShowsNew)
-                return c.Base + Math.Max(lid, c.Deck);
-            return c.Base + lid + (Math.Max(lid, 0.88f * c.Deck) - lid) * MathHelper.Clamp(c.Layered, 0f, 1f);
+            return c.Base + Math.Max(0.86f * Math.Max(c.Lid - c.Base, 0f), c.Deck);
         }
 
         /// <summary>How much of the sky the high sheet hides: a thin one lets the sun and the blue through and is hardly cloud to whoever stands under it.</summary>

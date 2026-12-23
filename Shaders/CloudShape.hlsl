@@ -36,13 +36,10 @@ cbuffer CloudNest : register(b5)
     float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: what each look has of its own (sheet: how much of its swells its underside has; ragged: so many times as wide as high); w: opacity
     float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; z: reserved; w: how wide a cell of the picture is a metre away, metres
     float4 nestU[NestMost];         // xy per square: how much further the high sheet has gone than the low cloud, metres east and north; [0].zw: start and end of the far cloud fade, metres
-    float4 nestV;                   // for the high sheet's fibres: x, y: seconds since each copy of their noise was in its place; z: how much of the second; w: 1 for the new weather's cloud, 0 for the old's (NewClouds)
+    float4 nestV;                   // for the high sheet's fibres: x, y: seconds since each copy of their noise was in its place; z: how much of the second; w: reserved
     float4 cirrusLook, anvilLook;  // large and fine scales in metres, strength, length in metres
     float4 highSoft;               // softness of cirrus, anvils, then corresponding widths in metres
 };
-
-// Whether the cloud is the new weather's (WeatherMap.ShowsNew). Where the two differ the old one's sums are left as they were.
-#define NewClouds (nestV.w > 0.5)
 
 // The heights of a square's slices: close together near the base and further apart higher up.
 static const float SliceA = 0.45;
@@ -250,7 +247,7 @@ void LooksAt(Place a, out float looks[EdgeLooks])
 {
     float ice = smoothstep(0.10, 0.30, (a.z - a.floor1.z) / nestH.x), left = 1.0 - ice;
     // (The even sheet is a floor: what stands on it is a heap or a tower like any other, and has their edges.)
-    float stands = NewClouds ? smoothstep(1.05, 1.6, a.z / max(a.floor0.y, 0.02 * nestH.x)) : 0.0;
+    float stands = smoothstep(1.05, 1.6, a.z / max(a.floor0.y, 0.02 * nestH.x));
     float even = left * saturate(a.floor0.w * (1.0 - smoothstep(0.2, 0.5, a.what.y)) * (1.0 - stands));
     left -= even;
     // (Never all of a look: a cloud that falls to scraps stands beside one that does not, and they are of one stuff.)

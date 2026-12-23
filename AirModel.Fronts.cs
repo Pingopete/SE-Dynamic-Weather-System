@@ -37,7 +37,6 @@ namespace WeatherSurfaces
         /// </summary>
         private void GlideUp()
         {
-            if (!By.New) return;
             float to = Crossing / R;
             Bands(cy =>
             {

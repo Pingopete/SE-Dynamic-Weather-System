@@ -841,14 +841,12 @@ namespace WeatherSurfaces
                 if (last || reach >= 1)
                     EvenRow(start, spare, y, last ? -1 : reach);
 
-                bool isNew = WeatherMap.ShowsNew;
                 float floor = float.MaxValue, ceiling = 0f, sheet = 0f;
                 for (int x = 0; x < Wide; x++)
                 {
                     Condition* one = start + x;
                     floor = Math.Min(floor, one->Base);
-                    // (Before the new weather PSFloor mixed these two thicknesses.)
-                    sheet = Math.Max(sheet, isNew ? one->Deck : Math.Max(0.86f * (one->Lid - one->Base), 0.88f * one->Deck));
+                    sheet = Math.Max(sheet, one->Deck);
                     ceiling = Math.Max(ceiling, Math.Max(one->Top, Math.Max(one->Base + one->Deck, one->HighBase + one->HighDeep)));
                 }
 

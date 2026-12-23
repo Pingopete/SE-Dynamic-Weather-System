@@ -14,10 +14,10 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// Takes the controls as the owner has them now. True if any of them is another than it was: the model has to be measured
-        /// again then. `sameWeather`: the old weather or the new, whichever it is, goes on for now (WeatherMap.Turn.cs). Nothing of it is in the weather's saved state: the controls are the owner's and not the world's, so a
+        /// again then. Nothing of it is in the weather's saved state: the controls are the owner's and not the world's, so a
         /// weather put back goes on under whatever they stand at. On the thread that steps the weather.
         /// </summary>
-        public bool Take(Resolved use, bool sameWeather = false)
+        public bool Take(Resolved use)
         {
             bool other = false;
             void Set(ref float mine, float now)
@@ -41,12 +41,6 @@ namespace WeatherSurfaces
             Set(ref Dust, use.ModelDust);
             Set(ref Arms, use.ModelArms);
             Set(ref Breaks, use.ModelBreaks);
-            if (New != use.ModelNew && !sameWeather)
-            {
-                New = use.ModelNew;
-                other = true;
-            }
-
             return other;
         }
     }

@@ -53,7 +53,7 @@ namespace WeatherSurfaces
     /// were found, side by side, and neither has been changed to agree with the other.
     /// </summary>
     /// <summary>
-    /// What a slider of the weather as a whole comes to in the new weather's model: 1 at 1, the least that can still be drawn well at its low end and the most at its high end, and evenly by ratio between them (by amount where the least is 0).
+    /// What a slider of the weather as a whole comes to in the model: 1 at 1, the least that can still be drawn well at its low end and the most at its high end, and evenly by ratio between them (by amount where the least is 0).
     /// So every place on the slider does something, and none can break the clouds. The limits were found by runs of three weeks each on 22 December 2026 (docs-research\refactor\globe).
     /// </summary>
     internal sealed class SettingCurve
@@ -138,7 +138,7 @@ namespace WeatherSurfaces
 
         public SettingDef Old(params string[] keys) { OldKeys = keys; return this; }
         public SettingDef Was(string key, Func<float, float> then) { WasKey = key; WasThen = then; return this; }
-        /// <summary>Under the new weather the value works by a curve from `least` at the slider's low end over 1 at 1 to `most` at its high end. The old weather has it as it is.</summary>
+        /// <summary>The value works by a curve from `least` at the slider's low end over 1 at 1 to `most` at its high end.</summary>
         public SettingDef Curved(float least, float most) { Curve = new SettingCurve(SliderMin, SliderMax, least, most); return this; }
         public SettingDef Writes(Func<float> write) { WriteNumber = write; return this; }
         public SettingDef Unread(float fallback) { FixedFallback = true; Fallback = fallback; return this; }
@@ -225,6 +225,8 @@ namespace WeatherSurfaces
             // (The switch between the old weather and the new, 15 December: there is only the one weather now. And two settings only
             // the old weather's model read: how much the sun's heating counted, and how many pressure systems it kept going.)
             "newWeather", "dailyHeating", "skySystems",
+            // (The switch to the weather of 22 December while it was on trial, for one evening: since then there is only that one.)
+            "newWeatherTrial",
             // (Three sliders of the old weather's cloud, 17 December: its brightness, its density and the light it got from sky and ground. The cloud has gone by wxCloudBright, wxCloudSolid
             // and wxUnderlight since it was made anew, and these three were written over before anything was drawn with them.)
             "cloudLight", "skyDensity", "lightAllRound",
@@ -526,8 +528,6 @@ namespace WeatherSurfaces
             // The new weather system.
             // The controls of the new weather (WeatherState.Model.cs, AirControls.cs): each multiplies what is real. 1 is the planet as it is, 0 none of it.
             Number("modelMoisture", nameof(WeatherState.ModelMoisture), () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Moisture (x)", 0f, 3f, 2).In("x").Curved(0.8f, 1.2f);
-            // The new weather, or the one from before it (WeatherMap.ShowsNew). Off until it has been judged in the game. ("newWeather" was another switch's name once: Retired.)
-            Switch("newWeatherTrial", nameof(WeatherState.ModelNew), () => WeatherState.ModelNew, v => WeatherState.ModelNew = v, false).Toggle(MenuPage.Global, "New weather (trial)");
             Number("modelRain", nameof(WeatherState.ModelRain), () => WeatherState.ModelRain, v => WeatherState.ModelRain = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Rain and snow (x)", 0f, 3f, 2).In("x");
             Number("modelWind", nameof(WeatherState.ModelWind), () => WeatherState.ModelWind, v => WeatherState.ModelWind = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Wind (x)", 0f, 3f, 2).In("x").Curved(0.3f, 1.8f);
             Number("modelHeat", nameof(WeatherState.ModelHeat), () => WeatherState.ModelHeat, v => WeatherState.ModelHeat = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Warmth (x)", 0f, 3f, 2).In("x").Curved(0.7f, 1.4f);
@@ -540,9 +540,9 @@ namespace WeatherSurfaces
             Number("modelLowsLikely", nameof(WeatherState.ModelLowsLikely), () => WeatherState.ModelLowsLikely, v => WeatherState.ModelLowsLikely = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Lows (x)", 0f, 3f, 2).In("x").Curved(0f, 2f);
             Number("modelLowsSize", nameof(WeatherState.ModelLowsSize), () => WeatherState.ModelLowsSize, v => WeatherState.ModelLowsSize = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Low size (x)", 0f, 3f, 2).In("x").Curved(0.4f, 2.2f);
             Number("modelLowsStrength", nameof(WeatherState.ModelLowsStrength), () => WeatherState.ModelLowsStrength, v => WeatherState.ModelLowsStrength = v, 1f, 0f, 3f).Slider(MenuPage.Global, "Low strength (x)", 0f, 3f, 2).In("x").Curved(0.35f, 2.2f);
-            // (How the cloud of the lows and of any full sky is shaped, in the new weather alone: AirModel.Arms.cs.)
-            Number("modelArms", nameof(WeatherState.ModelArms), () => WeatherState.ModelArms, v => WeatherState.ModelArms = v, 1f, 0f, 2f).Slider(MenuPage.Global, "Spiral arms (x)", 0f, 2f, 2).In("x").OnlyIf(() => WeatherState.ModelNew);
-            Number("modelBreaks", nameof(WeatherState.ModelBreaks), () => WeatherState.ModelBreaks, v => WeatherState.ModelBreaks = v, 1f, 0f, 2f).Slider(MenuPage.Global, "Broken tops (x)", 0f, 2f, 2).In("x").OnlyIf(() => WeatherState.ModelNew);
+            // (How the cloud of the lows and of any full sky is shaped: AirModel.Arms.cs.)
+            Number("modelArms", nameof(WeatherState.ModelArms), () => WeatherState.ModelArms, v => WeatherState.ModelArms = v, 1f, 0f, 2f).Slider(MenuPage.Global, "Spiral arms (x)", 0f, 2f, 2).In("x");
+            Number("modelBreaks", nameof(WeatherState.ModelBreaks), () => WeatherState.ModelBreaks, v => WeatherState.ModelBreaks = v, 1f, 0f, 2f).Slider(MenuPage.Global, "Broken tops (x)", 0f, 2f, 2).In("x");
             Number("wxCellSize", nameof(WeatherState.WxCellSize), () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, 0.25f, 4f).Slider(MenuPage.Global, "Cloud size (x)", 0.25f, 3f, 2).Curved(0.55f, 1.6f);
             Number("wxCellLife", nameof(WeatherState.WxCellLife), () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, 0.1f, 10f).Slider(MenuPage.Global, "Cloud life (x)", 0.1f, 4f, 2).Curved(0.35f, 1.8f);
             Number("wxCloudSolid", nameof(WeatherState.WxCloudSolid), () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, 0.05f, 10f).Slider(MenuPage.Clouds, "Cloud thickness (x)", 0.1f, 4f, 2);

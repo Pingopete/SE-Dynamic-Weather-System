@@ -6,9 +6,6 @@ namespace WeatherSurfaces
 {
     internal sealed partial class WeatherMap
     {
-        /// <summary>Whether what is shown is the new weather, or the one from before it. What is made from the conditions alone goes by this: how a cell stands, how high a full sky reaches, what is said of them.</summary>
-        internal static volatile bool ShowsNew;
-
         private Conditions _takeTold;
         private CellField _takeField;
         private CellSet _takeSet;
@@ -17,12 +14,10 @@ namespace WeatherSurfaces
         private uint _takeSeed;
         private static readonly float[] TakeReach = { 1e-3f, 1e-3f, 1e6f };
 
-        // The storms' work on the air (the new weather's): the large cells of this moment, over the whole planet and by the cells' own rule, and what each of them does to the air it stands in (AirModel.StormsTook). It is a part of the
+        // The storms' work on the air: the large cells of this moment, over the whole planet and by the cells' own rule, and what each of them does to the air it stands in (AirModel.StormsTook). It is a part of the
         // step, and so is done after every one, before the state is copied or told: a weather taken up again has it in its state. It asks for nothing of what is shown, since the model may be one that is only on its way (WeatherMap.Turn.cs).
         private void StormsTake(AirModel air)
         {
-            if (!air.By.New)
-                return;
             long began = Stopwatch.GetTimestamp();
             if (_takeTold == null)
             {
@@ -41,7 +36,7 @@ namespace WeatherSurfaces
             uint seed = (uint)(view.Seed ^ (view.Seed >> 32));
             if (_takeRule == null || _takeRule.Radius != view.LowGround || _takeRule.Depth != view.Depth || _takeSeed != seed || _takeSize != size || _takeLife != life)
             {
-                _takeRule = new CellRule(view.LowGround, view.Depth, seed, size, life).As(true);
+                _takeRule = new CellRule(view.LowGround, view.Depth, seed, size, life);
                 _takeSeed = seed;
                 _takeSize = size;
                 _takeLife = life;

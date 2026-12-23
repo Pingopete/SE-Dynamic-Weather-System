@@ -265,7 +265,7 @@ namespace WeatherSurfaces
         // The planet and the owner's settings. True if any of it is another than it was.
         private bool Inputs(Resolved use)
         {
-            bool turned = _air.By.Take(use, KeepsWeather(use));     // (the owner's controls)
+            bool turned = _air.By.Take(use);     // (the owner's controls)
             PlanetFacts facts = Planets.Now.Sky;
             if (facts == null || _key != 0L && facts.Key != _key)
                 return turned;
@@ -353,7 +353,7 @@ namespace WeatherSurfaces
                 return;
             _fresh = false;
             Resolved use = Resolved.Fresh();
-            _air.By.Take(use, KeepsWeather(use));   // (they are not in the state: what is told first would be told with every one of them at 1)
+            _air.By.Take(use);   // (they are not in the state: what is told first would be told with every one of them at 1)
             _air.Measure();
             _air.FindOut();
         }
@@ -400,7 +400,6 @@ namespace WeatherSurfaces
         private void FillNew(Conditions into)
         {
             Ready();
-            ShowsNew = _air.By.New;
             TellNew(into, _air, _clock);
         }
 
@@ -457,7 +456,7 @@ namespace WeatherSurfaces
                 {
                     ice = Vector3.Lerp(history[i], ice, by);
                     c.High = ice.X;
-                    c.HighBase = Math.Max(ice.Y, ShowsNew ? Math.Min(c.HighBase, c.Base + c.Deck) : c.Base + c.Deck);
+                    c.HighBase = Math.Max(ice.Y, Math.Min(c.HighBase, c.Base + c.Deck));
                     c.HighDeep = Math.Max(0f, Math.Min(ice.Z, c.Top - c.HighBase));
                 }
                 history[i] = ice;
