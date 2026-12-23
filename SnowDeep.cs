@@ -393,6 +393,7 @@ namespace WeatherSurfaces
             {
                 try
                 {
+                    Faults.Trip(Faults.SnowPrints);
                     SnowDeepPrints.Step(device, context, frame);
                 }
                 catch (Exception ex)
