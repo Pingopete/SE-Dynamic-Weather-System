@@ -691,9 +691,15 @@ look of before, and costs what that did. What water takes in the overlay at
 | Edge and margin | 0.11 |
 | Edge, margin and wind | 0.12 (0.13 on nothing but water) |
 
-The rings take 0.10 to 0.12 more in the heaviest rain with puddles over half
-the view, the lighting's share with it (up to eight readings of the mirrored
-picture); nothing when it is dry. Each figure is from its own branch; the four
+The rings take 0.11 to 0.13 more in middling to heavy rain with puddles over
+half the view, looked at flat (0.14 to 0.16 over two thirds of it, seen more
+from above): 0.06 to 0.10 is the rings themselves, 0.04 to 0.06 the lighting,
+which draws the mirrored picture out far off (up to eight readings), and 0.011
+the small copy of the picture it reads for that (RingMirror.cs, some 4 MB, made
+only while it rains and such water is in view). From the big picture it was
+0.18 to 0.23, and grainy on bright windows at night. Nothing when it is dry.
+In WS_ShownSpread leave the number of readings one the card works out: with a
+fixed one the whole lighting got 0.07 dearer, dry ground too. Each figure is from its own branch; the four
 together have not been timed.
 
 ## Moonlight, step by step

@@ -275,6 +275,7 @@ float3 WS_SkySeenAt(float3 way, bool bodies)
 // looked up there, and a puddle shows the clouds as sharply as the sky itself does. (As if all of it were far off, which
 // sky and hills are. Towards the edge of the screen it gives way to the coarse picture of the whole sky above.)
 Texture2D<float4> WS_SkyShown : register(t112);
+Texture2D<float4> WS_SkyShownSmall : register(t109);    // the same a quarter as wide, six times over, each half as tall as the one before (RingMirror.hlsl)
 
 // That picture is one or two frames old, and the head may have turned since. So a direction is looked up where it lay in THAT picture, by the very numbers it was drawn with
 // (Mirror.cs). By this frame's numbers, as it was, all that is mirrored slid over the water by as far as the head turned from one frame to the next (more than a hundred pixels at 4K
@@ -283,6 +284,8 @@ cbuffer WS_ShownFrom : register(b7)
 {
     float4 wsShownX, wsShownY, wsShownW;    // xyz: from a direction to its place in that picture, and what to divide by; w of the first: 1 when there is anything here;
                                             // w of the second: how much rain breaks the water up, 0 to 1 (Ripples.cs); w of the third: how high a pixel is at a metre off
+    float4 wsShownSmall;                    // how the small copy lies: x: how much of its width is used, under 0 when it is there (else the big picture is in its place, and level nought is all of it);
+                                            // y: rows of the first level that are used, z: and that there are; w: one over the rows of all of them
 };
 
 // Where a direction lies in that picture: xy, to be divided by z.
@@ -308,43 +311,54 @@ float4 WS_ShownAt(float3 way)
     return seen;
 }
 
-// Rings of rain too fine for the picture to show (Ripples.hlsli) are not drawn, and what is mirrored is drawn out up and down instead, as it is in water that stirs. The gloss says
-// that it rains on this water (WS_RIP_GLOSS); how much of the rings is lost goes by how much of the water a pixel covers.
-float4 WS_ShownSpread(float4 seen, float3 N, float3 V, float gloss, float3 position)
+// The small copy in a direction's place in the picture, `level` 0 to 5: a row of it stands for 4 to 128 of the screen's.
+float3 WS_ShownSmallAt(float2 at, float level)
 {
-    float rained = saturate((0.9592 - gloss) / 0.0056) * saturate((gloss - 0.9445) / 0.0056) * wsShownY.w;
+    float less = exp2(-level), rows = wsShownSmall.z * less;
+    float row = clamp(at.y * wsShownSmall.y * less, 0.5, rows - 0.5) + 2.0 * (wsShownSmall.z - rows);
+    return min(max(WS_SkyShownSmall.SampleLevel(DefaultSampler, float2(at.x * abs(wsShownSmall.x), row * wsShownSmall.w), 0).rgb, 0.0), 1e4);
+}
+
+// Rings of rain too fine for the picture to show (Ripples.hlsli) are not drawn, and what is mirrored is drawn out up and down instead, as it is in water that stirs: by how much.
+// The gloss says that it rains on this water (WS_RIP_GLOSS); how much of the rings is lost goes by how much of the water a pixel covers.
+float WS_ShownWide(float3 N, float3 V, float gloss, float3 position)
+{
+    float rained = saturate((0.9592 - gloss) / 0.0056) * saturate((gloss - 0.9445) / 0.0056) * wsShownY.w, wide = 0.0;
     [branch] if (rained > 0.01)
+        wide = 0.13 * rained * smoothstep(0.006, 0.03, length(position) * wsShownW.w / max(dot(N, V), 0.03));
+    return wide;
+}
+
+// And what is mirrored, drawn out by that much.
+float4 WS_ShownSpread(float wide, float3 N, float3 V, float3 position)
+{
+    float3 lies = V - N * dot(N, V);
+    lies /= max(length(lies), 1e-3);
+    // (Where the few places looked at lie goes a little by the pixel, or the picture would stand in the water several times over.)
+    float4 lands = mul(float4(position, 0.0), frame_.Environment.view_projection_matrix);
+    float2 pixel = floor((lands.xy / max(lands.w, 1e-4) * 0.5 + 0.5) * frame_.Screen.resolution);
+    float by = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+    // (With the water's face leaned by k along "lies", what is mirrored lies the way a + k b + k k c. That is taken to its place in the picture once, not anew for each reading. They are
+    // read from the small copy, from the level whose rows are about as tall as they lie apart: so nothing between two of them is missed, and a bright window far off is a smooth smear.
+    // From the big picture it stood there as a pattern of dots, less so the more readings there were.)
+    float nv = dot(N, V), lv = dot(lies, V);
+    float3 a = WS_ShownPlace(2.0 * nv * N - V), b = WS_ShownPlace(2.0 * (nv * lies + lv * N)), c = WS_ShownPlace(2.0 * lv * lies - V), under = WS_ShownPlace(N);
+    // (Leave the number of readings one that only the card knows: with a fixed one its compiler makes the whole lighting 0.07 ms dearer at 4K, on dry ground as well.)
+    int reads = (int)clamp(4.0 + 60.0 * wide, 4.0, 8.0);
+    float each = 1.0 / reads;
+    float apart = abs(b.y - a.y / max(a.z, 1e-2) * b.z) / max(a.z, 1e-2) * wide * (1.5 * each) * wsShownSmall.y;
+    float level = wsShownSmall.x < 0.0 ? clamp(floor(log2(max(apart, 1e-3)) + 0.5), 0.0, 5.0) : 0.0;
+    float4 sum = 0.0;
+    [loop] for (int n = 0; n < reads; n++)
     {
-        float covers = length(position) * wsShownW.w / max(dot(N, V), 0.03), wide = 0.13 * rained * smoothstep(0.006, 0.03, covers);
-        [branch] if (wide > 0.002)
-        {
-            float3 lies = V - N * dot(N, V);
-            lies /= max(length(lies), 1e-3);
-            // (Where the few places looked at lie goes a little by the pixel, or the picture would stand in the water several times over.)
-            float4 lands = mul(float4(position, 0.0), frame_.Environment.view_projection_matrix);
-            float2 pixel = floor((lands.xy / max(lands.w, 1e-4) * 0.5 + 0.5) * frame_.Screen.resolution);
-            float by = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
-            // (With the water's face leaned by k along "lies", what is mirrored lies the way a + k b + k k c. That is taken to its place in the picture once, not anew for each reading: so up
-            // to eight readings, by how far the picture is drawn out, cost what four did. With four, the mirror of a bright window far off stood there as a pattern of single dots; twelve are better
-            // still, but 0.1 ms dearer at 4K where one looks flat over the water.)
-            float nv = dot(N, V), lv = dot(lies, V);
-            float3 a = WS_ShownPlace(2.0 * nv * N - V), b = WS_ShownPlace(2.0 * (nv * lies + lv * N)), c = WS_ShownPlace(2.0 * lv * lies - V), under = WS_ShownPlace(N);
-            float4 sum = 0.0;
-            int reads = (int)clamp(4.0 + 60.0 * wide, 4.0, 8.0);
-            float each = 1.0 / reads;
-            [loop] for (int n = 0; n < reads; n++)
-            {
-                float t = (n + by) * (2.0 * each) - 1.0, k = t * 1.5 * wide;
-                // (What would lie under the water is turned up again.)
-                float3 to = a + k * (b + k * c) - under * (2.0 * min(nv + k * (2.0 * lv - k * nv), 0.0));
-                float2 at = to.xy / max(to.z, 1e-4) * float2(0.5, -0.5) + 0.5, rim = min(at, 1.0 - at);
-                float on = to.z > 1e-4 ? saturate(min(rim.x, rim.y) * 10.0) : 0.0, much = on * (1.0 - t * t) * (1.5 * each);
-                sum += float4(min(max(WS_SkyShown.SampleLevel(DefaultSampler, at, 0).rgb, 0.0), 1e4) * much, much);
-            }
-            seen = float4(sum.rgb / max(sum.w, 1e-4), sum.w);
-        }
+        float t = (n + by) * (2.0 * each) - 1.0, k = t * 1.5 * wide;
+        // (What would lie under the water is turned up again.)
+        float3 to = a + k * (b + k * c) - under * (2.0 * min(nv + k * (2.0 * lv - k * nv), 0.0));
+        float2 at = to.xy / max(to.z, 1e-4) * float2(0.5, -0.5) + 0.5, rim = min(at, 1.0 - at);
+        float on = to.z > 1e-4 ? saturate(min(rim.x, rim.y) * 10.0) : 0.0, much = on * (1.0 - t * t) * (1.5 * each);
+        sum += float4(WS_ShownSmallAt(at, level) * much, much);
     }
-    return seen;
+    return float4(sum.rgb / max(sum.w, 1e-4), sum.w);
 }
 
 // Whether a grid stands the way a surface mirrors, by the maps of blocks of the grids near by (the same maps as keep
@@ -409,9 +423,11 @@ float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farF
         WS_SkyShown.GetDimensions(shownW, shownH);
         if (shownW > 8 && sharp > 0.05)
         {
-            screen = WS_ShownAt(mirrored);
-            [branch] if (wsShownY.w > 0.0)
-                screen = WS_ShownSpread(screen, N, V, gloss, position);
+            float wide = WS_ShownWide(N, V, gloss, position);
+            [branch] if (wide > 0.002)
+                screen = WS_ShownSpread(wide, N, V, position);
+            else
+                screen = WS_ShownAt(mirrored);
         }
 
         // Both reflection paths completely replace the offscreen grid walk

@@ -4311,6 +4311,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             EdgeDrips.Shaders(GustText, into);
             Splashes.Shaders(GustText, into);
             Spray.Shaders(GustText, into);   // (the haze of the splashes further off: Spray.cs)
+            RingMirror.Shaders(into);
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);
@@ -5832,6 +5833,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                     _context.CopyResource(world, _shownTexture);
                                     _shownFilled = true;
                                     Mirror.Took(view, projection);
+                                    ShelterFeed.SceneSurfaces(out _, out ShaderResourceView gloss);
+                                    RingMirror.Take(device, _context, mirrored ? _shownView : null, gloss, d.Width, d.Height);
                                 }
 
                                 _shownReady = mirrored;
@@ -9366,6 +9369,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             _shownView?.Dispose(); _shownTexture?.Dispose();
             _shownView = null; _shownTexture = null; _shownFilled = false;
             Mirror.Release();
+            RingMirror.Release();
             _hereSlot = 0;
             for (int n = 0; n < HereCopies.Length; n++)
             {

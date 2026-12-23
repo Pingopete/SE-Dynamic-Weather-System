@@ -20,7 +20,7 @@ namespace WeatherSurfaces
 
         private struct Constants
         {
-            public Vector4 X, Y, W;
+            public Vector4 X, Y, W, Small;
         }
 
         private static Camera _from;
@@ -43,9 +43,11 @@ namespace WeatherSurfaces
             });
         }
 
-        /// <summary>Before the game's lighting, on whatever thread it is set down. `high`: how many pixels the picture has from top to bottom.</summary>
-        internal static void Bind(Device device, DeviceContext context, int high = 0)
+        /// <summary>Before the game's lighting, on whatever thread it is set down. `shown`: the picture; `high`: how many pixels it has from top to bottom.</summary>
+        internal static void Bind(Device device, DeviceContext context, ShaderResourceView shown, int high = 0)
         {
+            high = high > 0 ? high : Sky.ShownTall;
+            bool small = RingMirror.Bind(context.PixelShader, shown, high, out Vector4 layout);
             Camera from = Volatile.Read(ref _from);
             context.PixelShader.SetConstantBuffer(ShaderOverride.ShownFromSlot, null);
             if (from == null || device == null)
@@ -54,14 +56,14 @@ namespace WeatherSurfaces
             {
                 _constants?.Dispose();
                 _device = device;
-                _constants = GpuMemory.Made(new Buffer(device, new BufferDescription(48, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "Mirror.constants");
+                _constants = GpuMemory.Made(new Buffer(device, new BufferDescription(64, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "Mirror.constants");
             }
 
-            high = high > 0 ? high : Sky.ShownTall;
             var data = new Constants { X = from.X, Y = from.Y, W = from.W };
             data.X.W = TestAsBefore ? 0f : 1f;
             data.Y.W = Ripples.Broken;
             data.W.W = high > 0 && from.W.W > 0f ? 2f / (from.W.W * high) : 0f;
+            data.Small = new Vector4(small ? -layout.X : layout.X, layout.Y, layout.Z, layout.W);
             context.UpdateSubresource(ref data, _constants);
             context.PixelShader.SetConstantBuffer(ShaderOverride.ShownFromSlot, _constants);
         }
