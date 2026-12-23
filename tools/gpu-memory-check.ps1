@@ -1,6 +1,6 @@
 # Offline check of the video memory readings (GpuMemory.cs) and of what the hang recorder (Diag.cs) writes about them.
-# Compiles gpu-memory-check.cs.txt (a .txt so that the plugin's own build leaves it out), makes a WARP device (the processor:
-# no drawing, nothing on the card), notes four textures and buffers through GpuMemory.Made, checks their sizes, lets the
+# Compiles gpu-memory-check.cs.txt (a .txt so that the plugin's own build leaves it out), makes a WARP device (it stays with software, for it is
+# the counting that is looked at: no drawing, nothing on the card, no time to be won), notes four textures and buffers through GpuMemory.Made, checks their sizes, lets the
 # watchdog see a 7-second spell, and checks that the hang file has the readings at the start, now and the highest before
 # it, with the plugin's own largest; then that a disposed texture leaves the count.
 #

@@ -29,8 +29,9 @@ param(
     [switch]$Both,              # keep sheets of the overlay compared with as well ("-was")
     [switch]$WithoutGlassHaze,  # isolate the drops, film and lighting on both sides of a grain/mist change
     [switch]$NoGame,            # leave out part 2 (it takes a minute or two) and the layout in part 3, which needs it
-    [switch]$Hardware           # the graphics card itself, and the ground's shader timed on it; without it the processor stands in for one
+    [switch]$Hardware, [switch]$Software           # the graphics card itself, and the ground's shader timed on it; without it the processor stands in for one
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @"

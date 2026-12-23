@@ -14,8 +14,9 @@ param(
     [float]$Times = 60,
     [string[]]$Set = @(),
     [string]$SettingsFile = "",
-    [switch]$Hardware
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $PrivateCache = $true
 $Live = $SettingsFile -ne ""
 

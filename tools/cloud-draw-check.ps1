@@ -1,15 +1,17 @@
 # Offline check of the new drawing's contract (CloudDraw.Contract.cs against Shaders/CloudDraw.hlsl; near-far-plan.md 2.2, step W0).
 # Needs no game. Ends (S3 and S1, who draws a piece of cloud) and Over (the map's share of the density) are worked out by the
-# C# side in doubles and by the shader in floats, on the processor's stand-in for the card (WARP, taking its turn by the mutex
-# WeatherSurfacesCard), for 1,000 lines on planets of 10, 60, 1,000 and 6,371 km, from inside the cloud to 1,000 km up,
+# C# side in doubles and by the shader in floats, on the graphics card, or in software (WARP, taking its turn by the mutex
+# WeatherSurfacesCard; tools\on-card.ps1 says which), for 1,000 lines on planets of 10, 60, 1,000 and 6,371 km, from inside the cloud to 1,000 km up,
 # at rest and moving. S must agree within 1e-4 of itself, Over within 1e-3.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\cloud-draw-check.ps1
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\cloud-draw-check.ps1 [-Hardware] [-Software]
 # The last line is CLOUD DRAW CHECK PASSED or CLOUD DRAW CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64"
+    [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 # No pop-up from Windows if this process dies (the same as tools\storm-check.ps1).
@@ -56,6 +58,7 @@ public static class WsCloudDrawCheck
             {
                 Assembly plugin = Assembly.LoadFrom(args[0]);
                 Type plan = plugin.GetType("WeatherSurfaces.CloudDrawCheck", true);
+                plugin.GetType("WeatherSurfaces.Sky", true).GetField("TestHardware", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, Environment.GetEnvironmentVariable("WS_CHECK_CARD") == "1" ? 1f : 0f);
                 // One thread for the timing: this one, at a priority above the rest of the PC's work.
                 Thread.CurrentThread.Priority = ThreadPriority.Highest;
                 var lines = (string[])plan.GetMethod("Run", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null);

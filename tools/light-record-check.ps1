@@ -11,8 +11,9 @@
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
-    [switch]$Hardware              # on the graphics card, which the game uses, and not the processor standing in for one
+    [switch]$Hardware, [switch]$Software              # on the graphics card, which the game uses, and not the processor standing in for one
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 $driver = @'

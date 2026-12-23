@@ -1,8 +1,10 @@
-# Exercise the live camera samples through deferred copies, using WARP and a private process.
+# Exercise the live camera samples through deferred copies, in a private process, on the graphics card inside a turn on it or with -Hardware, otherwise in software (tools\on-card.ps1).
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
-    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll")
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference = "Stop"
 $references = foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "VRage.Math", "VRage.Library", "VRage") {
     [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "$name.dll")).Location
@@ -30,7 +32,7 @@ public static class SampleCheck
         var events = (Query[])get("HereDone");
         var issued = (long[])get("HereIssued");
         var positions = (VRageMath.Vector3D[])get("HereAskedAt");
-        using (var device = new Device(SharpDX.Direct3D.DriverType.Warp))
+        using (var device = new Device(Environment.GetEnvironmentVariable("WS_CHECK_CARD")=="1" ? SharpDX.Direct3D.DriverType.Hardware : SharpDX.Direct3D.DriverType.Warp))
         using (var deferred = new DeviceContext(device))
         {
             var context = device.ImmediateContext;

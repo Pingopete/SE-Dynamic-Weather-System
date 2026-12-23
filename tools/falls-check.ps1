@@ -1,7 +1,7 @@
 # Offline check of everything on the processor that goes by the new clouds (CloudAsk.cs, CloudFalls.cs, CloudShowers.cs, and
 # the lightning, the gusts and the ground record that ask them). Run after building; the game is not needed.
 #
-#   pacing    WARP on a deferred context, complete vs split maps, camera motion, fallback and debug transitions
+#   pacing    a deferred context, complete vs split maps, camera motion, fallback and debug transitions
 #   forecast  a heavy frame is announced to the light from all round when, and only when, domes of a fine square are drawn in it
 #   card      the processor finds the same rain as the shaders draw, at 200 places in each of six made-up weathers, out of the
 #             cloud and near the ground; and the showers stand where they are drawn
@@ -15,15 +15,16 @@
 #   heard     how large the drops are and how loud the rain sounds under drizzle, steady rain and showers
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\falls-check.ps1 [-Parts card,map,...] [-SettingsFile <file>] [-Hardware]
-#         -Hardware: the shaders on the graphics card itself; without it the processor stands in for one.
+#         card, pacing and forecast draw: on the graphics card inside a turn on it (tools\on-card.ps1) or with -Hardware, otherwise in software, as with -Software.
 # The last line is FALLS CHECK PASSED or FALLS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Parts = "map,ground,flashes,often,order,mixed,heard,card,gusts",
     [string]$SettingsFile = "",     # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
-    [switch]$Hardware
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); if ($Parts -match "card|pacing|forecast") { $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters }     # (the other parts draw nothing)
 
 $ErrorActionPreference = "Stop"
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'

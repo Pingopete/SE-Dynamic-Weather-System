@@ -21,11 +21,12 @@ param(
     [string[]]$SettingsFiles = @("", (Join-Path $PSScriptRoot "..\presets\baseline-2026-12-05.txt"), (Join-Path $PSScriptRoot "..\presets\heavy-rain.txt")),
     [string]$Against = "",
     [int]$Steps = 60,
-    [switch]$Hardware,      # make the device on the graphics card (nothing is drawn either way)
+    [switch]$Hardware, [switch]$Software,      # make the device on the graphics card (nothing is drawn either way)
     [switch]$One,           # (used by the script itself: write the dumps of one settings file, in this process)
     [string]$SettingsFile = "",
     [string]$Name = ""
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 if (-not $Out) { throw "Give -Out, the folder the dumps are written to." }

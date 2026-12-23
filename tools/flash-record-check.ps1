@@ -2,8 +2,10 @@
 # frame for frame, and tools\flash-report.py must find it and what went back and forth with it. The last line is FLASH RECORD CHECK PASSED or FAILED.
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
-    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll")
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference = 'Stop'
 foreach ($name in 'SharpDX','SharpDX.DXGI','SharpDX.Mathematics','SharpDX.D3DCompiler','SharpDX.Direct3D11','VRage.Math','VRage.Library','VRage','VRage.Render') {
     $at = Join-Path $GameBin "$name.dll"; if (Test-Path $at) { [Reflection.Assembly]::LoadFrom($at) | Out-Null }
@@ -11,7 +13,7 @@ foreach ($name in 'SharpDX','SharpDX.DXGI','SharpDX.Mathematics','SharpDX.D3DCom
 $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
 $all = [Reflection.BindingFlags]'Public,NonPublic,Static'
 $dir = Join-Path $env:TEMP ("ws-flash-check-" + [Guid]::NewGuid().ToString('N'))
-$device = New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Warp)
+$device = New-Object SharpDX.Direct3D11.Device $(if ($Hardware) { [SharpDX.Direct3D.DriverType]::Hardware } else { [SharpDX.Direct3D.DriverType]::Warp })
 $bad = 0
 try {
     $plugin.GetType('WeatherSurfaces.WeatherState').GetField('PerfAir',$all).SetValue($null,3)      # (the recording is to say how the PERFORMANCE page stood)

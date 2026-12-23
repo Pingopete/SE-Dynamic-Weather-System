@@ -1,4 +1,5 @@
-# Compare the actual VSDomes/PSDomes outputs on WARP with a previous build.
+# Compare the actual VSDomes/PSDomes outputs with a previous build. It stays in software (WARP) on purpose: two texts of a shader are held
+# against each other to the bit, and the card's driver may do the same sums in another order for each text. It takes seconds.
 # The coverage probe replaces the pixel shader only to count rasterized test pixels.
 # Use -PixelOnly for changes inside PSDomes that keep the same vertex coverage.
 # Use -SplitAcrossFrames to compare one full draw with two scissored draws at the
@@ -15,7 +16,7 @@ $refs=foreach($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3
     $dll
 }
 $refs+=@('System.Runtime','System.Runtime.InteropServices','System.IO','System.Collections','System.Threading','System.Runtime.Extensions','System.Reflection','System.ComponentModel','System.Diagnostics.Debug','System.Text.Encoding','System.Console') | ForEach-Object {Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) "$_.dll"}
-Add-Type -CompilerOptions '/nowarn:1701' -ReferencedAssemblies $refs -TypeDefinition @'
+Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
 using System;
 using System.IO;
 using System.Reflection;
@@ -205,7 +206,7 @@ public static class DomeCheck {
             Console.WriteLine("Matched {0} targets, {1} nonzero metadata bytes. Synthetic quad coverage {2} -> {3} pixels",maps,nonempty,covered[0],covered[1]);
             if (splitAcrossFrames) Console.WriteLine("Both scissored halves matched, including the midpoint clear region and shared metadata.");
             c.ClearState();
-            clipped?.Dispose();
+            if (clipped != null) clipped.Dispose();
             full.Dispose();
         }
     }

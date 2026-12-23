@@ -343,7 +343,7 @@ namespace WeatherSurfaces
                 return "the probe's shaders did not build: " + failed;
             var said = new StringBuilder();
             said.AppendLine(F("({0:0.0} s: the probe's shaders)", watch.Elapsed.TotalSeconds));
-            using (var device = new Device(DriverType.Warp, DeviceCreationFlags.None))
+            using (var device = new Device(Sky.TestHardware > 0.5f ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             using (ShaderBin.Built vsCode = ShaderBin.Compile(text, "VSTour", "vs_5_0"), lineCode = ShaderBin.Compile(text, "PSLine", "ps_5_0"), holesCode = ShaderBin.Compile(text, "PSHoles", "ps_5_0"))
             using (var vs = new VertexShader(device, vsCode.Bytecode))
             using (var psLine = new PixelShader(device, lineCode.Bytecode))

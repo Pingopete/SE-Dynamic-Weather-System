@@ -12,7 +12,7 @@ namespace WeatherSurfaces
     {
         internal static string CheckPacing(Vector3 foot)
         {
-            using (var device = new Device(DriverType.Warp, DeviceCreationFlags.None))
+            using (var device = new Device(Sky.TestHardware > 0.5f ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             using (var context = new DeviceContext(device))
             using (var round = Sampler(device, Filter.MinMagMipLinear, TextureAddressMode.Wrap, TextureAddressMode.Clamp))
             using (var exact = Sampler(device, Filter.MinMagMipPoint, TextureAddressMode.Clamp, TextureAddressMode.Clamp))

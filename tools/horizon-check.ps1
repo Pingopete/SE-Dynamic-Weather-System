@@ -1,8 +1,10 @@
-# Run in PowerShell 7. Exercise the embedded map shader on D3D11 WARP without starting the game.
+# Exercise the embedded map shader without starting the game, on the graphics card inside a turn on it or with -Hardware, otherwise in software (tools\on-card.ps1).
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot '..\bin\Debug\net48\Weather Surfaces.dll'),
-    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64'
+    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64',
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference = 'Stop'
 $refs = foreach ($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3DCompiler') {
     $dll = Join-Path $GameBin "$name.dll"
@@ -12,7 +14,7 @@ $refs = foreach ($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX
 $refs += 'System.Runtime','System.Runtime.InteropServices','System.IO','System.Collections','System.Threading','System.Runtime.Extensions','System.Reflection','System.ComponentModel','System.Diagnostics.Debug','System.Text.Encoding','System.Console' | ForEach-Object {
     Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) "$_.dll"
 }
-Add-Type -CompilerOptions '/nowarn:1701' -ReferencedAssemblies $refs -TypeDefinition @'
+Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
 using System;
 using System.IO;
 using System.Reflection;
@@ -51,13 +53,14 @@ void ProbeCS() {
     float3 moved = RoughOffset(axis,lean,dot(axis,lean),dot(lean,lean),3000,-0.5);
     float3 side = float3(0,100,0);
     answers[uint2(3,0)] = float4(length(moved-axis),
-        InsideAt(2000,dot(moved,moved),dot(moved,lean),dot(lean,lean),200,3000,200,0,0).x > 0.0,
+        InsideAt(2000,dot(moved,moved),dot(moved,lean),dot(lean,lean),200,3000,200).x > 0.0,
         RoughOffset(side,0,0,0,3000,-0.5).y,
         RoughOffset(axis+side,lean,dot(axis,lean),dot(lean,lean),3000,0.45).y);
 }";
+    delegate float[] SampleOf(bool off, float eye, double offset=0, float pixels=256, float cell=40, float fade=90000);
     static void Near(string name, float got, double expected, double tolerance = 1e-5) {
         if (!(Math.Abs(got - expected) <= tolerance))
-            throw new Exception($"{name} expected {expected}, got {got}");
+            throw new Exception(name + " expected " + expected + ", got " + got);
     }
     public static void Run(string path) {
         Type t = Assembly.Load(File.ReadAllBytes(path)).GetType("WeatherSurfaces.ShaderText", true);
@@ -68,7 +71,7 @@ void ProbeCS() {
         };
         var output=tex; output.Width=4; output.BindFlags=BindFlags.UnorderedAccess;
         var copy=output; copy.Usage=ResourceUsage.Staging; copy.BindFlags=BindFlags.None; copy.CpuAccessFlags=CpuAccessFlags.Read;
-        using (var device = new Device(SharpDX.Direct3D.DriverType.Warp))
+        using (var device = new Device(Environment.GetEnvironmentVariable("WS_CHECK_CARD")=="1" ? SharpDX.Direct3D.DriverType.Hardware : SharpDX.Direct3D.DriverType.Warp))
         using (var c = device.ImmediateContext)
         using (var code = ShaderBytecode.Compile(source + "\n" + Probe, "ProbeCS", "cs_5_0"))
         using (var shader = new ComputeShader(device,code.Bytecode))
@@ -90,18 +93,18 @@ void ProbeCS() {
             cs.SetUnorderedAccessView(0,uav);
             foreach (int slot in new[]{0,2,3,5}) cs.SetSampler(slot,sampler);
             // The context holds the views until ClearState. Unbound ground, wind and swells read as zero.
-            void Map(int slot, params float[] values) {
+            Action<int, float[]> map4 = (slot, values) => {
                 using (var map=new Texture2D(device,tex))
                 using (var view=new ShaderResourceView(device,map)) {
                     c.UpdateSubresource(values,map,0,16,0);
                     cs.SetShaderResource(slot,view);
                 }
-            }
-            Map(50,1,2,5,3);          // Base 1000 m, closed sheet midpoint 1430 m
-            Map(51,1,0,0,0);          // True overcast
-            Map(53,0.45f,4,1,0);      // High ice midpoint 4500 m
-            Map(54,0.3f,0.1f,0,5);    // Steady rain and drizzle
-            Map(64,0.8f,900,0,0);     // Small cells, separate from the closed sheet
+            };
+            map4(50,new float[]{1,2,5,3});          // Base 1000 m, closed sheet midpoint 1430 m
+            map4(51,new float[]{1,0,0,0});          // True overcast
+            map4(53,new float[]{0.45f,4,1,0});      // High ice midpoint 4500 m
+            map4(54,new float[]{0.3f,0.1f,0,5});    // Steady rain and drizzle
+            map4(64,new float[]{0.8f,900,0,0});     // Small cells, separate from the closed sheet
             c.UpdateSubresource(new[]{0.5f,0.5f},noise,0,8,8);
             cs.SetShaderResource(59,noiseView);
 
@@ -111,18 +114,18 @@ void ProbeCS() {
             b[0]=R; b[1]=3200; b[2]=4; b[3]=512; b[4]=Depth; b[6]=1; b[12]=0.025f;
             b[(4+4)*4]=1; b[(10+4)*4+1]=1; b[(16+4)*4+2]=1;
             // Pick a place where the eye has a specified signed elevation sine over a layer.
-            double Offset(double altitude, double sine) {
+            Func<double, double, double> Offset = (altitude, sine) => {
                 double r=R+altitude, eye=R+Orbit;
                 double distance=Math.Sqrt(eye*eye-r*r*(1-sine*sine))-r*sine;
                 return R/Half * distance*Math.Sqrt(1-sine*sine)/eye;
-            }
-            float[] Sample(bool off, float eye, double offset=0, float pixels=256, float cell=40, float fade=90000) {
+            };
+            SampleOf Sample = (noDetail, at, offset, pixels, cell, fade) => {
                 // The default fade starts beyond all samples. A shorter one tests actual replacement.
-                b[38*4+2]=off ? 1e20f : fade;
-                b[38*4+3]=off ? 2e20f : 2*fade;
+                b[38*4+2]=noDetail ? 1e20f : fade;
+                b[38*4+3]=noDetail ? 2e20f : 2*fade;
                 c.UpdateSubresource(b,nest);
-                c.UpdateSubresource(new float[]{0,Half,800,pixels, 4,200,0,Math.Max(0,eye-1000),
-                    1,0,0,0, 100000,100000,cell,cell, 0,0,R+eye,off ? 1 : 0},pass);
+                c.UpdateSubresource(new float[]{0,Half,800,pixels, 4,200,0,Math.Max(0,at-1000),
+                    1,0,0,0, 100000,100000,cell,cell, 0,0,R+at,noDetail ? 1 : 0},pass);
                 c.UpdateSubresource(new float[]{(float)(0.5*pixels*(1+offset)),0.5f*pixels,0,1},point);
                 c.Dispatch(1,1,1);
                 c.CopyResource(results,stage);
@@ -131,7 +134,7 @@ void ProbeCS() {
                 try { Marshal.Copy(data.DataPointer,a,0,a.Length); }
                 finally { c.UnmapSubresource(stage,0); }
                 return a;
-            }
+            };
 
             const int residual=0, closed=1, ice=2, anvil=3, lowSlope=4, highSlope=5;
             double limb=Offset(4500,0);
@@ -144,7 +147,8 @@ void ProbeCS() {
             Near("Leaning side variation",on[15],55);
             Near("Limb slope",off[highSlope],0);
             Near("Limb residual",off[residual],0);
-            Near("Limb ice",off[ice],0);
+            // (High ice no longer thins toward the horizon: 90b687e, 20 December 2026; tools\cloud-sheet-check.ps1 holds it even through the tangent.)
+            Near("Limb ice",off[ice],on[ice]);
             Near("Enabled ice",on[ice],-Math.Log(0.55));
             Near("Overcast",off[closed],on[closed]);
             Near("Tower ice",off[anvil],on[anvil]);
@@ -160,7 +164,7 @@ void ProbeCS() {
             Near("High sheet from above",above[ice],on[ice]);
             Near("Altitude transition",Sample(true,1000+1.25f*Depth)[residual],0.5*on[residual]);
             Near("Angle transition",Sample(true,Orbit,Offset(1430,0.45))[residual],0.5*on[residual]);
-            Near("Ice transition",Sample(true,Orbit,Offset(4500,0.2))[ice],0.5*on[ice]);
+            Near("Ice transition",Sample(true,Orbit,Offset(4500,0.2))[ice],on[ice]);
             Near("Coincident eye",Sample(true,1430)[lowSlope],0);
             var far=Sample(false,Orbit,limb,fade:10000);
             Near("Distant overcast replaced",far[closed],0);
@@ -175,7 +179,7 @@ void ProbeCS() {
             Near("Resolved cells",Sample(false,300,0,256,300)[residual],0);
 
             // Broken cloud leaves only the unresolved share, without a closed deck masking it.
-            Map(51,0.4f,0,0,0);
+            map4(51,new float[]{0.4f,0,0,0});
             var broken=Sample(true,Orbit,limb);
             Near("No solid deck",broken[closed],0);
             Near("Broken cloud at limb",broken[residual],0);

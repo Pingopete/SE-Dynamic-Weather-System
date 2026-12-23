@@ -1,10 +1,13 @@
 # Compare variation between depth jitter phases for the same synthetic
 # snow bank. Run each DLL in a separate process, with -Baseline for an old build.
+# Drawn on the graphics card inside a turn on it or with -Hardware, otherwise in software (tools\on-card.ps1).
 param(
     [switch]$Baseline,
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64'
+    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64',
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference='Stop'
 $libs = @('SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3DCompiler','VRage.Math') | ForEach-Object {
     $dll=Join-Path $GameBin "$_.dll"
@@ -40,6 +43,7 @@ public static class PowderCheck {
         var flags=BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static;
         string sky=(string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NewText",flags).GetValue(null,null);
         bool grows=sky.Contains("float DriftDepth(");
+        string down=sky.Contains("float age, out float down)") ? ",under" : "";      // (newer builds hand back how far down the plume reaches as well)
 bool night=sky.Contains("float RecAmbient(");
         string flakes=(string)a.GetType("WeatherSurfaces.RainDrops",true).GetMethod("TextOf",flags).Invoke(null,new object[]{sky});
         bool ridges=flakes.Contains("float FlakeSun(");
@@ -123,14 +127,14 @@ void CS(uint3 id:SV_DispatchThreadID) {
     if(mode==2 && (abs(day-1)>1e-5 || powder.b>=ambient.b)) Output[id.xy]=-1;
     if(mode==3 && !(day>0 && day<1)) Output[id.xy]=-1;
 " : "")+(grows?@"
-    float age=id.x/127.0, remaining=exp(-3.0*age);
-    float steady=DriftDepth(1,remaining,age);
+    float age=id.x/127.0, remaining=exp(-3.0*age), under;
+    float steady=DriftDepth(1,remaining,age"+down+@");
     tuneB.z=0.01;
-    float slight=DriftDepth(1,remaining,age);
+    float slight=DriftDepth(1,remaining,age"+down+@");
     tuneB.z=0.2;
-    float thick=DriftDepth(1,remaining,age);
+    float thick=DriftDepth(1,remaining,age"+down+@");
     tuneB.z=3.0;
-float maximum=DriftDepth(1,remaining,age);
+float maximum=DriftDepth(1,remaining,age"+down+@");
 if(!(abs(maximum-15.5*(1+3.0*age))<0.001 && abs(thick-15.5*(1+0.2*age))<0.001 && abs(steady-15.5)<0.001 && abs(slight-15.5*(1+0.01*age))<0.001))
         Output[id.xy]=-1;
 " : "")+@"
@@ -147,7 +151,7 @@ if(!(abs(maximum-15.5*(1+3.0*age))<0.001 && abs(thick-15.5*(1+0.2*age))<0.001 &&
         desc.Format=Format.R32_Float; desc.ArraySize=2;
         var stage=target;stage.Usage=ResourceUsage.Staging;stage.BindFlags=BindFlags.None;stage.CpuAccessFlags=CpuAccessFlags.Read;
         var pixels=new float[N*rows*4];
-        using(var d=new Device(SharpDX.Direct3D.DriverType.Warp,DeviceCreationFlags.None))
+        using(var d=new Device(Environment.GetEnvironmentVariable("WS_CHECK_CARD")=="1" ? SharpDX.Direct3D.DriverType.Hardware : SharpDX.Direct3D.DriverType.Warp,DeviceCreationFlags.None))
         using(var c=d.ImmediateContext)
         using(var bytecode=ShaderBytecode.Compile(hlsl,"CS","cs_5_0"))
         using(var shader=new ComputeShader(d,bytecode.Bytecode))

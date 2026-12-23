@@ -1,5 +1,6 @@
-# Exercise real map allocation and disposal using software D3D only.
-param([string]$PluginDll,[string]$GameBin='H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64')
+# Exercise real map allocation and disposal on the graphics card inside a turn on it or with -Hardware, otherwise in software (tools\on-card.ps1).
+param([string]$PluginDll,[string]$GameBin='H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64', [switch]$Hardware, [switch]$Software)
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference='Stop'
 if (!$PluginDll) { $PluginDll=Join-Path $PSScriptRoot '..\bin\Debug\net48\Weather Surfaces.dll' }
 foreach($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3DCompiler','VRage.Math','VRage.Library','VRage','VRage.Game','VRage.Render'){
@@ -8,7 +9,7 @@ foreach($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3DCompi
 $p=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
 $t=$p.GetType('WeatherSurfaces.DropSim')
 $b=[Reflection.BindingFlags]'Public,NonPublic,Static'
-$d=New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Warp)
+$d=New-Object SharpDX.Direct3D11.Device $(if ($Hardware) { [SharpDX.Direct3D.DriverType]::Hardware } else { [SharpDX.Direct3D.DriverType]::Warp })
 function Assert-Water($ok,$message) { if (!$ok) { throw $message } }
 function Invoke-Rest($name,$seconds) { $t.GetMethod("Rest$name",$b).Invoke($null,@([float]$seconds)) }
 function Invoke-Step($set) {

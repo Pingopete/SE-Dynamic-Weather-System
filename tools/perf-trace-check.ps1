@@ -1,8 +1,10 @@
-# Offline integration check. The software device runs the same deferred-query ring as the game.
+# Offline integration check. The device (on the graphics card inside a turn on it or with -Hardware, otherwise in software (tools\on-card.ps1)) runs the same deferred-query ring as the game.
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
-    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll")
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference = 'Stop'
 foreach ($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','VRage.Math','VRage.Library','VRage','VRage.Render') {
     [Reflection.Assembly]::LoadFrom((Join-Path $GameBin "$name.dll")) | Out-Null
@@ -13,7 +15,7 @@ $trace = $plugin.GetType('WeatherSurfaces.PerfTrace')
 $timer = $plugin.GetType('WeatherSurfaces.GpuTime')
 $perf = $plugin.GetType('WeatherSurfaces.Perf')
 $dir = Join-Path $env:TEMP ("ws-perf-check-" + [Guid]::NewGuid().ToString('N'))
-$device = New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Warp)
+$device = New-Object SharpDX.Direct3D11.Device $(if ($Hardware) { [SharpDX.Direct3D.DriverType]::Hardware } else { [SharpDX.Direct3D.DriverType]::Warp })
 try {
     foreach ($run in 1,2) {
         $base = $trace.GetProperty('Frame',$all).GetValue($null)

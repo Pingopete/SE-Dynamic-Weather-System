@@ -1,9 +1,11 @@
-# Run the installed game's bloom shaders on D3D11 WARP, without loading a world or editing game files.
+# Run the installed game's bloom shaders on the graphics card inside a turn on it or with -Hardware, otherwise in software (tools\on-card.ps1), without loading a world or editing game files.
 param(
     [string]$PreviousDll = "",
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64'
+    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64',
+    [switch]$Hardware, [switch]$Software
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference='Stop'
 $libs = @('SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3DCompiler','VRage.Math') | ForEach-Object {
     $dll=Join-Path $GameBin "$_.dll"
@@ -241,7 +243,7 @@ public static class BloomGuardCheck {
         const string sample="Texture2D source:register(t0);SamplerState linearSampler:register(s2);float4 PS(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target{return source.Sample(linearSampler,uv);}";
         var frame=new float[16384];
         for(int i=0;i<frame.Length;i++)frame[i]=1;
-        using(gpu=new Device(DriverType.Warp,DeviceCreationFlags.None))
+        using(gpu=new Device(Environment.GetEnvironmentVariable("WS_CHECK_CARD")=="1" ? DriverType.Hardware : DriverType.Warp,DeviceCreationFlags.None))
         using(ctx=gpu.ImmediateContext)
         using(var code=ShaderBytecode.Compile(vs,"VS","vs_5_0"))
         using(var vertex=new VertexShader(gpu,code.Bytecode))
@@ -273,4 +275,4 @@ public static class BloomGuardCheck {
 '@
 if ($PreviousDll) { $PreviousDll=(Resolve-Path -LiteralPath $PreviousDll).Path }
 [BloomGuardCheck]::Run((Resolve-Path -LiteralPath $PluginDll).Path,(Resolve-Path -LiteralPath $GameBin).Path,$PreviousDll)
-Write-Output 'Bloom selection, 4K WARP cascades and peak guard passed.'
+Write-Output 'Bloom selection, 4K cascades and peak guard passed.'

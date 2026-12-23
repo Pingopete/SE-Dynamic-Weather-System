@@ -21,10 +21,11 @@ param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$What = "points",
-    [switch]$Hardware,
+    [switch]$Hardware, [switch]$Software,
     [string]$Pictures = "",
     [int]$Paths = 1500
 )
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 
 $ErrorActionPreference = "Stop"
 # No pop-up from Windows if this process dies (the same as tools\storm-check.ps1).

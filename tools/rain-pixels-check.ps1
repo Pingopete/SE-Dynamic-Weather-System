@@ -1,6 +1,9 @@
-# Offline draw/readback test for /ws perf pixels. No running game required.
+# Offline draw/readback test for /ws perf pixels. No running game required. Drawn on the graphics card inside a turn on it or with -Hardware, otherwise in software (tools\on-card.ps1).
 param([string]$PluginDll = (Join-Path $PSScriptRoot '..\bin\Debug\net48\Weather Surfaces.dll'),
-    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64')
+    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64',
+    [switch]$Hardware, [switch]$Software
+)
+. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
 $ErrorActionPreference = 'Stop'
 $refs = foreach ($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','SharpDX.D3DCompiler','VRage.Math','VRage.Library','VRage','VRage.Render','0Harmony') {
     $path = Join-Path $GameBin "$name.dll"
@@ -73,7 +76,7 @@ public static class RainMaskTest {
         left = left.Substring(0,left.IndexOf("#endif"));
         string write = (string)asm.GetType("WeatherSurfaces.ShaderOverride").GetField("RainPixelOutput",All).GetRawConstantValue();
         string shader = Shape+left+write.Replace("#include <GBuffer/GBufferWrite.hlsli>","")+Draw;
-        using (var device = new Device(DriverType.Warp,DeviceCreationFlags.None))
+        using (var device = new Device(Environment.GetEnvironmentVariable("WS_CHECK_CARD")=="1" ? DriverType.Hardware : DriverType.Warp,DeviceCreationFlags.None))
         using (var rc = device.ImmediateContext)
         using (var deferred = new DeviceContext(device))
         using (var probe = (IDisposable)Activator.CreateInstance(cls,true))
