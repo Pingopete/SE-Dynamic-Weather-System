@@ -417,6 +417,7 @@ float4 PSClouds(F i) : SV_Target
 
                         // The two ways. (The first takes 1 for "something is drawn there" in its blue.)
                         ShaderResourceView shade = null;
+                        WeatherState.MoonShadowSharpness = 1f;      // (the first way takes its numbers from ours: with the last value of the slider it had a narrower moon)
                         Action ourWay = () =>
                         {
                             MoonShadow.TestCloud = quarterView;
@@ -482,6 +483,8 @@ float4 PSClouds(F i) : SV_Target
                                 {
                                     File.WriteAllBytes(name + ".rgba", picture);
                                     File.WriteAllBytes(name + ".r8", Bytes(device, context, Ours<Texture2D>("_moon"), 1));
+                                    if (judge)
+                                        File.WriteAllBytes(name + "-back.r8", dialMotion[d].Marks);
                                 }
 
                                 if (film)
@@ -692,9 +695,10 @@ float4 PSClouds(F i) : SV_Target
         {
             private readonly int _wide, _tall;
             private byte[] _mine, _old, _mineWas, _oldWas, _squares;
-            private float[] _deep, _deepWas;
+            private float[] _deep, _deepWas, _went, _wentOld;       // (the last two: by how much each place's light changed in the last step, ours and the first way's)
             private Seen _seen, _seenWas;
-            private double _moves, _movesOld, _pops, _popsOld, _missed, _missedMuch, _worstPops, _worstMissed;
+            private double _moves, _movesOld, _pops, _popsOld, _missed, _missedMuch, _worstPops, _worstMissed, _backs, _backsOld, _worstBacks;
+            public byte[] Marks;       // where the light of the last frame went back the way it had come in the one before (255)
             private int _times, _frame, _worstPopsAt, _worstMissedAt;
 
             public Motion(int wide, int tall)
@@ -730,13 +734,15 @@ float4 PSClouds(F i) : SV_Target
             public void Judge(float[] facing)
             {
                 double moves = 0, movesOld = 0;
-                long pops = 0, popsOld = 0, missed = 0, much = 0, count = 0, there = 0;
+                float[] goes = _mineWas == null ? null : new float[_wide * _tall], goesOld = goes == null ? null : new float[_wide * _tall];
+                Marks = new byte[_wide * _tall];
+                long backs = 0, backsOld = 0, pops = 0, popsOld = 0, missed = 0, much = 0, count = 0, there = 0;
                 object gate = new object();
                 int squaresWide = (_wide + 3) / 4;
                 System.Threading.Tasks.Parallel.For(0, _tall, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 6 }, y =>
                 {
                     double m = 0, o = 0;
-                    long p = 0, po = 0, mi = 0, mu = 0, c = 0, th = 0;
+                    long ba = 0, bo = 0, p = 0, po = 0, mi = 0, mu = 0, c = 0, th = 0;
                     for (int x = 0; x < _wide; x++)
                     {
                         int n = y * _wide + x;
@@ -772,7 +778,21 @@ float4 PSClouds(F i) : SV_Target
                         if (!same)
                             continue;
                         c++;
-                        float a = Math.Abs(_mine[n] / 255f - Between(_mineWas, _wide, ix, iy, atX - ix, atY - iy)) * takes, e = Math.Abs(_old[n] / 255f - Between(_oldWas, _wide, ix, iy, atX - ix, atY - iy)) * takes;
+                        float a = (_mine[n] / 255f - Between(_mineWas, _wide, ix, iy, atX - ix, atY - iy)) * takes, e = (_old[n] / 255f - Between(_oldWas, _wide, ix, iy, atX - ix, atY - iy)) * takes;
+                        goes[n] = a;
+                        goesOld[n] = e;
+                        if (_went != null)
+                        {
+                            // (Up and straight down again, or down and up: that is what flickers.)
+                            int then = (int)(atY + 0.5f) * _wide + (int)(atX + 0.5f);
+                            bool back = Math.Min(Math.Abs(a), Math.Abs(_went[then])) > 0.08f && a * _went[then] < 0f;
+                            Marks[n] = back ? (byte)255 : (byte)0;
+                            ba += back ? 1 : 0;
+                            bo += Math.Min(Math.Abs(e), Math.Abs(_wentOld[then])) > 0.08f && e * _wentOld[then] < 0f ? 1 : 0;
+                        }
+
+                        a = Math.Abs(a);
+                        e = Math.Abs(e);
                         m += a;
                         o += e;
                         p += a > 0.15f && e < 0.05f ? 1 : 0;
@@ -783,6 +803,8 @@ float4 PSClouds(F i) : SV_Target
                     {
                         moves += m;
                         movesOld += o;
+                        backs += ba;
+                        backsOld += bo;
                         pops += p;
                         popsOld += po;
                         missed += mi;
@@ -805,6 +827,9 @@ float4 PSClouds(F i) : SV_Target
                 {
                     _moves += moves / found;
                     _movesOld += movesOld / found;
+                    _backs += backs / found;
+                    _backsOld += backsOld / found;
+                    _worstBacks = Math.Max(_worstBacks, backs / found);
                     _pops += pops / found;
                     _popsOld += popsOld / found;
                     if (pops / found > _worstPops)
@@ -814,6 +839,8 @@ float4 PSClouds(F i) : SV_Target
                     }
                 }
 
+                _went = goes;
+                _wentOld = goesOld;
                 _times++;
             }
 
@@ -821,7 +848,7 @@ float4 PSClouds(F i) : SV_Target
             {
                 double t = Math.Max(_times - 1, 1);
                 return ": place by place from frame to frame the light changes by " + N(_moves / t, "0.00000") + ", the first way's by " + N(_movesOld / t, "0.00000") + "; it jumps where the first way's stays in " + N(100 * _pops / t, "0.0000") + " % (worst frame " + N(100 * _worstPops, "0.0000") + " %, number "
-                    + _worstPopsAt + "), the other way about in " + N(100 * _popsOld / t, "0.0000") + " %. In squares given one answer: off by over 0.1 " + N(100 * _missed / _times, "0.0000") + " %, by over 0.3 " + N(100 * _missedMuch / _times, "0.0000") + " % (worst frame " + N(100 * _worstMissed, "0.0000") + " %, number " + _worstMissedAt + ")";
+                    + _worstPopsAt + "), the other way about in " + N(100 * _popsOld / t, "0.0000") + " %. It goes up and straight down again, or the other way about, in " + N(100 * _backs / Math.Max(_times - 2, 1), "0.0000") + " % (worst frame " + N(100 * _worstBacks, "0.0000") + " %), the first way's in " + N(100 * _backsOld / Math.Max(_times - 2, 1), "0.0000") + " %. In squares given one answer: off by over 0.1 " + N(100 * _missed / _times, "0.0000") + " %, by over 0.3 " + N(100 * _missedMuch / _times, "0.0000") + " % (worst frame " + N(100 * _worstMissed, "0.0000") + " %, number " + _worstMissedAt + ")";
             }
         }
 

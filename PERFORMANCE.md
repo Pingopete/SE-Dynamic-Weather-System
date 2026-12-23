@@ -723,14 +723,22 @@ none is worked out by itself. Milliseconds at 3840 × 2160, alone on the card:
 
 | | 0 | 0.25 | 0.5 | 0.75 | 1 | 1.5 | 2 |
 |---|---|---|---|---|---|---|---|
-| Base, standing | 0.148 | 0.150 | 0.203 | 0.209 | 0.247 | 0.243 | 0.241 |
-| Hangar | 0.153 | 0.154 | 0.198 | 0.204 | 0.258 | 0.248 | 0.237 |
-| Grass | 0.186 | 0.186 | 0.257 | 0.266 | 0.282 | 0.282 | 0.279 |
-| From sun to moon | 0.265 | 0.263 | 0.376 | 0.383 | 0.488 | 0.485 | 0.482 |
+| Base, standing | 0.149 | 0.147 | 0.203 | 0.209 | 0.250 | 0.246 | 0.244 |
+| Hangar | 0.156 | 0.155 | 0.201 | 0.209 | 0.270 | 0.259 | 0.247 |
+| Grass | 0.191 | 0.190 | 0.264 | 0.272 | 0.295 | 0.294 | 0.293 |
+| From sun to moon | 0.261 | 0.259 | 0.375 | 0.380 | 0.482 | 0.475 | 0.474 |
 
 `move:<folder>;card;sharp=0,0.5,1,2` goes through such values by turns in
 place of the comparison: the time of each, and with `judge` what changes in
-motion; `save=0,12` writes pictures, `film` every frame at half size.
+motion; `save=0,12` writes pictures, `film` every frame at half size. (Through
+`card.ps1` a moon-check with `move:` shares the card even without
+`WS_CARD_SHARE`; for times give `card.ps1` a script that starts it.)
+
+At 0, small faces with small shadows on them, a few squares wide, shimmer
+faintly while the camera moves: places whose light goes up and straight down
+again are 0.14 % of the picture walking past the base, against 0.04 % at 1
+and 0.08 % with every pixel worked out by itself. At 0.8 it is 0.05 %.
+Twice as many looks (0.03 to 0.05 ms more) did not mend it.
 
 ## Checking cached rain paths
 
