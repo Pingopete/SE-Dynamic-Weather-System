@@ -18,8 +18,12 @@
 #          and with -Hardware the cost. $env:WS_LIGHT_VIEW = some of base-300m,base-1500m,ship-300m,hangar,hill-between,hills,cloud-between,in-cloud,horizon-28km,six-grids.
 # "edges", "edgesteady", "edgecost" (LightCheck.Edges.cs, the place is tools\puddle-edge-check.hlsl): the edge of puddles, the wet ground round them and the wind on them, on grounds of the game's own (tools\puddle-grounds.py makes them ready;
 #          $env:WS_EDGE_GROUNDS = where they are): pictures of what a list asks for ($env:WS_EDGE_SHOTS = that file, tools\puddle-edge-shots.txt for one), and how much it flickers from frame to frame. $env:WS_EDGE_SHORE = another Shaders\PuddleShore.hlsli, for trying.
+# "mirror", "puddles", "puddlecost" (LightCheck.Puddles.cs, the place is tools\puddle-check.hlsl): what puddles mirror while the head turns, one walks, a ship goes by, held against a mirror that is never late; pictures of the rings
+#          rain makes in them ($env:WS_PUDDLE_PICTURES = "stills,roof,moving", WS_PUDDLE_STRONG); and what both cost at 3840 x 2160, beside the lighting with an earlier Shaders\SurfaceSky.hlsli ($env:WS_MIRROR_WAS = that file).
+#          WS_PUDDLE_SETTINGS = a copy of a settings.txt: water mirrors as it is set there. WS_PUDDLE_GOES = a part of the name of one way the camera goes; WS_PUDDLE_RAIN = 0.6: with rings meanwhile. WS_PUDDLE_DOWN = 0.1: less water in the
+#          view that is timed. To try another text of the lighting beside ours: WS_MIRROR_WAS = that text, WS_PUDDLE_WAS = 1 (pictures by it), WS_PUDDLE_BOTH = 1 (timed in the rain too).
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace,same,cubes,pictures,few,lean,links,often,bolt,edges,edgesteady,edgecost] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\light-check.ps1 [-What points,draw,moves,swap,pace,same,cubes,pictures,few,lean,links,often,bolt,edges,edgesteady,edgecost,mirror,puddles,puddlecost] [-Hardware] [-Pictures <folder for the pictures>] [-Paths 1500]
 # -Hardware only through docs-research/tools/night/card.ps1. The last line is LIGHT CHECK PASSED or LIGHT CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -93,6 +97,7 @@ public static class WsLightCheck
 if (-not $env:WS_LIGHT_WAS) { $env:WS_LIGHT_WAS = Join-Path $PSScriptRoot "light-read-was.hlsli" }
 if (-not $env:WS_EDGE_SHADER) { $env:WS_EDGE_SHADER = Join-Path $PSScriptRoot "puddle-edge-check.hlsl" }
 if (-not $env:WS_EDGE_SHOTS) { $env:WS_EDGE_SHOTS = Join-Path $PSScriptRoot "puddle-edge-shots.txt" }
+if (-not $env:WS_PUDDLE_SHADER) { $env:WS_PUDDLE_SHADER = Join-Path $PSScriptRoot "puddle-check.hlsl" }
 $work = Join-Path ([IO.Path]::GetTempPath()) ("ws-light-check-" + [Guid]::NewGuid().ToString("N"))
 if ($work.StartsWith($env:APPDATA, [StringComparison]::OrdinalIgnoreCase)) { throw "the scratch folder is inside the game's data: $work" }
 New-Item -ItemType Directory -Force $work | Out-Null

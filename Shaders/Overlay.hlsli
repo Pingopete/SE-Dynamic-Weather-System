@@ -123,6 +123,7 @@ cbuffer WS_Extra : register(b12)
     float4 ws_shoreGone[8];     // the last for each entry
     float4 ws_shoreWind[2];     // and how rough, the entries one after the other
     float4 ws_shoreGust[4];     // how much of that there is with the gusts, at 4 by 4 places 20 m apart round the camera (1: no more and no less)
+    float4 ws_ripples;          // rings of rain in puddles (Ripples.hlsli): x = how strong (0: none, and whenever it does not rain), y = how hard it rains, z = their clock, seconds
 };
 
 // Bit 4 enables projected shelter. The low bits select optional comparisons.
@@ -1880,6 +1881,7 @@ void WS_MarkSnow(inout MaterialOutputInterface output, float own, float planets,
         output.coverage = 1 + (uint)(saturate(own) * 14.0 + 0.5) + 16 * (terrain ? (uint)(saturate(planets) * 15.0 + 0.5) : WS_SKINNED ? 15 : 0);
 #endif
 }
+#include "Ripples.hlsli"
 #include "PuddleShore.hlsli"
 
 void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal, bool terrain)
@@ -2056,6 +2058,8 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                     output.gloss = lerp(output.gloss, 0.96, puddle);
                     output.normal = normalize(lerp(output.normal, up, puddle * 0.97));
                     output.ao = lerp(output.ao, 1.0, puddle * 0.5);
+                    [branch] if (ws_ripples.x > 0.0 && puddle > 0.02 && openToRain > 0.02)
+                        WS_RainRings(camRel, up, terrain, puddle, openToRain, output.normal, output.gloss);
                 }
             }
         }

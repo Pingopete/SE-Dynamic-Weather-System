@@ -170,6 +170,8 @@ namespace WeatherSurfaces
                     context?.PixelShader.SetShaderResource(ShaderOverride.SkySeenSlot, held ? null : Sky.SkySeen);
                     context?.PixelShader.SetShaderResource(ShaderOverride.SkyShownSlot, held ? null : Sky.SkyShown);
                     if (context != null)
+                        Mirror.Bind(ShelterFeed.CurrentDevice(), context);
+                    if (context != null)
                         LightLattice.Bind(context.PixelShader, FrameTest.Skips(FrameTest.LatticeRead));
                     context?.PixelShader.SetShaderResource(ShaderOverride.SkyRoomsSlot, held || Sky.SkyLight == null ? null : ShelterFeed.SealedView);
                     if (skyLight != null && context != null)

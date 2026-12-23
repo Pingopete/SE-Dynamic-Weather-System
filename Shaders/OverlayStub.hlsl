@@ -79,6 +79,7 @@ static StubFrameConstants frame_;
 void StubBegin()
 {
     frame_.Environment.projection_matrix = 0.0;
+    frame_.Environment.projection_matrix._22 = 1.0 / stub_eye.y;     // (how large things are on the screen; the rings in puddles go by it)
     // (A place from the camera, written as a row, times this gives its place on the screen times how far off it is.)
     frame_.Environment.view_projection_matrix = float4x4(
         stub_right.x / stub_eye.x, stub_above.x / stub_eye.y, 0.0, stub_ahead.x,

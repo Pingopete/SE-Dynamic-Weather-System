@@ -5788,6 +5788,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                     _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
                                     _context.CopyResource(world, _shownTexture);
                                     _shownFilled = true;
+                                    Mirror.Took(view, projection);
                                 }
 
                                 _shownReady = mirrored;
@@ -6436,6 +6437,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         private static Format _shownFormat;
         private static volatile bool _shownReady;
         private static bool _shownFailed;
+
+        internal static int ShownTall => _shownTall;
 
         /// <summary>Last frame's finished picture, for glossy surfaces to mirror. Null when there is none.</summary>
         public static ShaderResourceView SkyShown => _shownReady && SkyLight != null && _skyReaches > 0f ? _shownView : null;
@@ -9239,6 +9242,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             _shownReady = false;
             _shownView?.Dispose(); _shownTexture?.Dispose();
             _shownView = null; _shownTexture = null; _shownFilled = false;
+            Mirror.Release();
             _hereSlot = 0;
             for (int n = 0; n < HereCopies.Length; n++)
             {

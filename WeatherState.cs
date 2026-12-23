@@ -477,6 +477,7 @@ namespace WeatherSurfaces
         public static float PuddleEdge = 1f;        // how uneven the edge of puddles is (PuddleShore.cs): 1 as worked out; 0 a plain smooth one
         public static float PuddleMargin = 1f;      // how wide the wet ground round puddles is, with its patches that mirror: 1 as worked out; 0 none
         public static float WindRipples = 1f;       // small waves the wind makes on puddles: how strong, 1 as worked out; 0 none. (All three at 1 as built in: the owner's word, 23 December)
+        public static float PuddleRipples = 1f;     // rings of rain in puddles (Ripples.cs): how strong, 1 as worked out; 0 none. (At 1 as built in, and of the three looks that were tried this one alone: the owner's word, 23 December)
         public static float WetKeeps = 1f;          // how far wet ground and floors, and the puddles, keep to where the rain lands (1: dry under whatever stands over them; 0: ground is wet under anything, and floors dry under any roof)
         // Whether the weather goes on while the game is paused. Off, it is held: the model, the drift of the cloud, the gusts
         // and the lightning all stand still, and go on from where they were.

@@ -687,6 +687,12 @@ namespace WeatherSurfaces
                     Pictures(device, vanilla, folder);
                 if (what.Contains("edge"))
                     Edges(device, hardware, vanilla, folder, what);
+                if (what.Contains("mirror"))
+                    Mirrors(device, hardware, vanilla, folder);
+                if (what.Contains("puddles"))
+                    PuddlePictures(device, hardware, vanilla, folder);
+                if (what.Contains("puddlecost"))
+                    PuddleCost(device, vanilla);
                 LightLattice.Release();
                 _ground = null;
                 _skyView?.Dispose();

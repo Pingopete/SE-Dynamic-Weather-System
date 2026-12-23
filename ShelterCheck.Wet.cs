@@ -382,6 +382,11 @@ WetMade PSWet(WetSeen i)
                 WeatherState.PuddleEdge = WeatherState.PuddleMargin = WeatherState.WindRipples = 0f;      // (another overlay from before the edge of puddles: the same to the byte only without it)
                 Resolved.Fresh();
             }
+            if (was != null && !was.Contains("ws_ripples"))
+            {
+                WeatherState.PuddleRipples = 0f;
+                Resolved.Fresh();
+            }
             _standing = only != null && only.StartsWith("stand", StringComparison.Ordinal);
             _huts = _standing && only.StartsWith("standdoubt", StringComparison.Ordinal);
             WetScene scene = MakeWetScene(triangles, !time && !_standing);
