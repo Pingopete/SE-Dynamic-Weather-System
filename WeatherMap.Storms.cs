@@ -54,6 +54,7 @@ namespace WeatherSurfaces
                 _takeRule = _takeRule.Raining(air.By.Rain, air.By.Breaks);
             long since = Stopwatch.GetTimestamp();
             _takeRule.FindStorms(_takeField, _takeSet, TakeReach);
+            _takeSet.Asks = null;       // (it holds on to this model, and what keeps the weather of a picture's run (the tools) can put no such thing in a file)
             since = air.StormMark(6, since);
             air.StormMs[6] -= told; air.StormMs[5] += told;
             air.StormsTook(_takeSet);
