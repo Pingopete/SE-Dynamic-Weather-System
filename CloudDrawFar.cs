@@ -12,7 +12,8 @@ namespace WeatherSurfaces
         // The cheap light of lightning on cloud, for flashes a long way off and for those near by that have none of the two full lights (Lightning.Far.cs; Shaders/CloudDrawFlashFar.hlsl): each is two triangles
         // over the part of the picture that its light can reach, added to the finished sky. Nothing of it runs, and nothing is looked up, in a frame without such a flash.
         private static string _farFlashText;
-        private static string FarFlashText => _farFlashText ?? (_farFlashText = StruckText + "\n" + ShaderText.Get("CloudDrawFlashFar.hlsl"));
+        // (By the text that lays the sky over the world, with its part for wide cells of the rain: how much of a flash the rain before it lets by is read off the same picture, FarFlashRain.)
+        private static string FarFlashText => _farFlashText ?? (_farFlashText = DrawText(1) + "\n" + ShaderText.Get("CloudDrawFlashFar.hlsl"));
         private static string FarFlashRects => ShaderText.Get("CloudDrawFlashFarList.hlsl");
 
         private static void FarFlashShaders(System.Collections.Generic.List<string[]> into)
