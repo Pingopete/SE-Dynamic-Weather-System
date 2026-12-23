@@ -1138,12 +1138,82 @@ namespace WeatherSurfaces
 
         // ---- the same by the real drawing ------------------------------------------------------------------------------------------
 
+        // The storms of the next `scan` minutes, a line each: when they are there, where and how large at their height, and how the ground lies within 12 km. For choosing where a film stands.
+        private static string StormsAhead(WeatherMap map, int minutes)
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            var field = new CellField();
+            var set = new CellSet();
+            var storms = new Dictionary<long, Cell>();
+            var spans = new Dictionary<long, int[]>();
+            for (int n = 0; n <= minutes; n += 5)
+            {
+                map.Followed(n == 0 ? 0 : (int)Math.Round(300.0 / map._air.Dt), 1);
+                using (ConditionsView view = map.SatTold())
+                {
+                    CellRule rule = SatRule(view);
+                    field.Make(view, map._air.Clock);
+                    rule.Find(field, Vector3.Up, new[] { 1e-3f, 1e-3f, 1e6f }, set);
+                    for (int k = 0; k < set.Count[2]; k++)
+                    {
+                        Cell a = set.Cells[2][k];
+                        if (a.Radius < 900f || a.Rain < 0.3f)
+                            continue;
+                        long key = ((long)a.Patch << 32) ^ (a.Round & 0xFFFFFFF);
+                        if (!storms.TryGetValue(key, out Cell most) || a.Charge * 4f + a.Rain > most.Charge * 4f + most.Rain)
+                            storms[key] = a;
+                        if (!spans.TryGetValue(key, out int[] span))
+                            spans[key] = span = new[] { n, n, n };
+                        span[1] = n;
+                        if (storms[key].Age == a.Age)
+                            span[2] = n;
+                    }
+                }
+            }
+
+            var said = new StringBuilder("ok\n");
+            foreach (KeyValuePair<long, Cell> one in storms.OrderByDescending(o => o.Value.Charge * 4f + o.Value.Rain).Take(60))
+            {
+                Cell a = one.Value;
+                Vector3 east = Conditions.East(a.Way), north = Conditions.North(a.Way);
+                float low = Planets.Now.LowGround, least = float.MaxValue, most = float.MinValue;
+                for (int k = 0; k < 72; k++)
+                {
+                    float turn = k * MathHelper.TwoPi / 24f, off = 4000f * (1 + k / 24) / low, g = Globe.At(map._land.Height, Globe.W, Globe.H, Vector3.Normalize(a.Way + (east * (float)Math.Cos(turn) + north * (float)Math.Sin(turn)) * off));
+                    least = Math.Min(least, g);
+                    most = Math.Max(most, g);
+                }
+
+                int[] span = spans[one.Key];
+                said.Append(string.Format(c, "ok storm {0:0.00} {1:0.00} there from {2} to {3}, at its height {4} min: charge {5:0.00} rain {6:0.00} radius {7:0} height {8:0} base {9:0}, ground {10:0} (round it {11:0} to {12:0}), goes {13:0.0} east {14:0.0} north m/s\n",
+                    Math.Asin(a.Way.Y) * 180.0 / Math.PI, Math.Atan2(a.Way.Z, a.Way.X) * 180.0 / Math.PI, span[0], span[1], span[2], a.Charge, a.Rain, a.Radius, a.Height, a.Base, Globe.At(map._land.Height, Globe.W, Globe.H, a.Way), least, most,
+                    Vector3.Dot(a.Drift, east) * low, Vector3.Dot(a.Drift, north) * low));
+            }
+
+            return said.ToString();
+        }
+
+        // A camera on the ground: foot= its latitude and longitude, to= what it looks at, tilt= degrees over the horizon, sunup= and sunaside= the sun's height and how far to the right of the view, up= metres over the ground.
+        private static void StandAt(WeatherMap map, Planned plan, TourView one)
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            float[] foot = plan.Word("foot").Split(' ').Select(v => float.Parse(v, c)).ToArray(), to = plan.Word("to").Split(' ').Select(v => float.Parse(v, c)).ToArray();
+            one.Foot = SatWay(foot[0], foot[1]);
+            Vector3 there = SatWay(to[0], to[1]), along = Vector3.Normalize(there - one.Foot * Vector3.Dot(there, one.Foot)), right = Vector3.Cross(along, one.Foot);
+            one.Height = Globe.At(map._land.Height, Globe.W, Globe.H, one.Foot) + plan.Number("up", 3f);
+            float tilt = MathHelper.ToRadians(plan.Number("tilt", 12f)), up = MathHelper.ToRadians(plan.Number("sunup", 40f)), aside = MathHelper.ToRadians(plan.Number("sunaside", 120f));
+            one.Forward = along * (float)Math.Cos(tilt) + one.Foot * (float)Math.Sin(tilt);
+            one.Lens = plan.Number("lens", one.Lens);
+            one.Sun = Vector3.Normalize(one.Foot * (float)Math.Sin(up) + (along * (float)Math.Cos(aside) + right * (float)Math.Sin(aside)) * (float)Math.Cos(up));
+        }
+
         // Many moments one after another through one camera (film=, see SatelliteReal).
         private static string Filmed(Planned plan, TourView one, string path, int film)
         {
             WeatherMap map = SatOpen(plan.Word("state"), out string why);
             if (map == null)
                 return "failed: " + why;
+            map.Followed((int)Math.Round(plan.Number("from", 0f) * 60.0 / map._air.Dt), 1);
             double steps = plan.Number("till", 180f) * 60.0 / map._air.Dt;
             int first = (int)plan.Number("first", 0f), each = Math.Max((int)plan.Number("each", 1f), 1), gone = 0, drawn = 0;
             for (int n = 0; n < film; n++)
@@ -1199,7 +1269,7 @@ namespace WeatherSurfaces
                 one.Lens = plan.Number("lens", 0f) > 0f ? plan.Number("lens", 0f) : SatelliteView.LensOf(from);
                 one.Up = SatelliteView.PictureUp;
             }
-            else if (plan.Word("storm").Length == 0)
+            else if (plan.Word("storm").Length == 0 && plan.Word("foot").Length == 0)
             {
                 float[] of = plan.Word("way").Split(' ', ',').Select(v => float.Parse(v, c)).ToArray();
                 float off = plan.Number("off", 14000f), high = plan.Number("height", 3000f);
@@ -1231,15 +1301,19 @@ namespace WeatherSurfaces
                     one.Sun = Vector3.Normalize(way * 0.6f + back * 0.7f);
             }
 
-            // (film=180: that many pictures, till=180 minutes on, one camera that stands still: where it sees best the storm that is there at `at` minutes. Only those from `first` on, every `each`-th, and none that is there already.)
+            // (film=180: that many pictures, from=0 and till=180 minutes on, one camera that stands still: where it sees best the storm that is there at `at` minutes. Only those from `first` on, every `each`-th, and none that is there already.)
             int film = (int)plan.Number("film", 0f);
-            if (film > 0)
+            if (plan.Number("scan", 0f) > 0f)
+                return StormsAhead(map, (int)plan.Number("scan", 0f));
+            if (film > 0 && plan.Word("foot").Length == 0)
             {
                 map.Followed((int)Math.Round(plan.Number("at", 60f) * 60.0 / map._air.Dt), 1);
                 map.SatAsItIs();
             }
 
-            if (plan.Word("storm").Length > 0)
+            if (plan.Word("foot").Length > 0)
+                StandAt(map, plan, one);
+            else if (plan.Word("storm").Length > 0)
                 AnvilEye(map, plan, one);
             if (film > 0)
                 return Filmed(plan, one, path, film);
