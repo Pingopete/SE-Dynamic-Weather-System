@@ -35,6 +35,7 @@ namespace WeatherSurfaces
         public Vector3D Middle;         // the planet's centre, in the world
         public Vector3D Origin;         // where the frame of measure begins, in the world, on the level of the ground
         public Vector3 East, North, Up; // its axes, in the world
+        public Vector2 Shift;           // what is added to a place in it for patterns that have to lie as they lay in the frame before (whose axes it goes on with, turned only as far as up has turned)
         public Vector3D Camera;         // in the world
         public Vector3 Eye;             // the same, in frame metres
         public float Seconds;           // since the frame before, 0.1 at most; 0 while the game stands still
@@ -293,19 +294,19 @@ namespace WeatherSurfaces
             return planet;
         }
 
-        // This frame's place in the frame of measure. That stands still in the world: it is laid anew only once the camera is so far from its origin that its up is two degrees off, and then only when the
-        // sheet has gone down into the painted snow; after it the sheet comes up again.
+        // This frame's place in the frame of measure. That stands still in the world: it is laid anew only once the camera is so far from its origin that its up is two degrees off. The drawing goes
+        // on with what it has by the old one until all is made for the new (SnowDeepDraw.Keep); after a jump there is nothing to go on with, and the sheet comes up out of the painted snow.
         private static SnowFrame Placed(PlanetFacts planet, Vector3D camera, Matrix view, Matrix projection, float seconds, bool paused)
         {
             SnowFrame had = _now;
-            bool anew = had == null, leaves = planet == null;
+            bool anew = had == null, jumped = anew;
             if (had != null && planet != null)
             {
                 Vector3 eye = had.In(camera);
                 double across = Math.Sqrt((double)eye.X * eye.X + (double)eye.Y * eye.Y), may = Math.Min(FarMost, planet.Radius * (double)TiltMost);
-                bool other = had.Planet != planet.Key;
-                leaves = other || across > may;
-                anew = leaves && (_fade <= 0f || other || across > may * 1.15);
+                // (Laid anew at once: what was laid before goes on being drawn until the new is ready, SnowDeepDraw.Keep.)
+                anew = had.Planet != planet.Key || across > may;
+                jumped = had.Planet != planet.Key || across > may + 300.0;
             }
 
             var frame = new SnowFrame
@@ -316,16 +317,20 @@ namespace WeatherSurfaces
             };
             if (anew && planet != null)
             {
-                Lay(frame, planet.Key, planet.Centre, camera);
-                _fade = 0f;
+                Lay(frame, planet.Key, planet.Centre, camera, jumped ? null : had);
+                if (jumped || _fade <= 0f || !SnowDeepDraw.Keep(_device, _device.ImmediateContext, had))
+                {
+                    SnowDeepDraw.Drop();
+                    _fade = 0f;
+                }
             }
             else
             {
-                frame.Laid = had.Laid; frame.Planet = had.Planet; frame.Middle = had.Middle; frame.Origin = had.Origin; frame.East = had.East; frame.North = had.North; frame.Up = had.Up;
+                frame.Laid = had.Laid; frame.Planet = had.Planet; frame.Middle = had.Middle; frame.Origin = had.Origin; frame.East = had.East; frame.North = had.North; frame.Up = had.Up; frame.Shift = had.Shift;
             }
 
             frame.Eye = frame.In(camera);
-            bool up = planet != null && !(leaves && !anew) && Ready;
+            bool up = planet != null && (Ready || SnowDeepDraw.Holds);
             _fade = MathHelper.Clamp(_fade + (up ? seconds : -seconds) / FadeSeconds, 0f, 1f);
             frame.Fade = _fade * _fade * (3f - 2f * _fade);
             _runs = (_runs + frame.Seconds) % 1000f;
@@ -333,8 +338,8 @@ namespace WeatherSurfaces
             return frame;
         }
 
-        /// <summary>The frame of measure with its origin where the camera is: up is away from the planet's middle, north towards its pole. (The planet's own axes are the world's: the game's planets do not turn.)</summary>
-        internal static void Lay(SnowFrame frame, long planet, Vector3D middle, Vector3D camera)
+        /// <summary>The frame of measure with its origin where the camera is: up is away from the planet's middle, north towards its pole. After another (`had`) its axes go on from that one's, so that what is cut by them lies as it did. (The planet's own axes are the world's: the game's planets do not turn.)</summary>
+        internal static void Lay(SnowFrame frame, long planet, Vector3D middle, Vector3D camera, SnowFrame had = null)
         {
             Vector3 up = Vector3.Normalize((Vector3)(camera - middle)), pole = Math.Abs(up.Y) > 0.999f ? Vector3.Right : Vector3.Up;
             frame.Laid = ++_laid;
@@ -343,6 +348,17 @@ namespace WeatherSurfaces
             frame.Origin = camera;
             frame.Up = up;
             frame.East = Vector3.Normalize(Vector3.Cross(pole, up));
+            frame.Shift = Vector2.Zero;
+            if (had != null)
+            {
+                frame.East = Vector3.Normalize(had.East - up * Vector3.Dot(had.East, up));
+                Vector3 at = had.In(camera);
+                frame.Shift = had.Shift + new Vector2(at.X, at.Y);
+                // (Many kilometres on a number no longer tells a centimetre: once in a long flight the patterns begin anew.)
+                if (Math.Abs(frame.Shift.X) + Math.Abs(frame.Shift.Y) > 8000f)
+                    frame.Shift = Vector2.Zero;
+            }
+
             frame.North = Vector3.Cross(up, frame.East);
         }
 
@@ -416,7 +432,21 @@ namespace WeatherSurfaces
             SnowDeepLies.Fill(ref numbers, frame);
             SnowDeepPrints.Fill(ref numbers, frame);
             SnowDeepDraw.Fill(ref numbers, frame);
-            return numbers;
+            return TestNumbers == null ? numbers : TestNumbers(numbers);
+        }
+
+        /// <summary>For the checks outside the game: puts right what parts that are not there would have said.</summary>
+        internal static Func<SnowNumbers, SnowNumbers> TestNumbers;
+
+        /// <summary>For the check of the drawing (SnowDeepDrawCheck.cs): a frame of it alone, over whatever maps the other parts are said to have.</summary>
+        internal static void StepDrawing(Device device, DeviceContext context, SnowFrame frame)
+        {
+            if (_numbers == null)
+                _numbers = new Buffer(device, new BufferDescription(Marshal.SizeOf(typeof(SnowNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            Volatile.Write(ref _now, frame);
+            SnowNumbers numbers = Told(frame);
+            context.UpdateSubresource(ref numbers, _numbers);
+            SnowDeepDraw.Step(device, context, frame);
         }
 
         /// <summary>The numbers and every map there is, on one stage: b0, s0, s1, t0 to t5. (The finished heights, t6, are the drawing's: it binds them itself, since it also writes them.)</summary>
