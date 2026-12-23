@@ -28,7 +28,7 @@ StructuredBuffer<Swell> Swells : register(t58);
 Texture2D<float4> Ground : register(t9);        // r: the height of the ground over the low ground, a share of passS.w
 Texture2D<float4> MapEven : register(t64);      // for the small and the medium cells: how much of the sky they fill (adds up to -ln(1 - Low)), and how high they stand, metres
 Texture2DArray<float4> SwellSum : register(t62);
-Texture2DArray<float4> HighSum : register(t60);     // what the high sheet's map is made of, added up: 0 amount, amount x base, amount x depth (kilometres), free; 1 of that the anvils': amount x the way their ice blows, along the maps' axes (xy), amount, amount x how near the tower
+Texture2DArray<float4> HighSum : register(t60);     // what the high sheet's map is made of, added up: 0 amount of all, the anvils' amount x base and x depth (kilometres), how far cirrus makes way for an anvil; 1 of that the anvils': amount x the way their ice blows, along the maps' axes (xy), amount, amount x how near the tower
 
 cbuffer CloudPass : register(b6)
 {
@@ -419,6 +419,11 @@ Targets PSDomes(Drawn i)
 
 // ---- the even sheet's swells, and the anvils: added up -----------------------------------------------------------------
 
+// How far round an anvil the cirrus thins out, in the anvil's own widths. (The map has one height for all the ice over a place. By the mean of the two an anvil under cirrus was drawn
+// up to half a kilometre higher in its middle, and more at its rim, than its tower reaches. The air that rose in the storm sinks round it, so there the sky does clear. When the tower
+// is gone the cirrus closes over what is left: a leftover anvil in a hole of its own looked more than ever like a cloud by itself.)
+#define AnvilRing 1.12
+
 struct DrawnSwell
 {
     float4 at : SV_Position;
@@ -438,7 +443,7 @@ DrawnSwell VSSwells(uint corner : SV_VertexID, uint which : SV_InstanceID)
     // and length of a cap. Ordinary swells have zero direction and rate.
     float stretch = max(one.stretch + one.stretchGrows * since, 0.0);
     float3 along = one.along + one.alongGrows * since;
-    float radius = max(one.radius + one.radiusGrows * since, 0.0), reach = radius * max(stretch, 1.0);
+    float radius = max(one.radius + one.radiusGrows * since, 0.0), reach = radius * max(stretch, 1.0) * (dot(one.along, one.along) > 1e-6 ? AnvilRing : 1.0);
     o.a = float4(way, radius);
     o.b = float4(one.more + one.moreGrows * since, one.top + one.topGrows * since, stretch, 0);
     o.c = float4(dot(along, along) > 1e-6 ? normalize(along) : one.along, max(one.core + one.coreGrows * since, 0.0));
@@ -463,24 +468,27 @@ struct AnvilSums { float4 sum : SV_Target0; float4 flow : SV_Target1; };
 
 // An anvil: what a tower that has come up against the top of the weather spreads out into. Its top is level, where the tower's got to at its highest. Its underside comes down round the tower like
 // a funnel, so that it grows out of it, and rises to the rim, where it is a thin veil. Against the wind up there it does not get far; down the wind it is drawn out several times as long.
-// A shallow shoulder connects to the live central column. Detached ice keeps the sheet and tail alone.
+// The flare is there only as long as the live central column is. Detached ice keeps the sheet and tail alone.
 AnvilSums PSAnvils(DrawnSwell i)
 {
     float2 m;
     float3 off = (WayOf(i.at.xy, m) - i.a.xyz) * nestG.x;
     float along = dot(off, i.c.xyz), across = sqrt(max(dot(off, off) - along * along, 0.0)), far = length(off), core = max(i.c.w, 1.0), old = i.d.x;
     // (It gets wider the further down the wind it has gone.)
-    float down = saturate(along / (i.a.w * i.b.z)), in1 = saturate(1.0 - length(float2(along / (along > 0.0 ? i.b.z : 0.7), across / (1.0 + 0.5 * down)) / i.a.w));
+    float down = saturate(along / (i.a.w * i.b.z)), out1 = length(float2(along / (along > 0.0 ? i.b.z : 0.7), across / (1.0 + 0.5 * down)) / i.a.w), in1 = saturate(1.0 - out1);
     // InsideAt narrows the upper column to about 70% of its base radius.
     float standing = saturate(5.35 * i.c.w / max(i.a.w, 1.0));
     float stem = standing * (1.0 - smoothstep(0.0, 1.4 * core, far));
-    float sheet = nestH.x * (0.025 + 0.13 * (1.0 - 0.6 * old) * in1 * smoothstep(0.0, 0.5, in1));
-    float deep = sheet + min(0.065 * nestH.x, 0.35 * core) * stem;
-    float amount = i.b.x * (3.2 * (1.0 - 0.4 * old) * in1 * sqrt(in1) + 0.8 * stem) * smoothstep(0.0, 0.12, in1);
+    // (A sheet of nearly one depth, thicker toward its middle, and round the tower a flare like a trumpet's: steep on the tower's side and flat further out. With an underside as round as a lens it lay on the tower
+    // like a cloud of its own.)
+    float sheet = nestH.x * (0.025 + (1.0 - 0.6 * old) * (0.055 * smoothstep(0.0, 0.4, in1) + 0.075 * in1 * in1 * in1)), out2 = saturate(1.0 - far / (2.4 * core));
+    // (The flare and the clear sky round it go together as its tower lets go of it: a flare that the cirrus had closed over hung from it as a wedge of haze.)
+    float fed = 1.0 - smoothstep(0.3, 0.8, old), deep = sheet + min(0.2 * nestH.x, core) * standing * fed * out2 * out2;
+    float amount = i.b.x * (3.2 * (1.0 - 0.8 * old) * in1 * sqrt(in1) + 0.8 * stem) * smoothstep(0.0, 0.12, in1);
     // (Its ice streams out from the tower while that stands, and goes down the wind when it is gone: streaming out from nothing it looked like iron filings round a magnet.)
     float3 blows = normalize(off / (far + 0.5 * core) * standing + 0.9 * i.c.xyz);
     AnvilSums o;
-    o.sum = float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, 0.0);
+    o.sum = float4(amount, amount * (i.b.y - deep) * 0.001, amount * deep * 0.001, saturate(4.0 * i.b.x) * fed * (1.0 - smoothstep(1.0, AnvilRing, out1)));
     // (How near the tower, for the veil: by it the ice is solid. An old anvil is fibres and gaps all over.)
     o.flow = float4(amount * dot(blows, passE1.xyz), amount * dot(blows, passN1.xyz), amount, amount * saturate(stem + 0.5 * (1.0 - 0.8 * old) * in1));
     return o;
@@ -584,7 +592,8 @@ Floors PSFloor(float4 at : SV_Position)
     float amount = -log(1.0 - min(air.High, 0.95));
     // Cirrus belongs to the air column, even when the eye is level with it.
     // HighPart integrates the path through the sheet, including grazing rays.
-    o.high = float4(amount, amount * air.HighBase * 0.001, amount * air.HighDeep * 0.001, 0.0);
+    // (Its height is the condition's: PSVeil. Only the anvils add theirs up.)
+    o.high = float4(amount, 0.0, 0.0, 0.0);
     // (Drawn, not cleared: a clear between these passes left out blocks of it, and there the anvils of the level before stood as square white cloud.)
     o.flow = 0.0;
     return o;
@@ -609,8 +618,10 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
     float2 place = ConditionPlace(way);
     // (Where there is none its height and depth are still the weather's, so that what is read between two spots is right.)
     float4 high = ConditionHigh(place, 0.0);
-    float known = saturate(sum.x * 100.0), share = 1.0 - exp(-sum.x), least = max(sum.x, 1e-4);
-    float4 o = float4(0.0, lerp(high.y, sum.y / least * 1000.0, known), max(lerp(high.z, sum.z / least * 1000.0, known), 1.0), 0.0);
+    // (Over an anvil and close round it there is no cirrus, so that the height here is its own. Only the last trace of an old one goes into the cirrus.)
+    float ice = max(sum.x - flow.z, 0.0) * (1.0 - saturate(sum.w)), all1 = flow.z + ice;
+    float share = 1.0 - exp(-all1), least = max(all1, 1e-4), own = flow.z / least, cap1 = max(flow.z, 1e-5);
+    float4 o = float4(0.0, lerp(high.y, sum.y / cap1 * 1000.0, own), max(lerp(high.z, sum.z / cap1 * 1000.0, own), 1.0), 0.0);
     [branch] if (share < 0.004)
         return o;
 

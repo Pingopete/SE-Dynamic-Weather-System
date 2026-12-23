@@ -165,6 +165,9 @@ namespace WeatherSurfaces
         // (It widens first and then climbs; when no more air comes up it sinks together faster than it narrows, so that it ends flat and not as a spike.)
         private static float GrowsTo(float age) => Ease(-0.05f, 0.42f, age) * (1f - 0.8f * Ease(0.62f, 1f, age));
         private static float WidensTo(float age) => (float)Math.Sqrt(Ease(0f, 0.3f, age)) * (1f - Ease(0.78f, 1f, age));
+        // (The same two for a tower with an anvil. It too sinks before it narrows: the other way round it was a chimney for some minutes, with its anvil lying beside its top.)
+        private static float StandsTo(float age) => Ease(-0.05f, 0.42f, age) * (1f - 0.8f * Ease(0.86f, 1f, age));
+        private static float StaysWide(float age) => (float)Math.Sqrt(Ease(0f, 0.3f, age)) * (1f - Ease(0.9f, 1f, age));
         private static float Ends(float age) => Ease(0f, 0.14f, age) * (1f - Ease(0.86f, 1f, age));
 
         /// <summary>How far the air is such that what has got through the lid goes on rising by itself, 0 to 1: without it there is no lightning, however hard a cell was thrown up. (CellOdds goes by the same.)</summary>
@@ -522,7 +525,16 @@ namespace WeatherSurfaces
 
             float grows = Mixed(GrowsTo(cell.Age), (float)Math.Sqrt(Ends(cell.Age)), filled), widens = Mixed(WidensTo(cell.Age), Ends(cell.Age), filled);
             float there = 1f - Ease(0.6f, 1f, (cell.Way - foot).Length() * Radius / set.Reach[kind]);
-            cell.Height = height * grows * Mixed(0.4f, 1f, keep);
+            // (A tower that has spread out into an anvil stands up to it until late, and then sinks together: it sank under its anvil from three fifths of its life on, which was left hanging in the clear sky
+            // over it. Its rain and its lightning go by `grows`, below, as before.)
+            float stands = grows, capped = isLarge ? Sat(4f * storm * Capped(own * Mixed(0.4f, 1f, keep), own, lid, room)) : 0f;      // (all the way under a faint anvil too)
+            if (capped > 0f)
+            {
+                stands = Mixed(grows, Mixed(StandsTo(cell.Age), (float)Math.Sqrt(Ends(cell.Age)), filled), capped);
+                widens = Mixed(widens, Mixed(StaysWide(cell.Age), Ends(cell.Age), filled), capped);
+            }
+
+            cell.Height = height * stands * Mixed(0.4f, 1f, keep);
             cell.Body = body * grows;
             float shown = widens * (float)Math.Sqrt(keep) * there;
             // (What would not show over the sheet is left out.)

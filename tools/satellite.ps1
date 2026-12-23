@@ -19,6 +19,8 @@
 #       `tilted` in the tables go by the cell's own height, width and lean, which its rule holds under those marks: they can not find a thin column of a cell, or a thin lobe of a sheet. Satellite.Spires.cs.)
 #   satellite.ps1 -TakeUp <a run's a.weather> [-Hours 24]     takes a kept weather up, of this build or an older one, with its run's settings, goes on with it, and says by how much it moves at each step and how it comes round
 #
+#   satellite.ps1 -Anvils <folder of a run> [-Minutes 60] [-Out <folder>]     whether the anvils of its storms hang on their towers, by the age of the storm; and each look at each storm as a table in -Out
+#
 # -Days 21: the planet's own days of two hours that are counted. -Hours 6: hours of the weather that are followed step by step after that. -Atonce 8: runs side by side. -Threads 1: for the model, in each run. -Seed 5.
 # -Lon 0: degrees, what the satellite hangs over. -Frames 12 -Gap 10: of hours.png, minutes between two. -Again: also runs that are there already (otherwise they are passed over).
 # The planet is the made-up one of the other checks (radius 60 km) with the EarthLike ground on it; the sun goes round in two hours.
@@ -33,11 +35,16 @@ param(
     [string]$Spires = "",
     [string]$TakeUp = "",
     [string]$Views = "a disc",
+    [string]$Anvils = "",           # (a run's folder: how its storms' anvils hang on their towers, -Minutes from each of its two moments; AnvilCheck.cs)
+    [double]$Minutes = 60,
+    [string]$Draw = "",             # (with -Real: with which draw settings. owner: as he plays; built-in: as they come; nothing: finer than either, for shapes. Or name=value pairs)
+    [string]$Storms = "",           # (with -Real: pictures of storms, each as "name: a, storm=1.2 -30.5, minutes=20, off=14000, up=3000, side=90; name2: ..."; WeatherMap.AnvilEye. They go to -Out)
     [double]$Days = 21,
     [double]$Hours = 6,
     [int]$Every = 10,
     [int]$Atonce = 8,
     [int]$Threads = 1,
+    [double]$Radius = 0,            # (of the planet, metres: 0 is the 60 km one. Say the same again with -Anvils and -Real for its runs)
     [int]$Seed = 5,
     [string]$Seeds = "",
     [double]$Lon = 0,
@@ -90,6 +97,7 @@ public static class WsTestResolver {
     $script:all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
     $script:sky = $plugin.GetType("WeatherSurfaces.Sky")
     $script:map = $plugin.GetType("WeatherSurfaces.WeatherMap")
+    if ($Radius -gt 0) { $sky.GetField("TestRadius", $all).SetValue($null, [single]$Radius) }
     $sky.GetField("TestGround", $all).SetValue($null, (Resolve-Path $Ground).Path)
     # (Shaders are read from this copy's own store, and what has to be built is put there and nowhere else.)
     $plugin.GetType("WeatherSurfaces.ShaderBin").GetField("_folder", $all).SetValue($null, [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot "..\obj\test-shaders")).FullName)
@@ -134,6 +142,20 @@ if ($TakeUp) {
     exit 0
 }
 
+# ---- the anvils of a run's storms, followed through their lives --------------------------------------------------------------
+if ($Anvils) {
+    (Get-Process -Id $PID).PriorityClass = "BelowNormal"
+    $Anvils = (Resolve-Path $Anvils).Path
+    Open-Plugin
+    Use-Settings (Join-Path $Anvils "settings.txt")
+    foreach ($which in "a", "b") {
+        $file = if ($Out) { New-Item -ItemType Directory -Force $Out | Out-Null; ";into=$(Join-Path (Resolve-Path $Out).Path "$(Split-Path $Anvils -Leaf)-$which.tsv")" } else { "" }
+        Write-Output "== $(Split-Path $Anvils -Leaf), moment $which and $Minutes minutes on"
+        Write-Output ([string]$map.GetMethod("AnvilTell", $all).Invoke($null, @([string]"state=$(Join-Path $Anvils "$which.weather");minutes=$($Minutes.ToString($inv))$file")))
+    }
+    exit 0
+}
+
 # ---- the real drawing of a kept moment ------------------------------------------------------------------------------------
 if ($Real) {
     $Real = (Resolve-Path $Real).Path
@@ -144,6 +166,9 @@ if ($Real) {
     $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
     $apply.Invoke($null, @("cloudScale", "2")) | Out-Null       # (from far it is the fine detail that counts)
     $apply.Invoke($null, @("cloudFrames", "1")) | Out-Null
+    if ($Draw -eq "built-in") { $apply.Invoke($null, @("cloudScale", "5.7879")) | Out-Null }
+    elseif ($Draw -eq "owner") { $Draw = "cloudDrawNew=1,flatFarCloud=2,cloudScale=8" }
+    foreach ($pair in ($Draw -split "," | Where-Object { $_ -match "=" })) { $k, $v = $pair.Split("="); $apply.Invoke($null, @($k.Trim(), $v.Trim())) | Out-Null }
     foreach ($pair in @("TestTrue=1", "TestScreen=1", "TestBig=$(if ($card) { 3 } else { 1 })", "TestHardware=$(if ($card) { 1 } else { 0 })") + @($Set -split "," | Where-Object { $_ } | ForEach-Object { $_ -replace "^Sky\.", "" })) {
         $n, $v = $pair.Trim().Split("="); $f = $sky.GetField($n, $all)
         if (-not $f) { throw "there is nothing called Sky.$n" }
@@ -153,6 +178,16 @@ if ($Real) {
     $places = @{}
     if (Test-Path (Join-Path $Real "places.txt")) { foreach ($line in Get-Content (Join-Path $Real "places.txt")) { $w = $line -split " "; $places["$($w[0]) $($w[1])"] = $line } }
     Write-Output $(if ($card) { "(drawn on the graphics card)" } else { "(drawn by the processor)" })
+    foreach ($storm in ($Storms -split ";" | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        $name, $rest = $storm -split ":", 2
+        $which, $more = $rest.Trim() -split " *, *"
+        New-Item -ItemType Directory -Force $Out | Out-Null
+        $path = Join-Path (Resolve-Path $Out).Path "$name.png"
+        $began = Get-Date
+        $said = [string]$map.GetMethod("SatelliteReal", $all).Invoke($null, @([string]"state=$(Join-Path $Real "$which.weather");what=$name;path=$path;$($more -join ';')"))
+        Write-Output ("{0}: {1} ({2:0} s)" -f $name, (($said -split "`n" | Where-Object { $_ -match "^ok|^failed|\d ms\b|the card's clock" }) -join "; "), ((Get-Date) - $began).TotalSeconds)
+    }
+    if ($Storms) { exit 0 }
     foreach ($view in ($Views -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
         $which, $what = $view -split " +"
         if (-not $what) { $what = $which; $which = "a" }
@@ -235,7 +270,7 @@ if (-not $Table -and $wanted.Count) {
     while ($queue.Count -or $going.Count) {
         while ($queue.Count -and $going.Count -lt $Atonce) {
             $into = $queue.Dequeue()
-            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -One `"$into`" -Days $($Days.ToString($inv)) -Hours $($Hours.ToString($inv)) -Every $Every -Threads $Threads -Seed $($seedOf[$into]) -Lon $($Lon.ToString($inv)) -Frames $Frames -Gap $($Gap.ToString($inv)) -Side $Side -Ground `"$Ground`" -PluginDll `"$used`" -GameBin `"$GameBin`""
+            $words = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -One `"$into`" -Days $($Days.ToString($inv)) -Hours $($Hours.ToString($inv)) -Every $Every -Threads $Threads -Seed $($seedOf[$into]) -Lon $($Lon.ToString($inv)) -Frames $Frames -Gap $($Gap.ToString($inv)) -Side $Side -Radius $($Radius.ToString($inv)) -Ground `"$Ground`" -PluginDll `"$used`" -GameBin `"$GameBin`""
             $p = Start-Process powershell.exe $words -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $into "log.txt") -RedirectStandardError (Join-Path $into "errors.txt")
             [void]$p.Handle
             $going[$into] = @{ P = $p; At = Get-Date }
