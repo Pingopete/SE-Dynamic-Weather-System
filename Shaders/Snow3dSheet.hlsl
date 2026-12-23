@@ -206,6 +206,8 @@ Kept PSSheet(Drawn i)
         shut *= saturate(4.0 - near_);
     }
     float ao = max(1.0 - 0.9 * shut, 0.15);
+    // (White walls throw the light on to each other: no hole in snow is black.)
+    ao /= 1.0 - 0.7 * (1.0 - ao);
     float3 v = float3(dot(n, s_right.xyz), dot(n, s_above.xyz), -dot(n, s_ahead.xyz));
     Kept o;
     o.a = float4(s_look.rgb, 0.0);
