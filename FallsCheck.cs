@@ -101,6 +101,7 @@ namespace WeatherSurfaces
                 }
 
                 Judge(told.GustError < 0.0001f, "gusts, wind speed and billows match the shader at 256 places, worst difference " + N(told.GustError, "0.0000000"));
+                Judge(told.FootError.X >= 0f && told.FootError.X < 4f, "the foot of the curtain a place is in, which the gusts of rain and splashes go by: " + N(told.FootError.X, "0.00") + " m from the shader's on the average, " + N(told.FootError.Y, "0.0") + " m at most (the gusts are 32 to 128 m wide)");
                 foreach (string line in told.Lines)
                     Say("         " + line);
                 // (In the game the processor is asked where the camera is. Far off, where a spot of the maps is a hundred metres wide, the edge of a shower or of the cores in it can be told otherwise: there a few may.)
