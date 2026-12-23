@@ -6239,6 +6239,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         public static float TestPerf = -1f, TestPerfFrom = 0f, TestPerfTo = 1e6f, TestPerfTurns = 0f;
         //   TestFlash     how bright a flash of lightning is, three kilometres ahead and to the right, in the measured pictures TestFlashAt and the one after, and again half as bright three pictures on (0: none).
         //   TestWallBars  over 0: the wall (TestWall) is a railing of bars so many metres apart, each a tenth of that thick, and open between them.
+        //   TestWallLeaves  over 0: the wall is grass and leaves: a place every tenth of a metre, each nearer or further than the wall by up to this share of the way, and swaying.
+        //   TestSceneOn   metres a made-up scene (TestScene) is slid towards the camera, to stand in its rain and look out of it.
+        //   TestRainSound 1 (with TestFlickerSays): how many places of the rain's picture hold what is not a number, or a distance off the line.
+        public static float TestWallLeaves = 0f, TestRainSound = 0f, TestSceneOn = 0f;
         //   TestFlashFar  over -1: the flash is in the cloud so many metres on over the ground, TestFlashAside to the right of that, TestFlashHigh over the low ground, and comes down to it if TestFlashBolt is 1.
         //   TestFlashFor  it is lit in so many measured pictures on end (0: as told above).  TestFlashTwo  a second flash, half as bright and violet, so many metres to the right of the first (0: none).
         public static float TestFlash = 0f, TestFlashAt = 8f, TestWallBars = 0f, TestFlashFar = -1f, TestFlashAside = 0f, TestFlashHigh = 5000f, TestFlashBolt = 0f, TestFlashFor = 0f, TestFlashTwo = 0f;
@@ -7178,6 +7182,14 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                         float across = Vector3.Dot(on, startRight) / TestWallBars, high = Vector3.Dot(on, startUp) / TestWallBars;
                                         there = across - (float)Math.Floor(across) < 0.1f || high - (float)Math.Floor(high) < 0.1f;
                                     }
+                                    if (there && TestWallLeaves > 0f)
+                                    {
+                                        Vector3 on = line * ahead + gone;
+                                        float high = Vector3.Dot(on, startUp) * 10f + Vector3.Dot(on, startForward) * 10f, across = Vector3.Dot(on, startRight) * 10f + 4f * (float)Math.Sin(shot * 0.06f + high * 0.02f);
+                                        uint leaf = (uint)((int)Math.Floor(across) * 73856093) ^ (uint)((int)Math.Floor(high) * 19349663);
+                                        leaf = (leaf ^ leaf >> 13) * 1274126177u;
+                                        ahead *= 1f + TestWallLeaves * (((leaf ^ leaf >> 16) & 1023u) / 511.5f - 1f);
+                                    }
                                     wallDepths[x + y * wide] = there ? 1f / ahead : 0f;
                                 }
                             }
@@ -7580,6 +7592,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 _flickerLines.Clear();      // (each picture says its own)
                             if (flicker && TestFlickerSays > 0.5f)
                                 _flickerLines.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "\n  shot {0}: saw near {1:0} map {2:0} began inside {4:0} lots {5:0} bad {6:0} ride {7:0.0} corner {8:0.0} {9:0.0} air sheets {10}; {3}", shot, TestSawNear, TestSawMap, CloudDraw.Said, TestSawInside, TestSawBatches, TestSawBad, _nearRays?.Distance ?? 0f, _nearRays?.GridX ?? 0f, _nearRays?.GridY ?? 0f, AirDone);
+                            if (flicker && TestRainSound > 0.5f)
+                                _flickerLines.Append(CloudDraw.RainSound(context));
                             CloudDraw.Timing = false;
                             if (flicker)
                                 parts?.Mark("the map laid");

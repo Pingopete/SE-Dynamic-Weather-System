@@ -293,6 +293,16 @@ namespace WeatherSurfaces
                     return (x, y) => cold;
                 }
 
+                case 19:
+                {
+                    // (For the checks of the rain picture, not among the Names.) A shower over the camera, where the storm views stand: heavy rain for two kilometres
+                    // round about, and past its edge fair heaps in clear air. So there is cloud far behind the rain, as in the owner's picture of 22 December.
+                    Condition rain = RainDeck(), far = Heaps();
+                    var out_ = new[] { Here(0f, rain), Here(1.8f, rain), Here(3.5f, far) };
+                    float at = Sky.TestAway > 0f ? Sky.TestAway : 13000f + (Sky.TestStormWide - 5000f) * 1.7f;
+                    return (x, y) => Along(out_, (float)Math.Sqrt(x * x + (y + at) * (y + at)));
+                }
+
                 default:
                     return null;
             }
@@ -304,7 +314,7 @@ namespace WeatherSurfaces
         /// </summary>
         public static Conditions Make(int scene, Vector3 middle, Vector3 right, float lowGround, float depth)
         {
-            Func<float, float, Condition> what = Scene(scene);
+            Func<float, float, Condition> told = Scene(scene), what = Sky.TestSceneOn == 0f ? told : (x, y) => told(x, y + Sky.TestSceneOn);
             if (what == null)
                 return null;
 

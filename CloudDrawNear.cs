@@ -708,6 +708,52 @@ namespace WeatherSurfaces
             /// <summary>A frame went by without a drawing: what is kept is not of the frame before the next one.</summary>
             public void Rested() => _rainKept = false;
 
+            /// <summary>For the checks: how many places of the rain's picture hold what is not a number, or a distance that is not on the line (behind the camera, or past its end), and the furthest.</summary>
+            public string RainSound(DeviceContext c)
+            {
+                int none = 0, off = 0, rains = 0, skies = 0, skyNone = 0, skyEndless = 0;
+                float most = 0f;
+                Texture2DDescription light = _rainTex[0].Description, at = _rainTex[1].Description;
+                foreach (bool where in new[] { false, true })
+                {
+                    Texture2DDescription d = where ? at : light;
+                    d.Usage = ResourceUsage.Staging; d.BindFlags = BindFlags.None; d.CpuAccessFlags = CpuAccessFlags.Read; d.OptionFlags = ResourceOptionFlags.None;
+                    using (var copy = new Texture2D(c.Device, d))
+                    {
+                        c.CopyResource(_rainTex[where ? 1 : 0], copy);
+                        SharpDX.DataBox box = c.MapSubresource(copy, 0, MapMode.Read, MapFlags.None);
+                        for (int y = 0; y < _rainTall; y++)
+                        {
+                            byte* row = (byte*)box.DataPointer + y * box.RowPitch;
+                            for (int x = 0; x < _rainWide; x++)
+                            {
+                                if (!where)
+                                {
+                                    ushort* h = (ushort*)row + 4 * x;
+                                    if ((h[0] & 0x7c00) == 0x7c00 || (h[1] & 0x7c00) == 0x7c00 || (h[2] & 0x7c00) == 0x7c00 || (h[3] & 0x7c00) == 0x7c00) none++;
+                                    if (h[3] > 0x1818 && h[3] < 0x7c00) rains++;        // (hides over 0.002)
+                                    continue;
+                                }
+                                float* f = (float*)row + 4 * x;
+                                float sum = f[0] + f[1] + f[2];
+                                bool sky = f[3] > 1e6f;
+                                if (sky) skies++;
+                                if (float.IsNaN(sum) || float.IsInfinity(sum))
+                                {
+                                    none++;
+                                    if (sky) { skyNone++; if (float.IsInfinity(f[1])) skyEndless++; }
+                                    continue;
+                                }
+                                if (f[0] < 0f || f[1] < 0f || f[1] > 1.01f * Math.Min(f[3], 1e6f) + 1f) off++;
+                                most = Math.Max(most, Math.Max(Math.Abs(f[0]), Math.Abs(f[1])));
+                            }
+                        }
+                        c.UnmapSubresource(copy, 0);
+                    }
+                }
+                return string.Format(System.Globalization.CultureInfo.InvariantCulture, "; rain places {0}, with rain {1}, not numbers {2}, off the line {3}, furthest {4:0.0e0}, of {5} on the sky not numbers {6} (endless {7})", _rainWide * _rainTall, rains, none, off, most, skies, skyNone, skyEndless);
+            }
+
             private void Rain(DeviceContext c, int every)
             {
                 if (every > 1)
