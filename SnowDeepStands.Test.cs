@@ -337,6 +337,13 @@ float4 PSStandsTold(VOut i) : SV_Target
                         }
 
                         right &= broken == 0;
+                        // (One turn of the dice against the mean of them: how restless one frame is.)
+                        test.Over(c, stands, snow, depthFrom, null, wide, high, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver, sky.Beam, round, 1);
+                        float[] one = test.Sum(c);
+                        double off = 0.0;
+                        for (int n = 3; n < sum.Length; n += 4)
+                            off += (one[n] - sum[n]) * (one[n] - sum[n]);
+                        say("  " + name + (stands ? ", by the snow's own height" : ", by the survey") + ": one frame's rays are off the mean by " + F(100.0 * Math.Sqrt(4.0 * off / sum.Length), "0.000") + " % of white (root of the mean square), of a mean of " + F(400.0 * hides / sum.Length, "0.00"));
                         var grey = new byte[wide * high * 4];
                         for (int n = 0; n < sum.Length; n++)
                             grey[n] = (byte)(255f * MathHelper.Clamp(sum[n | 3], 0f, 1f));

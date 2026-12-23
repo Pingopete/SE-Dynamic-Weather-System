@@ -2117,12 +2117,19 @@ void DriftWalk(VOut i, float3 dir, float solid)
             if (centreOver > deepest + margin || centreOver < bottom - margin)
                 continue;
 
+#ifdef SNOW_STANDS
+            int parts = (int)clamp(ceil(pace / lerp(10.0, 3.2, LocalWeight(start))), 1.0, 4.0);     // (it pays for looking up the snow's height; there is no more unrest from it than there was: SnowDeepStands.Test.cs)
+#else
             int parts = (int)clamp(ceil(pace / lerp(10.0, 2.2, LocalWeight(start))), 1.0, 4.0);
+#endif
             float stepSize = pace / parts;
             [loop] for (int j = 0; j < parts && through > 0.005; ++j)
             {
                 float t = start + (j + 0.25 + 0.50 * frac(grain + (k + j) * 0.61803399)) * stepSize;
                 float3 q = dir * t;
+#ifdef SNOW_STANDS
+                standsDice = frac(grain + (k + j) * 0.41421356);
+#endif
                 float age, over = OverLayer(q, true, loose, gain, age);
                 if (loose <= 0.05 || over > deepest || over < bottom) continue;
                 DriftGather(t, Drift(q - aloft * over, over, loose, gain, age) * thicken * stepSize, limit, through, gathered, middle, first, dir, lighting);
@@ -2144,6 +2151,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
             // (Closer together towards the surface, where the lowest streamers are.)
             float left = 1.0 - (n + 0.05 + 0.9 * frac(grain + n * 0.61803399)) / count;
             float t = last + fine * (1.0 - left * left), pace = 2.0 * left * fine / count;
+            standsDice = frac(grain + n * 0.41421356);
 #else
             float t = last + fine * (n + 0.25 + 0.5 * frac(grain + n * 0.61803399)) / count;
 #endif

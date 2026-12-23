@@ -6,6 +6,7 @@ cbuffer SnowStandsNow : register(b3)
 };
 Texture2DArray<float4> SnowStandsAt : register(t61);
 
+static float standsDice = 0.0;
 float4 SnowStandsIn(float2 d, int k) { return SnowStandsAt.SampleLevel(Smooth, float3((d - st_low[k].xy) * st_low[k].z, k), 0); }
 
 // How high a place (from the camera, along the world's axes) is over the snow. `share`: how much of that is to be gone by, 0 to 1 (the rest is for whatever height the asker has by itself); `wake`: how high over the
@@ -17,12 +18,9 @@ float SnowStandsOver(float3 q, out float share, out float wake, out float gain)
     float away = max(abs(d.x), abs(d.y));
     [branch] if (away >= st_east.w)
         return 0.0;
-    int k = away < 14.8 ? 0 : away < 59.0 ? 1 : 2;
-    float reach = k == 0 ? 14.8 : k == 1 ? 59.0 : 1e6;
-    float4 m = SnowStandsIn(d.xy, k);
-    float next = saturate((away / reach - 0.85) / 0.15);
-    [branch] if (next > 0.0)
-        m = lerp(m, SnowStandsIn(d.xy, k + 1), next);
+    // (From one square to the next by the walk's own dice: one look is enough, and there is no line between them.)
+    away *= 1.0 + 0.17 * standsDice;
+    float4 m = SnowStandsIn(d.xy, away < 14.8 ? 0 : away < 59.0 ? 1 : 2);
     [branch] if (m.y < 0.004)
         return 0.0;
     m.xzw /= m.y;
