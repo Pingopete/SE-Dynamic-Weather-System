@@ -36,6 +36,16 @@ float SnowCarved(float2 p, float t, float lies)
     if (s_spare[3].x < 0.5 || lies < 0.004) return 0.0;
     float2 had = SnowCarvedLook(p, t);
     [branch] if (had.x > lies + had.y && had.y < 0.001) return 0.0;
+    // (It crumbles: no edge is a clean line, no bank smooth, as with the prints. Its cells are far wider than that. At the bottom only downwards: snow must never lie on what goes through it.)
+    [branch] if (t < 0.03)
+    {
+        float fine = saturate(0.016 / t - 1.0), some = saturate(0.045 / t - 1.0);
+        float2 q = p + some * float2(0.014 * SnowLumps(p / 0.07 + 2.0) + 0.007 * fine * SnowLumps(p / 0.025), 0.014 * SnowLumps(p / 0.07 + 11.0) + 0.007 * fine * SnowLumps(p / 0.025 + 7.0));
+        had = SnowCarvedLook(q, t);
+        float clods = 0.55 * SnowLumps(p / 0.085 + 3.0) + 0.4 * SnowLumps(p / 0.04 + 5.0) + 0.3 * fine * SnowLumps(p / 0.02 + 8.0);
+        had.y *= saturate(1.0 + some * clods);
+        had.x -= some * min(0.18 * had.x, 0.012) * saturate(0.5 + clods);
+    }
     // (The dial of the footprints: at half of it things press half as deep.)
     return min(had.y * s_dials.x, lerp(0.0, had.x - lies, min(s_dials.x, 1.0)));
 }
