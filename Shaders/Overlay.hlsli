@@ -1783,6 +1783,18 @@ float2 WS_SnowFace(float3 camRel)
 
 #include "PuddleShore.hlsli"
 
+// How glossy a block's own picture is on the mean, for the look of water on metal (PuddleDeck.hlsli): the smallest size of the game's own gloss picture, only read. The ground's materials have none of
+// that name (they are known by what their declarations take in), nor has what is not the game's own material file.
+#if defined(WS_OPAQUE_PASS) && defined(PIXEL_UTILS_MATERIALS_H) && !defined(USE_VOXEL_DATA) && !defined(TRIPLANAR_MATERIAL_CONSTANTS)
+#ifdef USE_TEXTURE_INDICES
+#define WS_OWN_GLOSS(p) NormalGlossArrayTexture.SampleLevel(TextureSampler, float3((p).custom.texcoord0, (p).custom.texIndices.y), 15.0).w
+#else
+#define WS_OWN_GLOSS(p) NormalGlossTexture.SampleLevel(TextureSampler, (p).custom.texcoord0, 15.0).w
+#endif
+#else
+#define WS_OWN_GLOSS(p) 0.0
+#endif
+
 void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal, bool terrain)
 {
     // Nothing built up anywhere, or a hologram / projection (those carry a negative dither value).
@@ -1921,6 +1933,7 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                         // (How open it is, by the steps it is kept in for the next frame: the water's edge goes by it so finely that it stood a finger's breadth elsewhere in
                         // every second frame near a roof's edge, when the one was worked out and the next taken over.)
                         float even = terrain ? 1.0 : round(openToRain * 255.0) / (255.0 * max(openToRain, 1e-3));
+                        WS_ownGloss = WS_OWN_GLOSS(pixel);
                         WS_Shore(camRel, geomN, detailN, up, terrain, level, saturate(laid.x * 1.25 * even), openToRain, dryGloss, dryAo, had, hadPuddle, output);
                     }
                 }
