@@ -1,6 +1,7 @@
 # The helmet visor over a picture of the world, outside the game: the plugin's own drawing (Visor.Step and WorldFinished), its own water, any build.
 #   -World <picture>   the world: a screenshot with the visor up, turned back into light, at -Width x -Height
 #   -Night "x0,y0,x1,y1;..."   the same world by night, with what shines inside these boxes (in the picture's pixels) lit as lamps
+#   -Day               with -Night: by day, only the lamps in the boxes are as bright as lamps are (a screenshot holds them no brighter than white)
 #   -Jobs "name:film:blur[:shown],..."   what is on the visor, and "Visor blur". Each writes <name>.png; "-" for a name writes none.
 #       films: owner (rain as it falls, mist, grain, breath, by the settings), clean, wet, mist, grain, dim, drop, frosted, snowy, misted
 #   -Rain <0..1> -Seconds <n> -Built <0..1>   how hard it has rained, how long, and how far mist and grain have gathered
@@ -11,7 +12,7 @@
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
-    [string]$World = "", [string]$Night = "", [int]$Width = 3840, [int]$Height = 2160,
+    [string]$World = "", [string]$Night = "", [switch]$Day, [int]$Width = 3840, [int]$Height = 2160,
     [string]$Settings = "", [string]$Set = "",
     [string]$Jobs = "owner:owner:0.58", [string]$Folder = "docs-visor",
     [float]$Seconds = 20, [float]$Exposure = 1,
@@ -109,7 +110,7 @@ public static class VisorCheck
 
     // A screenshot back into light. (The game's own curve is not undone, only one of its kind: white on the screen is some twenty
     // times as bright as the middle, so lamps are lamps.)
-    public static float[] World(string path, int w, int h, string night)
+    public static float[] World(string path, int w, int h, string night, bool day)
     {
         var o = new float[w * h * 3]; var px = new int[w * h]; double k;
         using (var from = new System.Drawing.Bitmap(path)) using (var b = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
@@ -131,9 +132,10 @@ public static class VisorCheck
             {
                 int v = px[x + y * w], r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255, most = Math.Max(r, Math.Max(g, b)), least = Math.Min(r, Math.Min(g, b));
                 if (!(least > 180 || most > 115 && most - least > most * 0.55)) continue;
-                for (int c = 0; c < 3; c++) { float l = Math.Min(o[(x + y * w) * 3 + c] * 1.5f, 25f); lamp[(x + y * w) * 3 + c] = l; pool[(Math.Min(x / Coarse, cw - 1) + Math.Min(y / Coarse, ch - 1) * cw) * 3 + c] += l / (Coarse * Coarse); }
+                for (int c = 0; c < 3; c++) { float l = Math.Min(o[(x + y * w) * 3 + c] * (!day ? 1.5f : least > 180 ? 6f : 2f), 25f); if (day) { o[(x + y * w) * 3 + c] = l; continue; } lamp[(x + y * w) * 3 + c] = l; pool[(Math.Min(x / Coarse, cw - 1) + Math.Min(y / Coarse, ch - 1) * cw) * 3 + c] += l / (Coarse * Coarse); }
             }
         }
+        if (day) return o;
         var near = Soft(pool, cw, ch, 8); var far = Soft(pool, cw, ch, 26); float[] dim = { 0.022f, 0.028f, 0.045f };
         for (int y = 0; y < h; y++)
         {
@@ -284,6 +286,29 @@ public static class VisorCheck
                     }
                 }
                 _said.Add(string.Format("   rim {0:0.0} %, overshoot {1:0.0} %", rim * 100, over * 100));
+
+                // A drop is a lens and quite rightly shows another part of the world, which the rim above counts too. So also:
+                // one edge, bright to the left of it, that is moved to the right step by step over the same visor. A place that
+                // only weighs the world, wherever it looks, gets brighter by it or stays; only one that takes some of the world
+                // AWAY can get darker. How far each pixel round the edge turns back, in hundredths of the edge's height.
+                int stride = Math.Max(2, (int)Math.Round(6.3 * blur)), about = w / 2 - 8 * stride, broad = 16 * stride, high = h / 2;
+                var most = new float[broad * high]; var back = new float[broad * high];
+                for (int k = -8; k <= 8; k++)
+                {
+                    int edge = w / 2 + k * stride; uint A = flatA[0], B = flatB[0]; var one = new uint[w * h];
+                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) one[x + y * w] = x < edge ? A : B;
+                    uint[] seen = Draw(one, 0);
+                    System.Threading.Tasks.Parallel.For(0, high, y =>
+                    {
+                        for (int x = 0; x < broad; x++)
+                        {
+                            float v = (float)(Green(seen[about + x + (y + h / 4) * w]) / (bright - dark)); int i = x + y * broad;
+                            if (k == -8 || v > most[i]) most[i] = v; else if (most[i] - v > back[i]) back[i] = most[i] - v;
+                        }
+                    });
+                }
+                Array.Sort(back);
+                _said.Add(string.Format("   turns back: one pixel in ten over {0:0.0} %, one in a hundred over {1:0.0} %, {2:0.0} % of the pixels by more than 5 %", back[back.Length * 9 / 10] * 100, back[back.Length * 99 / 100] * 100, 100.0 * back.Count(v => v > 0.05f) / back.Length));
                 continue;
             }
 
@@ -322,5 +347,5 @@ if ($Settings) {
 foreach ($pair in ($Set -split "," | Where-Object { $_ })) { $name, $value = $pair.Split("="); $plugin.GetType("WeatherSurfaces.WeatherState").GetField($name, $all).SetValue($null, [float]$value) }
 New-Item -ItemType Directory -Force $Folder | Out-Null
 $light = $null
-if ($World) { $light = [VisorCheck]::World((Resolve-Path $World).Path, $Width, $Height, $Night) }
+if ($World) { $light = [VisorCheck]::World((Resolve-Path $World).Path, $Width, $Height, $Night, $Day) }
 [VisorCheck]::Run($plugin, $light, $Width, $Height, $Jobs, (Resolve-Path $Folder).Path, $Seconds, $Exposure, $Rain, $Built, $Hlsl, $Edges, $Same, $Times, $Hardware)

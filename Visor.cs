@@ -856,7 +856,7 @@ Texture2D<float4> Own : register(t12);
 
 cbuffer Blur : register(b1)
 {
-    float4 blurStep;    // xy = from one look to the next, z = which coarser copy to read; for PSSoften z = the blur's width in looks, w = pairs of looks; for PSLay z = how much of the picture is the visor out of focus (1 all of it; below that it is laid over the sharp one)
+    float4 blurStep;    // xy = from one look to the next, z = which coarser copy to read; for PSSoften z = the blur's width in looks, w = pairs of looks; for PSLayers xy = a pixel of the picture; for PSLay z = how much of the picture is the visor out of focus (1 all of it; below that it is laid over the sharp one)
 };
 
 // A Gaussian, nine looks along one direction. Done across and then down, it is a true blur.
@@ -1451,7 +1451,7 @@ struct Layers
     float4 own : SV_Target2;        // the visor's own light
 };
 
-// A quarter of the picture's size each way, from four places in each of its pixels.
+// A quarter of the picture's size each way, from four places in each of its pixels: those from blurStep.z to before blurStep.w.
 Layers PSLayers(VOut i)
 {
     float2 pixel = blurStep.xy;
@@ -1460,23 +1460,25 @@ Layers PSLayers(VOut i)
     const float3 GREY = float3(0.3, 0.5, 0.2);
     float all = dot(whole, GREY), near = dot(beside, GREY);
 
-    // (The ice once for the pixel: its crystals are far wider than that, and four of them take the compiler minutes.)
+    // (The ice is outside the loop, as four of it take the compiler minutes. So while there is any, this is drawn once for
+    // each of the four places and added up: with one look a pixel its arms came out as speckles.)
     Frozen frozen = (Frozen)0;
     [branch]
     if (head.w > 0.004)
     {
         float3 dir;
-        float2 p = OnDome(i.uv, dir);
+        float2 uv = i.uv + (float2((int)blurStep.z & 1, (int)blurStep.z >> 1) * 2.0 - 1.0) * pixel;
+        float2 p = OnDome(uv, dir);
         Film film = FilmAt(dir, p);
         film.water = 0.0;
-        frozen = IceOn(i.uv, p, film);
+        frozen = IceOn(uv, p, film);
     }
 
     float4 bends = 0.0;
     float2 lets = 0.0;
     float3 own = 0.0, dusty = 0.0;
     [loop]
-    for (int n = 0; n < 4; n++)
+    for (int n = (int)blurStep.z; n < (int)blurStep.w; n++)
     {
         float2 uv = i.uv + (float2(n & 1, n >> 1) * 2.0 - 1.0) * pixel;
         float3 dir;
@@ -1494,20 +1496,21 @@ Layers PSLayers(VOut i)
         if (film.water > 0.01 && reach > 0.002)
             light = SparkIn(uv + bend, reach, film.water) * film.water;
 
-        // Mist, breath and grain. In focus they show the view mixed from sharp, blurred and broken up by the grain. Here it
-        // is one soft picture, not two laid over one another, and how soft goes with the mist: seven tenths as wide as the blur
-        // and the grain together where it is all mist, and quickly less where it is thinner: in the mixture the sharp part
-        // carries what is seen, and even thick mist leaves the view clearer than its width says. (12 and 196: the squares of
-        // the widths, in pixels, of the light and the heavy blur that the mist in focus is made of. 0.21: how far the grain's noise strays, for a noise that runs from 0 to 1.)
+        // Mist, breath and grain. In focus they show the view mixed from sharp, blurred and broken up by the grain, and as thick
+        // as it gets on a visor in the rain nothing can be read through that. Out of focus the eye looks past it: the view is
+        // softened a little, once and evenly (two blurs over one another are what gave everything a second outline), and what
+        // is seen of the mist is a pale veil over it, of the light of the whole view, so that no lamp gets a halo from it.
+        // (0.03: a sixth of the width of the blur and the grain in focus. 12 and 196: the squares of the widths, in pixels, of
+        // the light and the heavy blur there. 0.21: how far the grain's noise strays, for a noise that runs from 0 to 1.)
         float straight = 1.0 - film.water;
         float veil = saturate(film.mist * 1.25);
         float grain = 0.21 * 0.006 * film.frost * look.z;
         float shown = saturate(max(film.mist, film.frost * 0.7));
-        float scatter = 0.5 * pow(shown, 4.0) * (grain * grain * 0.5 * dot(1.0 / (pixel * pixel), 1.0)
+        float scatter = 0.03 * pow(shown, 4.0) * (grain * grain * 0.5 * dot(1.0 / (pixel * pixel), 1.0)
                       + veil * lerp(12.0, 196.0, saturate(film.mist * 1.6 - 0.3)));
-        float iced = frozen.iced * straight, milk = 0.07 * veil * shown * straight;
+        float iced = frozen.iced * straight, milk = 0.18 * veil * shown * straight;
         straight -= milk;
-        light += milk * saturate(film.mist) * near;
+        light += milk * whole * min(near / max(all, 1e-4), 1.1);
 
         // Ice.
         [branch]
@@ -1967,10 +1970,26 @@ float4 PSBake(VOut i) : SV_Target
             _context.PixelShader.SetShaderResource(5, null);
             _context.PixelShader.SetShaderResource(6, null);
             _context.PixelShader.SetShaderResource(9, _snowView);
-            Soft(_psLayers, 0, new Vector4(1f / _width, 1f / _height, 0f, 0f));
+            if (_ice > 0.004f)
+            {
+                // (Ice is worked out for one place at a time: see PSLayers.)
+                _context.ClearRenderTargetView(_bends[0].Target, default(SharpDX.Mathematics.Interop.RawColor4));
+                _context.ClearRenderTargetView(_lets[0].Target, default(SharpDX.Mathematics.Interop.RawColor4));
+                _context.ClearRenderTargetView(_far[0].Target, default(SharpDX.Mathematics.Interop.RawColor4));
+                _context.OutputMerger.SetBlendState(_addUp);
+                for (int n = 0; n < 4; n++)
+                    Soft(_psLayers, 0, new Vector4(1f / _width, 1f / _height, n, n + 1f));
+                _context.OutputMerger.SetBlendState(null);
+            }
+            else
+            {
+                Soft(_psLayers, 0, new Vector4(1f / _width, 1f / _height, 0f, 4f));
+            }
 
             // (In pixels of the small pictures. The setting has always meant this width.)
-            float width = Math.Max(1.575f * focus, 0.05f), pairs = Math.Min((float)Math.Ceiling(1.5f * width), 12f);
+            // The arms of the ice are finer than these pixels: with less blur than this they would crumble.
+            float least = 0.05f + 0.75f * MathHelper.Clamp(_ice * 10f, 0f, 1f);
+            float width = Math.Max(1.575f * focus, least), pairs = Math.Min((float)Math.Ceiling(1.5f * width), 12f);
             Soft(_psSoften, 1, new Vector4(1f / wide, 0f, width, pairs));
             Soft(_psSoften, 0, new Vector4(0f, 1f / tall, width, pairs));
 
@@ -2039,7 +2058,7 @@ float4 PSBake(VOut i) : SV_Target
         private static RenderTargetView _wearTarget;
         private static bool _wearMade;
         private static Buffer _constants;
-        private static BlendState _blend;
+        private static BlendState _blend, _addUp;
         private static RasterizerState _raster;
         private static DepthStencilState _noDepth;
         private static SamplerState _clamped, _wrapped, _mirrored;
@@ -2720,6 +2739,10 @@ float4 PSBake(VOut i) : SV_Target
                 RenderTargetWriteMask = ColorWriteMaskFlags.Red | ColorWriteMaskFlags.Green | ColorWriteMaskFlags.Blue,
             };
             _blend = new BlendState(device, blend);
+            blend.RenderTarget[0].SourceBlend = blend.RenderTarget[0].SourceAlphaBlend = BlendOption.One;
+            blend.RenderTarget[0].DestinationBlend = blend.RenderTarget[0].DestinationAlphaBlend = BlendOption.One;
+            blend.RenderTarget[0].RenderTargetWriteMask = ColorWriteMaskFlags.All;
+            _addUp = new BlendState(device, blend);
 
             RasterizerStateDescription raster = RasterizerStateDescription.Default();
             raster.CullMode = CullMode.None;
@@ -2807,6 +2830,7 @@ float4 PSBake(VOut i) : SV_Target
             _unseen = 0f;
             Dispose(ref _constants);
             Dispose(ref _blend);
+            Dispose(ref _addUp);
             Dispose(ref _raster);
             Dispose(ref _noDepth);
             Dispose(ref _clamped);
