@@ -62,6 +62,7 @@
     <EmbeddedResource Include="Shaders\CloudDrawLay.hlsl" LogicalName="CloudDrawLay.hlsl" />
     <EmbeddedResource Include="Shaders\CloudDrawMap.hlsl" LogicalName="CloudDrawMap.hlsl" />
     <EmbeddedResource Include="Shaders\CloudDrawMapLine.hlsl" LogicalName="CloudDrawMapLine.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudDrawMapLate.hlsl" LogicalName="CloudDrawMapLate.hlsl" />
     <EmbeddedResource Include="Shaders\RainDrops.hlsl" LogicalName="RainDrops.hlsl" />
     <EmbeddedResource Include="Shaders\EdgeDrips.hlsl" LogicalName="EdgeDrips.hlsl" />
     <EmbeddedResource Include="Shaders\Splashes.hlsl" LogicalName="Splashes.hlsl" />

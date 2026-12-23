@@ -126,6 +126,7 @@ namespace WeatherSurfaces
             public long RipeSeen;                       // the last frame it was in view
             public long Wanted;                         // the last frame it was put in the list
             public Node[] Round;                        // (directions) the eight leaves round it on its level, found when first asked for (RoundOf)
+            public long DrawnFrame; public int DrawnAt; // (under full rate) the last frame it was drawn in, and its record then
             public long RoundFrame;                     // the frame RoundNearest was worked out in
             public double RoundNearest;                 // the nearest cloud that may stand in the leaves round it, 1/m (NearestRound)
             public long NearOnly;                       // (directions) the last frame the walk found all of its cloud nearer than the map begins: the near rays have it
@@ -510,6 +511,7 @@ namespace WeatherSurfaces
             long t2 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan: records");
             Lay();
+            if (Longer > 1) Besides();
             double back = 0;
             int counted = 0;
             for (int k = 0; k < Count; k++)
@@ -945,10 +947,56 @@ namespace WeatherSurfaces
                     if (dx == 0 && dy == 0) continue;
                     int nx = x + dx, ny = y + dy, nf = f;
                     if (nx < 0 || ny < 0 || nx >= side || ny >= side) LeafOf(Way(f, level, nx + 0.5, ny + 0.5), level, out nf, out nx, out ny);
-                    long key = KeyOf(true, nf, level, nx, ny);
+                    long key = KeyOf(DirsOf(n.Key), nf, level, nx, ny);
                     round[k++] = key == n.Key ? null : NodeOf(key);
                 }
             return n.Round = round;
+        }
+
+        /// <summary>Under full rate (Longer): for each leaf in view the eight drawn beside it, their numbers + 1 (0: none), by which the picture finds cloud that has slid over a leaf's border (CloudDrawMapLate.hlsl).</summary>
+        public readonly uint[] Beside = new uint[MostLeaves * 8];
+        private readonly Node[] _drawnLeaf = new Node[MostLeaves];
+        private readonly Shot[] _drawnShot = new Shot[MostLeaves];
+
+        // The next record's leaf, and the photograph it is drawn with.
+        private void Drew(Node n, Shot s) { _drawnLeaf[Count] = n; _drawnShot[Count] = s; }
+
+        private void Besides()
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                Node n = _drawnLeaf[i];
+                if (Leaves[i].Ripe <= 0) continue;
+                // (While a photograph comes in there are two records of a leaf: the one that weighs more.)
+                if (n.DrawnFrame != _frame || Leaves[n.DrawnAt].Weight < Leaves[i].Weight) { n.DrawnFrame = _frame; n.DrawnAt = i; }
+            }
+            for (int i = 0; i < Count; i++)
+            {
+                Node n = _drawnLeaf[i];
+                if (Leaves[i].Ripe <= 0) { for (int k = 0; k < 8; k++) Beside[8 * i + k] = 0; continue; }
+                Node[] round = RoundOf(n);
+                double nearest = 0, furthest = double.MaxValue;
+                bool told = DirsOf(n.Key) && Limits(_drawnShot[i], ref nearest, ref furthest);
+                for (int k = 0; k < 8; k++)
+                {
+                    Node o = round[k];
+                    for (int up = 0; o != null && up < 3 && o.DrawnFrame != _frame; up++) o = o.Parent;
+                    bool drawn = o != null && o.DrawnFrame == _frame;
+                    Beside[8 * i + k] = drawn ? (uint)o.DrawnAt + 1 : 0;
+                    if (drawn && told) told = Limits(_drawnShot[o.DrawnAt], ref nearest, ref furthest);
+                }
+                // (Halves, a little wide: the camera has gone since they were told.)
+                Leaves[i].Spare2 = told && nearest > 0 ? new Bits { U = Halves((float)(1100 * nearest), (float)(900 * furthest)) }.F : 0;
+            }
+        }
+
+        private bool Limits(Shot s, ref double nearest, ref double furthest)
+        {
+            if (s == null || !Tells(s) || s.Untold) return false;
+            if (s.Nearest <= 0) return true;       // (nothing in it)
+            nearest = Math.Max(nearest, s.Nearest);
+            furthest = Math.Min(furthest, s.Furthest);
+            return true;
         }
 
         // The photographs asked for in each of the last frames, by the number the drawing gives its frames: the card tells some frames late what it found in them.
@@ -1279,8 +1327,8 @@ namespace WeatherSurfaces
                     still = Good(a.Shot, a, w.Dirs, w.Dist);
                     if (still > 0) { got = a.Shot; break; }
                 }
-                if (got != null) { got.Seen = _frame; Record(ref Leaves[Count++], w.Key, w.Node, got, 1f, 2, still); }
-                else Record(ref Leaves[Count++], w.Key, w.Node, null, 1f, 3);
+                if (got != null) { got.Seen = _frame; Drew(w.Node, got); Record(ref Leaves[Count++], w.Key, w.Node, got, 1f, 2, still); }
+                else { Drew(w.Node, null); Record(ref Leaves[Count++], w.Key, w.Node, null, 1f, 3); }
                 }
                 finally { Ripen(w.Node, first); }
             }
@@ -1320,13 +1368,16 @@ namespace WeatherSurfaces
                     {
                         float before = (float)((1 - since / ComeIn) * usable);
                         prior.Seen = _frame;
+                        Drew(n, prior);
                         Record(ref Leaves[Count++], key, n, prior, before, prior == s.Was ? kind : 2, good);
+                        Drew(n, s);
                         Record(ref Leaves[Count++], key, n, s, 1 - before, kind, good);
                         return;
                     }
                 }
             }
             if (s.Was != null && since >= ComeIn) { Free(s.Was); s.Was = null; }
+            Drew(n, s);
             Record(ref Leaves[Count++], key, n, s, 1f, kind, good);
         }
 
