@@ -1,0 +1,494 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using VRage;
+using VRage.Game.Models;
+using VRage.Import;
+using VRageMath;
+using VRageRender.Import;
+
+namespace WeatherSurfaces
+{
+    // SHAPES, the undersides. Out of the triangles of all the models a thing is made of come those that can be seen from below, joined and thinned: what CARVING draws. Works on arrays the game made when it
+    // read its models and never changes, beside the game (Task): no game object is asked here.
+    internal static partial class SnowDeepCarve
+    {
+        /// <summary>The triangles of one of the game's models: its own arrays (taken on the game's thread, only read).</summary>
+        internal sealed class SkinModel
+        {
+            private readonly MyModel _from;                 // (for how a dented tile hangs on its bones; read by the worker, never changed once loaded)
+            private readonly MyCompressedVertexNormal[] _points;
+            private readonly MyTriangleVertexIndices[] _corners;
+            private readonly List<int> _runs = new List<int>();     // first and many, of the triangles that are solid
+            public readonly bool Any;
+
+            // What the worker makes of them, kept while its job lasts.
+            internal Vector3[] Points;
+            internal int[] Corners;
+            internal Vector3 Low, High;
+            private Vector4UByte[] _bones;
+            private Vector4[] _weights;
+
+            public SkinModel(MyModel from)
+            {
+                _from = from;
+                _points = from.Vertices;
+                _corners = from.Triangles;
+                if (_points == null || _corners == null || from.GetTrianglesCount() == 0)
+                    return;
+                int all = Math.Min(from.GetTrianglesCount(), _corners.Length);
+                foreach (VRageRender.Models.MyMesh mesh in from.GetMeshList())
+                {
+                    switch (mesh.Material?.DrawTechnique ?? MyMeshDrawTechnique.MESH)
+                    {
+                        // (Painted on other faces, or made of light: as RainStops.Capture.)
+                        case MyMeshDrawTechnique.DECAL:
+                        case MyMeshDrawTechnique.DECAL_NOPREMULT:
+                        case MyMeshDrawTechnique.HOLO:
+                        case MyMeshDrawTechnique.SHIELD:
+                        case MyMeshDrawTechnique.SHIELD_LIT:
+                        case MyMeshDrawTechnique.ATMOSPHERE:
+                        case MyMeshDrawTechnique.CLOUD_LAYER:
+                            continue;
+                    }
+
+                    int first = Math.Max(mesh.TriStart, 0), many = Math.Min(mesh.TriCount, all - first);
+                    if (many <= 0)
+                        continue;
+                    _runs.Add(first);
+                    _runs.Add(many);
+                }
+
+                Any = _runs.Count > 0;
+            }
+
+            /// <summary>(Made by hand: checks.)</summary>
+            internal SkinModel(Vector3[] points, int[] corners)
+            {
+                Points = points;
+                Corners = corners;
+                Any = true;
+                Bounds();
+            }
+
+            internal int Triangles => Corners.Length / 3;
+
+            internal void Ready()
+            {
+                if (Points != null)
+                    return;
+                var points = new Vector3[_points.Length];
+                for (int n = 0; n < points.Length; n++)
+                    points[n] = VF_Packer.UnpackPosition(ref _points[n].Position);
+                int many = 0;
+                for (int n = 1; n < _runs.Count; n += 2)
+                    many += _runs[n];
+                var corners = new int[many * 3];
+                int at = 0;
+                for (int n = 0; n < _runs.Count; n += 2)
+                    for (int t = _runs[n]; t < _runs[n] + _runs[n + 1]; t++)
+                    {
+                        ref MyTriangleVertexIndices c = ref _corners[t];
+                        corners[at++] = c.I0;
+                        corners[at++] = c.I1;
+                        corners[at++] = c.I2;
+                    }
+
+                Points = points;
+                Corners = corners;
+                Bounds();
+            }
+
+            private void Bounds()
+            {
+                Low = new Vector3(1e9f);
+                High = new Vector3(-1e9f);
+                foreach (int c in Corners)
+                {
+                    Low = Vector3.Min(Low, Points[c]);
+                    High = Vector3.Max(High, Points[c]);
+                }
+            }
+
+            /// <summary>Where its points are, in the metres of what it is a part of; dented as the game's shader dents a tile (VertexTemplateBase.hlsli), if it is.</summary>
+            internal void Placed(in SkinPiece piece, Vector3[] into)
+            {
+                Matrix at = piece.At;
+                if (piece.Dents == 0)
+                {
+                    for (int n = 0; n < Points.Length; n++)
+                        Vector3.Transform(ref Points[n], ref at, out into[n]);
+                    return;
+                }
+
+                if (_weights == null)
+                {
+                    var bones = new Vector4UByte[Points.Length];
+                    var weights = new Vector4[Points.Length];
+                    for (int t = 0; t < _from.GetTrianglesCount(); t++)
+                    {
+                        MyTriangle_BoneIndicesWeigths? of = _from.GetBoneIndicesWeights(t);
+                        if (of == null)
+                            break;
+                        ref MyTriangleVertexIndices c = ref _corners[t];
+                        bones[c.I0] = of.Value.Vertex0.Indices; weights[c.I0] = of.Value.Vertex0.Weights;
+                        bones[c.I1] = of.Value.Vertex1.Indices; weights[c.I1] = of.Value.Vertex1.Weights;
+                        bones[c.I2] = of.Value.Vertex2.Indices; weights[c.I2] = of.Value.Vertex2.Weights;
+                    }
+
+                    _bones = bones;
+                    _weights = weights;
+                }
+
+                MyCubeInstanceData dents = piece.Bones;
+                for (int n = 0; n < Points.Length; n++)
+                {
+                    Vector3.Transform(ref Points[n], ref at, out into[n]);
+                    if (_weights[n] != Vector4.Zero)
+                        into[n] += dents.ComputeBoneOffset(ref _bones[n], ref _weights[n]);
+                }
+            }
+        }
+
+        /// <summary>One model of what a thing is made of, and where it sits in it.</summary>
+        internal struct SkinPiece
+        {
+            public SkinModel Model;
+            public Matrix At;                       // from the model's metres to the thing's
+            public MyCubeInstanceData Bones;        // of a dented tile of armour
+            public float Dents;                     // how far any of its points may be out of place, metres; 0: whole
+        }
+
+        /// <summary>What is asked of the worker, and what comes of it.</summary>
+        internal sealed class SkinJob
+        {
+            public List<SkinPiece> Pieces;
+            public Vector3 Down;                    // the way down in the thing's own axes that it is seen along; zero: from everywhere (what turns by itself)
+            public float Cell = 0.03f;              // metres: how fine it is looked at
+            public float Join = 0.02f;              // corners nearer than this become one
+            public int Most = 60000;                // triangles at the most: the corners are joined over more until it is so
+            public volatile bool Cancelled;
+
+            public Vector3[] Points;
+            public int[] Corners;
+            public Vector3 Low, High;
+            public int Of;                          // triangles there were
+            public double Ms;
+            public float Joined;                    // metres, in the end
+        }
+
+        /// <summary>A tile of armour as the game has it.</summary>
+        internal static SkinPiece Tile(SkinModel model, in MyCubeInstanceData tile)
+        {
+            var piece = new SkinPiece { Model = model, At = tile.LocalMatrix };
+            if (tile.EnableSkinning)
+            {
+                piece.Bones = tile;
+                for (int n = 0; n < 9; n++)
+                    piece.Dents = Math.Max(piece.Dents, tile.GetDenormalizedBone(n).AbsMax());
+            }
+
+            return piece;
+        }
+
+        internal static SkinJob JobFor(List<SkinPiece> pieces, Vector3 down, float size, int most) => new SkinJob { Pieces = pieces, Down = down, Most = most, Cell = size > 1f ? 0.05f : 0.025f, Join = size > 1f ? 0.04f : 0.02f };
+
+        // Ways it is looked at from below: straight, and leaning, so that it holds until the thing stands on another of its sides (half the way to the next: 55 degrees at a corner).
+        private static readonly float[] Lean = { 0f, 25f, 25f, 25f, 25f, 50f, 50f, 50f, 50f };
+
+        internal static List<Vector3> Ways(Vector3 down)
+        {
+            var ways = new List<Vector3>();
+            if (down == Vector3.Zero)
+            {
+                for (int x = -1; x <= 1; x++)
+                    for (int y = -1; y <= 1; y++)
+                        for (int z = -1; z <= 1; z++)
+                            if (Math.Abs(x) + Math.Abs(y) + Math.Abs(z) != 0 && Math.Abs(x) + Math.Abs(y) + Math.Abs(z) != 2)
+                                ways.Add(Vector3.Normalize(new Vector3(x, y, z)));
+                return ways;
+            }
+
+            down.Normalize();
+            Vector3 a = Vector3.CalculatePerpendicularVector(down), b = Vector3.Cross(down, a);
+            for (int n = 0; n < Lean.Length; n++)
+            {
+                double tilt = MathHelper.ToRadians(Lean[n]), round = (n - 1) * Math.PI * 0.5 + (n >= 5 ? Math.PI * 0.25 : 0.0);
+                ways.Add(down * (float)Math.Cos(tilt) + (a * (float)Math.Cos(round) + b * (float)Math.Sin(round)) * (float)Math.Sin(tilt));
+            }
+
+            return ways;
+        }
+
+        /// <summary>A picture of what is lowest over each cell, seen from below; which triangle that is.</summary>
+        internal sealed class FromBelow
+        {
+            private const int Tile = 8;
+            public readonly Vector3 X, Y, Up;
+            public readonly float Cell, Left, Front;
+            public readonly int Wide, Deep, Tiles;
+            public readonly float[] High;
+            public readonly int[] Which;
+            private readonly float[] _most;             // the highest of a tile's cells: what begins over that is hidden there
+            private Vector3[] _seen = new Vector3[0];
+
+            public FromBelow(Vector3 down, Vector3 low, Vector3 high, float cell, int cellsMost, float[] heights = null, int[] which = null)
+            {
+                Up = -down;
+                X = Vector3.CalculatePerpendicularVector(Up);
+                Y = Vector3.Cross(Up, X);
+                Vector3 middle = (low + high) * 0.5f, half = (high - low) * 0.5f;
+                float x = Vector3.Dot(middle, X), y = Vector3.Dot(middle, Y), rx = Vector3.Dot(half, Vector3.Abs(X)), ry = Vector3.Dot(half, Vector3.Abs(Y));
+                Cell = Math.Max(cell, (float)Math.Sqrt(4.0 * rx * ry / cellsMost));
+                Wide = (int)(2f * rx / Cell) + 3;
+                Deep = (int)(2f * ry / Cell) + 3;
+                Left = x - rx - Cell;
+                Front = y - ry - Cell;
+                int many = Wide * Deep;
+                High = heights != null && heights.Length >= many ? heights : new float[many];
+                Which = which != null && which.Length >= many ? which : new int[many];
+                for (int n = 0; n < many; n++)
+                {
+                    High[n] = float.MaxValue;
+                    Which[n] = -1;
+                }
+
+                Tiles = (Wide + Tile - 1) / Tile;
+                _most = new float[Tiles * ((Deep + Tile - 1) / Tile)];
+                for (int n = 0; n < _most.Length; n++)
+                    _most[n] = float.MaxValue;
+            }
+
+            /// <summary>The cells a box may cover, and how low it comes; false: all of them have something lower already.</summary>
+            private bool Shows(Vector3 low, Vector3 high, out int x0, out int y0, out int x1, out int y1)
+            {
+                Vector3 middle = (low + high) * 0.5f, half = (high - low) * 0.5f;
+                float x = Vector3.Dot(middle, X), y = Vector3.Dot(middle, Y), rx = Vector3.Dot(half, Vector3.Abs(X)), ry = Vector3.Dot(half, Vector3.Abs(Y)), least = Vector3.Dot(middle, Up) - Vector3.Dot(half, Vector3.Abs(Up));
+                x0 = Math.Max((int)((x - rx - Left) / Cell), 0) / Tile;
+                y0 = Math.Max((int)((y - ry - Front) / Cell), 0) / Tile;
+                x1 = Math.Min((int)((x + rx - Left) / Cell), Wide - 1) / Tile;
+                y1 = Math.Min((int)((y + ry - Front) / Cell), Deep - 1) / Tile;
+                for (int ty = y0; ty <= y1; ty++)
+                    for (int tx = x0; tx <= x1; tx++)
+                        if (_most[tx + ty * Tiles] > least)
+                            return true;
+                return false;
+            }
+
+            /// <summary>Lays these triangles in, numbered from `first` on. `low`, `high`: their bounds, in the thing's own metres.</summary>
+            public void Add(Vector3[] points, int pointsMany, int[] corners, int cornersMany, int first, Vector3 low, Vector3 high)
+            {
+                if (!Shows(low, high, out int x0, out int y0, out int x1, out int y1))
+                    return;
+                if (_seen.Length < pointsMany)
+                    _seen = new Vector3[Math.Max(pointsMany, _seen.Length * 2)];
+                float per = 1f / Cell;
+                for (int n = 0; n < pointsMany; n++)
+                {
+                    Vector3 p = points[n];
+                    // (In cells, their middles at whole numbers.)
+                    _seen[n] = new Vector3((Vector3.Dot(p, X) - Left) * per - 0.5f, (Vector3.Dot(p, Y) - Front) * per - 0.5f, Vector3.Dot(p, Up));
+                }
+
+                for (int t = 0; t < cornersMany; t += 3)
+                    Lay(ref _seen[corners[t]], ref _seen[corners[t + 1]], ref _seen[corners[t + 2]], first + t / 3);
+
+                for (int ty = y0; ty <= y1; ty++)
+                    for (int tx = x0; tx <= x1; tx++)
+                    {
+                        float most = float.MinValue;
+                        for (int y = ty * Tile; y < Math.Min(ty * Tile + Tile, Deep); y++)
+                            for (int x = tx * Tile; x < Math.Min(tx * Tile + Tile, Wide); x++)
+                                most = Math.Max(most, High[x + y * Wide]);
+                        _most[tx + ty * Tiles] = most;
+                    }
+            }
+
+            private void Lay(ref Vector3 a, ref Vector3 b, ref Vector3 c, int which)
+            {
+                int y0 = (int)Math.Ceiling(Math.Min(a.Y, Math.Min(b.Y, c.Y)) - 1e-3f), y1 = (int)Math.Floor(Math.Max(a.Y, Math.Max(b.Y, c.Y)) + 1e-3f);
+                if (y0 > y1)
+                    return;
+                int x0 = (int)Math.Ceiling(Math.Min(a.X, Math.Min(b.X, c.X)) - 1e-3f), x1 = (int)Math.Floor(Math.Max(a.X, Math.Max(b.X, c.X)) + 1e-3f);
+                if (x0 > x1)
+                    return;
+                float abx = b.X - a.X, aby = b.Y - a.Y, acx = c.X - a.X, acy = c.Y - a.Y, area = abx * acy - acx * aby;
+                if (Math.Abs(area) < 1e-6f)
+                    return;
+                float per = 1f / area;
+                x0 = Math.Max(x0, 0); y0 = Math.Max(y0, 0); x1 = Math.Min(x1, Wide - 1); y1 = Math.Min(y1, Deep - 1);
+                // How far to the second and the third corner, and how that goes on with each cell.
+                float vx = acy * per, vy = -acx * per, wx = -aby * per, wy = abx * per, hv = b.Z - a.Z, hw = c.Z - a.Z;
+                for (int y = y0; y <= y1; y++)
+                {
+                    float v = (x0 - a.X) * vx + (y - a.Y) * vy, w = (x0 - a.X) * wx + (y - a.Y) * wy;
+                    int at = x0 + y * Wide;
+                    for (int x = x0; x <= x1; x++, at++, v += vx, w += wx)
+                    {
+                        if (v < -1e-4f || w < -1e-4f || v + w > 1.0002f)
+                            continue;
+                        float high = a.Z + v * hv + w * hw;
+                        // (Of two that lie in each other the first stays: half a millimetre.)
+                        if (high < High[at] - 0.0005f)
+                        {
+                            High[at] = high;
+                            Which[at] = which;
+                        }
+                    }
+                }
+            }
+        }
+
+        internal const int CellsLooked = 1500000;
+
+        /// <summary>The worker's work, whole.</summary>
+        internal static void Make(SkinJob job)
+        {
+            long started = Stopwatch.GetTimestamp();
+            List<SkinPiece> pieces = job.Pieces;
+            int many = pieces.Count, most = 0;
+            var lows = new Vector3[many];
+            var highs = new Vector3[many];
+            var firsts = new int[many + 1];
+            Vector3 low = new Vector3(1e9f), high = new Vector3(-1e9f);
+            for (int n = 0; n < many; n++)
+            {
+                SkinPiece piece = pieces[n];
+                piece.Model.Ready();
+                most = Math.Max(most, piece.Model.Points.Length);
+                firsts[n + 1] = firsts[n] + piece.Model.Triangles;
+                Vector3 middle = (piece.Model.Low + piece.Model.High) * 0.5f, half = (piece.Model.High - piece.Model.Low) * 0.5f;
+                middle = Vector3.Transform(middle, piece.At);
+                half = Vector3.Abs(piece.At.Right) * half.X + Vector3.Abs(piece.At.Up) * half.Y + Vector3.Abs(piece.At.Backward) * half.Z + piece.Dents;
+                lows[n] = middle - half;
+                highs[n] = middle + half;
+                low = Vector3.Min(low, lows[n]);
+                high = Vector3.Max(high, highs[n]);
+            }
+
+            job.Of = firsts[many];
+            var kept = new bool[job.Of];
+            var placed = new Vector3[most];
+            var order = new int[many];
+            var keys = new float[many];
+            float[] heights = null;
+            int[] which = null;
+            foreach (Vector3 down in Ways(job.Down))
+            {
+                if (job.Cancelled)
+                    return;
+                var picture = new FromBelow(down, low, high, job.Cell, CellsLooked, heights, which);
+                heights = picture.High;
+                which = picture.Which;
+                // The lowest first: what is over them is then seen to be hidden without a look at its triangles.
+                for (int n = 0; n < many; n++)
+                {
+                    order[n] = n;
+                    keys[n] = Vector3.Dot((lows[n] + highs[n]) * 0.5f, picture.Up) - Vector3.Dot((highs[n] - lows[n]) * 0.5f, Vector3.Abs(picture.Up));
+                }
+
+                Array.Sort(keys, order);
+                foreach (int n in order)
+                {
+                    SkinPiece piece = pieces[n];
+                    piece.Model.Placed(piece, placed);
+                    picture.Add(placed, piece.Model.Points.Length, piece.Model.Corners, piece.Model.Corners.Length, firsts[n], lows[n], highs[n]);
+                }
+
+                int cells = picture.Wide * picture.Deep;
+                for (int n = 0; n < cells; n++)
+                    if (which[n] >= 0)
+                        kept[which[n]] = true;
+            }
+
+            // Joined: corners that fall together are one, triangles that have shrunk to nothing are gone.
+            float join = job.Join;
+            for (int tries = 0; ; tries++)
+            {
+                if (job.Cancelled)
+                    return;
+                Join(job, pieces, firsts, kept, placed, join, low);
+                job.Joined = join;
+                if (job.Corners.Length <= job.Most * 3 || tries >= 6)
+                    break;
+                join *= 1.5f;
+            }
+
+            job.Low = new Vector3(1e9f);
+            job.High = new Vector3(-1e9f);
+            foreach (Vector3 p in job.Points)
+            {
+                job.Low = Vector3.Min(job.Low, p);
+                job.High = Vector3.Max(job.High, p);
+            }
+
+            job.Pieces = null;
+            job.Ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+        }
+
+        private static void Join(SkinJob job, List<SkinPiece> pieces, int[] firsts, bool[] kept, Vector3[] placed, float join, Vector3 low)
+        {
+            var points = new List<Vector3>();
+            var corners = new List<int>();
+            var at = new Dictionary<long, int>();
+            var had = new HashSet<(int, int, int)>();
+            float per = 1f / join;
+            for (int n = 0; n < pieces.Count; n++)
+            {
+                SkinPiece piece = pieces[n];
+                bool ready = false;
+                int[] from = piece.Model.Corners;
+                for (int t = 0; t < piece.Model.Triangles; t++)
+                {
+                    if (!kept[firsts[n] + t])
+                        continue;
+                    if (!ready)
+                        piece.Model.Placed(piece, placed);
+                    ready = true;
+                    int a = One(placed[from[3 * t]]), b = One(placed[from[3 * t + 1]]), c = One(placed[from[3 * t + 2]]);
+                    if (a == b || b == c || c == a)
+                        continue;
+                    // (Either way round is the same here.)
+                    int first = Math.Min(a, Math.Min(b, c)), last = Math.Max(a, Math.Max(b, c));
+                    if (!had.Add((first, a + b + c - first - last, last)))
+                        continue;
+                    corners.Add(a);
+                    corners.Add(b);
+                    corners.Add(c);
+                }
+            }
+
+            job.Points = points.ToArray();
+            job.Corners = corners.ToArray();
+
+            int One(Vector3 p)
+            {
+                Vector3 q = (p - low) * per;
+                long key = (long)(q.X + 1.5f) | (long)(q.Y + 1.5f) << 21 | (long)(q.Z + 1.5f) << 42;
+                if (!at.TryGetValue(key, out int which))
+                {
+                    at.Add(key, which = points.Count);
+                    points.Add(p);
+                }
+
+                return which;
+            }
+        }
+
+        // One at a time, and never in the way of the game.
+        private static void MakeAside(SkinJob job)
+        {
+            ThreadPriority was = Thread.CurrentThread.Priority;
+            try
+            {
+                Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+                Make(job);
+            }
+            finally
+            {
+                Thread.CurrentThread.Priority = was;
+            }
+        }
+    }
+}
