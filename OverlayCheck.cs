@@ -1285,8 +1285,8 @@ namespace WeatherSurfaces
             passed = false;
             var held = new List<IDisposable>();
             bool sizes = only == DropSizes;
-            _keepIn = sizes && folder != null ? folder : null;
-            bool gusts = only == GlassGustsOnly && folder != null;
+            bool gusts = only == GlassGustsOnly && folder != null || only == GlassGustsTime;
+            _keepIn = sizes || gusts ? folder : null;
             if (sizes && hardware) { Wide = 3840; Tall = 2160; }
             if (gusts) { Wide = 1920; Tall = 1080; }
             try
@@ -1389,7 +1389,7 @@ namespace WeatherSurfaces
 
                 if (gusts)
                 {
-                    said.Append(LookAtGlassGusts(settings, one_, held, folder));
+                    said.Append(LookAtGlassGusts(settings, one_, held, only == GlassGustsTime ? null : folder));
                     passed = said.ToString().Contains("GLASS GUSTS DRAWN");
                     return said.ToString();
                 }
