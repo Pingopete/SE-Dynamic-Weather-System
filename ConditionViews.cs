@@ -62,7 +62,7 @@ namespace WeatherSurfaces
 
             Share("Low cloud: how much", "How much of the sky low cloud fills", c => c.Low),
             Share("Low cloud: heaps or a layer", "What the low cloud is", c => c.Layered, "separate heaps", "half and half", "one even layer"),
-            Depth("Low cloud: depth of the layer", "How deep the layer is", c => c.Deck, 0f, 0.65f),
+            Depth("Low cloud: depth of its floor", "How deep the floor of a full sky is", c => c.Deck, 0f, 0.65f),
             Share("Low cloud: closed or open cells", "How the cloud is broken", c => c.Open, "closed cells", "neither", "open cells", -1f),
             Share("Low cloud: in rows", "How strongly cloud lines up along the wind", c => c.Rows, "not at all", "half", "fully"),
 

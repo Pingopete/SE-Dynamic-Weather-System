@@ -17,7 +17,7 @@ namespace WeatherSurfaces
     // radius of the planet), nearly all after 2.4. At Time speed 1 that is hours of the player's, and a control that does nothing
     // for hours is taken for broken.
     //
-    // So the model keeps a copy of its state about once a crossing, the last five of them. When one of the thirteen controls has
+    // So the model keeps a copy of its state about once a crossing, the last five of them. When one of the controls has
     // been moved and then left alone for a moment, the copy from three crossings back or a little more is taken, the controls are
     // set as they stand now, and it is stepped up to the present in quick steps, as the run-in does: the weather as it would be
     // had the controls stood so all that time. It is stepped on the stepping thread, between the steps of the weather that is shown, so that one keeps its
@@ -42,7 +42,7 @@ namespace WeatherSurfaces
 
         private readonly List<AirState> _past = new List<AirState>();       // the oldest first
         private readonly List<StepTaken> _ran = new List<StepTaken>();      // the last steps of the weather, the oldest first
-        private readonly float[] _controls = new float[13], _controlsNow = new float[13];
+        private readonly float[] _controls = new float[15], _controlsNow = new float[15];
         private bool _controlsKnown;
         private long _movedAt;                          // when the controls were last seen to change, and the weather has not been brought round to them since (0: it has)
         private Turning _turning;                       // the run under way
@@ -54,7 +54,7 @@ namespace WeatherSurfaces
         private sealed class Turning
         {
             public AirModel Air;                        // the weather as it would be with them, on its way to the present
-            public readonly float[] Controls = new float[13];
+            public readonly float[] Controls = new float[15];
             public int Quick;                           // quick steps still to go,
             public double To;                           // to this moment: a step of the weather that is shown, at or before what was shown when it began
             public AirState From;                       // its state at that moment, for the world's save
@@ -124,6 +124,8 @@ namespace WeatherSurfaces
         {
             into[0] = use.ModelMoisture; into[1] = use.ModelRising; into[2] = use.ModelLid; into[3] = use.ModelInstability; into[4] = use.ModelWind; into[5] = use.ModelSpin; into[6] = use.ModelLowsLikely;
             into[7] = use.ModelLowsSize; into[8] = use.ModelLowsStrength; into[9] = use.ModelHigh; into[10] = use.ModelRain; into[11] = use.ModelHeat; into[12] = use.ModelDust;
+            // (These two are only the shape its cloud is told in; the way round is the quickest to show them.)
+            into[13] = use.ModelArms; into[14] = use.ModelBreaks;
         }
 
         private static bool Alike(float[] one, float[] other)
@@ -225,6 +227,7 @@ namespace WeatherSurfaces
             if (t.Quick > 0)
             {
                 air.Advance();
+                StormsTake(air);
                 t.Steps++;
                 if (--t.Quick == 0)
                 {
@@ -261,6 +264,7 @@ namespace WeatherSurfaces
             air.Sun.Rate = step.Rate;
             air.Pace(step.Quick, step.QuickStep);
             air.Advance();
+            StormsTake(air);
             t.Steps++;
             if (Math.Abs(air.Clock - step.Clock) > 1e-3)
             {
@@ -468,6 +472,7 @@ namespace WeatherSurfaces
         /// </summary>
         internal void TakeUp(AirState state)
         {
+            _older = state.Older;
             float[][] to = Carries(state.Whole);
             for (int n = 0; n < to.Length; n++)
                 Array.Copy(state.Fields[n], to[n], to[n].Length);

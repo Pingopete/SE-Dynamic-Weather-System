@@ -23,6 +23,7 @@ namespace WeatherSurfaces
         public readonly float Radius, Depth;                // the low ground's radius and the weather's depth, metres
         public readonly float[] Spacing = new float[3], Life = new float[3];
         private readonly int[] _patches = new int[3];       // how many of each there are round the planet
+        private readonly float[] _rides = new float[3];     // seconds: how far from the middle of its life a cell's way is reckoned at the most (Rides)
         private readonly uint _seed;
         private readonly float _rowApart;                   // metres between rows
         private readonly Vector3[] _frames, _across;        // where the wind is asked for the rows, and the way across it there
@@ -39,6 +40,7 @@ namespace WeatherSurfaces
             {
                 Spacing[k] = SpacingShare[k] * depth * sizeBy;
                 Life[k] = LifeStock[k] * (float)Math.Sqrt(depth / StockDepth) * lifeBy;
+                _rides[k] = AirRules.CellRides * LifeStock[k] * (float)Math.Sqrt(depth / StockDepth);
                 _patches[k] = (int)Math.Min(4.0 * Math.PI * radius * (double)radius / ((double)Spacing[k] * Spacing[k]), 1.9e9);
             }
 
@@ -56,11 +58,15 @@ namespace WeatherSurfaces
         /// <summary>How many times as hard as the weather has it rain and snow come out of a cell: the owner's "Rain and snow" (WeatherState.ModelRain).</summary>
         public float Rains { get; private set; } = 1f;
 
-        /// <summary>The same rule, and so the same cells, with other rain. It is a new one: what was made by this one goes on by this one.</summary>
-        public CellRule Raining(float rains)
+        /// <summary>How far the cloud of a full sky is broken up into lumps, steps and turrets on its floor: the owner's "Broken tops" (WeatherState.ModelBreaks). 0: flat lumps on one slab.</summary>
+        public float Breaks { get; private set; } = 1f;
+
+        /// <summary>The same rule, and so the same cells, with other rain, or broken up otherwise. It is a new one: what was made by this one goes on by this one.</summary>
+        public CellRule Raining(float rains, float breaks)
         {
             var other = (CellRule)MemberwiseClone();
             other.Rains = rains;
+            other.Breaks = breaks;
             return other;
         }
 
@@ -154,10 +160,18 @@ namespace WeatherSurfaces
             return 0.5f * height * Mixed(1.9f, 0.75f, Sat(height / (0.7f * Depth)));
         }
 
+        // How many times as high as half its width a cell may stand, by how high its own air has climbed (a share of the weather depth): a low heap 0.8 times as high as it is wide, a full tower 1.5 times. By its own
+        // climb no cell comes near it (Wide). But a small heap in or beside a deep sheet is raised to the sheet's height, and one that is only half there keeps its height and loses its width: thin pillars were left
+        // of both, 1,000 m high and 200 m wide, wherever the sheet round them had gone, most of all about high ground in the north and south, where the lid stands highest.
+        internal static float Slimmest(float climb) => Mixed(1.6f, 3f, Ease(0.3f, 0.7f, climb));
+
         // How a cell grows and goes: its height, its width, and how much it counts in a sheet, by its age.
         // (It widens first and then climbs; when no more air comes up it sinks together faster than it narrows, so that it ends flat and not as a spike.)
         private static float GrowsTo(float age) => Ease(-0.05f, 0.42f, age) * (1f - 0.8f * Ease(0.62f, 1f, age));
         private static float WidensTo(float age) => (float)Math.Sqrt(Ease(0f, 0.3f, age)) * (1f - Ease(0.78f, 1f, age));
+        // (The same two for a tower with an anvil. It too sinks before it narrows: the other way round it was a chimney for some minutes, with its anvil lying beside its top.)
+        private static float StandsTo(float age) => Ease(-0.05f, 0.42f, age) * (1f - 0.8f * Ease(0.86f, 1f, age));
+        private static float StaysWide(float age) => (float)Math.Sqrt(Ease(0f, 0.3f, age)) * (1f - Ease(0.9f, 1f, age));
         private static float Ends(float age) => Ease(0f, 0.14f, age) * (1f - Ease(0.86f, 1f, age));
 
         /// <summary>How far the air is such that what has got through the lid goes on rising by itself, 0 to 1: without it there is no lightning, however hard a cell was thrown up. (CellOdds goes by the same.)</summary>
@@ -173,12 +187,11 @@ namespace WeatherSurfaces
         /// <summary>Over how much more height (a share of the weather depth) a cell's rain comes from nothing to full.</summary>
         internal const float RainsOver = 0.34f;
 
-        /// <summary>How high the even sheet stands over the base where the sky is full: the lid's height, or the layered deck's where that is what there is. (PSFloor in CloudMaps.hlsl works out the same.)</summary>
-        public static float SheetTop(ref Condition at, float depth)
-        {
-            float lid = Math.Max(at.Lid - at.Base, 0.02f * depth) * 0.86f;
-            return Mixed(lid, Math.Max(lid, at.Deck * 0.88f), at.Layered);
-        }
+        /// <summary>How high the even sheet stands over the base where the sky is full: a floor for what stands on it (AirModel.Broken says how deep). (PSFloor in CloudMaps.hlsl has the same.)</summary>
+        public static float SheetTop(ref Condition at, float depth) => Math.Max(at.Deck, 0.017f * depth);
+
+        /// <summary>How high the cloud of a full sky stands over its base, towers and all: ordinary heaps get as high as the lid. What falls forms all the way down from there. (RainSetsOut in CloudRain.hlsl has the same.)</summary>
+        public static float BodyTop(ref Condition at, float depth) => Math.Max(SheetTop(ref at, depth), 0.86f * (at.Lid - at.Base));
 
         // Where the air that is at a place now will be so many seconds later (or was, if it is under nought), by the wind as it stands.
         private Vector3 Carried(CellField air, Vector3 way, float seconds, int kind)
@@ -200,6 +213,18 @@ namespace WeatherSurfaces
         /// <summary>Every cell within reach of a place at the moment of `air`. `reach`: metres along the ground, for each size of patch.</summary>
         public void Find(CellField air, Vector3 foot, float[] reach, CellSet into)
             => FindForInterval(air, foot, reach, into, null, null);
+
+        /// <summary>
+        /// The large cells of the whole planet for what they do to the air under them (AirModel.StormsTook) and nothing else: no anvils, which only hang in the sky; and one that has neither rain nor cold air under it yet
+        /// (its first three tenths) is left as Put has it, since of such a one its neighbours ask only where it is.
+        /// </summary>
+        public void FindStorms(CellField air, CellSet into, float[] reach)
+        {
+            FindForInterval(air, Vector3.Up, reach, into, null, null);
+        }
+
+        // The age at which a large cell first has rain (Shape: Rain from 0.3 on, Pool from 0.32).
+        internal const float RainsAt = 0.3f;
 
         internal void FindForInterval(CellField air, Vector3 foot, float[] reach, CellSet into, CloudInterval previous, CellSet start)
         {
@@ -223,6 +248,7 @@ namespace WeatherSurfaces
                         Put(air, clock, ref cells[n]);
                 });
                 into.Of(kind).Fill(cells, count, Radius, Spacing[kind] * (kind == 1 ? 1.5f : 1.25f));
+                into.Asks?.Invoke(cells, count);
                 // (The large ones are done first: the rest ask how strong the large ones near them are.)
                 Parallel.For(0, Threads, part =>
                 {
@@ -230,14 +256,18 @@ namespace WeatherSurfaces
                     int[] near = _near ?? (_near = new int[512]);
                     for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
                     {
+                        if (into.Asks != null && cells[n].Age <= RainsAt)
+                            continue;
                         Shape(air, into, ref cells[n], k == 2, foot, near);
-                        if (k == 2)
+                        if (k == 2 && into.Asks == null)
                             Anvils(air, into, ref cells[n], near);
                     }
                 });
                 // Smaller cells and the sky queries must see the same large storms.
                 if (kind == 2)
                     StormGrowth.Continue(this, into, previous, start);
+                if (into.Asks != null)
+                    return;         // (the storms' work wants the large ones alone)
             }
         }
 
@@ -321,13 +351,22 @@ namespace WeatherSurfaces
             if (kind > 0)
             {
                 // Toward better ground: up the slope of rising air, by at most half the patch.
-                air.At(way, out _, out float pullE, out float pullN);
+                air.Pull(way, out float pullE, out float pullN);
                 float pull = (float)Math.Sqrt(pullE * pullE + pullN * pullN) * spacing;
                 if (pull > 1e-4f)
                     way = Vector3.Normalize(way + (east * pullE + north * pullN) * (0.45f * spacing * spacing / Radius / (1f + pull)));
             }
 
-            return Carried(air, way, (age - 0.5f) * (float)period, kind);
+            return Carried(air, way, Rides((age - 0.5f) * (float)period, kind), kind);
+        }
+
+        // A cell's whole way is worked out anew from the wind of the moment, so what the wind changes by moves a cell by as much as it is seconds from the middle of its life. With clouds that live
+        // three times as long they slid 30 to 50 m/s off the wind that should have carried them. So those seconds are bounded, softly, by what they come to with the ordinary life: a cloud that lives
+        // long goes with the wind through the middle of its life, slower toward its beginning and its end, and slides little more than one that lives the ordinary time.
+        private float Rides(float seconds, int kind)
+        {
+            float part = seconds / _rides[kind];
+            return seconds / (float)Math.Sqrt(1f + part * part);
         }
 
         // How far a place is from the nearest rim between two large patches' own ground, metres, and how much the strong large cells near it hold it down.
@@ -483,8 +522,12 @@ namespace WeatherSurfaces
             // A sheet. The medium cells carry it: each has a flat body that spreads until it runs together with its neighbours', as high as the lid (or as the deck of layered cloud, where that is what there is). The cells themselves stand out of it only as its lumps and swells, no higher over it than they are wide.
             float even = Unit(cell.Draw, 7u), firm = filled * (1f - 0.75f * Sat(at.Unstable * Math.Max(rising - 0.6f, 0f)));
             float body = filled * SheetTop(ref at, Depth);
-            height = Math.Max(height, body + filled * Math.Min(0.14f * body, 0.7f * radius) * (0.2f + 1.2f * even) * (1f - 0.75f * at.Layered));
-            body *= 0.88f + 0.24f * even;
+            // (Broken up, a few of them stand high out of it and most of them low, and where the sheet is not closed yet no two bodies are as high: so it has steps, and its sides are no wall. Not fog, nor the thinnest of sheets.)
+            float breaks = Math.Min(Breaks, 1f) * Ease(0.04f, 0.09f, body / Depth), slab = filled * BodyTop(ref at, Depth), flat = Math.Min(0.14f * slab, 0.7f * radius) * (0.2f + 1.2f * even) * (1f - 0.75f * at.Layered);
+            float stood = Math.Max(height, slab + filled * flat);
+            height = Math.Max(height, body + filled * Mixed(Math.Min(0.14f * body, 0.7f * radius) * (0.2f + 1.2f * even) * (1f - 0.75f * at.Layered), Math.Min(0.34f * body, 0.9f * radius) * (0.1f + 1.7f * even * even) * (1f - 0.35f * at.Layered), breaks));
+            body *= Mixed(0.88f + 0.24f * even, Mixed(0.35f + 0.8f * even, 0.88f + 0.24f * even, closing), breaks);
+            slab *= 0.88f + 0.24f * even;
             if (kind == 0)
                 radius = Math.Max(radius, closed * filled * Spacing[0]);
             if (kind == 1)
@@ -506,12 +549,24 @@ namespace WeatherSurfaces
 
             float grows = Mixed(GrowsTo(cell.Age), (float)Math.Sqrt(Ends(cell.Age)), filled), widens = Mixed(WidensTo(cell.Age), Ends(cell.Age), filled);
             float there = 1f - Ease(0.6f, 1f, (cell.Way - foot).Length() * Radius / set.Reach[kind]);
-            cell.Height = height * grows * Mixed(0.4f, 1f, keep);
+            // (A tower that has spread out into an anvil stands up to it until late, and then sinks together: it sank under its anvil from three fifths of its life on, which was left hanging in the clear sky
+            // over it. Its rain and its lightning go by `grows`, below, as before.)
+            float stands = grows, capped = isLarge ? Sat(4f * Capped(own * Mixed(0.4f, 1f, keep), own, lid, room)) : 0f;      // (all the way under a faint anvil too)
+            if (capped > 0f)
+            {
+                stands = Mixed(grows, Mixed(StandsTo(cell.Age), (float)Math.Sqrt(Ends(cell.Age)), filled), capped);
+                widens = Mixed(widens, Mixed(StaysWide(cell.Age), Ends(cell.Age), filled), capped);
+            }
+
+            cell.Height = height * stands * Mixed(0.4f, 1f, keep);
             cell.Body = body * grows;
             float shown = widens * (float)Math.Sqrt(keep) * there;
             // (What would not show over the sheet is left out.)
-            cell.Radius = radius * shown * Mixed(1f, Ease(Mixed(0.02f, 0.2f, closing), Mixed(0.06f, 0.45f, closing), (height - body) / Math.Max(body, 1f)), filled * filled);
+            cell.Radius = radius * shown * Mixed(1f, Ease(Mixed(0.02f, 0.2f - 0.12f * breaks, closing), Mixed(0.06f, 0.45f - 0.2f * breaks, closing), (height - body) / Math.Max(body, 1f)), filled * filled);
+            // (And what would not have shown over one slab as high as the lid does not rain either: its rain is the deck's own, which the conditions tell. So the towers that the floor lets out bring no weather of their own.)
+            float rained = radius * shown * Mixed(1f, Ease(Mixed(0.02f, 0.2f, closing), Mixed(0.06f, 0.45f, closing), (stood - slab) / Math.Max(slab, 1f)), filled * filled);
             cell.Spread = spread * shown;
+            cell.Height = Math.Min(cell.Height, cell.Radius * Slimmest(own / Depth));
             cell.Even = (2f * even - 1f) * Ends(cell.Age);
             cell.Vigour = Sat(strength * 0.5f * (1f - Ease(0.55f, 0.9f, cell.Age))) * (1f - 0.7f * firm);
             cell.Ragged = Sat(Ease(0.6f, 0.95f, cell.Age) * (1f - filled) + 0.3f * at.Dry * (1f - filled));
@@ -522,22 +577,23 @@ namespace WeatherSurfaces
             // that is thrown through it on a fair day, where the air above is as good as settled, has none.
             float up = own * grows * Mixed(0.4f, 1f, keep);
             float rainsFrom = RainsFrom(at.Dry);
-            cell.Rain = Ease(rainsFrom, rainsFrom + RainsOver, up / Depth) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(cell.Radius / (0.1f * Depth));
-            cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * GoesOn(at.Unstable);
+            cell.Rain = Ease(rainsFrom, rainsFrom + RainsOver, up / Depth) * Ease(0.3f, 0.42f, cell.Age) * (1f - Ease(0.8f, 0.97f, cell.Age)) * Sat(rained / (0.1f * Depth));
+            cell.Charge = Sat((at.Base + up - Math.Max(at.Base, at.Freeze)) / (0.35f * Depth) - 0.2f) * Sat((up - 1.1f * lid) / (0.25f * Depth)) * Sat(1f + (at.Freeze - at.Base) / (0.3f * Depth)) * GoesOn(at.Unstable) * Flashes(cell.Age);
             cell.Charge *= cell.Charge;
             // (A large cell's anvil, and the one its patch's last cell left, go by the greatest height the tower gets to in its life: CellRule.Anvil.cs, after this.)
             cell.Lean = CloudLean(Conditions.Along(cell.Way, at.ShearE, at.ShearN), strength, own / Depth);
             cell.Rain = Math.Min(cell.Rain * Rains, 1f);
         }
 
-        // Shear is measured across the whole weather layer. A shallow puff
-        // cannot sustain the same tilt as a deep tower. Preserve gentle lean
-        // exactly, then roll off the excess along the wind. Use the mature
-        // climb so growth, anvil placement and precipitation share one axis.
+        // Shear is measured across the whole weather layer. A cloud feels only what lies between its own
+        // base and top, so a shallow puff leans a quarter as far as a deep tower. (By the whole of it nine
+        // heaps in ten leaned as far as they could already in the ordinary wind.) Preserve gentle lean
+        // exactly, then roll off the excess along the wind: 12 degrees at the most for a heap, 24 for a tower.
+        // Use the mature climb so growth, anvil placement and precipitation share one axis.
         internal static Vector3 CloudLean(Vector3 shear, float strength, float climb)
         {
-            Vector3 lean = shear * (0.35f / (12f * (float)Math.Sqrt(Math.Max(strength, 0.4f))));
-            float limit = Mixed(0.38f, 0.68f, Ease(0.08f, 0.75f, climb));
+            Vector3 lean = shear * (0.35f / 12f * Mixed(0.25f, 1f, Ease(0f, 0.8f, climb)) / (float)Math.Sqrt(Math.Max(strength, 0.7f)));
+            float limit = Mixed(0.22f, 0.45f, Ease(0.08f, 0.75f, climb));
             float start = 0.6f * limit;
             float slope2 = lean.LengthSquared();
             if (slope2 <= start * start) return lean;
@@ -556,6 +612,8 @@ namespace WeatherSurfaces
         // balls of cloud, where one bubble of rising air after another has come up and rolled out, and on those still smaller ones; and for a medium cell its part of a sheet.
         private static readonly int[] Ring = { 3, 4, 5 }, Outer = { 0, 4, 6 }, Second = { 9, 30, 44 }, Third = { 0, 40, 60 }, Sheet = { 0, 10, 0 }, Near = { 60, 282, 464 }, Sides = { 60, 162, 288 };     // (Sides: how many of the near ones lie on the columns; the rest lie on the second lot of balls.)
 
+        private const float LobeSlim = 5f;     // how many times as high as half its width a lobe of a sheet may stand
+
         /// <summary>How many domes a cell of a kind is made of at the most.</summary>
         public static int DomesOf(int kind) => 1 + Ring[kind] + Outer[kind] + Second[kind] + Third[kind] + Sheet[kind] + Near[kind];
 
@@ -566,7 +624,7 @@ namespace WeatherSurfaces
         }
 
         // The anvil joins this same column, including its off-centre origin.
-        private static Piece MainColumn(ref Cell cell, float tall, float first)
+        private Piece MainColumn(ref Cell cell, float tall, float first)
         {
             float high = 0.93f * tall;
             return new Piece
@@ -578,8 +636,8 @@ namespace WeatherSurfaces
             };
         }
 
-        private static float FilledHeight(ref Cell cell, float tall, float high)
-            => Mixed(high, Math.Max(high, cell.Body * 0.96f + 0.6f * (tall - cell.Body)), cell.Filled);
+        private float FilledHeight(ref Cell cell, float tall, float high)
+            => Mixed(high, Math.Max(high, Math.Min(cell.Body * 0.96f + 0.6f * (tall - cell.Body), tall)), cell.Filled);      // (never over the cell's own top, which its width may hold under the sheet's: Slimmest)
 
         /// <summary>The domes of a cell at one moment, always in the same order, so that two moments can be joined. `least`: no column narrower than this is made and `leastBall`: no ball (its Radius is left 0), since it could not be seen.</summary>
         public int Domes(ref Cell cell, float least, float leastBall, Dome[] into)
@@ -628,7 +686,7 @@ namespace WeatherSurfaces
 
                         // (None is a flat brim: each is at least nearly as high as it is wide, as long as that is not the whole cell.)
                         high = Math.Max(high, Math.Min(0.95f * wide, 0.7f * tall));
-                        high = FilledHeight(ref cell, tall, high);
+                        high = Math.Min(FilledHeight(ref cell, tall, high), Math.Max(high, 4f * wide));     // (nor a pole: a sheet raises it to twice as high as wide and no further)
                     }
                     made[n] = new Piece { X = x, Y = y, Wide = wide, High = high };
                     if (wide < Math.Max(n == 0 ? 0f : least, 5f))
@@ -724,7 +782,9 @@ namespace WeatherSurfaces
                     float turn = first + (k + 0.8f * a) * 0.69813f, off = k == 0 ? 0f : (0.5f + 0.16f * b) * cell.Spread;
                     x = off * (float)Math.Cos(turn); y = off * (float)Math.Sin(turn);
                     wide = (k == 0 ? 0.62f : 0.22f + 0.16f * c) * cell.Spread * cell.Filled;
-                    high = cell.Body * (0.9f + 0.14f * d);
+                    // (A cell that begins or ends in a sheet, or where the sheet closes over it, loses its spread long before its height: its lobes were left as needles, 1,800 m high and 80 m wide, wherever the
+                    // sheet round them had an edge, and so thin that the cloud's maps drew them as torn fins.)
+                    high = Math.Min(cell.Body * (0.9f + 0.14f * d), LobeSlim * wide);
                     if (wide < Math.Max(least, 5f))
                         continue;
                     wide *= Ease(least, 1.5f * least, wide);

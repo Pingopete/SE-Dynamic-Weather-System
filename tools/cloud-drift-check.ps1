@@ -1,10 +1,12 @@
-# CPU-only regression for a young dry storm that can travel rapidly upwind.
+# CPU-only regression for large clouds that travel rapidly upwind, or much faster than the wind that carries them.
 # Run in a fresh Windows PowerShell process with a staged -PluginDll.
-# Log the entire lifetime window, including zero-radius centres. The checks
-# cover both the unfiltered path and the intervals above the radius cutoff.
+# Every large cell within 60 km of the stormiest place is followed for five minutes, ten seconds at a time, as long as it lives.
+# (Until 22 December 2026 it followed one cell of this seed, a young dry storm that the climate since then does not grow.)
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot '..\bin\Debug\net48\Weather Surfaces.dll'),
-    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64'
+    [string]$GameBin = 'H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64',
+    # Six weathers and not one: at the stormiest place of a single weather it hangs on whether a front stands there. The build of 22 December 2026 that passed with the first of these failed with four of the other five.
+    [string[]]$Seeds = @('5638544561464412840', '1111111111111111', '987654321987654321', '4242424242424242424', '777777777777', '31415926535897932')
 )
 $ErrorActionPreference = 'Stop'
 $original = $env:APPDATA
@@ -23,13 +25,21 @@ try {
     # Follow WeatherMap.PaceCheck's made-up clock and planet. Select the
     # fourth seed directly so no earlier region or local settings are needed.
     $plugin.GetType('WeatherSurfaces.Sky').GetField('TestRadius').SetValue($null, [float]60000)
+    $allMoves = $allUpwind = 0; $twentieth = $hundredth = 0.0; $worst = 0.0
+    foreach ($one in $Seeds) {
     $null = $map.GetMethod('TurnBack', $static).Invoke($null, @())
     $plugin.GetType('WeatherSurfaces.WeatherState').GetField('SkySpeed').SetValue($null, [float]1)
+    # This one storm and its bounds were found under the plain full sky. With arms and broken tops another
+    # cell stands there: this one no longer drowns in the full sky as it goes, and can be seen all the way.
+    foreach ($name in 'ModelArms','ModelBreaks') {
+        $look = $plugin.GetType('WeatherSurfaces.WeatherState').GetField($name)
+        if ($look) { $look.SetValue($null, [float]0) }
+    }
     $null = $plugin.GetType('WeatherSurfaces.Resolved').GetMethod('Fresh').Invoke($null, @())
     $null = $plugin.GetType('WeatherSurfaces.Conditions').GetMethod('Clear').Invoke($null, @())
     $time = [Activator]::CreateInstance($map.GetNestedType('MadeUpTime', 'NonPublic'))
     $model = $map.GetMethod('Unbegun', $static).Invoke($null, @($time))
-    $seed = [uint64]::Parse('5638544561464412840')
+    $seed = [uint64]::Parse($one)
     $model.GetType().GetField('_seed', $instance).SetValue($model, $seed)
     $time.Seed = $seed
     $map.GetField('_now', $static).SetValue($null, $model)
@@ -49,89 +59,54 @@ try {
         if ($view.Seed -ne $seed) { throw 'Wrong seed' }
         $key = [uint32](($seed -bxor ($seed -shr 32)) -band [uint32]::MaxValue)
         $rule = [Activator]::CreateInstance($ruleType, @($view.LowGround, $view.Depth, $key, [float]1, [float]1))
+        $plain = $ruleType.GetMethod('Raining')
+        if ($plain.GetParameters().Count -eq 2) { $rule = $plain.Invoke($rule, @([float]1, [float]0)) }
     } finally { $view.Dispose() }
 
     # Find places the large cells first. The smaller two kinds cannot affect them.
-    $anchor = $ruleType.GetMethod('Lattice', $static).Invoke($null, @(31, $rule.Patches(2)))
-    $peak = $visible = $both = 0.0
-    $worst = $incomingAlong = $bothAlong = [double]::PositiveInfinity
-    $pairs = 0
-    $fastUpwind = 0
-    $previous = $null
-    Write-Output 'Step Round Age Radius Rain Wind Speed Along'
+    $last = @{}
+    $pairs = $upwind = 0
+    $peak = 0.0
+    $off = New-Object Collections.Generic.List[double]
     for ($i = 1; $i -le 87; $i++) {
         $null = $advance.Invoke($model, @([double]10))
-        if ($i -lt 55) { continue }
+        if ($i -lt 57) { continue }
         $view = $take.Invoke($null, @())
         try { $field.Make($view, $view.Clock) } finally { $view.Dispose() }
         $rule.Find($field, $centre, [float[]]@(0, 0, 60000), $area)
-        $rule.Find($field, $anchor, [float[]]@(0, 0, 100), $local)
-        $n = 0
-        while ($n -lt $area.Count[2] -and $area.Cells[2][$n].Patch -ne 31) { $n++ }
-        if ($n -eq $area.Count[2] -or $local.Count[2] -ne 1) { throw "Missing patch at $i" }
-        $cell = $area.Cells[2][$n]
-        $check = $local.Cells[2][0]
-        if ($check.Patch -ne 31 -or $check.Draw -ne $cell.Draw -or $cell.Way -ne $check.Way) {
-            throw "Centre depends on camera or reach at $i"
-        }
-        $round = if ($i -lt 58) { 5 } else { 6 }
-        if ($cell.Round -ne $round -or !($cell.Radius -ge 0) -or !($cell.Age -ge 0 -and $cell.Age -lt 1)) {
-            throw "Unexpected lifetime or shape at $i"
-        }
-        $draw = if ($round -eq 5) { 1501096002 } else { 2513736260L }
-        if ($cell.Draw -ne $draw -or !($cell.Rain -ge 0 -and $cell.Rain -lt 0.1)) {
-            throw "Expected the original dry patch at $i"
-        }
-        $wind = $field.Wind($cell.Way)
-        $rate = 'handover'
-        if ($previous) {
-            $dt = $field.Clock - $clock
-            if (!($dt -gt 9 -and $dt -lt 11)) { throw "Unexpected elapsed time at $i" }
-        }
-        if ($i -eq 58 -and !($clock -lt $cell.Born -and $cell.Born -le $field.Clock)) {
-            throw "Handover outside the expected interval"
-        }
-        if ($previous -and $cell.Round -eq $previous.Round) {
-            if ($cell.Age -le $previous.Age -or $cell.Draw -ne $previous.Draw -or $cell.Born -ne $previous.Born) {
-                throw "Unexpected change within the same lifetime at $i"
-            }
-            $velocity = ($cell.Way - $previous.Way) * [float]($field.LowGround / $dt)
+        $now = @{}
+        $dt = $field.Clock - $clock
+        for ($n = 0; $n -lt $area.Count[2]; $n++) {
+            $cell = $area.Cells[2][$n]
+            if ($cell.Radius -lt 200) { continue }
+            $now[$cell.Patch] = $cell
+            $was = $last[$cell.Patch]
+            if (-not $was -or $was.Round -ne $cell.Round -or $was.Born -ne $cell.Born) { continue }
+            if (!($dt -gt 9 -and $dt -lt 11) -or $cell.Age -le $was.Age) { throw "Unexpected time or age at $i" }
+            $velocity = ($cell.Way - $was.Way) * [float]($field.LowGround / $dt)
+            $wind = $field.Wind($cell.Way)
             $speed = [double]$velocity.Length()
             $along = [VRageMath.Vector3]::Dot($velocity, $wind) / [Math]::Max(1e-6, [double]$wind.Length())
-            if ([double]::IsInfinity($speed) -or !([Math]::Abs($along) -le $speed + 0.001)) { throw "Invalid movement at $i" }
-            $rate = '{0:F3} {1:F3}' -f $speed, $along
-            if ($round -eq 6) {
-                $pairs++
-                $peak = [Math]::Max($peak, $speed)
-                $worst = [Math]::Min($worst, $along)
-                if ($cell.Radius -ge 200) {
-                    if ($along -lt -2 * $wind.Length()) { $fastUpwind++ }
-                    $visible = [Math]::Max($visible, $speed)
-                    $incomingAlong = [Math]::Min($incomingAlong, $along)
-                    if ($previous.Radius -ge 200) {
-                        $both = [Math]::Max($both, $speed)
-                        $bothAlong = [Math]::Min($bothAlong, $along)
-                    }
-                }
-            }
+            if ([double]::IsNaN($speed) -or [double]::IsInfinity($speed)) { throw "Invalid movement at $i" }
+            $pairs++
+            $peak = [Math]::Max($peak, $speed)
+            $off.Add([double]($velocity - $wind).Length())
+            if ($along -lt -1 - 2 * $wind.Length()) { $upwind++ }
         }
-        if ($i -ge 56) {
-            Write-Output ('{0} {1} {2:F5} {3:F3} {4:F3} {5:F3} {6}' -f $i, $round, $cell.Age, $cell.Radius, $cell.Rain, $wind.Length(), $rate)
-        }
-        $previous = $cell
+        $last = $now
         $clock = $field.Clock
     }
-    Write-Output ('Round 6 peaks in m/s, all {0:F3}, incoming >=200 m {1:F3}, both >=200 m {2:F3}, minimum along {3:F3}' -f $peak, $visible, $both, $worst)
-    Write-Output ('Minimum component along point wind in m/s, incoming >=200 m {0:F3}, both >=200 m {1:F3}' -f $incomingAlong, $bothAlong)
-    if ($pairs -ne 29) { throw "Missing same-lifetime intervals" }
-    if ($both -le 0) { throw 'No moving pair with both radii at least 200 m' }
-    Write-Output "Incoming radius >=200 m with upwind component over twice point wind, $fastUpwind of $pairs unfiltered intervals"
-    # Former peaks 172.6 / 135.1 / 119.8 m/s. The wider storm footprint
-    # gives 40.4 / 38.9 / 37.3 here. These bounds apply only to this seed.
-    if ($fastUpwind -or $peak -gt 45 -or $visible -gt 42 -or $both -gt 41 -or
-        $worst -lt -42 -or $incomingAlong -lt -16 -or $bothAlong -lt -16) {
-        throw 'Dry motion regressed'
+    $off.Sort()
+    $at = { param($share) $off[[int][Math]::Floor($share * ($off.Count - 1))] }
+    $text = 'Large cells followed: {0} moves of 10 s. Off the wind in m/s: the middling one {1:F1}, 1 in 20 over {2:F1}, 1 in 100 over {3:F1}, the most {4:F1}. Fastest {5:F1}; more than twice the wind against the wind: {6}'
+    if ($pairs -lt 500) { throw "Only $pairs moves seen" }
+    Write-Output ($text -f $pairs, (& $at 0.5), (& $at 0.95), (& $at 0.99), (& $at 1), $peak, $upwind)
+    $allMoves += $pairs; $allUpwind += $upwind; $twentieth += (& $at 0.95) / $Seeds.Count; $hundredth += (& $at 0.99) / $Seeds.Count; $worst = [Math]::Max($worst, (& $at 1))
     }
+    Write-Output ('All {0} weathers: 1 in 20 over {1:F1} and 1 in 100 over {2:F1} on the mean, the most {3:F1}, against the wind {4} of {5} moves' -f $Seeds.Count, $twentieth, $hundredth, $worst, $allUpwind, $allMoves)
+    # Measured over the six on 22 December: 10.2, 16.7, 42.8 and 30 of 11,968 before the sky between heaps opened. The most of all is one move of one cloud and says little: two builds alike but for two numbers gave 23.8 and 46.7. So the
+    # 1 in 100 is what counts, and the most only stops what is absurd (a trial with patches of air drawn by lot had 117.5).
+    if ($twentieth -gt 11 -or $hundredth -gt 19 -or $worst -gt 60 -or $allUpwind -gt 0.004 * $allMoves) { throw 'Clouds leave the wind that carries them' }
     Write-Output 'CLOUD DRIFT CHECK PASSED'
 } finally {
     $env:APPDATA = $original

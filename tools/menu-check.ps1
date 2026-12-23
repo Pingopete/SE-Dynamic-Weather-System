@@ -217,6 +217,8 @@ public static class WsMenuCheck
         build.Switch(on);
         FieldInfo mode = build.T("WeatherState").GetField("CloudDrawNew", All);
         if (mode != null) mode.SetValue(null, nearAndFar);
+        FieldInfo weather = build.T("WeatherState").GetField("ModelNew", All);        // (a reference of the evening of 22 December, when the weather there is now was on trial: with it on)
+        if (weather != null) weather.SetValue(null, true);
         var pages = new List<Page>();
         for (int n = 0; n < Pages.GetLength(0); n++)
         {

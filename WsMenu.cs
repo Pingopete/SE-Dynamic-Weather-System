@@ -723,47 +723,51 @@ namespace WeatherSurfaces
             AddSection(ref y, "The weather now");
             AddWeatherNow(ref y);
 
-            // The controls. Each multiplies one thing the weather does by itself, and its help says what is to be seen of it. (The numbers in them are of the game's 60 km planets, measured: tools\controls-check.ps1.)
+            // The controls. At 1 the weather is the planet's own. Each multiplies one thing the weather does by itself; ten of them go from the least to the most that still looks right (SettingCurve). (The numbers in the hints are of the game's 60 km planets, measured: tools\controls-check.ps1.)
             AddSubtitle(ref y, "The weather as a whole");
             AddSlider(ref y, "Moisture (x)", 0f, 3f, 2, () => WeatherState.ModelMoisture, v => WeatherState.ModelMoisture = v, 1f, null,
-                "Moisture feeds clouds, precipitation and local mist. Clear air stays the same.");
+                "How much water the air holds.\n0: dry, half the sky clear and little rain. 3: grey and wet nearly everywhere.");
             AddSlider(ref y, "Rain and snow (x)", 0f, 3f, 2, () => WeatherState.ModelRain, v => WeatherState.ModelRain = v, 1f, null,
-                "How hard it falls from the same clouds.");
+                "How hard it falls from the same clouds.\n0: nothing falls. 3: twice as hard, and as that dries the air, fewer thunderstorms.");
             AddSlider(ref y, "Wind (x)", 0f, 3f, 2, () => WeatherState.ModelWind, v => WeatherState.ModelWind = v, 1f, null,
-                "How hard it blows, low and high.");
-            Marked(SliderMarks.Wind);
+                "How hard it blows, low and high.\n0: a third of the planet's own wind, and hardly any long rain. 3: nearly twice its own, and more rain in the lows.");
+            Marked(SliderMarks.Wind, nameof(WeatherState.ModelWind));
             AddSlider(ref y, "Warmth (x)", 0f, 3f, 2, () => WeatherState.ModelHeat, v => WeatherState.ModelHeat = v, 1f, null,
-                "Increases solar heating. With low moisture, stronger heating can leave warm regions too dry for storms.");
+                "How much the sun warms the land.\n0: a cold planet with snow, few lows and next to no thunderstorms. 3: a hot one with more showers, storms and lows.");
             AddSlider(ref y, "High cloud (x)", 0f, 3f, 2, () => WeatherState.ModelHigh, v => WeatherState.ModelHigh = v, 1f, null,
-                "Sets how much background cirrus forms. Adjust its fibres under Clouds, High clouds.");
+                "How much thin ice cloud there is high up, by itself and round storms and lows. 0: none.\nIts fibres are under Clouds, High clouds.");
             AddSlider(ref y, "Dust storms (x)", 0f, 3f, 2, () => WeatherState.ModelDust, v => WeatherState.ModelDust = v, 1f, null,
-                "Dust lifted from dry ground. Below 1, storms also need stronger gusts. Humid, sheltered valleys lift less dust.");
+                "Dust lifted from dry ground by strong wind.\n0: none. Under 1/2 it takes stronger gusts as well. Damp, sheltered valleys lift less.");
             AddSlider(ref y, "Planet spin (x)", 0f, 3f, 2, () => WeatherState.ModelSpin, v => WeatherState.ModelSpin = v, 1f, null,
-                "Bends wind into belts and lows. Mild.");
+                "How strongly the planet's turning bends the wind into belts and round lows.\n0: half its own. 3: two and a half times. A mild change.");
 
             AddSubtitle(ref y, "Heaps, showers and thunderstorms");
             AddSlider(ref y, "Heaps and showers (x)", 0f, 3f, 2, () => WeatherState.ModelRising, v => WeatherState.ModelRising = v, 1f, null,
-                "Rising air over warm ground. 0: flat sheets only.");
+                "How strongly the air rises over warm ground.\n0: flat sheets and hardly a shower. 3: more and larger showers, all day. For lightning use Thunderstorms.");
             AddSlider(ref y, "Thunderstorms (x)", 0f, 3f, 2, () => WeatherState.ModelInstability, v => WeatherState.ModelInstability = v, 1f, null,
-                "How readily heaps grow into storms.");
+                "How cold the air above is, and so how many tall heaps become thunderstorms with an anvil. Most in hot, wet country, some along the fronts of lows, some at night.\n0: none at all. 3: many more.");
             AddSlider(ref y, "Lid on heaps (x)", 0f, 3f, 2, () => WeatherState.ModelLid, v => WeatherState.ModelLid = v, 1f, null,
-                "Warm air that keeps heaps low. 0: heaps at any hour.");
+                "Warm air above that heaps must break through.\n0: weak, more showers and thunderstorms. 3: strong, heaps stay small and fewer break through.");
             AddSlider(ref y, "Cloud size (x)", 0.25f, 3f, 2, () => WeatherState.WxCellSize, v => WeatherState.WxCellSize = v, 1f, null,
-                "How far apart heaps stand, so how big.");
+                "How far apart heaps and storms stand, and so how big they are.\nLowest: half as big, many small ones. 3: over half as big again, fewer.");
             AddSlider(ref y, "Cloud life (x)", 0.1f, 4f, 2, () => WeatherState.WxCellLife, v => WeatherState.WxCellLife = v, 1f, null,
-                "How long each cloud lives.");
-            Marked(SliderMarks.CellLife);
+                "How long each cloud lives.\nLowest: a third as long, the sky changes fast. 4: nearly twice as long.");
+            Marked(SliderMarks.CellLife, nameof(WeatherState.WxCellLife));
 
             AddSubtitle(ref y, "Lows, the great storms");
             AddSlider(ref y, "Lows (x)", 0f, 3f, 2, () => WeatherState.ModelLowsLikely, v => WeatherState.ModelLowsLikely = v, 1f, null,
-                "How many great storms there are.");
-            Marked(SliderMarks.LowsLikely);
+                "How many lows there are: wide grey cloud with hours of rain or snow.\n0: none. 3: a third more, for they share the same warmth and water.");
+            Marked(SliderMarks.LowsLikely, nameof(WeatherState.ModelLowsLikely));
             AddSlider(ref y, "Low size (x)", 0f, 3f, 2, () => WeatherState.ModelLowsSize, v => WeatherState.ModelLowsSize = v, 1f, null,
-                "How wide each great storm is.");
-            Marked(SliderMarks.LowsSize);
+                "How wide each low and its rain is.\n0: less than half as wide. 3: over twice as wide, and fewer.");
+            Marked(SliderMarks.LowsSize, nameof(WeatherState.ModelLowsSize));
             AddSlider(ref y, "Low strength (x)", 0f, 3f, 2, () => WeatherState.ModelLowsStrength, v => WeatherState.ModelLowsStrength = v, 1f, null,
-                "Stronger lows drive faster winds and can favour storms along fronts, even over cold terrain.");
-            Marked(SliderMarks.LowsStrength);
+                "How deep each low is: the wind round it and the rain along its fronts.\n0: a third as strong. 3: over twice as strong.");
+            Marked(SliderMarks.LowsStrength, nameof(WeatherState.ModelLowsStrength));
+            AddSlider(ref y, "Spiral arms (x)", 0f, 2f, 2, () => WeatherState.ModelArms, v => WeatherState.ModelArms = v, 1f, null,
+                "Winds the cloud of each low into arms that trail the way it turns, with gaps between them and a clearer middle. The rain stays under closed cloud. Over 1: plainer arms, but shorter spells of overcast. 0: no arms.");
+            AddSlider(ref y, "Broken tops (x)", 0f, 2f, 2, () => WeatherState.ModelBreaks, v => WeatherState.ModelBreaks = v, 1f, null,
+                "Breaks the top and sides of overcast into towers, turrets and steps, in lows and everywhere else. The underside stays whole. 0: one smooth slab.");
 
             AddSection(ref y, "Planet weather model");
             AddToggle(ref y, "Weather", () => WeatherState.SkyModel, v => WeatherState.SkyModel = v,
@@ -773,7 +777,7 @@ namespace WeatherSurfaces
             AddRatioSlider(ref y, "Time speed (x)", 2000f, () => WeatherState.SkySpeed, v => WeatherState.SkySpeed = v, 1f,
                 "How fast the weather runs. 1: real pace. 0: stopped.");
             AddSlider(ref y, "Weather depth (x)", 0f, 2f, 2, () => WeatherState.WeatherDepth, v => WeatherState.WeatherDepth = v, 1f, null,
-                "How deep the weather is, against the planet's.");
+                "How deep the weather is: how high towers stand and how far apart clouds are.\n0: a little over half of what suits the planet, more and smaller storms. 2: nearly half as deep again, fewer and larger ones.");
             AddUsed(y - SliderRow, () => "in all x" + Resolved.Now.Planet.AirDepth.ToString("0.##", CultureInfo.InvariantCulture));
 
             y += 0.004f;
@@ -802,6 +806,8 @@ namespace WeatherSurfaces
             AddSection(ref y, "Light in the cloud");
             AddSlider(ref y, "Cloud thickness (x)", 0.1f, 4f, 2, () => WeatherState.WxCloudSolid, v => WeatherState.WxCloudSolid = v, 1f, null,
                 "How dark cloud gets inside. Higher: darker underneath.");
+            AddSlider(ref y, "High cloud thickness (x)", 0.1f, 4f, 2, () => WeatherState.WxHighSolid, v => WeatherState.WxHighSolid = v, 1f, null,
+                "How much light the ice cloud high up holds back: cirrus and anvils, on top of Cloud thickness.\nLow: a thin veil. High: a white sheet. How much of the sky it covers is High cloud, under GLOBAL.");
             AddSlider(ref y, "Cloud brightness (x)", 0f, 4f, 2, () => WeatherState.WxCloudBright, v => WeatherState.WxCloudBright = v, 0.88f, null,
                 "How bright cloud is. 1: as a white wall.");
         }
@@ -1815,7 +1821,11 @@ namespace WeatherSurfaces
         }
 
         // Puts the marks of where its outcomes land on the slider that was added last.
-        private void Marked(SliderMarks marks) => _sliders[_sliders.Count - 1].Marks = marks;
+        private void Marked(SliderMarks marks, string field)
+        {
+            _sliders[_sliders.Count - 1].Marks = marks;
+            _sliders[_sliders.Count - 1].Curve = Settings.CurveOf(field);
+        }
 
         // What a setting comes to on this planet, at the right end of the slider's row at `y`.
         private void AddUsed(float y, Func<string> text)
@@ -2057,6 +2067,7 @@ namespace WeatherSurfaces
 
             /// <summary>The thin marks beside the slider's handle (see SliderMarks).</summary>
             public SliderMarks Marks { set => _slider.Marks = value; }
+            public SettingCurve Curve { set => _slider.Curve = value; }
 
             public SliderBinding(WsSlider slider, MyGuiControlLabel valueLabel, int decimals, Func<float> get, Action<float> set, float defaultValue, Func<bool> locked)
             {
@@ -2173,6 +2184,9 @@ namespace WeatherSurfaces
 
             /// <summary>Where what the slider sets comes out, drawn as thin marks on both sides of the handle. Null: no marks.</summary>
             public SliderMarks Marks;
+
+            /// <summary>The curve the slider's value works by, for where its marks stand. Null: none.</summary>
+            public SettingCurve Curve;
             private static readonly Color InnerMarkColor = new Color(190, 222, 236, 200);
             private static readonly Color OuterMarkColor = new Color(160, 195, 210, 120);
 
@@ -2265,7 +2279,7 @@ namespace WeatherSurfaces
                     MyGuiManager.DrawRectangle(new Vector2(topLeft.X, trackY), new Vector2(fillW, trackH), ApplyAlpha(Locked ? LockedFillColor : FillColor, transitionAlpha));
 
                 // (Under the handle, so that one right beneath it is hidden by it.)
-                if (Marks != null && Marks.At(Value, out float outerLow, out float innerLow, out float innerHigh, out float outerHigh))
+                if (Marks != null && Marks.OnSlider(Value, Curve, out float outerLow, out float innerLow, out float innerHigh, out float outerHigh))
                 {
                     DrawMark(outerLow, 0.0056f, OuterMarkColor, topLeft.X, midY, transitionAlpha);
                     DrawMark(outerHigh, 0.0056f, OuterMarkColor, topLeft.X, midY, transitionAlpha);

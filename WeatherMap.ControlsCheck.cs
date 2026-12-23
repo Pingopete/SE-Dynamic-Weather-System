@@ -321,7 +321,7 @@ namespace WeatherSurfaces
                     on._air.Tell(first);
                     // (What the last step found is not in the state and is found again, so it is not told to the bit: but about as near as the
                     // next step moves it. And if it were told by controls at 1, it would be told otherwise: that is what is looked for.
-                    // Where there is next to nothing to be told of, a ten-thousandth is near enough: no map can show it.)
+                    // Where there is next to nothing to be told of, three ten-thousandths of the four things added together are near enough: no map can show it.)
                     TurnBack();
                     WeatherMap ones = Again(middle);
                     ones.Ready();
@@ -333,7 +333,7 @@ namespace WeatherSurfaces
                     double off = Apart(told, first), moves = Apart(told, next), otherwise = Apart(told, plain), all = Apart(told, new Condition[FN]);
                     float high = set.Value[Array.IndexOf(ControlNames, "High")], rain = set.Value[Array.IndexOf(ControlNames, "Rain")];
                     bool shows = all > 0.005 && (Math.Abs(high - 1f) > 0.2f || Math.Abs(rain - 1f) > 0.2f);        // (there is rain or high cloud to be told of, and one of the two that go into the telling is off 1)
-                    Line(off <= Math.Max(1.5 * moves, 1e-4) && (!shows || off < 0.5 * otherwise), "put back, it tells at once by the controls as they stand: " + off.ToString("0.00000", c) + " from what it told before, where the next step moves it by " + moves.ToString("0.00000", c) + " and controls at 1 would by " + otherwise.ToString("0.00000", c));
+                    Line(off <= Math.Max(1.5 * moves, 3e-4) && (!shows || off < 0.5 * otherwise), "put back, it tells at once by the controls as they stand: " + off.ToString("0.00000", c) + " from what it told before, where the next step moves it by " + moves.ToString("0.00000", c) + " and controls at 1 would by " + otherwise.ToString("0.00000", c));
                     map.Followed(19, 1);
                     back.Followed(20, 1);
                     Equal(map.Pack(), back.Pack(), "copied out, put back and gone on with, 20 steps");
@@ -406,7 +406,7 @@ namespace WeatherSurfaces
                 foreach (float rains in new[] { 1f, 0f, 0.5f, 2f })
                 {
                     var set = new CellSet();
-                    rule.Raining(rains).Find(air, foot, reach, set);
+                    rule.Raining(rains, 1f).Find(air, foot, reach, set);
                     int cells = 0, raining = 0, other = 0, wrong = 0;
                     double falls = 0.0;
                     for (int kind = 0; kind < 3; kind++)

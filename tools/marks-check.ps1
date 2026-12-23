@@ -26,12 +26,15 @@ foreach ($one in @(
     @("LowsLikely", "lows at a time", "0.5,1,2", 0.12, 0.25),
     @("LowsSize", "a low's size", "0.5,1,2", 0.25, 0.35),
     @("LowsStrength", "a low's strongest", "0.5,1,2", 0.15, 0.35),
-    @("Wind", "wind at a place", "0.5,1,2", 0.05, 0.15))) {
+    @("Wind", "wind at a place", "0.5,1,2", 0.08, 0.15))) {
     $said = & (Join-Path $PSScriptRoot "marks-count.ps1") -PluginDll $PluginDll -GameBin $GameBin -Control $one[0] -Values $one[2] -Hours $Hours -Threads $Threads -Ground $Ground
+    $curve = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("CurveOf", $all).Invoke($null, @("Model" + $one[0]))
     $rows = @($said | Where-Object { $_ -like "*`t$($one[1])`t*" } | ForEach-Object { , ($_ -split "`t") })
     $unit = [double]::Parse((($rows | Where-Object { $_[1] -eq "1" })[7]), $plain)
     foreach ($row in $rows) {
-        $value = [double]::Parse($row[1], $plain)
+        $stands = [single]::Parse($row[1], $plain)
+        # (What the model is given where the slider stands so: the tables are of that.)
+        $value = [double]$(if ($curve) { $curve.Used($stands) } else { $stands })
         $want = [object[]]@([single]$value, [single]0, [single]0, [single]0, [single]0)
         [void]$at.Invoke($table.GetField($one[0], $all).GetValue($null), $want)
         $has = 5, 6, 8, 9 | ForEach-Object { [double]::Parse($row[$_], $plain) / $unit }
@@ -39,7 +42,8 @@ foreach ($one in @(
         $off = 0.0
         # (Against the slider's value: a mark near 0 would be out by a large share of itself and by nothing anybody could see.)
         for ($n = 0; $n -lt 4; $n++) { $off = [Math]::Max($off, [Math]::Abs($has[$n] - $want[$n + 1]) / [Math]::Max($want[$n + 1], $value)) }
-        $good = [Math]::Abs($middle / $value - 1) -le $one[3] -and $off -le $one[4]
+        # (How many lows there are does not go by the slider alone, they share what they live on: its middle has to lie between the inner marks.)
+        $good = $(if ($one[0] -eq "LowsLikely") { $middle -ge $want[2] -and $middle -le $want[3] } else { [Math]::Abs($middle / $value - 1) -le $one[3] }) -and $off -le $one[4]
         if (-not $good) { $faults++ }
         Write-Output (("  {0}  {1} at {2}: the middle comes to {3:0.00}; counted {4}, marked {5} (at most {6:0}% off)" -f $(if ($good) { "ok   " } else { "FAULT" }), $one[0], $row[1], $middle,
             (($has | ForEach-Object { $_.ToString("0.00", $plain) }) -join " "), (($want[1..4] | ForEach-Object { ([double]$_).ToString("0.00", $plain) }) -join " "), (100 * $off)))

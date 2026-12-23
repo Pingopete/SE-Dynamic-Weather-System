@@ -31,7 +31,7 @@ namespace WeatherSurfaces
 
         public float Low;               // 0 to 1: how much of the sky low cloud fills
         public float Layered;           // 0 to 1: how much of that cloud comes of slow broad lift (0 separate heaps, 1 one even deep deck)
-        public float Deck;              // metres: how deep the layered part stands over its base
+        public float Deck;              // metres: how high the even sheet that closes a full sky stands over its base (a floor: the cells stand on it. CellRule.SheetTop)
         public float Open;              // -1 to 1: closed cells (overcast with thin clear lines) to open cells (clear with rings of cloud)
 
         public float Rising;            // the strength of rising air: sun-heated ground, fronts, slopes, the outflow of near storms
@@ -589,6 +589,9 @@ namespace WeatherSurfaces
             return Publish(made, Stopwatch.GetTimestamp());
         }
 
+        /// <summary>One of somebody's own, which is never given out: filled as often as is wanted, and put in order with Finish.</summary>
+        internal static Conditions Own() => new Conditions(new Condition[Count]);
+
         // What is done to one before it is given out.
         internal void InOrder()
         {
@@ -850,8 +853,7 @@ namespace WeatherSurfaces
                 {
                     Condition* one = start + x;
                     floor = Math.Min(floor, one->Base);
-                    // PSFloor uses a convex mix of these two thicknesses.
-                    sheet = Math.Max(sheet, Math.Max(0.86f * (one->Lid - one->Base), 0.88f * one->Deck));
+                    sheet = Math.Max(sheet, one->Deck);
                     ceiling = Math.Max(ceiling, Math.Max(one->Top, Math.Max(one->Base + one->Deck, one->HighBase + one->HighDeep)));
                 }
 
@@ -863,6 +865,114 @@ namespace WeatherSurfaces
             _rowBroken[y] = broken;
             _rowHeld[y] = held;
             _rowFirst[y] = first;
+        }
+
+        // How many cells to either side make up the width of one at the equator in this row (none: 0); at the last row before a pole, all of them (-1).
+        internal static int EvenedOver(int y)
+        {
+            return y == 0 || y == Tall - 1 ? -1 : Math.Min((int)(0.5f / Math.Max(CosLat[y], 0.002f)), Wide / 2 - 1);
+        }
+
+        // The same for a few cells that stand in no map, for the storms' own work (CellField.Storms.cs): held to what each number can be,
+        internal static void Hold(Condition[] cells, int count)
+        {
+            fixed (Condition* start = cells)
+            {
+                float* one = (float*)start;
+                for (int at = 0; at < count; at++, one += Condition.Numbers)
+                    for (int n = 0; n < Condition.Numbers; n++)
+                        one[n] = HeldTo(one[n], n);
+            }
+        }
+
+        private static float HeldTo(float value, int n)
+        {
+            float least = Least[n], most = Most[n];
+            return value >= least && value <= most ? value : float.IsPositiveInfinity(value) ? most : float.IsNaN(value) || float.IsInfinity(value) ? Math.Max(least, Math.Min(0f, most)) : value < least ? least : most;
+        }
+
+        // one of them evened out towards the poles (its winds are left out: WindRow has them),
+        internal static void EvenOne(Condition[] cells, int[] slots, int place, out Condition into)
+        {
+            int y = place / Wide, x = place - y * Wide, reach = EvenedOver(y);
+            if (reach == 0)
+            {
+                into = cells[slots[place]];
+                return;
+            }
+
+            double* sum = stackalloc double[Condition.Numbers];
+            for (int n = 0; n < Condition.Numbers; n++)
+                sum[n] = 0.0;
+            int from = reach < 0 ? 0 : x - reach, many = reach < 0 ? Wide : 2 * reach + 1;
+            fixed (Condition* start = cells, to = &into)
+            {
+                for (int i = from; i < from + many; i++)
+                {
+                    float* one = (float*)(start + slots[y * Wide + (i & (Wide - 1))]);
+                    for (int n = 0; n < Condition.Numbers; n++)
+                        sum[n] += one[n];
+                }
+
+                float share = 1f / many;
+                for (int n = 0; n < Condition.Numbers; n++)
+                    ((float*)to)[n] = (float)(sum[n] * share);
+            }
+        }
+
+        // and of a whole row the rising air and the wind at cloud height, the wind as a way in the world. (`spare`: room for three rows.)
+        internal static void WindRow(int y, float* rises, float* windE, float* windN, float* rise, float* airs, float* spare)
+        {
+            const int Up = 8;
+            float* e = spare + Wide, north = e + Wide;
+            for (int x = 0; x < Wide; x++)
+            {
+                rise[x] = HeldTo(rises[x], Up);
+                e[x] = HeldTo(windE[x], Condition.FirstWind);
+                north[x] = HeldTo(windN[x], Condition.FirstWind + 1);
+            }
+
+            int reach = EvenedOver(y);
+            if (reach != 0)
+            {
+                bool whole = reach < 0;
+                int cells = whole ? Wide : 2 * reach + 1;
+                double sum = 0.0, a = 0.0, b = 0.0, c = 0.0, cos = CosLat[y], sin = SinLat[y];
+                void Add(int x, double sign)
+                {
+                    double east = sign * e[x], up = sign * north[x];
+                    sum += sign * rise[x];
+                    a += -SinLon[x] * east - SinLat[y] * CosLon[x] * up;
+                    b += CosLat[y] * up;
+                    c += CosLon[x] * east - SinLat[y] * SinLon[x] * up;
+                }
+
+                for (int i = 0; i < cells; i++)
+                    Add(whole ? i : (i - reach + Wide) & (Wide - 1), 1.0);
+                float share = 1f / cells;
+                for (int x = 0; x < Wide; x++)
+                {
+                    spare[x] = (float)(sum * share);
+                    float east = (float)((-SinLon[x] * a + CosLon[x] * c) * share), up = (float)((-sin * CosLon[x] * a + cos * b - sin * SinLon[x] * c) * share);
+                    Vector3 wind = Along(Way(x, y), east, up);
+                    airs[x * 3] = wind.X; airs[x * 3 + 1] = wind.Y; airs[x * 3 + 2] = wind.Z;
+                    if (!whole)
+                    {
+                        Add((x + reach + 1) & (Wide - 1), 1.0);
+                        Add((x - reach + Wide) & (Wide - 1), -1.0);
+                    }
+                }
+
+                for (int x = 0; x < Wide; x++)
+                    rise[x] = spare[x];
+                return;
+            }
+
+            for (int x = 0; x < Wide; x++)
+            {
+                Vector3 wind = Along(Way(x, y), e[x], north[x]);
+                airs[x * 3] = wind.X; airs[x * 3 + 1] = wind.Y; airs[x * 3 + 2] = wind.Z;
+            }
         }
 
         private static readonly float[] Least = Array.ConvertAll(ConditionField.All, f => f.Least), Most = Array.ConvertAll(ConditionField.All, f => f.Most);

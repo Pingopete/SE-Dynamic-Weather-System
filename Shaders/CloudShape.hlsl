@@ -36,7 +36,7 @@ cbuffer CloudNest : register(b5)
     float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: what each look has of its own (sheet: how much of its swells its underside has; ragged: so many times as wide as high); w: opacity
     float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; z: reserved; w: how wide a cell of the picture is a metre away, metres
     float4 nestU[NestMost];         // xy per square: how much further the high sheet has gone than the low cloud, metres east and north; [0].zw: start and end of the far cloud fade, metres
-    float4 nestV;                   // for the high sheet's fibres: x, y: seconds since each copy of their noise was in its place; z: how much of the second; w: free
+    float4 nestV;                   // for the high sheet's fibres: x, y: seconds since each copy of their noise was in its place; z: how much of the second; w: reserved
     float4 cirrusLook, anvilLook;  // large and fine scales in metres, strength, length in metres
     float4 highSoft;               // softness of cirrus, anvils, then corresponding widths in metres
 };
@@ -246,7 +246,9 @@ float EdgeSeen(float away, float width) { return saturate(2.0 - away / (width * 
 void LooksAt(Place a, out float looks[EdgeLooks])
 {
     float ice = smoothstep(0.10, 0.30, (a.z - a.floor1.z) / nestH.x), left = 1.0 - ice;
-    float even = left * saturate(a.floor0.w * (1.0 - smoothstep(0.2, 0.5, a.what.y)));
+    // (The even sheet is a floor: what stands on it is a heap or a tower like any other, and has their edges.)
+    float stands = smoothstep(1.05, 1.6, a.z / max(a.floor0.y, 0.02 * nestH.x));
+    float even = left * saturate(a.floor0.w * (1.0 - smoothstep(0.2, 0.5, a.what.y)) * (1.0 - stands));
     left -= even;
     // (Never all of a look: a cloud that falls to scraps stands beside one that does not, and they are of one stuff.)
     // Only an ageing cell supplies decay. An empty texel at a live cloud's edge

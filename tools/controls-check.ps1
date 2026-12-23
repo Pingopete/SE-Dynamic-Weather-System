@@ -92,48 +92,59 @@ function Show-Lines([string]$text) {
 # it is or (x) as so many times what it is with every control at 1. (shower% and thunder% are the share of the ground they are over at
 # any moment, showers wherever their rain is seen, also its thin edge, so they move less with a control than where they pour; steady%,
 # drizzle% and fog% the share that has them; falls: how hard it rains or snows, the mean over the planet.)
+# (Set anew on 23 December 2026 for the one weather there is now, from what it does on EarthLike's ground in this check's own ten hours; a slider with SettingCurve in the menu is set where the menu sets it.)
 $promises = @{}
 foreach ($row in @'
-none 1 | clear% 15 24; degrees 10 14; lows 21 30; most 22 37
-Moisture 0 | clear% 99.9 100; cloud 0 0.001; falls 0 0.0001
-Moisture 0.5 | clear% 90 100; falls 0 0.1x
-Moisture 2 | clear% 0 6; drizzle% 30 60; steady% 1.7x 2.7x
-Rain 0 | falls 0 0; cloud 0.9x 1.1x
+none 1 | clear% 17 28; degrees 10 14; lows 9 18; most 16 30; shower% 1.5 4; thunder% 0.02 0.09
+Moisture 0 | clear% 1.6x 2.4x; falls 0.3x 0.65x; shower% 0.25x 0.6x
+Moisture 0.5 | clear% 1.2x 1.7x; falls 0.55x 0.9x
+Moisture 2 | clear% 0.5x 0.9x; falls 1.1x 1.6x; steady% 1.05x 1.5x
+Moisture 3 | clear% 0.3x 0.7x; cloud 1.15x 1.6x; falls 1.25x 2x; steady% 1.15x 1.8x
+Rain 0 | falls 0 0; cloud 0.9x 1.15x
 Rain 0.5 | falls 0.45x 0.75x
-Rain 2 | falls 1.4x 2.2x
-Wind 0 | wind 0 0.001; falls 0 0.1x
-Wind 0.5 | wind 0.45x 0.55x
-Wind 2 | wind 1.8x 2.2x; gale% 2 8; steady% 3.3x 4.7x
-Heat 0 | degrees -21 -15; shower% 0 0.15x; lows 0 0.5; clear% 26 42
-Heat 0.5 | degrees -6 0; shower% 0 0.3x; lows 0 0.45x
-Heat 2 | degrees 38 46; lows 1.6x 2.5x; steady% 3x 4.6x; shower% 2.5x 25x; thunder% 10x 40x
+Rain 2 | falls 1.4x 2.2x; thunder% 0.6x 1x
+Wind 0 | wind 0.2x 0.4x; steady% 0 0.35x
+Wind 0.5 | wind 0.45x 0.7x
+Wind 2 | wind 1.15x 1.6x; gale% 1.5 8; steady% 1.1x 1.9x
+Wind 3 | wind 1.4x 2.1x; gale% 4 14; steady% 1.4x 2.4x
+Heat 0 | degrees 0 6; shower% 0 0.6x; thunder% 0 0.1x
+Heat 0.5 | degrees 5 10; shower% 0.4x 0.95x; thunder% 0 0.4x
+Heat 2 | degrees 15 21; shower% 1.05x 1.8x; thunder% 1.1x 2.5x
+Heat 3 | degrees 21 28; shower% 1.4x 2.5x; thunder% 1.8x 4x
 High 0 | high 0 0.001
 High 0.5 | high 0.4x 0.6x
 High 2 | high 1.6x 2.2x
 Dust 0 | dust% 0 0
 Dust 0.5 | dust% 0.3x 0.7x
-Dust 2 | dust% 1.6x 2.6x
-Spin 0 | wind 1.3x 1.7x; steady% 1.3x 8x; shower% 1.8x 30x; thunder% 5x 30x
-Spin 0.5 | wind 0.9x 1.1x; cloud 0.9x 1.1x
-Spin 2 | wind 0.9x 1.1x; cloud 0.9x 1.1x; lows 0.6x 0.95x; most 0x 0.97x
+Dust 2 | dust% 1.3x 2.6x
+Spin 0 | wind 0.8x 1.3x; cloud 0.85x 1.25x
+Spin 0.5 | wind 0.9x 1.1x; cloud 0.9x 1.15x
+Spin 2 | wind 0.85x 1.15x; cloud 0.9x 1.15x
+Spin 3 | wind 0.9x 1.35x; cloud 0.9x 1.2x
 Rising 0 | shower% 0 0; thunder% 0 0
 Rising 0.5 | shower% 0.15x 0.5x
-Rising 2 | shower% 1.5x 2.3x; thunder% 1x 2x
+Rising 2 | shower% 1.7x 3x; thunder% 1.4x 3x
+Rising 3 | shower% 2.4x 4.5x; thunder% 1.8x 4.5x
 Instability 0 | shower% 0.5x 1x; thunder% 0x 0.1x
-Instability 0.5 | shower% 0.7x 1x; thunder% 0.3x 0.65x
-Instability 2 | shower% 1x 1.8x; thunder% 1.2x 2.5x
-Lid 0 | shower% 2.2x 30x; thunder% 0.8x 30x
-Lid 0.5 | shower% 1.5x 3x
-Lid 2 | shower% 0.2x 0.7x
-LowsLikely 0 | lows 0 0; steady% 0.25x 0.49x
-LowsLikely 0.5 | lows 0.4x 0.65x
-LowsLikely 2 | lows 1.75x 2.25x; steady% 1.5x 2.2x
-LowsSize 0 | lows 0 3; steady% 0.25x 0.45x
-LowsSize 0.5 | steady% 0.35x 0.65x
-LowsSize 2 | lows 14 20; cloud 1.1x 1.3x; steady% 1.2x 1.7x
-LowsStrength 0 | most 0 14; steady% 0.2x 0.45x
-LowsStrength 0.5 | most 0.4x 0.7x
-LowsStrength 2 | most 42 64; gale% 1 5; steady% 1.1x 1.6x
+Instability 0.5 | shower% 0.7x 1.05x; thunder% 0.3x 0.85x
+Instability 2 | shower% 0.85x 1.3x; thunder% 1x 2.5x
+Instability 3 | thunder% 1.3x 4x
+Lid 0 | shower% 1.15x 2x; thunder% 1.1x 2.5x
+Lid 0.5 | shower% 1.05x 1.5x
+Lid 2 | shower% 0.4x 0.85x
+Lid 3 | shower% 0.25x 0.7x; thunder% 0.3x 0.8x
+LowsLikely 0 | lows 0 0; steady% 0.25x 0.55x
+LowsLikely 0.5 | lows 0.75x 1x
+LowsLikely 2 | lows 1x 1.4x; steady% 0.95x 1.4x
+LowsLikely 3 | lows 1.1x 2.2x; steady% 1.1x 2.2x
+LowsSize 0 | steady% 0.35x 0.7x
+LowsSize 0.5 | steady% 0.5x 0.85x
+LowsSize 2 | cloud 1.05x 1.3x; steady% 1.2x 1.9x
+LowsSize 3 | lows 0.35x 0.85x; steady% 1.6x 2.8x
+LowsStrength 0 | most 0 16; gale% 0 0.2; steady% 0.55x 0.9x
+LowsStrength 0.5 | most 0.4x 0.8x
+LowsStrength 2 | most 1.05x 2x; gale% 1 5
+LowsStrength 3 | most 1.15x 2.5x; gale% 1.5 7
 '@ -split "`r?`n") {
     $two = $row -split "\|"
     if ($two.Count -eq 2) { $promises[$two[0].Trim()] = $two[1].Trim() }

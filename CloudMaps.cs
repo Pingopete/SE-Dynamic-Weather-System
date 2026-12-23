@@ -669,7 +669,7 @@ namespace WeatherSurfaces
             Nest[0] = new Vector4(view.LowGround, _half, Levels - 1, Texels);
             Nest[1] = new Vector4(view.Depth, _baseRef, big, CloudLooks.On ? 1f : 0f);
             Nest[2] = new Vector4(one, two, inTwo, _outward);
-            Nest[3] = new Vector4(0.025f / big, 0.12f, use.WxShowLooks ? 1f : 0f, (float)MathHelper.Clamp(_clock - before, 0.0, 600.0));
+            Nest[3] = new Vector4(0.025f / big * use.WxCloudSolid, 0.12f * use.WxHighSolid, use.WxShowLooks ? 1f : 0f, (float)MathHelper.Clamp(_clock - before, 0.0, 600.0));
             for (int k = 0; k < SetMost; k++)
             {
                 ref Square q = ref Squares[Math.Min(k, Levels - 1)];
@@ -758,6 +758,8 @@ namespace WeatherSurfaces
             if (data == null || _evenOf == CloudCells.EvenOf)
                 return;
             _evenOf = CloudCells.EvenOf;
+            if (Sky.Less(32))
+                data = new Vector4[data.Length];        // (test pictures alone)
             fixed (Vector4* p = data)
                 context.UpdateSubresource(new DataBox((IntPtr)p, Conditions.Wide * 16, 0), _even, 0);
         }

@@ -381,6 +381,7 @@ namespace WeatherSurfaces
         // ---- the new weather system (the whole of it: model, cells, cloud, rain, lightning). New settings all, so that no old value comes in under a new meaning. ----
         public static float WxCellSize = 1f;           // how large the cells of rising air are, against what is real for the depth of the weather
         public static float WxCloudSolid = 1f;         // how thick the cloud is: how soon light is lost in it
+        public static float WxHighSolid = 1f;          // and the ice cloud high up, on top of that
         public static float WxCellLife = 1f;           // how long they live, the same
         public static float WxCloudBright = 0.88f;        // how bright the cloud is, against a white thing lit by the same sun (the old cloud's brightness was set for the old cloud, and is not used)
         public static float WxUnderlight = 1f;         // how much of the light from the sky and from the ground reaches it, against what is real

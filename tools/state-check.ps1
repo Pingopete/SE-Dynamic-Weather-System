@@ -29,6 +29,7 @@ param(
     [int]$First = 400,
     [int]$Then = 400,
     [switch]$New,
+    [switch]$Threads,              # with -New: only the last part, the weather on its own thread
     [string]$Ground = "",
     [string]$SettingsFile = ""     # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
 )
@@ -63,6 +64,7 @@ if ($SettingsFile) {
     $apply = $plugin.GetType("WeatherSurfaces.Settings").GetMethod("Apply", $all)
     foreach ($line in Get-Content $SettingsFile) {
         $at = $line.IndexOf("=")
+        if ($line -cmatch "^AirRules\.(\w+)=(.*)$") { $plugin.GetType("WeatherSurfaces.AirRules").GetField($Matches[1], $all).SetValue($null, [single]::Parse($Matches[2], [Globalization.CultureInfo]::InvariantCulture)); continue }      # (a trial's number)
         if ($at -gt 0) { $apply.Invoke($null, @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())) | Out-Null }
     }
     Write-Output "Settings: $SettingsFile"
@@ -79,12 +81,12 @@ if ($New) {
     # (The new weather keeps its carried fields every second step. Copied out just after that it has nothing put in since, and the check could not see that forgotten: so one step more, if it is not told how many.)
     if (-not $PSBoundParameters.ContainsKey("First")) { $First++ }
     # Includes the ground humidity, valley mist and dust checks.
-    $wanted = 46
+    $wanted = 48
     Write-Output "The NEW weather."
 }
 
 Write-Output "The made-up planet's weather, $First steps, copied out and put back, then $Then steps more:"
-$said = [string]$check.Invoke($null, @([int]$First, [int]$Then))
+if ($Threads) { $wanted = 13; $said = "" } else { $said = [string]$check.Invoke($null, @([int]$First, [int]$Then)) }
 if ($New) { $said += "The weather run on its own thread, stopped by an error and begun again, and a planet left and come back to:`n" + [string]$map.GetMethod("SwitchCheck", $all).Invoke($null, @()) }
 $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }

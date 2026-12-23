@@ -37,7 +37,7 @@ namespace WeatherSurfaces
         /// </summary>
         public KeyValuePair<string, float[]>[] State()
         {
-            return new[]
+            var all = new List<KeyValuePair<string, float[]>>
             {
                 new KeyValuePair<string, float[]>("new.warmKept", WarmKept), new KeyValuePair<string, float[]>("new.dampKept", DampKept), new KeyValuePair<string, float[]>("new.chillKept", ChillKept),
                 new KeyValuePair<string, float[]>("new.warmSince", WarmSince), new KeyValuePair<string, float[]>("new.dampSince", DampSince), new KeyValuePair<string, float[]>("new.chillSince", ChillSince),
@@ -46,7 +46,24 @@ namespace WeatherSurfaces
                 new KeyValuePair<string, float[]>("new.highDamp", HighDamp), new KeyValuePair<string, float[]>("new.highWarm", HighWarm), new KeyValuePair<string, float[]>("new.sunLag", SunLag), new KeyValuePair<string, float[]>("new.tide", Tide),
                 new KeyValuePair<string, float[]>("new.coarseHeat", CHeat), new KeyValuePair<string, float[]>("new.coarseShowers", CShow), new KeyValuePair<string, float[]>("new.coarseDamp", CDamp),
             };
+            // (The weather up to 22 December 2026 had none of these three: by that a state of it is known, StateHas.)
+            if (!_older)
+            {
+                all.Add(new KeyValuePair<string, float[]>(NewsName, Raised));
+                all.Add(new KeyValuePair<string, float[]>("new.loaded", Loaded));
+                all.Add(new KeyValuePair<string, float[]>("new.loadedRise", LoadedRise));
+            }
+
+            return all.ToArray();
         }
+
+        private const string NewsName = "new.raised";
+
+        /// <summary>Whether the state is one of the weather before this one and has not been brought over yet. (For the checks.)</summary>
+        internal bool StateIsOlder { get { return _older; } set { _older = value; } }
+
+        /// <summary>Before a kept state is read into the fields of State: which blocks there are, and so whether it is one of the older weather. (Measure then brings it over.)</summary>
+        public void StateHas(Func<string, bool> block) { _older = !block(NewsName); }
 
         /// <summary>The rest of the state: what the model is told, its clock, its chance.</summary>
         public void Write(BinaryWriter to)

@@ -191,6 +191,7 @@ namespace WeatherSurfaces
                             // (It must stand well over its base and over the freezing height, tower clear of the lid with the height it has climbed itself,
                             // and have a good part of it in the cold. A freezing height under the base helps it no further than one at the base.)
                             float charge = Sat((stands + Math.Min(ice, 0f)) / 0.35f - 0.2f) * Sat((stands - 1.1f * lid) / 0.25f) * Sat(1f - ice / 0.3f) * CellRule.GoesOn(unstable);
+                            charge *= CellRule.Flashes(AgeFrom + (AgeTo - AgeFrom) * (a + 0.5f) / Ages);
                             charge *= charge;
                             if (charge < LeastCharge)
                                 continue;
@@ -295,11 +296,10 @@ namespace WeatherSurfaces
 
         public static bool Falls(WeatherKind kind) => kind >= WeatherKind.Drizzle && kind <= WeatherKind.Snow;
 
-        /// <summary>How high the even part of the low cloud stands, metres over the low ground: the lid, or the top of the deep layer where that is what there is.</summary>
+        /// <summary>How high the low cloud stands where it fills the sky, metres over the low ground, floor and towers together (CellRule.BodyTop).</summary>
         public static float SheetTop(ref Condition c)
         {
-            float lid = 0.86f * Math.Max(c.Lid - c.Base, 0f);
-            return c.Base + lid + (Math.Max(lid, 0.88f * c.Deck) - lid) * MathHelper.Clamp(c.Layered, 0f, 1f);
+            return c.Base + Math.Max(0.86f * Math.Max(c.Lid - c.Base, 0f), c.Deck);
         }
 
         /// <summary>How much of the sky the high sheet hides: a thin one lets the sun and the blue through and is hardly cloud to whoever stands under it.</summary>
