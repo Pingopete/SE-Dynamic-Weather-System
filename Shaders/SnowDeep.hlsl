@@ -138,7 +138,7 @@ float4 Laid(float2 p)
             float high = Stands(p - way * far, ground);                  // (what stands up the wind)
             if (high > 0.05) { float x = far / high; mostLee = max(mostLee, high * lerp(0.72, 1.0, smoothstep(0.0, 0.8, x)) * exp(-pow(x / 2.7, 1.6))); }
             high = Stands(p + way * far, ground);                        // (and down the wind)
-            if (high > 0.05) { float x = far / high; mostLuff = max(mostLuff, high * smoothstep(0.10, 0.55, x) * exp(-x * x / 1.1)); mostCut = max(mostCut, smoothstep(0.45, 0.05, x)); }
+            if (high > 0.05) { float x = far / high; mostLuff = max(mostLuff, high * lerp(0.4, 1.0, smoothstep(0.0, 0.6, x)) * exp(-x * x / 1.1)); mostCut = max(mostCut, smoothstep(0.45, 0.05, x)); }
             far = far * 1.16 + 0.05;
         }
         lee += mostLee / 7.0; luff += mostLuff / 7.0; cut += mostCut / 7.0;
@@ -160,7 +160,7 @@ float4 Laid(float2 p)
     float hollow = (GroundSmooth(p + float2(1.5, 0)) + GroundSmooth(p - float2(1.5, 0)) + GroundSmooth(p + float2(0, 1.5)) + GroundSmooth(p - float2(0, 1.5))) * 0.25 - ground;
     float edge = smoothstep(1.0, 0.9, 2.0 * max(abs(p.x), abs(p.y)) / (DRIFT * DRIFT_CELL));
     float blows = d_wind.z;
-    return lerp(float4(0, 1, 1, 0), float4((lee * 0.62 + luff * 0.42) * blows, (1.0 - 0.8 * cut * blows) * (1.0 - 0.4 * ends * blows), lerp(1.0, open, 1.0), hollow), edge);
+    return lerp(float4(0, 1, 1, 0), float4((lee * 0.62 + luff * 0.42) * blows, (1.0 - 0.8 * cut * blows) * (1.0 - 0.25 * ends * blows), lerp(1.0, open, 1.0), hollow), edge);
 }
 [numthreads(8, 8, 1)] void CSDrift(uint3 id : SV_DispatchThreadID)
 {
@@ -170,7 +170,7 @@ float4 Laid(float2 p)
     [loop] for (int k = 0; k < 9; k++)
     {
         float2 o = float2(k % 3 - 1, k / 3 - 1);
-        sum += Laid(p + o * 0.24) * (o.x == 0.0 ? 0.5 : 0.25) * (o.y == 0.0 ? 0.5 : 0.25);
+        sum += Laid(p + o * 0.30) * (o.x == 0.0 ? 0.5 : 0.25) * (o.y == 0.0 ? 0.5 : 0.25);
     }
     DriftTo[id.xy] = sum;
 }
@@ -212,7 +212,8 @@ float Snow(float2 p, float t)
     }
     if (t < 0.02)
         lies += (0.0032 * Lumps(w / float2(0.11, 0.05)) * lerp(0.35, 1.0, cuts) * Holds(0.05, t) + 0.0012 * Lumps(p / 0.021) * Holds(0.021, t)) * thick;
-    lies *= smoothstep(0.02, 0.75, drift.z + 0.12 * Lumps(p / 0.35));
+    // (Nothing falls under a roof. In the lee of what stands on the ground nothing falls either, but there the wind lays it.)
+    lies *= lerp(smoothstep(0.02, 0.75, drift.z + 0.12 * Lumps(p / 0.35) * saturate(drift.z * 4.0)), 1.0, saturate(drift.x * 5.0));
     // (Never less than nothing, and no edge where it comes to that.)
     lies = 0.5 * (lies + sqrt(lies * lies + 0.0001)) - 0.002;
 
@@ -436,7 +437,7 @@ float4 PSShade(float4 at : SV_Position) : SV_Target
     }
 #endif
     // Along to the sun over the squares of heights: what stands over the line shades it, and how much snow lies on the line.
-    float lit = 1.0, inside = 0.0, s = 0.008 + 0.0012 * far, was = 0.0, base = LevelAt(far);
+    float lit = 1.0, inside = 0.0, last = 0.0, s = 0.008 + 0.0012 * far, was = 0.0, base = LevelAt(far);
     // (Where the sheet is on its way down into the painted snow, the light is that of the snow as it would lie there.)
     [branch] if (far > d_end.x) p.z = max(p.z, Top(p.xy, floor(base + 0.5)));
     [branch] if (far < d_end.y * 1.5 && clear > 0.0)
@@ -446,7 +447,10 @@ float4 PSShade(float4 at : SV_Position) : SV_Target
             float l = min(floor(max(base, log2(max(s * 0.03 / FINEST, 1.0))) + 0.5), LEVELS - 1.0);
             float over = q.z - Top(q.xy, l);
             lit = min(lit, smoothstep(-0.5, 0.5, (over + 0.002 + 0.0006 * far) * d_sun.w * 0.6 / (s + 0.12)));
-            inside += (s - was) * saturate(0.5 - over / 0.006);
+            // (How much of this step lies in the snow: where it comes out is found between the two looks, or the light would lie in bands.)
+            float a = last - 0.001, b = over - 0.001;
+            inside += (s - was) * (a <= 0.0 ? (b <= 0.0 ? 1.0 : a / (a - b)) : (b <= 0.0 ? b / (b - a) : 0.0));
+            last = over;
             was = s;
             s = s * 1.33 + 0.007;
             if (inside > 0.32) break;
