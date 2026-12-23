@@ -4307,7 +4307,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
             RainDrops.Shaders(GustText, into);
             EdgeDrips.Shaders(GustText, into);
             Splashes.Shaders(GustText, into);
-            Spray.Shaders(NewText, into);   // (the haze of the splashes further off: Spray.cs)
+            Spray.Shaders(GustText, into);   // (the haze of the splashes further off: Spray.cs)
             ConditionsCard.Shaders(into);
             CloudMaps.Shaders(into);
             CloudShade.Shaders(into);

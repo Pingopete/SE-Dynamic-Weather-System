@@ -349,7 +349,7 @@ namespace WeatherSurfaces
             {
                 Faults.Trip(Faults.Spray);
                 if (!Spray.MadeFor(device))
-                    Spray.Create(device, Text);
+                    Spray.Create(device, GustText);
                 bool moving = false;
                 for (int n = 0; state != null && n < state.Count && !moving; n++)
                     moving = state.Grids[n].Velocity.LengthSquared() > 4f;
