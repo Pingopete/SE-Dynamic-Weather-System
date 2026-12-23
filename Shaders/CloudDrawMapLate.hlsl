@@ -100,25 +100,35 @@ MapFarOut PSFarLate(MapV i)
             near = MapHere(l, d * (dirs ? s : tb - s) - l.blown);
         return LateGive(l, near, i.at.xy, begins, dirs, tb, c, dirs ? s : tb - s, w);
     }
-    // Between which distances the line is in cloud at all: the weather's own two ends, the map's beginning, and what the card told of the nearest and the furthest cloud of the photograph and those round it (`spare`: 1000/m, halves).
-    float from, to, again, until;
-    if (!Slab(d, from, to, again, until))
-        discard;
-    if (until > 0.0)
-        to = until;
+    // Between which distances the line is in cloud at all: what the card told of the nearest and the furthest cloud of the photograph and those round it (`spare`: 1000/m, halves), else the weather's own two ends; and not before the map begins.
     float2 told = f16tof32(uint2(asuint(l.spare), asuint(l.spare) >> 16)) * 0.001;
-    float most = 1.0 / max(from, 50.0), least = 1.0 / max(to, 100.0);
+    float most = told.x, least = told.y;
+    [branch] if (told.x <= 0.0)
+    {
+        float from, to, again, until;
+        if (!Slab(d, from, to, again, until))
+            discard;
+        most = 1.0 / max(from, 50.0);
+        least = 1.0 / max(until > 0.0 ? until : to, 100.0);
+    }
     if (begins > 0.0)
         most = min(most, begins * 0.001);
-    if (told.x > 0.0)
-        most = min(most, told.x);
-    least = min(max(least, told.y), most);
+    least = min(max(least, 1e-6), most);
 
     MapLeaf at;
     float2 here;
     float off;
     float2 last = MapHere(l, d / least - l.blown), first = MapHere(l, d / most - l.blown);
     float slid = max(abs(last.x - first.x), abs(last.y - first.y));
+    // Open sky, which is most of what is asked: nothing within four places of the middle of the way (the smallest copy, 8 x 8 places), and the way no longer than that and well inside the tile.
+    float2 mid = 0.5 * (first + last);
+    [branch] if (slid <= 7.0 && all(mid > 8.0) && all(mid < 64.0) && StoreLight.SampleLevel(Smooth, MapTileUv(l.tile, mid, 3.0), 3.0).a <= 0.0)
+    {
+        MapFarOut nothing;
+        nothing.light = 0.0;
+        nothing.dist = float4(0.0, 0.0, MapTwice(i.at.xy, begins, 1.0 / least) * w, w);
+        return nothing;
+    }
     uint steps = (uint)clamp(ceil(slid * 0.5), 1.0, 12.0);
     float t = 1.0 / least, was = 0.0, wasT = 1.0 / most;
     bool had = false;
