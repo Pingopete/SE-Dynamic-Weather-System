@@ -2014,12 +2014,13 @@ float Drift(float3 q, float over, float loose, float gain, float age)
 #ifdef SNOW_STANDS
     // Off a drift's crest it streams on level and comes down behind; under it, in the lee and in a deep print, there is little.
     // And the lowest hand's breadth of it, where most of it goes: grains that hop along the surface, in streamers. It could not be drawn while the surface was not known to a metre. It leaves the snow at a crest.
-    float low = 0.0, off = over - standsWake, thick = 0.14 + 0.3 * standsWake;
+    // (As much of it as is in the whole step, not at its one place: a step that goes further up or down than the layer is thick now hit it and now did not.)
+    float low = 0.0, off = over - standsWake, thin = 0.14 + 0.3 * standsWake, thick = sqrt(thin * thin + 0.3 * standsSpan * standsSpan);
     [branch] if (standsShare > 0.0 && abs(off) < 2.5 * thick && gustSmall.w > 0.0)
     {
         float3 d = set - herePos.xyz + gusty.xyz;
         float streams = 0.55 * WsGustFast((gustSmall.xyz + d - gustUp.xyz * dot(d, gustUp.xyz) + dot(d, gustAlong.xyz) * (0.4 * gustUp.xyz - 0.55 * gustAlong.xyz)) / 2.0, 2048u) + 0.45 * wsPocket;
-        low = StandsLow * standsShare * lifts * saturate((streams - 0.38) * 3.5) * exp(-off * off / (thick * thick));
+        low = StandsLow * (thin / thick) * standsShare * lifts * saturate((streams - 0.38) * 3.5) * exp(-off * off / (thick * thick));
     }
     [flatten] if (standsWake > 0.0 && over > 0.0)
     {
@@ -2084,6 +2085,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
     float bottom = -3.0 - 0.5 * drifty.y * 1.55 * tuneB.z;
 #ifdef SNOW_STANDS
     deepest += 1.0;     // (the wake of a crest: Snow3dStands.hlsl)
+    float steep = abs(dot(dir, aloft)) + 0.08;      // (and how the ground itself goes up and down)
 #endif
 
     // It is a real layer of the air, a few metres deep, lying on the real ground, and it is walked as one: all along the
@@ -2118,7 +2120,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
                 continue;
 
 #ifdef SNOW_STANDS
-            int parts = (int)clamp(ceil(pace / lerp(10.0, 3.2, LocalWeight(start))), 1.0, 4.0);     // (it pays for looking up the snow's height; there is no more unrest from it than there was: SnowDeepStands.Test.cs)
+            int parts = (int)clamp(ceil(pace / lerp(10.0, 3.2, LocalWeight(start))), 1.0, 4.0);     // (it pays for looking up the snow's height)
 #else
             int parts = (int)clamp(ceil(pace / lerp(10.0, 2.2, LocalWeight(start))), 1.0, 4.0);
 #endif
@@ -2129,6 +2131,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
                 float3 q = dir * t;
 #ifdef SNOW_STANDS
                 standsDice = frac(grain + (k + j) * 0.41421356);
+                standsSpan = stepSize * steep;
 #endif
                 float age, over = OverLayer(q, true, loose, gain, age);
                 if (loose <= 0.05 || over > deepest || over < bottom) continue;
@@ -2152,6 +2155,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
             float left = 1.0 - (n + 0.05 + 0.9 * frac(grain + n * 0.61803399)) / count;
             float t = last + fine * (1.0 - left * left), pace = 2.0 * left * fine / count;
             standsDice = frac(grain + n * 0.41421356);
+            standsSpan = pace * steep;
 #else
             float t = last + fine * (n + 0.25 + 0.5 * frac(grain + n * 0.61803399)) / count;
 #endif
