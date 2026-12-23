@@ -310,7 +310,6 @@ float4 WS_ShownAt(float3 way)
 
 // Rings of rain too fine for the picture to show (Ripples.hlsli) are not drawn, and what is mirrored is drawn out up and down instead, as it is in water that stirs. The gloss says
 // that it rains on this water (WS_RIP_GLOSS); how much of the rings is lost goes by how much of the water a pixel covers.
-#define WS_SHOWN_READS 12
 float4 WS_ShownSpread(float4 seen, float3 N, float3 V, float gloss, float3 position)
 {
     float rained = saturate((0.9592 - gloss) / 0.0056) * saturate((gloss - 0.9445) / 0.0056) * wsShownY.w;
@@ -325,18 +324,21 @@ float4 WS_ShownSpread(float4 seen, float3 N, float3 V, float gloss, float3 posit
             float4 lands = mul(float4(position, 0.0), frame_.Environment.view_projection_matrix);
             float2 pixel = floor((lands.xy / max(lands.w, 1e-4) * 0.5 + 0.5) * frame_.Screen.resolution);
             float by = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
-            // (With the water's face leaned by k along "lies", what is mirrored lies the way a + k b + k k c. That is taken to its place in the picture once, not anew for each reading: so twelve
-            // readings cost but 0.02 ms more than four did, with water over two thirds of a 4K picture. With four, the mirror of a bright window far off stood there as a pattern of single dots.)
+            // (With the water's face leaned by k along "lies", what is mirrored lies the way a + k b + k k c. That is taken to its place in the picture once, not anew for each reading: so up
+            // to eight readings, by how far the picture is drawn out, cost what four did. With four, the mirror of a bright window far off stood there as a pattern of single dots; twelve are better
+            // still, but 0.1 ms dearer at 4K where one looks flat over the water.)
             float nv = dot(N, V), lv = dot(lies, V);
             float3 a = WS_ShownPlace(2.0 * nv * N - V), b = WS_ShownPlace(2.0 * (nv * lies + lv * N)), c = WS_ShownPlace(2.0 * lv * lies - V), under = WS_ShownPlace(N);
             float4 sum = 0.0;
-            [unroll] for (int n = 0; n < WS_SHOWN_READS; n++)
+            int reads = (int)clamp(4.0 + 60.0 * wide, 4.0, 8.0);
+            float each = 1.0 / reads;
+            [loop] for (int n = 0; n < reads; n++)
             {
-                float t = (n + by) * (2.0 / WS_SHOWN_READS) - 1.0, k = t * 1.5 * wide;
+                float t = (n + by) * (2.0 * each) - 1.0, k = t * 1.5 * wide;
                 // (What would lie under the water is turned up again.)
                 float3 to = a + k * (b + k * c) - under * (2.0 * min(nv + k * (2.0 * lv - k * nv), 0.0));
                 float2 at = to.xy / max(to.z, 1e-4) * float2(0.5, -0.5) + 0.5, rim = min(at, 1.0 - at);
-                float on = to.z > 1e-4 ? saturate(min(rim.x, rim.y) * 10.0) : 0.0, much = on * (1.0 - t * t) * (1.5 / WS_SHOWN_READS);
+                float on = to.z > 1e-4 ? saturate(min(rim.x, rim.y) * 10.0) : 0.0, much = on * (1.0 - t * t) * (1.5 * each);
                 sum += float4(min(max(WS_SkyShown.SampleLevel(DefaultSampler, at, 0).rgb, 0.0), 1e4) * much, much);
             }
             seen = float4(sum.rgb / max(sum.w, 1e-4), sum.w);
