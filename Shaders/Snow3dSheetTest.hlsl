@@ -49,7 +49,7 @@ float4 PSCorner(float4 at : SV_Position) : SV_Target
 {
     float depth = DepthAt.Load(int3(at.xy, 0));
     float4 was = NormalAt.Load(int3(at.xy, 0));
-    if (depth <= 0.0 || abs(was.w - d_above.w / depth) < 0.0005 * was.w) discard;
+    if (depth <= 0.0 || abs(was.w - d_above.w / depth) < 0.00002 * was.w) discard;
     float3 p = PlaceAt(at.xy, depth);
     return float4(1.0, 1.0, max(1.0 - 0.95 * Shut(p, float3(0, 0, 1)), 0.12), 1.0);
 }

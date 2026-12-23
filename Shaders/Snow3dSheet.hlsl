@@ -75,7 +75,7 @@ float Snow(float2 p, float t)
     lies = lerp(open, lies, saturate(deep / 0.03));
     lies = 0.5 * (lies + sqrt(lies * lies + 0.0001)) - 0.005;
     // (Pressed snow stays snow: a thin hard layer is left under a foot, or the smooth painted ground would look out with an edge round it.)
-    return max(lies + SnowPressed(p, t, lies), min(lies * 0.35, 0.018));
+    return max(lies + SnowPressed(p, t, lies), min(lies * 0.45, 0.024));
 }
 
 RWTexture2DArray<float> TopTo : register(u0);
@@ -208,7 +208,7 @@ float3 PlaceAt(float2 at, float depth)
 // How far off a pixel is, as one byte: steps of three parts in a hundred, a quarter of a metre to 500 m. (The game's depth is near over far.)
 float Off(float3 p) { return saturate((log2(max(dot(p - s_eye.xyz, s_ahead.xyz), 0.25)) + 2.0) / 11.0); }
 
-#define STEPS 14
+#define STEPS 18
 float4 PSShade(float4 at : SV_Position) : SV_Target
 {
     int2 pixel = min((int2)at.xy * 2, (int2)s_screen.xy - 1);
@@ -236,19 +236,19 @@ float4 PSShade(float4 at : SV_Position) : SV_Target
         inside += (s - was) * (a <= 0.0 ? (b <= 0.0 ? 1.0 : a / (a - b)) : (b <= 0.0 ? b / (b - a) : 0.0));
         last = over;
         was = s;
-        s = s * 1.36 + 0.007;
+        s = s * 1.27 + 0.006;
         if (inside > 0.32 || over > reach) break;
     }
     // The light that comes through: where the sun itself falls it counts for little, and the less of the sun there is the more, up to somewhat over what level snow has of it. It goes by how
     // the place lies at large: so it begins gradually over a crest, with no line where the one ends and the other begins. None on what stands in the snow.
     float left = exp(-inside / 0.08), much = 0.0;
-    [branch] if (s_sunLight.w > 0.0 && left > 0.02 && p.z - here < 0.03 + 0.004 * far)
+    [branch] if (s_sunLight.w > 0.0 && left > 0.02 && p.z - here < 0.012 + 0.0025 * far)
     {
         float l0 = min(ceil(base) + 1.0, SNOW_TOP_SLICES - 1.0), t = SNOW_FINEST * exp2(l0);
         float3 n = normalize(float3(Top(p.xy - float2(t, 0), l0) - Top(p.xy + float2(t, 0), l0), Top(p.xy - float2(0, t), l0) - Top(p.xy + float2(0, t), l0), 2.0 * t));
         float faced = dot(n, s_sun.xyz), level = max(s_sun.z, 0.12);
         much = max(1.0 + 0.45 * smoothstep(0.0, 0.5, -faced) - saturate(faced) * lit / level, 0.0) * lerp(0.65, 1.0, 1.0 - lit);
-        much *= ReachAt.Load(int3(pixel, 0)) * (1.0 - ends) * s_fade.w * saturate(2.0 - (p.z - here) / (0.015 + 0.002 * far));
+        much *= ReachAt.Load(int3(pixel, 0)) * (1.0 - ends) * s_fade.w * saturate(2.0 - (p.z - here) / (0.006 + 0.00125 * far));
     }
     return float4(lerp(1.0, lit, (1.0 - ends) * s_fade.w), left, much / 1.5, off);
 }
