@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using SharpDX;
 using SharpDX.Direct3D;
@@ -38,7 +40,7 @@ namespace WeatherSurfaces
         internal const int Side = 512, Levels = 5;
         internal const float Finest = 0.05f;
         private const int Step = 32;                    // the squares go along by so many cells
-        private const int MostWork = 2000000;           // corners drawn in a frame before the rest waits for the next
+        private const int MostWork = 3000000;           // corners drawn in a frame before the rest waits for the next
 
         /// <summary>The level frame: heights and places of the squares are counted in it. `Number` goes up with each new one.</summary>
         internal struct LevelFrame
@@ -112,7 +114,7 @@ namespace WeatherSurfaces
         /// </summary>
         internal static bool Update(Device device, DeviceContext game, Vector3D camera, Vector3D centre)
         {
-            if (!Make(device))
+            if (!Make(device) || Frame.Number == 0)
                 return false;
             Changed.Clear();
             if (!Gather(camera, centre))
@@ -346,6 +348,10 @@ namespace WeatherSurfaces
                 _making = Task.Run(() =>
                 {
                     Game.Find();                // (building the readers takes some fifty milliseconds)
+                    // (And all of this made ready to run: else the first frame of it would take thirty milliseconds.)
+                    foreach (MethodInfo one in typeof(SnowBed).GetMethods(BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly))
+                        if (!one.IsGenericMethodDefinition && !one.IsAbstract)
+                            RuntimeHelpers.PrepareMethod(one.MethodHandle);
                     var built = new byte[Parts.Length][];
                     for (int n = 0; n < built.Length; n++)
                         using (ShaderBin.Built one = ShaderBin.Compile(Text, Parts[n][0], Parts[n][1]))
@@ -395,7 +401,7 @@ namespace WeatherSurfaces
             High = new ShaderResourceView(device, _highPaper);
             Mark = new ShaderResourceView(device, _markPaper);
             _context = new DeviceContext(device);
-            return true;
+            return false;               // (drawing begins in the next frame)
         }
 
         /// <summary>Lets go of everything: when the snow is switched off, and on unload.</summary>

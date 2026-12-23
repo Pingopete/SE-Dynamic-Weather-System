@@ -441,7 +441,7 @@ namespace WeatherSurfaces
             Vector3D camera = At(0.3, -0.2);
             for (int n = 0; n < 2000 && !(Frame(camera) && SnowBed.Whole); n++)
             {
-                if (SnowBed.High != null) _say("  frame: " + _cpu.ToString("0.000") + " ms on the processor, " + _gpu.ToString("0.000") + " on the card, " + SnowBed.Waiting + " waiting, " + SnowBed.PiecesNow + " pieces");
+                if (_cpu > 0.3) _say("  frame: " + _cpu.ToString("0.000") + " ms on the processor, " + _gpu.ToString("0.000") + " on the card, " + SnowBed.Waiting + " waiting, " + SnowBed.PiecesNow + " pieces");
                 System.Threading.Thread.Sleep(5);
             }
 
@@ -525,7 +525,14 @@ namespace WeatherSurfaces
             // Off and on again.
             SnowBed.Rest();
             Must(SnowBed.High == null, "let go of");
-            for (int n = 0; n < 2000 && !(Frame(camera) && SnowBed.Whole); n++) System.Threading.Thread.Sleep(2);
+            SnowBed.Lay(new SnowBed.LevelFrame { At = _frame.Origin, East = _frame.East, North = _frame.North, Up = _frame.Up });
+            for (int n = 0; n < 2000 && !(Frame(camera) && SnowBed.Whole); n++)
+            {
+                if (_cpu > 0.1) _say("  frame: " + _cpu.ToString("0.000") + " ms on the processor, " + _gpu.ToString("0.000") + " on the card");
+                System.Threading.Thread.Sleep(2);
+            }
+
+            _say("  on again, with all the code warm, as SharpDX is in the game: " + _cpu.ToString("0.000") + " ms on the processor, " + _gpu.ToString("0.000") + " on the card");
             Must(SnowBed.Whole, "and there again");
         }
 
