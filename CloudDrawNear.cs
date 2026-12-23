@@ -237,6 +237,7 @@ namespace WeatherSurfaces
             private readonly ShaderResourceView[] _partSee = new ShaderResourceView[3], _oldSee = new ShaderResourceView[3];
             private readonly PixelShader[] _rainBy = new PixelShader[6];     // (RainEntries, without dust and drifting snow and then with them)
             private bool _rainDrifts, _rainBlows;
+            private int _rainStill = 600;                       // frames since snow last blew over the ground
             private readonly ComputeShader _rainGrid;           // how hard it rains and how it is lit, on a coarse grid before the camera (CSRainGrid): three pictures with depth, made when it first rains and kept
             private readonly Texture3D[] _gridTex = new Texture3D[3];
             private readonly ShaderResourceView[] _gridSee = new ShaderResourceView[3];
@@ -557,8 +558,11 @@ namespace WeatherSurfaces
                 // from frame to frame while the view is steady, or ride_m of a metre or so, is the squares riding with the wrong thing; tolerance over the setting's is the governor.)
                 if (PerfTrace.On)
                     PerfTrace.Put("near_grid", "ride_m,corner_x,corner_y,tolerance,ease,moved_m", Distance, _x, _y, tolerance, NearEase, moved.Length());
-                _rainBlows = data.Drifty.X > 0.001f;
-                _rainDrifts = data.Dusty.X > 0f || _rainBlows;
+                bool blows = data.Drifty.X > 0.001f;
+                _rainDrifts = data.Dusty.X > 0f || blows;
+                // (Taken as blowing for some seconds after it last did: wind that comes and goes about the strength that lifts snow had the pictures made anew, at another size, every time.)
+                _rainStill = blows ? 0 : Math.Min(_rainStill + 1, 600);
+                _rainBlows = _rainStill < 600;
                 RainSized(c.Device);
                 bool rains = data.Tall.Y > 0.001f || data.Dusty.X > 0f || data.Drifty.X > 0.001f;      // (the rain's picture has the dust in the air in it too, DustAir.hlsl, and the snow blown over the ground, DriftOn)
                 Level last = _levels[_use - 1];
@@ -616,9 +620,12 @@ namespace WeatherSurfaces
                     // (The PERFORMANCE page's "Rain volume refresh": at its top every cell is worked out, as always.)
                     int every = _rainKept && _n.WasBack.W > 0.5f ? (int)PerfPage.Value(PerfPage.Rain) : 1;
                     if (Waits && TestNearTimes > 0f)
-                        Timed(c, _rainMs, (int)TestNearTimes, () => Rain(c, every));
+                    {
+                        Constants told = data;
+                        Timed(c, _rainMs, (int)TestNearTimes, () => Rain(c, ref told, every));
+                    }
                     else
-                        Rain(c, every);
+                        Rain(c, ref data, every);
                     c.OutputMerger.SetRenderTargets((RenderTargetView)null);
                     for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, null);
                     Mark?.Invoke("the rain in the air");
@@ -764,17 +771,20 @@ namespace WeatherSurfaces
             /// <summary>A frame went by without a drawing: what is kept is not of the frame before the next one.</summary>
             public void Rested() => _rainKept = false;
 
-            private void Rain(DeviceContext c, int every)
+            private void Rain(DeviceContext c, ref Constants data, int every)
             {
                 _rainTurn = (_rainTurn + 1) % 24;       // (24: a whole number of rounds of two, three, four, six and eight)
+                // (The grid begins where rain can: from high over the weather, tens of kilometres off. From the camera on, it ended before the rain did.)
+                float begins = Math.Max(new Vector3(data.Planet.X, data.Planet.Y, data.Planet.Z).Length() - data.Planet.W - data.SunGives.W, 0f);
                 var numbers = new RainPartNumbers
                 {
-                    Share = new Vector4(every, _rainTurn % every, every >= 4 ? 2f : every == 3 ? 1f : 0f, 0f), Blown = new Vector4(Blown, 0f), Deep = new Vector4(PerfPage.Value(PerfPage.RainDeep), _rainCell > Sky.WeatherPixelStep(Wide, Tall) * 2 ? 1f : 0f, 0f, 0f),
+                    Share = new Vector4(every, _rainTurn % every, every >= 4 ? 2f : every == 3 ? 1f : 0f, 0f), Blown = new Vector4(Blown, 0f), Deep = new Vector4(PerfPage.Value(PerfPage.RainDeep), _rainCell > Sky.WeatherPixelStep(Wide, Tall) * 2 ? 1f : 0f, begins, 64f + 0.002f * begins),
                     Grid = new Vector4(_gridWide, _gridTall, GridDeep, _gridCell),
                 };
                 c.UpdateSubresource(ref numbers, _rainPartNumbers);
                 c.PixelShader.SetConstantBuffer(2, _rainPartNumbers);
-                RainGrid(c);
+                if (data.Tall.Y > 0.001f)       // (none falls from cloud, there is only dust or snow off the ground: nothing reads it)
+                    RainGrid(c);
                 RainSees(c, true);
                 if (every > 1)
                     RainShare(c, every);

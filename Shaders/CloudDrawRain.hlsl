@@ -13,7 +13,7 @@ cbuffer RainPart : register(b2)
 {
     float4 oneShare;      // x: one cell in so many along a row; y: which of them this frame; z: how many places the next row's stand aside; w: -
     float4 oneBlown;      // xyz: how far the wind has carried what falls since the frame before, metres
-    float4 oneDeep;       // x: how many times as fast the steps grow with distance (1 at the top of "Rain volume depth"); y: 1 with cells wider than at the top of "Rain volume detail"; zw: -
+    float4 oneDeep;       // x: how many times as fast the steps grow with distance (1 at the top of "Rain volume depth"); y: 1 with cells wider than at the top of "Rain volume detail"; z: metres from the camera to where the grid begins, 0 but for a camera over all weather; w: metres from its first node to its second
     float4 oneNodes;      // the grid: columns across, down, nodes along each, and pixels to a column
 };
 
@@ -42,9 +42,9 @@ Texture3D<float4> GridFalls : register(t99);       // how hard it rains, in thou
 Texture3D<float4> GridLands : register(t102);      // times the first: from the node to where the curtain through it comes to the ground, metres; how hard it rains a few hundred metres on towards the sun
 Texture3D<float4> GridLight : register(t103);      // times the first: the light from all round, as drops throw it on; how much of the sun hills let by, nought where the sun counts for nothing
 
-// The nodes: 64 m apart at the camera and further with distance, as fast as the walk's own steps at the finest.
-float GridFar(float node) { return 64.0 / scaled.y * (pow(1.0 + scaled.y, node) - 1.0); }
-float GridNode(float t) { return log(1.0 + t * scaled.y / 64.0) / log(1.0 + scaled.y); }
+// The nodes: 64 m apart at the camera and further with distance, as fast as the walk's own steps at the finest. (From over the weather the first stands where it can begin, a little further from the next.)
+float GridFar(float node) { return oneDeep.z + oneDeep.w / scaled.y * (pow(1.0 + scaled.y, node) - 1.0); }
+float GridNode(float t) { return log(1.0 + max(t - oneDeep.z, 0.0) * scaled.y / oneDeep.w) / log(1.0 + scaled.y); }
 
 // How hard it rains out of the cloud over a place (from the planet's middle), as RainIn has it before the sheets; how far under the cloud's base the place is (less than nothing: over it, and it is
 // for the asker to leave the rain out there; further over it than `within`: none); how much of it is snow; and where the curtain through the place comes to the ground.
