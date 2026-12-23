@@ -204,7 +204,7 @@ namespace WeatherSurfaces
         {
             foreach (float[] way in new[] { new[] { 0.35f, 6f, 1f }, new[] { 0.6f, 9f, 1.2f }, new[] { 1f, 12f, 1.4f } })
             {
-                var text = new StringBuilder("seconds,sheet,wind,drawn,amount,burst,landedWas,landedNow,runningWas,runningNow,blownWas,blownNow,sinksNow,sittingWas,sittingNow\n");
+                var text = new StringBuilder("seconds,sheet,wind,drawn,amount,burst,landedWas,landedNow,runningWas,runningNow,blownWas,blownNow,sinksNow,sittingWas,sittingNow,msWas,msNow\n");
                 var each = new List<string[]>();
                 // (Other programs run beside this. The same minute is run five times, as before and with the gusts by turns, and of each step the quickest counts.)
                 const int Rounds = 5, First = 600, Steps = 60 * 70;
@@ -245,6 +245,18 @@ namespace WeatherSurfaces
                     ends[run] = Wall.Count + " drops sit on the near wall, " + Wall.MovingCount + " run";
                 }
 
+                // In the gusts by themselves: the steps in which more lands than before.
+                double inWas = 0, inNow = 0;
+                int gusts = 0;
+                for (int i = 0; i < each.Count; i++)
+                {
+                    if (double.Parse(each[i][5], Plain) < 0.1) continue;
+                    inWas += Near6(took[0], First + i * 6);
+                    inNow += Near6(took[1], First + i * 6);
+                    gusts++;
+                }
+
+                Say("  rain " + N(way[0]) + ": in the gusts alone (" + N(gusts / 10.0, "0") + " s of the minute) a step takes " + N(inNow / Math.Max(gusts, 1), "0.000") + " ms, before " + N(inWas / Math.Max(gusts, 1), "0.000"));
                 for (int run = 0; run < 2; run++)
                 {
                     var goes = new List<double>();
@@ -259,7 +271,7 @@ namespace WeatherSurfaces
                 for (int i = 0; i < each.Count; i++)
                 {
                     string[] was = _wasRows[i], now = each[i];
-                    text.AppendLine(string.Join(",", now[0], now[1], now[2], now[3], now[4], now[5], was[6], now[6], was[7], now[7], was[8], now[8], now[9], was[10], now[10]));
+                    text.AppendLine(string.Join(",", now[0], now[1], now[2], now[3], now[4], now[5], was[6], now[6], was[7], now[7], was[8], now[8], now[9], was[10], now[10], N(Near6(took[0], First + i * 6), "0.000"), N(Near6(took[1], First + i * 6), "0.000")));
                 }
 
                 File.WriteAllText(file + "-" + N(way[0]) + ".csv", text.ToString());
@@ -277,6 +289,14 @@ namespace WeatherSurfaces
         }
 
         private static string[][] _wasRows;
+
+        private static double Near6(double[] took, int at)
+        {
+            double sum = 0;
+            int end = Math.Min(at + 6, took.Length);
+            for (int i = at; i < end; i++) sum += took[i];
+            return sum / (end - at);
+        }
 
         // The share of it that a wall looking along X gets (MapStep.Meets).
         private static float Meet(Vector3 fall)
