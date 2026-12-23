@@ -85,7 +85,7 @@ namespace WeatherSurfaces
                             if (!Rain(shot.Falls, 14f))
                                 return said.AppendLine("The drop simulation failed: " + Faults.GlassDrops.Message).ToString();
                             if (drops < 0) drops = DropSim.DropCount;
-                            ok &= drops == DropSim.DropCount || DropSim.Main.Sheets[0].Coarser > 1f;       // (the smallest sizes have larger and fewer ones)
+                            ok &= drops == DropSim.DropCount;
                             byte[] picture = DrawOnly(overlay, test, view);
                             string label = PerfPage.DropMaps.Names[step] + (plain ? " (drawn as at full)" : "");
                             if (!plain)
@@ -291,7 +291,7 @@ namespace WeatherSurfaces
 
             // The same rain once at full all along, and once with the maps taken down and up again on the way.
             var maps = new byte[2][];
-            said.AppendLine().AppendLine("going over from one size to another (down to half, where the drops themselves stay the same; the rest is in -Only drop-rows), under water on the wall's nearest map and the sum of its slopes, against what they were before the change:");
+            said.AppendLine().AppendLine("going over from one size to another (down to half; the rest is in -Only drop-rows), under water on the wall's nearest map and the sum of its slopes, against what they were before the change:");
             for (int run = 0; run < 2; run++)
             {
                 DropSim.Reset();

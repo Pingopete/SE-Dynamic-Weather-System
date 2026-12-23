@@ -295,8 +295,8 @@ maps to a set. The visor has a map of its own.
 
 MB of the card's memory saved, by Windows' own count, after a move in play
 (windows' maps alone, 324 MB with everything at full; at each step it came
-out as counted from the sizes, to the megabyte). The visor's own map, 9 MB
-or less, is left out:
+out as counted from the sizes, to the megabyte). The visor's own map, 16 MB
+at full and 1 at the least, comes on top:
 
 | | five sixths | two thirds | half | a third | a quarter | a sixth | an eighth |
 | --- | --- | --- | --- | --- | --- | --- | --- |
