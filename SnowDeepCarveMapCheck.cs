@@ -1,0 +1,463 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using SharpDX.Direct3D;
+using SharpDX.Direct3D11;
+using SharpDX.DXGI;
+using VRageMath;
+using Device = SharpDX.Direct3D11.Device;
+using MapFlags = SharpDX.Direct3D11.MapFlags;
+
+namespace WeatherSurfaces
+{
+    /// <summary>
+    /// 3D snow, carving, outside the game (tools\snow-carve-map-check.ps1): the carved map itself, by made-up things over the made-up ground. That a trail has no gaps at any speed, how steep its walls and how
+    /// high its banks are, that nothing lies on what goes through it, that nothing is left by what does not reach the snow, that new snow fills it, that it is the same when one comes back and by a new
+    /// frame of measure, and what it takes of the card. Nothing in the game calls this.
+    /// </summary>
+    internal static class SnowDeepCarveMapCheck
+    {
+        private static bool _right;
+        private static Action<string> _say;
+        private const int N = SnowDeepCarve.Cells;
+
+        private static void Expect(string what, bool holds, string said = "")
+        {
+            _say((holds ? "  ok      " : "  FAULT   ") + what + (said.Length > 0 ? ": " + said : ""));
+            _right &= holds;
+        }
+
+        private static string F(double v, string form = "0.000") => v.ToString(form, CultureInfo.InvariantCulture);
+
+        // A slice of the map read back: x and y of a cell of the world.
+        private sealed class Seen
+        {
+            public uint[] Is;
+            public int Slice;
+            public float T => SnowDeepCarve.Cell(Slice);
+            private uint Raw(double x, double y) => Is[((int)Math.Floor(x / T) & N - 1) + N * ((int)Math.Floor(y / T) & N - 1)];
+            public float X(double x, double y) => Half(Raw(x, y) & 0xFFFF);
+            public float Y(double x, double y) => Half(Raw(x, y) >> 16);
+        }
+
+        internal static float Half(uint v)
+        {
+            uint power = v >> 10 & 31u, rest = v & 1023u;
+            return power == 0u ? rest * 5.9604645e-8f : (1024u + rest) * 5.9604645e-8f * (1u << (int)(power - 1u));
+        }
+
+        private static Seen Look(Device device, int slice)
+        {
+            var seen = new Seen { Slice = slice, Is = new uint[N * N] };
+            using (SharpDX.Direct3D11.Resource map = SnowDeepCarve.View.Resource)
+            using (var back = new Texture2D(device, new Texture2DDescription { Width = N, Height = N, ArraySize = 1, MipLevels = 1, Format = Format.R16G16_Typeless, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Staging, CpuAccessFlags = CpuAccessFlags.Read }))
+            {
+                DeviceContext c = device.ImmediateContext;
+                c.CopySubresourceRegion(map, slice, null, back, 0);
+                SharpDX.DataBox box = c.MapSubresource(back, 0, MapMode.Read, MapFlags.None);
+                var row = new int[N];
+                for (int y = 0; y < N; y++)
+                {
+                    Marshal.Copy(box.DataPointer + y * box.RowPitch, row, 0, N);
+                    System.Buffer.BlockCopy(row, 0, seen.Is, y * N * 4, N * 4);
+                }
+
+                c.UnmapSubresource(back, 0);
+            }
+
+            return seen;
+        }
+
+        private static long _number;
+        private static SnowFrame Next(SnowFrame of, Vector3 eye, float seconds) => new SnowFrame
+        {
+            Number = ++_number, Laid = of.Laid, Planet = of.Planet, Middle = of.Middle, Origin = of.Origin, East = of.East, North = of.North, Up = of.Up, Eye = eye, Camera = of.Out(eye), Seconds = seconds, Runs = of.Runs + seconds,
+            View = of.View, Projection = of.Projection, Sun = of.Sun, Wide = of.Wide, Tall = of.Tall, Fade = 1f, Depth = 1f, Prints = 1f, Drifts = 1f, Light = 1f, Far = 1f,
+        };
+
+        private static SnowFrame _frame;
+        private static Vector3 _filled;
+        private static Vector3 Over(float x, float y, float up = 1.7f) => new Vector3(x, y, SnowDeepCarveStubs.Ground(x, y) + up);
+
+        // One frame with these things in it; the made-up maps are brought along as the camera goes.
+        private static void Step(Device device, Vector3 eye, float seconds, CarveSet things)
+        {
+            _frame = Next(_frame, eye, seconds);
+            if ((eye - _filled).Length() > 2f || SnowDeepLies.View == null)
+            {
+                SnowDeepStubs.Fill(device, device.ImmediateContext, _frame, "gl");
+                _filled = eye;
+            }
+
+            if (things != null)
+                SnowDeepCarve.Give(things);
+            SnowDeepCarve.Step(device, device.ImmediateContext, _frame);
+            if (Faults.SnowCarve.Stopped)
+                throw new InvalidOperationException(Faults.Says(Faults.SnowCarve));
+            // (Nobody presents here: or what is to be read back would never come.)
+            using (var done = new Query(device, new QueryDescription { Type = QueryType.Event }))
+            {
+                device.ImmediateContext.End(done);
+                while (!device.ImmediateContext.GetData(done, out SharpDX.Mathematics.Interop.RawBool yes) || !yes)
+                    System.Threading.Thread.Yield();
+            }
+        }
+
+        private static void Begin(Device device, float depth, Vector3 eye)
+        {
+            SnowDeepCarve.Reset();
+            SnowDeepCarve.Wading = true;
+            SnowDeepStubs.Depth = depth;
+            _frame = SnowDeepCheck.Frame(eye, 0f, 25f, 1920, 1080);
+            _filled = new Vector3(1e6f);
+        }
+
+        // As a picture of numbers for python: how high the snow stands over the ground, where `lies` lies.
+        private static void Save(Device device, string folder, string name, int slice, float lies)
+        {
+            if (folder.Length == 0)
+                return;
+            Seen seen = Look(device, slice);
+            var bytes = new byte[N * N * 4];
+            for (int k = 0; k < N * N; k++)
+                Array.Copy(BitConverter.GetBytes(Math.Min(Half(seen.Is[k] & 0xFFFF), lies + Half(seen.Is[k] >> 16))), 0, bytes, 4 * k, 4);
+            File.WriteAllBytes(Path.Combine(folder, name + ".f32"), bytes);
+        }
+
+        private static CarveSet Only(CarveSet of, params long[] which)
+        {
+            int many = 0;
+            for (int n = 0; n < of.Many; n++)
+                if (Array.IndexOf(which, of.Things[n].Id) >= 0)
+                    of.Things[many++] = of.Things[n];
+            of.Many = many;
+            return of;
+        }
+
+        internal static bool Run(bool hardware, string what, string folder, Action<string> say)
+        {
+            _right = true;
+            _say = say;
+            SnowDeepStubs.Squares_ = true;
+            try
+            {
+                using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
+                {
+                    if (what.Contains("map"))
+                        Map(device, folder);
+                    if (what.Contains("time"))
+                        Times(device);
+                    Expect("the card is well", device.DeviceRemovedReason.Success);
+                    SnowDeepStubs.LetGo();
+                    SnowDeepCarveStubs.LetGo();
+                    SnowDeepCarve.Reset();
+                }
+            }
+            finally
+            {
+                SnowDeepStubs.Squares_ = false;
+            }
+
+            return _right;
+        }
+
+        private static void Map(Device device, string folder)
+        {
+            const float lies = 0.6f, wx = 0.95f;
+            foreach (float speed in new[] { 8f, 100f })
+            {
+                // 1. The rover, the blade and the walker, 60 updates a second. (At 100 m/s the rover goes back and forth past the middle.)
+                Begin(device, lies, Over(0f, -1f));
+                float end = speed > 50f ? 0.14f : 1.25f;
+                for (int n = 0; n <= (int)(end * 60f); n++)
+                    Step(device, Over(0f, -1f), 1f / 60f, SnowDeepCarveStubs.Things(device, _frame, n / 60f, speed));
+                Seen fine = Look(device, 0);
+                string at = F(speed, "0") + " m/s: ";
+                float reached = -8f + speed * (float)Math.Floor(end * 60f) / 60f;
+                float worst = 0f, least = 9f, belly = 0f;
+                for (double y = -8.0; y < Math.Min(reached, 3.4f); y += 0.02)
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        worst = Math.Max(worst, fine.X(8.0 + side * wx, y));
+                        least = Math.Min(least, fine.X(8.0 + side * wx, y));
+                        belly = Math.Max(belly, fine.X(8.0, y));
+                    }
+
+                Expect(at + "the ruts have no gap", worst < 0.09f && least > 0.01f, "left at the bottom " + F(least) + " to " + F(worst) + " m of " + F(lies));
+                Expect(at + "nor what the belly smooths", belly < 0.52f, "at the most " + F(belly) + " m, the belly at " + F(SnowDeepCarveStubs.Clear));
+                if (speed > 50f)
+                {
+                    Save(device, folder, "fast", 0, lies);
+                    continue;
+                }
+
+                // 2. The walls: at how many metres beside the rut's own edge is it half as high, and as high as the snow.
+                double half = 0.0, full = 0.0;
+                int many = 0;
+                for (double y = -7.0; y < reached - 3f; y += 0.11, many++)
+                {
+                    double x = 8.0 + wx + SnowDeepCarveStubs.WheelHalf;
+                    double h = x, f = x;
+                    while (fine.X(h, y) < 0.3f) h += 0.005;
+                    f = h;
+                    while (fine.X(f, y) < 0.58f && f < x + 0.5) f += 0.005;
+                    half += h - x;
+                    full += f - x;
+                }
+
+                double angle = Math.Atan2(lies, full / many) * 180.0 / Math.PI;
+                Expect(at + "its walls lean", angle > 74.0 && angle < 87.0, F(angle, "0") + " degrees in snow of freshness 0.8; half way up " + F(half / many * 100.0, "0.0") + " cm beside the wheel, at the top " + F(full / many * 100.0, "0.0") + " cm");
+                // 3. The banks.
+                double Bank(double x0, double x1, double y0, double y1, out double most)
+                {
+                    double sum = 0.0;
+                    most = 0.0;
+                    for (double y = y0; y < y1; y += 0.04)
+                        for (double x = x0; x < x1; x += 0.04)
+                        {
+                            sum += fine.Y(x, y) * 0.0016;
+                            most = Math.Max(most, fine.Y(x, y));
+                        }
+
+                    return sum;
+                }
+
+                double sides = Bank(9.0, 10.5, -6.0, 0.0, out double high), went = 0.0;
+                for (double y = -6.0; y < 0.0; y += 0.04)
+                    for (double x = 8.0; x < 9.6; x += 0.04)
+                        went += Math.Max(lies - fine.X(x, y), 0f) * 0.0016;
+                Expect(at + "a bank lies beside it", high > 0.03 && high < 0.5, "to " + F(high) + " m, " + F(100.0 * sides / went, "0") + " % of what went");
+                Save(device, folder, "slow", 0, lies);
+                // 4. Nothing lies on what goes through it: the hull where it stands, against its own underside.
+                double over = -9.0;
+                for (double y = reached - 2.5; y < reached + 2.5; y += 0.04)
+                    for (double x = 7.0; x < 9.0; x += 0.04)
+                    {
+                        // (It stands on the ground under its wheels.)
+                        double u = Math.Abs(x - 8.0), front = 0.5 * (SnowDeepCarveStubs.Ground(8f - wx, reached + 1.7f) + SnowDeepCarveStubs.Ground(8f + wx, reached + 1.7f)), rear = 0.5 * (SnowDeepCarveStubs.Ground(8f - wx, reached - 1.7f) + SnowDeepCarveStubs.Ground(8f + wx, reached - 1.7f));
+                        double under = SnowDeepCarveStubs.Clear + Math.Max(u - 0.7, 0.0) / 0.4 * 0.25 + rear + (front - rear) * (y - reached + 1.7) / 3.4;
+                        over = Math.Max(over, SnowDeepCarveStubs.Ground((float)x, (float)y) + Math.Min(fine.X(x, y), lies + fine.Y(x, y)) - under);
+                    }
+
+                Expect(at + "nothing lies on the hull", over < 0.03, "at the most " + F(over) + " m over its underside");
+                // 5. How much went, as told.
+                for (int n = 0; n < 40; n++)
+                    Step(device, Over(0f, -1f), 1f / 60f, SnowDeepCarveStubs.Things(device, _frame, (int)(end * 60f) / 60f + n / 60f, speed));
+                float litres = 0f, seconds = 0f, rovers = 0f, blades = 0f;
+                foreach (CarveShift one in SnowDeepCarve.Shifted)
+                {
+                    litres += one.Litres;
+                    seconds = one.Seconds;
+                    if (one.Whose == 1) rovers = one.Litres;
+                    if (one.Whose == 6) blades = one.Litres;
+                }
+
+                Expect(at + "how much snow each pushes is told", rovers > 50f && blades > 50f, "rover " + F(rovers, "0") + " l, blade " + F(blades, "0") + " l, all " + F(litres, "0") + " l in " + F(seconds, "0.00") + " s");
+            }
+
+            // 6. The blade, for long.
+            Begin(device, lies, Over(-8f, 3f));
+            for (int n = 0; n <= 600; n++)
+                Step(device, Over(-8f, 3f), 1f / 60f, Only(SnowDeepCarveStubs.Things(device, _frame, n / 60f), 6));
+            Save(device, folder, "blade", 0, lies);
+            Seen plough = Look(device, 0);
+            float before = 0f, left = 0f, right = 0f;
+            for (double d = -1.0; d < 1.0; d += 0.05)
+                for (double x = -10.0; x < -6.0; x += 0.05)
+                    before = Math.Max(before, plough.Y(x, 12.4 + d));
+            for (double y = 0.0; y < 8.0; y += 0.05)
+                for (double d = 0.0; d < 1.0; d += 0.05)
+                {
+                    left = Math.Max(left, plough.Y(-9.4 - d, y));
+                    right = Math.Max(right, plough.Y(-6.6 + d, y));
+                }
+
+            Expect("a blade pushes a heap before it", before > 0.15f && left > 0.05f && right > 0.05f, "before it " + F(before) + " m, left " + F(left) + " m, right " + F(right) + " m");
+
+            // 7. A walker in 10, 45 and 100 cm.
+            foreach (float deep in new[] { 0.10f, 0.45f, 1.0f })
+            {
+                Begin(device, deep, Over(0f, 4f));
+                for (int n = 0; n <= 400; n++)
+                    Step(device, Over(0f, 4f), 1f / 60f, Only(SnowDeepCarveStubs.Things(device, _frame, n / 60f), 7));
+                Save(device, folder, "walk" + F(100f * deep, "0"), 0, deep);
+                Seen trail = Look(device, 0);
+                float lowest = 9f, highest = 0f, wide = 0f;
+                for (double y = 2.0; y < 8.0; y += 0.04)
+                {
+                    float across = 0f, row = 9f;
+                    for (double x = -0.8; x < 0.8; x += 0.04)
+                    {
+                        float x_ = trail.X(x, y);
+                        row = Math.Min(row, x_);
+                        across += x_ < (deep > 0.6f ? 0.5f : 0.8f) * deep ? 0.04f : 0f;
+                    }
+
+                    lowest = Math.Min(lowest, row);
+                    highest = Math.Max(highest, row);
+                    wide += across / 150f;
+                }
+
+                if (deep < 0.3f)
+                    Expect("in 10 cm the body carves nothing: the prints have it", lowest > deep, "lowest " + F(lowest));
+                else
+                    Expect("in " + F(100f * deep, "0") + " cm the body leaves " + (deep > 0.6f ? "a trench" : "a trail"), lowest < 0.6f * deep && highest < (deep > 0.6f ? 0.6f : 0.99f) * deep && wide > 0.1f, "its floor " + F(lowest) + " to " + F(highest) + " m, " + F(wide) + " m wide half way up");
+            }
+
+            // 8. What does not reach the snow leaves nothing.
+            Begin(device, 0.2f, Over(0f, -1f));
+            for (int n = 0; n <= 75; n++)
+                Step(device, Over(0f, -1f), 1f / 60f, Only(SnowDeepCarveStubs.Things(device, _frame, n / 60f), 1));
+            Seen none = Look(device, 0);
+            float touched = 0f;
+            for (int k = 0; k < N * N; k++)
+                touched = Math.Max(touched, Math.Max(0.2f - Half(none.Is[k] & 0xFFFF), Half(none.Is[k] >> 16)));
+            Expect("a belly 35 cm up leaves no mark in 20 cm of snow", touched <= 0.0f, F(touched) + " m");
+
+            // 9. Away 70 m and back, and over a new frame of measure; then new snow.
+            Begin(device, lies, Over(0f, -1f));
+            for (int n = 0; n <= 75; n++)
+                Step(device, Over(0f, -1f), 1f / 60f, SnowDeepCarveStubs.Things(device, _frame, n / 60f));
+            Seen had = Look(device, 0), had1 = Look(device, 1);
+            for (float s = 0f; s <= 400f; s += 1.7f)
+                Step(device, Over(0f, -1f + Math.Min(s, 400f - s)), 1f / 60f, null);
+            Step(device, Over(0f, -1f), 1f / 60f, null);
+            (double, double) Off(Seen a, Seen b, float deep)
+            {
+                double most = 0.0, sum = 0.0;
+                int some = 0;
+                for (double y = -8.0; y < 1.0; y += 0.07)
+                    for (double x = 6.3; x < 9.7; x += 0.07)
+                    {
+                        double d = Math.Min(a.X(x, y), deep + a.Y(x, y)) - Math.Min(b.X(x, y), deep + b.Y(x, y));
+                        most = Math.Max(most, Math.Abs(d));
+                        sum += Math.Abs(d);
+                        some++;
+                    }
+
+                return (most, sum / some);
+            }
+
+            string kept = SnowDeepCarve.Status;
+            (double most1, double mean1) = Off(had1, Look(device, 1), lies);
+            (double most0, double mean0) = Off(had, Look(device, 0), lies);
+            Expect("200 m away and back it is there again", SnowDeepCarve.LaidAgain > 0 && mean1 < 0.004 && mean0 < 0.03, "8 cm slice off by " + F(mean1, "0.0000") + " m on the whole, " + F(most1) + " at the most; 4 cm slice, taken from it, by " + F(mean0) + "; " + kept);
+            Save(device, folder, "back", 0, lies);
+
+            Seen slice0 = Look(device, 0);
+            SnowFrame was = _frame;
+            var anew = Next(_frame, _frame.Eye, 1f / 60f);
+            // (Laid 40 m on, and 0.3 degrees off upright on this planet; the made-up ground goes by the frame, so it is laid flat here and only its measure is changed.)
+            SnowDeep.Lay(anew, _frame.Planet, _frame.Middle, _frame.Out(new Vector3(0f, 0f, 0f)));
+            anew.Origin = _frame.Out(new Vector3(3.013f, -7.027f, 0f));
+            anew.Eye = anew.In(_frame.Camera);
+            _frame = anew;
+            _filled = _frame.Eye;
+            SnowDeepStubs.Fill(device, device.ImmediateContext, _frame, "gl");
+            Step(device, _frame.Eye, 1f / 60f, null);
+            Seen moved = Look(device, 0);
+            double worstAnew = 0.0, meanAnew = 0.0;
+            int places = 0;
+            for (double y = -8.0; y < 1.0; y += 0.07)
+                for (double x = 6.3; x < 9.7; x += 0.07)
+                {
+                    Vector3 to = _frame.In(was.Out(new Vector3((float)x, (float)y, 0f)));
+                    double d = Math.Min(moved.X(to.X, to.Y), lies + moved.Y(to.X, to.Y)) - Math.Min(slice0.X(x, y), lies + slice0.Y(x, y));
+                    worstAnew = Math.Max(worstAnew, Math.Abs(d));
+                    meanAnew += Math.Abs(d);
+                    places++;
+                }
+
+            Expect("over a new frame of measure, in the same frame", meanAnew / places < 0.03, "off by " + F(meanAnew / places) + " m on the whole, " + F(worstAnew) + " at the most (at walls; a cell is 4 cm)");
+            Save(device, folder, "anew", 0, lies);
+
+            for (int n = 0; n < 160; n++)
+            {
+                SnowDeepLies.Most += 0.00005f * (n < 100 ? 1f : 0f);
+                Step(device, _frame.Eye, 1f / 60f, null);
+            }
+
+            Vector3 rut = _frame.In(was.Out(new Vector3(8.95f, -4f, 0f)));
+            float deepWas = slice0.X(8.95, -4.0), deepIs = Look(device, 0).X(rut.X, rut.Y);
+            Expect("half a centimetre of new snow raises it by a centimetre", deepIs - deepWas > 0.003f && deepIs - deepWas < 0.03f, "the rut from " + F(deepWas) + " to " + F(deepIs) + " m, " + F(SnowDeepCarve.Filled, "0.0000") + " m due");
+            // (What still stands there would be carved again after each centimetre: it is taken away.)
+            SnowDeepCarve.Give(SnowDeepCarve.Empty());
+            for (int n = 0; n < 200; n++)
+            {
+                SnowDeepCarve.Filled += 0.006;
+                Step(device, _frame.Eye, 1f / 60f, null);
+            }
+
+            Seen gone = Look(device, 0);
+            float still = 0f, heaps = 0f;
+            int where = 0;
+            for (int k = 0; k < N * N; k++)
+            {
+                heaps = Math.Max(heaps, Half(gone.Is[k] >> 16));
+                if (lies - Half(gone.Is[k] & 0xFFFF) <= still)
+                    continue;
+                still = lies - Half(gone.Is[k] & 0xFFFF);
+                where = k;
+            }
+
+            Expect("in the end it is filled", still < 0.01f && heaps < 0.01f, F(still) + " m left of it (at cell " + where % N + ", " + where / N + "), banks " + F(heaps) + " m; " + SnowDeepCarve.Status);
+        }
+
+        private static void Times(Device device)
+        {
+            DeviceContext c = device.ImmediateContext;
+            foreach (string which in new[] { "nobody", "rover at 8 m/s and a walker", "rover at 100 m/s and a walker", "ten rovers and a walker" })
+            {
+                Begin(device, 0.6f, Over(0f, 0f));
+                float speed = which.Contains("100") ? 100f : 8f;
+                int rovers = which.StartsWith("ten", StringComparison.Ordinal) ? 10 : 1;
+                var each = new List<double>();
+                var own = new List<double>();
+                // (Each frame by itself; the median and the longest.)
+                for (int n = 0; n < 150; n++)
+                {
+                    float s = n / 60f;
+                    if (speed > 50f)
+                        s = n % 18 / 60f;
+                    CarveSet set = SnowDeepCarveStubs.Things(device, _frame, which == "nobody" && n > 20 ? 20f / 60f : s, speed);
+                    int many = set.Many;
+                    for (int r = 1; r < rovers; r++)
+                        for (int k = 0; k < many; k++)
+                        {
+                            CarveThing one = set.Things[k];
+                            if (one.Whose != 1)
+                                continue;
+                            one.Id += 100 * r;
+                            one.Whose += 100 * r;
+                            one.At.Translation += (Vector3D)(_frame.East * (r % 5 * 3.6f - 16f) + _frame.North * (r / 5 * 9f));
+                            set.Things[set.Many++] = one;
+                        }
+
+                    SnowDeepCarve.Give(set);
+                    _frame = Next(_frame, Over(0f, 0f), 1f / 60f);
+                    if (n == 0)
+                        SnowDeepStubs.Fill(device, c, _frame, "gl");
+                    long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                    double took = 0.0;
+                    double ms = LightCheck.Timed(device, 1, () =>
+                    {
+                        long a = System.Diagnostics.Stopwatch.GetTimestamp();
+                        SnowDeepCarve.Step(device, c, _frame);
+                        took = (System.Diagnostics.Stopwatch.GetTimestamp() - a) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    }, null);
+                    if (n < 40)
+                        continue;
+                    each.Add(ms);
+                    own.Add(took);
+                }
+
+                each.Sort();
+                own.Sort();
+                _say("  " + which + ": the card " + F(each[each.Count / 2]) + " ms a frame, " + F(each[each.Count * 95 / 100]) + " in one of twenty; the drawing thread " + F(own[own.Count / 2]) + ", " + F(own[own.Count * 95 / 100]) + "; " + SnowDeepCarve.ThingsLast + " things in " + SnowDeepCarve.GroupsLast
+                    + " groups, " + SnowDeepCarve.WorkLast + " lots of 64 cells, " + SnowDeepCarve.WaitLast + " waiting" + (Faults.SnowCarve.Stopped ? "; STOPPED " + Faults.Says(Faults.SnowCarve) : ""));
+            }
+        }
+    }
+}

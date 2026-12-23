@@ -14,7 +14,7 @@ namespace WeatherSurfaces
     // A trail that has been left alone for two seconds is kept too, though it is still on the card: so nothing is lost when the maps are let go of.
     internal static partial class SnowDeepCarve
     {
-        private const int KeptMost = 4096, ShotTiles = 64, Shots = 3, LayEach = 64, QuietEach = 16;
+        private const int KeptMost = 4096, ShotTiles = 32, LayEach = 64, QuietEach = 16;
 
         /// <summary>The axes that a tile was cut by.</summary>
         private sealed class Axes
@@ -48,7 +48,7 @@ namespace WeatherSurfaces
 
         private static readonly List<KeptTile> KeptAll = new List<KeptTile>();     // the oldest first
         private static readonly Stack<ushort[]> Loose = new Stack<ushort[]>();
-        private static readonly Shot[] Taken = { new Shot(), new Shot(), new Shot() };
+        private static readonly Shot[] Taken = { new Shot(), new Shot(), new Shot(), new Shot(), new Shot(), new Shot() };
         private static Axes _axes;
         private static bool _keptWait;              // some that are near are not laid yet
         private static int _lost, _laidAgain;

@@ -5,7 +5,8 @@
 //   CSAcross, CSAlong  the walls: from every cell that is left lower the snow stands up as a * distance^2 (so it can be done one way after the other, and it is round). Rounded at the foot, steep at the
 //                      top: 80 to 85 degrees on the whole in settled snow, less in powder.
 //   CSMap              into the map: the least of what was there and this; and how much went (Second: metres, cell by cell). The coarser slices: the mean of the four cells under each.
-//   CSSpread, CSBank   what went lies beside it and before it as a bank: spread out over some 30 cm and laid where the snow still stands. What a wide thing pushes before it is pushed again: so it grows there.
+//   CSSpread, CSBank   what went lies beside it and before it as a bank: spread out over 45 cm round about and laid where the snow still stands. What a wide thing pushes before it is pushed again: so it
+//                      grows there, and slides off to the side it is turned to.
 //   CSClear, CSFill, CSFiner, CSKept, CSAnew      tiles of 32 cells: nothing in them; new snow and wind; a finer slice from the coarser one; trails from outside the map; over a new frame of measure
 #include "SnowDeep.hlsli"
 #include "SnowCarved.hlsli"
@@ -17,7 +18,7 @@ cbuffer Carve : register(b1)
     int4 c_work;                    // x = the first entry of the list, y = slice
 };
 struct Thing { int4 at; int4 first; float4 way, about, box; };          // at: its field in the first picture, xy = corner, zw = size; first: xy = its first cell; way: xyz = from where it is to where it was, w = turned by; about: xy = its middle, z = leaves, w = wades; box: where it is and was
-struct Field { int4 at; int4 first; float4 how; int4 to; };             // at: in the pictures; first: xy = first cell, z = first thing, w = how many; how: x = metres to a cell, y = how far walls reach, cells; to: xy = first cell of the map, z = its slice, w = 1 / which cells the bank reaches
+struct Field { int4 at; int4 first; float4 how; int4 to; };             // at: in the pictures; first: xy = first cell, z = first thing, w = how many; how: x = metres to a cell, y = how far walls reach, cells, to: xy = first cell of the map, z = its slice, w = 1 / which cells the bank reaches
 StructuredBuffer<Thing> Things : register(t7);
 StructuredBuffer<Field> Fields : register(t8);
 StructuredBuffer<int4> Work : register(t9);
@@ -32,7 +33,7 @@ RWTexture2D<uint> SecondTo : register(u2);
 RWStructuredBuffer<uint4> Went : register(u3);  // for each thing: how much, and where from, each times how much
 
 #define OVER 0.30                               // metres over the snow that the walls are made (banks stand against them)
-#define BANK 0.30                               // metres that what is pushed away spreads
+#define BANK 0.45                               // metres that what is pushed away spreads
 
 uint Put(float x, float y) { return f32tof16(x) | f32tof16(y) << 16; }
 float2 Get(uint v) { return float2(f16tof32(v & 0xFFFFu), f16tof32(v >> 16)); }
@@ -115,7 +116,8 @@ float PSBone(Low i) : SV_Target
         if (any(p < o.box.xy) || any(p > o.box.zw)) continue;
         // (By steps of a cell, back along the way it has come: a narrow blade at 100 m/s leaves no gaps. It is turned as it goes, and brought up or down.)
         float2 off = p - o.about.xy, goes = abs(o.way.xy) + abs(o.way.w * off.yx);
-        int steps = clamp((int)ceil(max(goes.x, goes.y) / u), 0, 128);
+        float far = max(goes.x, goes.y) / u;
+        int steps = clamp((int)ceil(far < 16.0 ? 2.0 * far : far), 0, 128);
         [loop] for (int s = 0; s <= steps; s++)
         {
             float k = steps > 0 ? (float)s / steps : 0.0;
@@ -135,7 +137,8 @@ float PSBone(Low i) : SV_Target
         float under = least - ground - 0.01;
         if (lies > 0.004 && under < lies + OVER)
         {
-            left = max(under, max(leaves, 0.02) * lies);
+            // (Where somebody wades the bottom is trodden: here more and there less.)
+            left = max(under, max(leaves, 0.02) * lies * (wades > 0.5 ? 1.0 + 0.8 * SnowLumps(p / 0.33 + 7.0) : 1.0));
             if (wades > 0.5) { float w = SnowWades(lies); left = w > 0.01 ? lies - w * (lies - left) : SNOW_CARVED_NONE; }
         }
     }
@@ -246,7 +249,7 @@ float LeftAt(Field f, float2 p, float most, inout uint who)
     if (first) FirstTo[f.at.xy + in_] = asuint(went);
 }
 
-float Spreads(int n, float t) { float k = 1.0 - (n * t / BANK) * (n * t / BANK); return k > 0.0 ? k * k : 0.0; }
+float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BANK), 0.0); return k * k; }
 [numthreads(8, 8, 1)] void CSSpread(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID)
 {
     int4 work = Work[c_work.x + group.x];
@@ -254,7 +257,7 @@ float Spreads(int n, float t) { float k = 1.0 - (n * t / BANK) * (n * t / BANK);
     int2 in_ = work.yz + (int2)id.xy - f.to.xy;
     if (any(in_ >= f.at.zw)) return;
     float t = SNOW_CARVED_CELL(c_work.y), all_ = 0.0, sum = 0.0;
-    int reach = (int)ceil(BANK / t);
+    int reach = (int)(BANK / t);
     [loop] for (int n = -reach; n <= reach; n++)
     {
         float w = Spreads(n, t);
@@ -272,7 +275,7 @@ float Spreads(int n, float t) { float k = 1.0 - (n * t / BANK) * (n * t / BANK);
     int2 cell = work.yz + (int2)id.xy, in_ = cell - f.to.xy;
     if (any(in_ >= f.at.zw) || !Holds(cell, k)) return;
     float t = SNOW_CARVED_CELL(k), all_ = 0.0, sum = 0.0;
-    int reach = (int)ceil(BANK / t);
+    int reach = (int)(BANK / t);
     [loop] for (int n = -reach; n <= reach; n++)
     {
         float w = Spreads(n, t);
@@ -281,15 +284,16 @@ float Spreads(int n, float t) { float k = 1.0 - (n * t / BANK) * (n * t / BANK);
         if (y >= 0 && y < f.at.w) { uint2 v = Second[f.at.xy + int2(in_.x, y)]; sum += w * asfloat(v.x | v.y << 16); }
     }
     sum /= all_;
-    if (sum < 0.0002) return;
+    if (sum < 0.00005) return;
     float2 p = ((float2)cell + 0.5) * t, had = Map(cell, k), lies = Lies(p);
     if (lies.x < 0.004) return;
-    // (About half of the way round is free, so what lies there is twice as much; powder is pressed together more than settled snow. Crumbly: here more and there less.)
+    // (Half of the way round is free, so a good half of what went lies there again; the rest is pressed together, in powder more of it. Crumbly: here more and there less.)
     float free_ = saturate((had.x - lies.x) / 0.06), crumbs = saturate(0.8 + 0.9 * SnowLumps(p / 0.21 + 9.0)) * (1.0 + 0.6 * SnowLumps(p / 0.09 + 3.0));
-    float y = had.y + sum * lerp(1.15, 0.75, lies.y) * free_ * crumbs, highest = 0.25 + 1.1 * lies.x;
+    float y = had.y + sum * lerp(1.9, 1.35, lies.y) * free_ * crumbs, highest = 0.25 + 1.1 * lies.x;
     if (y > 0.6 * highest) y = lerp(had.y, y, saturate((highest - had.y) / (0.4 * highest)));
     // (Heaped snow does not stand steeper than about 45 degrees outward.)
-    float4 by = float4(Map(cell + int2(1, 0), k).y, Map(cell - int2(1, 0), k).y, Map(cell + int2(0, 1), k).y, Map(cell - int2(0, 1), k).y);
+    float2 b0 = Map(cell + int2(1, 0), k), b1 = Map(cell - int2(1, 0), k), b2 = Map(cell + int2(0, 1), k), b3 = Map(cell - int2(0, 1), k);
+    float4 by = float4(b0.x < lies.x ? y : b0.y, b1.x < lies.x ? y : b1.y, b2.x < lies.x ? y : b2.y, b3.x < lies.x ? y : b3.y);
     float over = y - 1.1 * t - min(min(by.x, by.y), min(by.z, by.w));
     if (over > 0.0) y -= 0.35 * over;
     y = min(y, max(had.x - lies.x, 0.0));
@@ -331,7 +335,7 @@ float Spreads(int n, float t) { float k = 1.0 - (n * t / BANK) * (n * t / BANK);
         float lies = Lies(((float2)cell + 0.5) * SNOW_CARVED_CELL(k)).x;
         if (lies > 0.004 && now.x > lies + 0.5) now.x = SNOW_CARVED_NONE;
     }
-    now.y = max(had.y + soft * (0.25 * dot(y, 1.0) - had.y) - 0.35 * more, 0.0);
+    now.y = max(had.y + soft * (0.25 * dot(y, 1.0) - had.y) - 0.6 * more, 0.0);
     Write(cell, k, now);
 }
 // A tile of a finer slice that has come in, from the coarser one.
@@ -393,7 +397,7 @@ float2 KeptAt(uint first, int2 cell)
         now = mean < lies - 0.002 ? float2(mean, 0.0) : float2(SNOW_CARVED_NONE, mean - lies);
     }
     if (now.x < SNOW_CARVED_NONE - 1.0) now.x += tile.how.x;
-    now.y = max(now.y - 0.35 * tile.how.x, 0.0);
+    now.y = max(now.y - 0.6 * tile.how.x, 0.0);
     float2 had = Map(cell, k);
     Write(cell, k, float2(min(had.x, now.x), max(had.y, now.y)));
 }
