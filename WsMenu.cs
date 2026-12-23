@@ -1312,8 +1312,8 @@ namespace WeatherSurfaces
                 "Where a gust passes, more splashes land and they show more; in the lulls fewer land. Waves of rain run over the ground with the wind. Needs Gusts above 0.");
 
             AddSection(ref y, "Splash haze");
-            AddSlider(ref y, "Splash haze height (x)", 0.3f, 5f, 2, () => WeatherState.SplashHazeHeight, v => WeatherState.SplashHazeHeight = v, 1f, null,
-                "How high the pale mist stands that hard rain throws up from ground, decks and roofs. Low: a thin skin along the ground. 1: gone at about knee height. High: it stands over people's heads and hides the feet of things far off.");
+            AddSlider(ref y, "Splash haze height (x)", 0.3f, 4f, 2, () => WeatherState.SplashHazeHeight, v => WeatherState.SplashHazeHeight = v, 1f, null,
+                "How high the pale mist stands that hard rain throws up from ground, decks and roofs. Low: a thin skin along the ground. 1: gone at about knee height. High: it stands about head high, thicker too, and veils people and the feet of walls.");
             AddSlider(ref y, "Splash haze opacity (x)", 0f, 8f, 2, () => WeatherState.SplashHaze, v => WeatherState.SplashHaze = v, 1f, null,
                 "How much the mist hides of what is behind it. 0: no mist, and it costs nothing. 1: a thin veil over the ground further off. High: thick and white, and in the heaviest rain the ground beyond some tens of metres is gone.");
             AddSlider(ref y, "Splash haze brightness (x)", 0.3f, 2f, 2, () => WeatherState.SplashHazeBright, v => WeatherState.SplashHazeBright = v, 1f, null,
