@@ -13,7 +13,7 @@ cbuffer StandsPart : register(b1)
 };
 RWTexture2DArray<float4> StandsTo : register(u0);
 
-static const float Skims[6] = { 0.4, 0.8, 1.4, 2.2, 3.2, 4.4 };
+static const float Skims[4] = { 0.5, 1.2, 2.4, 4.2 };
 
 [numthreads(8, 8, 1)] void CSSnowStands(uint3 id : SV_DispatchThreadID)
 {
@@ -26,16 +26,18 @@ static const float Skims[6] = { 0.4, 0.8, 1.4, 2.2, 3.2, 4.4 };
     {
         // Behind a crest the wind lets go of the snow and comes down on it again some way on: a line that falls one in five from every crest upwind, over how the ground itself falls (a hillside is no crest).
         float falls = max((SnowTopHere(p - 6.0 * w, least) - SnowTopHere(p + 6.0 * w, least)) / 12.0, 0.0);
-        [unroll] for (int k = 0; k < 6; k++)
+        float before = 0.0;
+        [unroll] for (int k = 0; k < 4; k++)
         {
             float over = SnowTopHere(p - w * Skims[k], least) - high;
+            if (k == 1) before = over;
             // (Steeper than snow lies: the edge of ground that is not known.)
             if (over < 1.6 * Skims[k] + 0.3) wake = max(wake, over - Skims[k] * (0.2 + falls));
         }
         wake = min(wake, 1.0);
         // Faster over what stands out of the snow round about, slower in what lies lower: a drift's crest, its foot, a trodden hollow.
-        float before = SnowTopHere(p - 1.5 * w, least), after = SnowTopHere(p + 1.5 * w, least), stands = high - 0.5 * (before + after);
-        gain = clamp(0.8 * stands, -0.35, 0.3);
+        float after = SnowTopHere(p + Skims[1] * w, least) - high, stands = -0.5 * (before + after);
+        gain = clamp(1.2 * stands, -0.35, 0.3);
     }
     StandsTo[id] = float4(high - s_eye.z, 1.0, wake, gain) * share;
 }
