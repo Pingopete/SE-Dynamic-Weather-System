@@ -114,6 +114,7 @@ cbuffer WS_Extra : register(b12)
     float4 ws_high;             // how the record writes heights, as parts of the way from the lowest ground of the planet to the highest: x = the radius where that begins, metres from the planet's middle, y = how much of the way a metre is, z = how many times the height goes into it that an edge of lying snow is spread over, w = how much of the way that height is
     float4 ws_flat;             // x = the radius that the game flattens far ground towards (WS_HighAt); w = 1 when there is a record of the ground of the planet given above
     float4 ws_slopes;           // how steep ground can be that snow lies on (x, y) and dust (z, w): the cosine of the slope at which none does any more, and what brings the cosine from there to 1 where all of it does
+    float4 ws_ripples;          // rings of rain in puddles (Ripples.hlsli): x = how strong (0: none, and whenever it does not rain), y = how hard it rains, z = their clock, seconds, w = which look
 };
 
 // Bit 4 enables projected shelter. The low bits select optional comparisons.
@@ -1776,6 +1777,8 @@ float2 WS_SnowFace(float3 camRel)
     return float2(1.03 - 0.08 * packed, 0.26);
 }
 
+#include "Ripples.hlsli"
+
 void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal, bool terrain)
 {
     // Nothing built up anywhere, or a hologram / projection (those carry a negative dither value).
@@ -1937,6 +1940,8 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                     output.gloss = lerp(output.gloss, 0.96, puddle);
                     output.normal = normalize(lerp(output.normal, up, puddle * 0.97));
                     output.ao = lerp(output.ao, 1.0, puddle * 0.5);
+                    [branch] if (ws_ripples.x > 0.0 && puddle > 0.02 && openToRain > 0.02)
+                        WS_RainRings(camRel, up, terrain, puddle, openToRain, output.normal, output.gloss);
                 }
             }
         }

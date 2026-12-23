@@ -620,6 +620,8 @@ namespace WeatherSurfaces
                     "How bright the sky shows in standing water. Needs Sky light (LIGHTING).");
                 AddSlider(ref y, "Puddle sharpness", 0.1f, 8f, 2, () => WeatherState.SkyMirrorSharp, v => WeatherState.SkyMirrorSharp = v, 1.0985f, null,
                     "How sharp the sky is in standing water.");
+                AddSlider(ref y, "Puddle ripples", 0f, 2f, 2, () => WeatherState.PuddleRipples, v => WeatherState.PuddleRipples = v, 0f, null,
+                    "Rings that falling rain makes in puddles. They break up what is mirrored, more in heavier rain, and never under a roof. 0: none.");
             }
 
             AddSlider(ref y, "Clear time (s)", 2f, 900f, 0, () => WeatherState.FadeOf(material), v => WeatherState.FadeSeconds = v, 120f,

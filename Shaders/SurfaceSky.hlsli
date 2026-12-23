@@ -269,6 +269,64 @@ float3 WS_SkySeenAt(float3 way, bool bodies)
 // sky and hills are. Towards the edge of the screen it gives way to the coarse picture of the whole sky above.)
 Texture2D<float4> WS_SkyShown : register(t112);
 
+// That picture is one or two frames old, and the head may have turned since. So a direction is looked up where it lay in THAT picture, by the very numbers it was drawn with
+// (Mirror.cs). By this frame's numbers, as it was, all that is mirrored slid over the water by as far as the head turned from one frame to the next (more than a hundred pixels at 4K
+// in a quick turn), and sprang back when the head stood still.
+cbuffer WS_ShownFrom : register(b7)
+{
+    float4 wsShownX, wsShownY, wsShownW;    // xyz: from a direction to its place in that picture, and what to divide by; w of the first: 1 when there is anything here;
+                                            // w of the second: how much rain breaks the water up, 0 to 1 (Ripples.cs); w of the third: how high a pixel is at a metre off
+};
+
+// What that picture holds in a direction, and how far it is to be gone by.
+float4 WS_ShownAt(float3 way)
+{
+    float4 clip = mul(float4(way, 0.0), frame_.Environment.view_projection_matrix);
+    [flatten] if (wsShownX.w > 0.5)
+        clip = float4(dot(wsShownX.xyz, way), dot(wsShownY.xyz, way), 0.0, dot(wsShownW.xyz, way));
+    float4 seen = 0.0;
+    if (clip.w > 1e-4)
+    {
+        float2 at = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
+        float2 rim = min(at, 1.0 - at);
+        float on = saturate(min(rim.x, rim.y) * 10.0);
+        if (on > 0.0)
+            seen = float4(min(max(WS_SkyShown.SampleLevel(DefaultSampler, at, 0).rgb, 0.0), 1e4), on);
+    }
+    return seen;
+}
+
+// Rings of rain too fine for the picture to show (Ripples.hlsli) are not drawn, and what is mirrored is drawn out up and down instead, as it is in water that stirs. The gloss says
+// that it rains on this water (WS_RIP_GLOSS); how much of the rings is lost goes by how much of the water a pixel covers.
+float4 WS_ShownSpread(float4 seen, float3 N, float3 V, float gloss, float3 position)
+{
+    float rained = saturate((0.9592 - gloss) / 0.0056) * saturate((gloss - 0.9445) / 0.0056) * wsShownY.w;
+    [branch] if (rained > 0.01)
+    {
+        float covers = length(position) * wsShownW.w / max(dot(N, V), 0.03), wide = 0.13 * rained * smoothstep(0.006, 0.03, covers);
+        [branch] if (wide > 0.002)
+        {
+            float3 lies = V - N * dot(N, V);
+            lies /= max(length(lies), 1e-3);
+            // (Where the few places looked at lie goes a little by the pixel, or the picture would stand in the water several times over.)
+            float4 lands = mul(float4(position, 0.0), frame_.Environment.view_projection_matrix);
+            float2 pixel = floor((lands.xy / max(lands.w, 1e-4) * 0.5 + 0.5) * frame_.Screen.resolution);
+            float by = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+            float4 sum = 0.0;
+            [loop] for (int n = 0; n < 5; n++)
+            {
+                float t = (n + by) * 0.4 - 1.0;
+                float3 way = reflect(-V, normalize(N + lies * (t * 1.5 * wide)));
+                way -= N * (2.0 * min(dot(N, way), 0.0));
+                float4 one = WS_ShownAt(way);
+                sum += float4(one.rgb * one.w, one.w) * (1.0 - t * t) * 0.3;
+            }
+            seen = float4(sum.rgb / max(sum.w, 1e-4), sum.w);
+        }
+    }
+    return seen;
+}
+
 // Whether a grid stands the way a surface mirrors, by the maps of blocks of the grids near by (the same maps as keep
 // the rain off: one cell to a block). Gone along a cell at a time for up to 24 cells, beginning a cell and a half out
 // so that a surface does not find its own block. So where the finished picture cannot be used (what is mirrored is off
@@ -331,17 +389,9 @@ float3 WS_AmbientSpecular(float3 f0, float gloss, float3 N, float3 V, float farF
         WS_SkyShown.GetDimensions(shownW, shownH);
         if (shownW > 8 && sharp > 0.05)
         {
-            float4 clip = mul(float4(mirrored, 0.0), frame_.Environment.view_projection_matrix);
-            if (clip.w > 1e-4)
-            {
-                float2 at = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
-                float2 rim = min(at, 1.0 - at);
-                float on = saturate(min(rim.x, rim.y) * 10.0);
-                if (on > 0.0)
-                {
-                    screen = float4(min(max(WS_SkyShown.SampleLevel(DefaultSampler, at, 0).rgb, 0.0), 1e4), on);
-                }
-            }
+            screen = WS_ShownAt(mirrored);
+            [branch] if (wsShownY.w > 0.0)
+                screen = WS_ShownSpread(screen, N, V, gloss, position);
         }
 
         // Both reflection paths completely replace the offscreen grid walk

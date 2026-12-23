@@ -512,7 +512,7 @@ namespace WeatherSurfaces
         // The numbers.
         public float WindAngle, WindSpeed, FallSpeed, BuildSeconds, FadeSeconds, Scatter, Probe, RainDropSize, RainDropAmount, RainBend, RainWindPush, RainPeakWind,
             RainFriction, RainWander, RainVary, RainSpread, RainSmallGrip, RainJag, RainMist, RainFilm, RainFrost, RainFrostSeconds, RainFrostHold, VisorFocus,
-            VisorShake, VisorFringe, VisorGrime, VisorGlare, VisorBreathSpread, WetShineFar, PuddleSize, PuddleCover, WetSheen, SkyMirrorDull, Puddles, WetKeeps, EdgeDrips, Splashes, SplashSize, SkyLight,
+            VisorShake, VisorFringe, VisorGrime, VisorGlare, VisorBreathSpread, WetShineFar, PuddleSize, PuddleCover, WetSheen, SkyMirrorDull, Puddles, PuddleRipples, WetKeeps, EdgeDrips, Splashes, SplashSize, SkyLight,
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, LatticeStrength, LatticeFloor, LatticeWork, LatticeLand, OvercastFlat, SunOnWorld, SkyShade, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
             LightningBolts, LightningLight, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, LocalRainVolume, InteriorRainVolume, WindVolume, SnowVolume, SnowSparkle, SunGlare,
@@ -562,7 +562,7 @@ namespace WeatherSurfaces
         public int PerfRain, PerfAir, PerfSkyLight, PerfCloudRefresh, PerfCloudCoarse, PerfBounce, PerfLightPixels, PerfWetPixels, PerfWetFar, PerfGrids, PerfQuality, GameTextureMemory;
 
         // The choices: which of a list, counted from 0. (Type is what is falling: WeatherState.TypeSnow and the rest.)
-        public int SkyShow, IceKind, Type;
+        public int SkyShow, IceKind, Type, RippleLook;
 #pragma warning restore 0649
 
         // Every value above again as a number, in the table's order: for telling whether anything has changed.

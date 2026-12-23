@@ -52,6 +52,7 @@ namespace WeatherSurfaces
         public const int SkyLightSlot = 110;     // (46 and 47 were used: the game puts textures of its own there in some of its passes, and those passes drew with ours)
         public const int SkySeenSlot = 111;
         public const int SkyShownSlot = 112;
+        public const int ShownFromSlot = 7;     // (constants: where that picture was seen from, Mirror.cs. The game's own b7 is for its forward passes alone.)
         public const int SkyRoomsSlot = 113;
         internal const string LightingShader = @"Lighting\LightDir.hlsl";
         private const string AmbientFunction = "float3 AmbientDiffuse(float3 N, float farFactor)";

@@ -454,6 +454,8 @@ namespace WeatherSurfaces
         public static float WetSheen = 0.3551f;        // how glossy wet ground and wet surfaces get, short of standing water (0 a damp sheen, 1 nearly a mirror)
         public static float SkyMirrorDull = 2.5797f;     // how bright the sky is mirrored in surfaces that are not standing water (a scale)
         public static float Puddles = 1f;           // how much of flat wet ground stands in puddles (0 = none)
+        public static float PuddleRipples = 0f;     // rings of rain in puddles (Ripples.cs): how strong, 1 as worked out; 0 none. (Off as built in: the owner chooses from pictures first)
+        public static int RippleLook = 1;           // which look they have: 0 fine and even, 1 rings one can tell apart, with splashes, 2 strong, broken up
         public static float WetKeeps = 1f;          // how far wet ground and floors, and the puddles, keep to where the rain lands (1: dry under whatever stands over them; 0: ground is wet under anything, and floors dry under any roof)
         // Whether the weather goes on while the game is paused. Off, it is held: the model, the drift of the cloud, the gusts
         // and the lightning all stand still, and go on from where they were.
