@@ -674,6 +674,26 @@ card works on together, whether that part is ever run or not. The old rain
 lines were passed by and still made the overlay a third dearer. Look at the
 registers `wet-check` prints when the overlay grows.
 
+## Puddles: edge, wet margin, wind and the rings of rain
+
+Four sliders on the Surface page, all at 1 as built in since 23 December
+2026, and none of them on the Performance page: "Puddle edge roughness",
+"Puddle wet margin", "Wind ripples" and "Puddle ripples" (the rings). 0 is the
+look of before, and costs what that did. What water takes in the overlay at
+3840 x 2160 with the whole picture ground or deck, alone on the card:
+
+| What is on | ms |
+| --- | --- |
+| As before | 0.074 |
+| Edge | 0.10 |
+| Edge and margin | 0.11 |
+| Edge, margin and wind | 0.12 (0.13 on nothing but water) |
+
+The rings take 0.10 to 0.12 more in the heaviest rain with puddles over half
+the view, the lighting's share with it (up to eight readings of the mirrored
+picture); nothing when it is dry. Each figure is from its own branch; the four
+together have not been timed.
+
 ## Moonlight, step by step
 
 At night two of the timed parts belong to the moon: "shadows by moonlight"
