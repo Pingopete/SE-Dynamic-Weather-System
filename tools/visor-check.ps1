@@ -7,6 +7,8 @@
 #   -Rain <0..1> -Seconds <n> -Built <0..1>   how hard it has rained, how long, and how far mist and grain have gathered
 #   -Edges             instead: how far the edges of things overshoot, for each job, on a made-up chart (no pictures)
 #   -Same <file>       writes (if it is not there) or compares the bits of each job's picture: <file>.<name>.bin
+#   -Moves             instead: how much the picture shimmers while the head goes slowly past the visor, for each job, over the world of -World
+#   -Bad               plants numbers that are none in the world (a few pixels) and says how many pixels the visor makes darker than half of what they were without them
 #   -Hlsl <file>      the soft passes from this text and not from the build (to try a change without building)
 #   -Times <n>         how long the card and the drawing thread take, middle of n frames (needs -Hardware)
 param(
@@ -16,7 +18,7 @@ param(
     [string]$Settings = "", [string]$Set = "",
     [string]$Jobs = "owner:owner:0.58", [string]$Folder = "docs-visor",
     [float]$Seconds = 20, [float]$Exposure = 1,
-    [string]$Hlsl = "", [float]$Rain = 1, [float]$Built = 0.6, [switch]$Edges, [string]$Same = "", [int]$Times = 0, [switch]$Hardware
+    [string]$Hlsl = "", [float]$Rain = 1, [float]$Built = 0.6, [switch]$Edges, [switch]$Moves, [switch]$Bad, [string]$Same = "", [int]$Times = 0, [switch]$Hardware
 )
 $ErrorActionPreference = "Stop"
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
@@ -207,7 +209,7 @@ public static class VisorCheck
         }
     }
 
-    public static string[] Run(Assembly plugin, float[] world, int w, int h, string jobs, string folder, float seconds, float exposure, float rain, float built, string hlsl, bool edges, string same, int times, bool hardware)
+    public static string[] Run(Assembly plugin, float[] world, int w, int h, string jobs, string folder, float seconds, float exposure, float rain, float built, string hlsl, bool edges, bool moves, bool plant, string same, int times, bool hardware)
     {
         _plugin = plugin; _w = w; _h = h;
         _visor = plugin.GetType("WeatherSurfaces.Visor"); _state = plugin.GetType("WeatherSurfaces.WeatherState"); _feed = plugin.GetType("WeatherSurfaces.ShelterFeed");
@@ -232,7 +234,7 @@ public static class VisorCheck
         foreach (string k in Kept) _asSet[k] = Get(_state, k);
         _asSet["_mist"] = Get(_visor, "_mist"); _asSet["_frost"] = Get(_visor, "_frost");
         _fogs = 0.12f * (float)Get(_state, "VisorBreath");       // (a quiet breath out)
-        if (same.Length > 0 || edges) new HarmonyLib.Harmony("visor-check").Patch(_visor.GetMethod("WorldFinished", Any), null, null, new HarmonyLib.HarmonyMethod(typeof(VisorCheck).GetMethod("Hold")));
+        if (same.Length > 0 || edges || moves || plant) new HarmonyLib.Harmony("visor-check").Patch(_visor.GetMethod("WorldFinished", Any), null, null, new HarmonyLib.HarmonyMethod(typeof(VisorCheck).GetMethod("Hold")));
 
         if (hlsl.Length > 0)
         {
@@ -312,6 +314,40 @@ public static class VisorCheck
                 continue;
             }
 
+            if (moves)
+            {
+                // The head goes past the visor by a third of a pixel a frame. What is on the visor then moves by that much and
+                // keeps its light: the mean of a place of 24 x 24 pixels hardly changes. Where it is looked at in too few
+                // places its light comes and goes. How much the mean goes to and fro (from one frame to the next, and back
+                // again: what goes on changing one way is only something that moves in), in hundredths of the mean itself.
+                const int Side = 24; int bw = w / Side, bh = h / Side; var seen = new List<float[]>(); float[] at = null;
+                Put(_state, "VisorShake", 0f);
+                for (int k = 0; k < 14; k++)
+                {
+                    Film(of[1], blur); Put(_visor, "_headX", 0.00027f * k); Put(_visor, "_headY", 0.00019f * k);
+                    uint[] q = Draw(plain, 0); at = new float[bw * bh]; var here = at;
+                    System.Threading.Tasks.Parallel.For(0, bh, y => { for (int x = 0; x < bw; x++) { double sum = 0; for (int v = 0; v < Side; v++) for (int u = 0; u < Side; u++) sum += Green(q[x * Side + u + (y * Side + v) * w]); here[x + y * bw] = (float)(sum / (Side * Side)); } });
+                    seen.Add(at);
+                    if (of[0] != "-" && k < 4) Save(q, Path.Combine(folder, of[0] + "-" + k + ".png"), exposure);
+                }
+                Put(_visor, "_headX", 0f); Put(_visor, "_headY", 0f);
+                var fro = new double[bw * bh];
+                for (int i = 0; i < fro.Length; i++) { double sum = 0; for (int k = 2; k < seen.Count; k++) { double a = seen[k - 1][i] - seen[k - 2][i], b = seen[k][i] - seen[k - 1][i]; sum += Math.Abs(b - a) * 0.5; } fro[i] = sum / (seen.Count - 2) / Math.Max(seen[0][i], 0.002); }
+                Array.Sort(fro);
+                _said.Add(string.Format("   shimmer: mean {0:0.000} %, one place in ten over {1:0.00} %, one in a hundred over {2:0.00} %, the worst {3:0.0} %", fro.Average() * 100, fro[fro.Length * 9 / 10] * 100, fro[fro.Length * 99 / 100] * 100, fro[fro.Length - 1] * 100));
+                continue;
+            }
+            if (plant)
+            {
+                Film(of[1], blur); uint[] good = Draw(plain, 0); var hurt = (uint[])plain.Clone();
+                foreach (int i in new[] { w / 3 + h / 3 * w, w / 2 + h / 2 * w, w * 3 / 4 + h * 2 / 3 * w }) for (int v = 0; v < 2; v++) for (int u = 0; u < 2; u++) hurt[i + u + v * w] = u == v ? 0xFFFFFFFFu : 0xF83E07C0u;
+                Film(of[1], blur); uint[] q = Draw(hurt, 0); int darker = 0, lighter = 0, none = 0;
+                for (int i = 0; i < q.Length; i++) { float a = Green(good[i]), b = Green(q[i]); if (float.IsNaN(b) || float.IsInfinity(b)) none++; else if (b < a * 0.5f) darker++; else if (b > a * 2f + 0.01f) lighter++; }
+                _said.Add("   12 bad pixels in the world: " + none + " bad ones after the visor, " + darker + " less than half as bright, " + lighter + " more than twice");
+                if (of[0] != "-") Save(q, Path.Combine(folder, of[0] + ".png"), exposure);
+                continue;
+            }
+
             Film(of[1], blur);
             if (times > 0) Draw(plain, 3);
             if (times > 0) _said.RemoveAt(_said.Count - 1);
@@ -348,4 +384,4 @@ foreach ($pair in ($Set -split "," | Where-Object { $_ })) { $name, $value = $pa
 New-Item -ItemType Directory -Force $Folder | Out-Null
 $light = $null
 if ($World) { $light = [VisorCheck]::World((Resolve-Path $World).Path, $Width, $Height, $Night, $Day) }
-[VisorCheck]::Run($plugin, $light, $Width, $Height, $Jobs, (Resolve-Path $Folder).Path, $Seconds, $Exposure, $Rain, $Built, $Hlsl, $Edges, $Same, $Times, $Hardware)
+[VisorCheck]::Run($plugin, $light, $Width, $Height, $Jobs, (Resolve-Path $Folder).Path, $Seconds, $Exposure, $Rain, $Built, $Hlsl, $Edges, $Moves, $Bad, $Same, $Times, $Hardware)
