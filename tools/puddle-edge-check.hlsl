@@ -36,6 +36,8 @@ struct FrameEnvironment { float4x4 view_projection_matrix; };
 struct FrameScreen { float2 resolution; };
 struct FrameAll { FrameEnvironment Environment; FrameScreen Screen; };
 static FrameAll frame_;
+struct WS_EntryHere { float4 row0; };
+static const WS_EntryHere ws_entries[1] = { { float4(0.4, 0, 0, 0) } };      // (blocks of 2.5 m)
 struct MaterialOutputInterface { float3 base_color; float3 normal; float gloss; float metalness; float ao; float emissive; };
 void WS_RainFrame(float3 camRel, bool terrain, out float3 pos, out float3 ax, out float3 ay, out float3 az, out int index)
 {
@@ -44,6 +46,9 @@ void WS_RainFrame(float3 camRel, bool terrain, out float3 pos, out float3 ax, ou
     index = terrain ? -1 : 0;
 }
 //WS_HASH
+#ifndef METAL
+#define METAL 0.3      // how much of its metalness the ground is drawn with
+#endif
 #include "PuddleShore.hlsli"
 
 float Hash1(float3 c) { uint h = asuint((int)c.x) * 73856093u ^ asuint((int)c.y) * 19349663u ^ asuint((int)c.z) * 83492791u; h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; return (h & 0xffffffu) / 16777215.0; }
@@ -213,7 +218,7 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
     Met m = Look(eye.xyz, way, 9000, true);
     float pixel = m.t * 2 * up_.w / size.y;
     float3 c = 0.2, n = m.n, p = m.at;
-    float gloss = 0.35, metal = 0, ao = 1, wear = Fbm(p * 1.7, 4);
+    float gloss = 0.35, metal = 0, bare = 0, ao = 1, wear = Fbm(p * 1.7, 4);
     float2 face = abs(n.y) > 0.5 ? p.xz : abs(n.x) > 0.5 ? p.zy : p.xy, across = p.xz / size.w;
     bool floor_ = m.kind == 1 && n.y > 0.5;
     // (How the pictures of the ground shrink is worked out, not asked of the neighbouring pixels, which may show something else.)
@@ -225,7 +230,8 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
         float2 gx = stepX.xz / size.w, gy = stepY.xz / size.w;
         float4 cm = GroundColour.SampleGrad(Tiled, across, gx, gy), ng = GroundNormal.SampleGrad(Tiled, across, gx, gy), add = GroundMore.SampleGrad(Tiled, across, gx, gy);
         c = cm.rgb * (LAND ? 1 : 0.62) * water.w;
-        metal = LAND ? 0 : cm.a * 0.3;
+        bare = cm.a;
+        metal = LAND ? 0 : cm.a * METAL;
         float3 q = ng.xyz * 2 - 1;
         n = normalize(float3(q.x, max(q.z, 0.05), -q.y));      // (the pictures have green up)
         gloss = ng.a;
@@ -258,7 +264,7 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
         float covered = shift.w > 0.5 ? smoothstep(0.1, 0.9, min(under.x, under.y)) : 0, lets = 1 - covered * saturate(shift.w - 1);
         float wet = water.x * lets, dryGloss = gloss, dryAo = ao;
         MaterialOutputInterface made;
-        made.metalness = metal; made.ao = ao; made.emissive = 0; made.normal = n;
+        made.metalness = LAND ? 0 : bare; made.ao = ao; made.emissive = 0; made.normal = n;
         made.base_color = c * lerp(1, 0.6, wet * (1 - metal));
         made.gloss = lerp(gloss, max(gloss, lerp(0.35, 0.86, saturate(ws_wet2.z))), wet);
         float3 camRel = p - eye.xyz, up = float3(0, 1, 0);
@@ -275,7 +281,12 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
                 made.normal = up;
             }
             else
+            {
+#ifdef WS_DECK_ASKS
+                WS_ownGloss = GroundNormal.SampleLevel(Tiled, across, 15.0).w;
+#endif
                 WS_Shore(camRel, up, n, up, LAND, 1.0, wet, water.y * lets, dryGloss, dryAo, false, held, made);
+            }
         }
         else
         {
@@ -372,13 +383,16 @@ float4 PSCost(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
         return 0;
     float3 camRel = way * (eye.y / -way.y), n = normalize(GroundNormal.Load(int3(at.xy & 1023, 0)).xzy * 2 - 1);
     MaterialOutputInterface made;
-    made.metalness = 0; made.ao = 1; made.emissive = 0; made.normal = n; made.base_color = 0.2; made.gloss = 0.53;
+    made.metalness = LAND ? 0 : 0.4; made.ao = 1; made.emissive = 0; made.normal = n; made.base_color = 0.2; made.gloss = 0.53;
     [branch] if (water.z < 1.5)
     {
         [branch] if (ws_shore.w > 0.5)
         {
             float held = 0;
-            WS_Shore(camRel, up, n, up, LAND, 1.0, water.x, water.y, 0.4, 1, false, held, made);
+#ifdef WS_DECK_ASKS
+            WS_ownGloss = GroundNormal.SampleLevel(Tiled, camRel.xz, 15.0).w;
+#endif
+            WS_Shore(camRel, up, n, up, LAND, 1.0, water.x, water.y, LAND ? 0.4 : 0.47, 1, false, held, made);
         }
         else
         {

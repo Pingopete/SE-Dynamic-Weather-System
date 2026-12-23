@@ -21,3 +21,16 @@ for path, name in [("Voxels/Soil", "soil"), ("Voxels/Grass_02", "grass"), ("Voxe
         data += Image.merge("RGBA", [c.resize((1024, 1024), Image.BOX) for c in im.split()]).tobytes()
     open(os.path.join(out, name + ".bin"), "wb").write(data)
     print(name)
+# Decks of two blocks by two, 5 m, 2048 by 2048 (say wide=5 land=0): the metals as they lie in the game, so that no block is like the one beside it; and one floor with a tread, 2.5 m.
+for path, name, cut, side in [(armor + "large_square_plate", "light5", 4096, 2048), (armor + "large_heavy_square_plate", "heavy5", 4096, 2048), ("Models/Cubes/PaintedMetalColorable", "painted5", 4096, 2048),
+                   ("Models/Cubes/PaintedMetalScratchedColorable", "scratched5", 4096, 2048), (armor + "Skins/Battered/large_square_plate", "battered5", 4096, 2048), (armor + "Skins/Concrete/large_square_plate", "concrete5", 4096, 2048), (armor + "InteriorWall", "tread", 1024, 1024)]:
+    data = bytearray()
+    for part in ("cm", "ng", "add"):
+        f = find(path + "_" + part)
+        if not f: data += b"\xff" * (side * side * 4); continue
+        im = Image.open(f).convert("RGBA")
+        by = im.width / Image.open(find(path + "_cm")).width
+        im = im.crop((0, 0, round(cut * by), round(cut * by)))
+        data += Image.merge("RGBA", [c.resize((side, side), Image.BOX) for c in im.split()]).tobytes()
+    open(os.path.join(out, name + ".bin"), "wb").write(data)
+    print(name)

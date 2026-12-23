@@ -18,6 +18,8 @@ namespace WeatherSurfaces
     // (tools\puddle-grounds.py makes them ready) is laid into pictures as the game lays its own and lit by the plugin's own lighting shader (LightFew.LightingText, 1).
     // "edges": pictures by a list, a line each ($env:WS_EDGE_SHOTS = that file; what a line can say: EdgeShot). "edgesteady": how much what one sees flickers from frame to frame, standing and walking.
     // $env:WS_EDGE_SHORE = another Shaders\PuddleShore.hlsli than the built one, for trying.
+    // $env:WS_EDGE_DECK = the same for Shaders\PuddleDeck.hlsli, how water lies on metal. In a line of the list, look=0 to 4 says which of its looks (0: metal as if it were earth), metal= how much of its
+    // metalness the ground is drawn with (0.3).
     internal static partial class LightCheck
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -71,7 +73,10 @@ namespace WeatherSurfaces
             private readonly List<IDisposable> _owned = new List<IDisposable>();
             private readonly Buffer _place, _shore;
             private readonly VertexShader _whole;
-            private readonly PixelShader _lays, _over, _probe, _light, _cost;
+            private PixelShader _lays, _cost;
+            private readonly Dictionary<string, PixelShader> _looks = new Dictionary<string, PixelShader>();
+            private readonly string _text;
+            private readonly PixelShader _over, _probe, _light;
             private readonly Texture2D _final, _shown;
             private readonly RenderTargetView[] _laid = new RenderTargetView[5];
             private readonly ShaderResourceView[] _laidSeen = new ShaderResourceView[5];
@@ -112,7 +117,10 @@ namespace WeatherSurfaces
                 string other = Environment.GetEnvironmentVariable("WS_EDGE_SHORE");
                 if (!string.IsNullOrEmpty(other))
                     text = text.Replace("#include \"PuddleShore.hlsli\"", File.ReadAllText(other).Replace("\r\n", "\n"));
-                text = ShaderText.Whole(text);
+                string deck = Environment.GetEnvironmentVariable("WS_EDGE_DECK");
+                if (!string.IsNullOrEmpty(deck))
+                    text = text.Replace("#include \"PuddleDeck.hlsli\"", File.ReadAllText(deck).Replace("\r\n", "\n"));
+                _text = text = ShaderText.Whole(text);
                 byte[] Built(string entry, string profile)
                 {
                     using (CompilationResult made = ShaderBytecode.Compile(text, entry, profile, ShaderFlags.OptimizationLevel3))
@@ -120,10 +128,8 @@ namespace WeatherSurfaces
                 }
 
                 _whole = Own(new VertexShader(device, Built("VSWhole", "vs_5_0")));
-                _lays = Own(new PixelShader(device, Built("PSPlace", "ps_5_0")));
                 _over = Own(new PixelShader(device, Built("PSOver", "ps_5_0")));
                 _probe = Own(new PixelShader(device, Built("PSProbe", "ps_5_0")));
-                _cost = Own(new PixelShader(device, Built("PSCost", "ps_5_0")));
                 using (ShaderBin.Built built = ShaderBin.Compile(LightFew.LightingText(vanilla, 1), "__pixel_shader", "ps_5_0"))
                     _light = Own(new PixelShader(device, built.Bytecode));
 
@@ -211,12 +217,27 @@ namespace WeatherSurfaces
                 _cells = Filled(cells, 8, 7, Format.R32G32B32A32_Float, 16);
             }
 
+            // What lays the ground: `look` is WS_DECK_LOOK of PuddleDeck.hlsli (nothing: as the file has it; 0: metal as if it were earth), `metal` how much of its metalness the ground is drawn with.
+            private PixelShader Lays(string look, string metal, string entry = "PSPlace")
+            {
+                string key = entry + look + "/" + metal;
+                if (_looks.TryGetValue(key, out PixelShader had))
+                    return had;
+                string first = (look == "" ? "" : "#define WS_DECK_LOOK " + look + "\n") + (metal == "" ? "" : "#define METAL " + metal + "\n");
+                using (CompilationResult made = ShaderBytecode.Compile(first + _text, entry, "ps_5_0", ShaderFlags.OptimizationLevel3))
+                    return _looks[key] = Own(new PixelShader(_on, made.Bytecode?.Data ?? throw new InvalidOperationException(entry + ": " + made.Message)));
+            }
+
             // All a line of the list says, `after` so many seconds; `seconds` have gone since the last frame.
-            public void Set(EdgeShot shot, float after, float seconds)
+            public void Set(EdgeShot shot, float after, float seconds, bool costs = false)
             {
                 string ground = shot.Word("ground", "plate");
                 bool land = shot.Of("land", ground == "plate" || ground == "heavy" || ground == "concrete" || ground == "paint" ? 0f : 1f) > 0.5f;
                 _under = Ground(ground);
+                if (costs)
+                    _cost = Lays(shot.Word("look", ""), "", "PSCost");
+                else
+                    _lays = Lays(shot.Word("look", ""), shot.Word("metal", ""));
                 bool today = shot.Of("today", 0f) > 0.5f;
                 WeatherState.PuddleEdge = today ? 0f : shot.Of("edge", 1f);
                 WeatherState.PuddleMargin = today ? 0f : shot.Of("margin", 1f);
@@ -466,7 +487,7 @@ namespace WeatherSurfaces
                 foreach (EdgeShot shot in shots)
                 {
                     PuddleShore.Forget();
-                    deck.Set(shot, 0f, 0f);
+                    deck.Set(shot, 0f, 0f, true);
                     if (!held.TryGetValue(shot.Name, out List<double> all))
                         held[shot.Name] = all = new List<double>();
                     all.Add(Timed(device, 60, deck.Costs, null));
