@@ -151,15 +151,19 @@ namespace WeatherSurfaces
                 Vector4 snowLook = new Vector4(0.8f, 0.84f, 0.9f, 0.35f);
                 Vector3 eyeNow = Vector3.Zero;
                 var squares = new Vector4[5];
+                bool real = Asked("WS_SNOW_REAL", 0f) > 0f;      // (the depth, the prints and the drifts are the real parts' then, over the same made-up ground)
                 bool filled = false;
                 WeatherSurfaces.SnowDeep.TestNumbers = n =>
                 {
                     n.Ground0 = squares[0]; n.Ground1 = squares[1]; n.Ground2 = squares[2]; n.Ground3 = squares[3]; n.Ground4 = squares[4];
+                    if (real)
+                        return n;
                     n.Wind = new Vector4((float)Math.Sin(bearing * Math.PI / 180.0), (float)Math.Cos(bearing * Math.PI / 180.0), blows, 0f);
                     n.Have = new Vector4(1f, 1f, 1f, Asked("WS_DEEP_NOPRINTS", 0f) > 0f ? 0f : 1f);
                     return n;
                 };
-                SnowDeepDraw.TestReady = true;
+                SnowDeepDraw.TestReady = !real;
+                SnowDeepGround.MadeUp = true;
 
                 void Put(int row, Vector3 v, float w) { deepIs[row * 4] = v.X; deepIs[row * 4 + 1] = v.Y; deepIs[row * 4 + 2] = v.Z; deepIs[row * 4 + 3] = w; }
                 Vector3 Enu(Vector3 world) => new Vector3(Vector3.Dot(world, East), Vector3.Dot(world, North), Vector3.Dot(world, Up));
@@ -199,7 +203,9 @@ namespace WeatherSurfaces
 
                     Slices(csGive, given0.Into, 512, 5, k => 0.05f * (1 << k), true);
                     Slices(csMark, given1.Into, 512, 5, k => 0.05f * (1 << k), true);
+                    if (!real)
                     Slices(csLies, given2.Into, 256, 3, k => 0.25f * (1 << (2 * k)), false);
+                    if (!real)
                     Slices(csGiveDrift, given3.Into, 512, 1, k => 0.125f, false);
                     c.ClearState();
                 }
@@ -281,6 +287,75 @@ namespace WeatherSurfaces
                 }
 
                 SnowFrame snow = null;
+                // The other parts themselves: a table that says the depth everywhere, the wall, the ship and the crate as grids, somebody who walks the track, a rover's wheels, the ship's feet, a wind.
+                SnowDeepPrintsCheck.MadeGrid[] grids = null;
+                var stepped = new int[1];
+                SnowDeepPrintsCheck.MadeWalker Walker(Func<double, Vector2> goes) => new SnowDeepPrintsCheck.MadeWalker { Goes = goes, High = p => GroundOf(p.X, p.Y) };
+                void Around(SnowFrame of, float depth, bool trail)
+                {
+                    SnowDeepLies.Release();
+                    SnowDeepPrints.ReleaseForCheck();
+                    SnowDeepPrints.Forget();
+                    SnowDeepPrints.WindHeld = true;
+                    SnowDeepPrints.PutWind(World(new Vector3((float)Math.Sin(bearing * Math.PI / 180.0), (float)Math.Cos(bearing * Math.PI / 180.0), 0f)) * (2f + 9.6f * blows));
+                    var table = new GroundRecord.DeepTable { Frame = of, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = 59500f, Changed = 1 + (int)(depth * 1000f), Lies = new Vector4[41 * 41 * 16] };
+                    for (int n = 0; n < table.Lies.Length; n++)
+                        table.Lies[n] = new Vector4(depth, 1f, 0.8f, depth);
+                    SnowDeepLies.TestHand(table);
+                    SnowDeepPrintsCheck.MadeGrid Grid(int first, int last, bool mobile)
+                    {
+                        Vector3 low = DeepLow[first], top = DeepHigh[first];
+                        for (int k = first; k <= last; k++) { low = Vector3.Min(low, DeepLow[k]); top = Vector3.Max(top, DeepHigh[k]); }
+                        MatrixD world = _base;
+                        world.Translation = Vector3D.Transform((Vector3D)low, _base);
+                        var one = new SnowDeepPrintsCheck.MadeGrid(world, 0.4, new Vector3I((int)Math.Ceiling((top.X - low.X) / 0.4f - 0.01f), (int)Math.Ceiling((top.Y - low.Y) / 0.4f - 0.01f), (int)Math.Ceiling((top.Z - low.Z) / 0.4f - 0.01f))) { Mobile = mobile };
+                        for (int k = first; k <= last; k++) one.Box(DeepLow[k] - low, DeepHigh[k] - low);
+                        return one;
+                    }
+
+                    grids = new[] { Grid(0, 0, false), Grid(1, 6, true), Grid(7, 7, false) };
+                    FallShadow.Made = null;
+                    if (trail)
+                    {
+                        SnowDeepPrintsCheck.MadeWalker who = Walker(s => new Vector2(0.35f - 0.02f * (float)(s * s), 1f + (float)s));
+                        while (who.Gone < 12.2) who.Tick(of, 1f / 60f, depth, stepped);
+                    }
+
+                    foreach (float x in new[] { 2.4f, 4.1f })
+                    {
+                        var track = new SnowDeepPrints.Track();
+                        for (float y = 0.5f; y < 14f; y += 0.13f)
+                            SnowDeepPrints.Rolled(ref track, of.Out(new Vector3(x, y, GroundOf(x, y))), North, 0.18f, 0.5f, depth, Up);
+                    }
+
+                    for (int k = 3; k < 7; k++)
+                    {
+                        Vector3 leg = Enu((Vector3)Vector3D.TransformNormal((Vector3D)(0.5f * (DeepLow[k] + DeepHigh[k])), _base));
+                        SnowDeepPrints.Press(new SnowDeepPrints.Kept { At = of.Out(new Vector3(leg.X, leg.Y, GroundOf(leg.X, leg.Y))), Way = Vector3.Normalize((Vector3)_base.Right - Up * Vector3.Dot((Vector3)_base.Right, Up)), Long = 0.45f, Wide = 0.45f, Press = depth, Kind = SnowDeepPrints.Pad });
+                    }
+                }
+
+                void StepAll(SnowFrame of)
+                {
+                    if (!real)
+                    {
+                        WeatherSurfaces.SnowDeep.StepDrawing(device, c, of);
+                        return;
+                    }
+
+                    FallShadow.State state = FallShadow.Made;
+                    if (state == null)
+                    {
+                        FallShadow.Made = state = SnowDeepPrintsCheck.StateOf(of.Camera, grids);
+                        for (int way = 0; way < state.Goes.Length; way++) state.Goes[way] = -8f * Up;
+                    }
+
+                    state.Camera = state.CameraThen = of.Camera;
+                    FallShadow.Send(device, c, state);
+                    SnowDeepPrints.PutListed(of);
+                    WeatherSurfaces.SnowDeep.Step(device, c, of);
+                }
+
                 int laid = 0;
                 long count = 0;
                 Vector3 filledAt = Vector3.Zero;
@@ -319,12 +394,17 @@ namespace WeatherSurfaces
                     SnowDeepDraw.TestLight = new Vector4(sky.Beam, 1f);
                     SnowDeepLies.Most = depth;
                     SnowDeepLies.EyeHigh = Math.Max(eye.Z - GroundOf(eye.X, eye.Y), 0.3f);
-                    if (SnowDeepPrints.BinsView == null)
+                    if (!real && SnowDeepPrints.BinsView == null)
                         SnowDeepStubs.Fill(device, c, snow, "p");
                     SnowDeepGround.View = given0.From;
                     SnowDeepGround.MarkView = given1.From;
-                    SnowDeepLies.View = given2.From;
-                    SnowDeepPrints.DriftView = given3.From;
+                    if (!real)
+                    {
+                        SnowDeepLies.View = given2.From;
+                        SnowDeepPrints.DriftView = given3.From;
+                    }
+
+                    bool first = !filled;
                     if (!filled || (eye - filledAt).Length() > 0.5f)
                     {
                         // (Walking a little the maps stay, as the real ones do with their steps.)
@@ -335,8 +415,31 @@ namespace WeatherSurfaces
                         filledAt = eye;
                     }
 
-                    for (int n = 0; n < 16; n++)
+                    if (real && first)
+                        Around(snow, depth, what != "walk");
+                    if (real && what == "walk" && !first)
                     {
+                        snow.Seconds = 1f / 25f;
+                        StepAll(snow);
+                        c.ClearState();
+                        return;
+                    }
+
+                    // (With the real parts until nothing of the drifts, the prints and the depth is on its way any more.)
+                    int still = 0, most = real ? 4000 : 16;
+                    for (int n = 0; n < most; n++)
+                    {
+                        if (real)
+                        {
+                            snow.Seconds = 0.1f;
+                            snow.Number = ++count;
+                            StepAll(snow);
+                            still = SnowDeepDraw.Ready && SnowDeepLies.Ready && SnowDeepPrints.Ready && SnowDeepDraw.LastMade == 0 && !SnowDeepPrints.DriftsWait ? still + 1 : 0;
+                            if (still > 8)
+                                break;
+                            continue;
+                        }
+
                         WeatherSurfaces.SnowDeep.StepDrawing(device, c, snow);
                         if (SnowDeepDraw.Ready && SnowDeepDraw.LastMade == 0)
                             break;
@@ -561,22 +664,29 @@ namespace WeatherSurfaces
                                 double drawn = each_[each_.Count / 2];
                                 Drawn(stand, sky, depth);
                                 double shaded = Of(Shade), through = Of(Through), half = SnowDeepDraw.TestOnly(1, () => Of(Shade));
+                                var own = new List<double>();        // (what the processor takes for it)
+                                snow.Seconds = 1f / 90f;
                                 double Walk(float metres)
                                 {
                                     Vector3 from = snow.Eye;
                                     int n = 0;
-                                    double ms = LightCheck.Timed(device, 60, () => { snow.Eye = from + new Vector3(0.6f, 0.8f, 0f) * (metres * ++n); WeatherSurfaces.SnowDeep.StepDrawing(device, c, snow); }, null);
+                                    double ms = LightCheck.Timed(device, 60, () => { snow.Eye = from + new Vector3(0.6f, 0.8f, 0f) * (metres * ++n); snow.Camera = snow.Out(snow.Eye); snow.Number = ++count; long begun = System.Diagnostics.Stopwatch.GetTimestamp(); StepAll(snow); own.Add((System.Diagnostics.Stopwatch.GetTimestamp() - begun) * 1000.0 / System.Diagnostics.Stopwatch.Frequency); }, null);
                                     snow.Eye = from;
+                                    snow.Camera = snow.Out(from);
                                     return ms;
                                 }
 
-                                double still = Walk(0f), walk = Walk(1.5f / 90f), run = Walk(6f / 90f), fly = Walk(60f / 90f);
+                                double still = Walk(0f);
+                                own.Clear();
+                                double walk = Walk(1.5f / 90f), run = Walk(6f / 90f), fly = Walk(60f / 90f);
+                                own.Sort();
+                                say("    on the processor, all that is done before the game draws, going along: " + F(own[own.Count / 2], "0.000") + " ms in the middle, 99 of 100 under " + F(own[own.Count * 99 / 100], "0.000") + ", worst " + F(own[own.Count - 1], "0.000"));
                                 // (All anew: each frame of it, the most of them.)
                                 snow.Laid = ++laid;
                                 var anew = new List<string>();
                                 for (int n = 0; n < 12; n++)
                                 {
-                                    double ms = LightCheck.Timed(device, 1, () => WeatherSurfaces.SnowDeep.StepDrawing(device, c, snow), null);
+                                    double ms = LightCheck.Timed(device, 1, () => { snow.Number = ++count; StepAll(snow); }, null);
                                     if (SnowDeepDraw.LastMade > 0)
                                         anew.Add(F(ms, "0.000"));
                                 }
@@ -607,12 +717,18 @@ namespace WeatherSurfaces
                                     Number = ++count, Laid = ++laid, Planet = 1, Middle = had.Middle, Origin = had.Out(moved), East = had.East, North = had.North, Up = had.Up, Shift = begins, Camera = had.Camera, Eye = at - moved, Seconds = 1f / 90f, Runs = 1f, View = had.View, Projection = had.Projection,
                                     Sun = had.Sun, Wide = wide, Tall = high, Fade = 1f, Depth = 1f, Prints = 1f, Drifts = 1f, Light = strong, Far = farDial,
                                 };
-                                SnowDeepStubs.Fill(device, c, snow, "p");
+                                if (!real)
+                                    SnowDeepStubs.Fill(device, c, snow, "p");
+                                int after = 0;
                                 var said = new List<string>();
-                                for (int n = 0; n < 8; n++)
+                                for (int n = 0; n < (real ? 200 : 8) && after < 6; n++)
                                 {
-                                    WeatherSurfaces.SnowDeep.StepDrawing(device, c, snow);
+                                    snow.Seconds = 1f / 60f;
+                                    StepAll(snow);
                                     snow.Number = ++count;
+                                    after += SnowDeepDraw.Holds ? 0 : 1;
+                                    if (real && SnowDeepDraw.Holds && n % 10 != 0)
+                                        continue;
                                     Drawn(stand, sky, depth);
                                     Lit(sky, depth);
                                     Vector3[] seen = LightCheck.Read(device, lit.Picture, wide, high);
@@ -626,14 +742,21 @@ namespace WeatherSurfaces
                                     }
 
                                     said.Add((SnowDeepDraw.Holds ? "old " : "new ") + F(100.0 * sum / seen.Length, "0.0000") + "% (" + F(1e6 * over / seen.Length, "0") + ")");
-                                    if (n == 0 || n == 7)
+                                    if (n == 0 || after == 1 || after == 6 || n == 7)
                                         Shown(seen, ReadFloats(depthPicture, wide, high, Format.R32_Typeless), sky, look, view, near, key, wide, high, Path.Combine(folder, "change-" + stand.Name + "-" + n + ".png"));
                                 }
 
                                 begins = Vector2.Zero;
                                 filled = false;
                                 SnowDeepDraw.Release();
+                                if (real)
+                                {
+                                    SnowDeepLies.Release();
+                                    SnowDeepPrints.ReleaseForCheck();
+                                }
+
                                 SnowDeepStubs.LetGo();
+                                SnowDeepGround.MadeUp = true;
                                 say("  " + stand.Name + ", " + sky.Name + ", " + F(100f * depth, "0") + " cm, the frame of measure laid anew: frame by frame what is drawn, its mean change against before in % of white (and places in a million that change by over 5%): " + string.Join(", ", said));
                             }
                         else
@@ -662,10 +785,25 @@ namespace WeatherSurfaces
                                     return (e, a - e);
                                 }
 
+                                // (With the real parts somebody goes ahead, unseen, and leaves his prints as one looks on.)
+                                Vector2 On(double s) { Vector3 p = Along(path, MathHelper.Clamp((float)(s / 15.8), 0f, 0.999f)); return new Vector2(p.X, p.Y); }
+                                SnowDeepPrintsCheck.MadeWalker ahead = Walker(On);
                                 if (what == "walk")
                                     for (int n = 0; n < frames; n++)
                                     {
                                         (Vector3 e, Vector3 t) = Stands(n);
+                                        if (real)
+                                        {
+                                            if (n > 0)
+                                                for (int k = 0; k < (n == 1 ? 120 : 2); k++) ahead.Tick(snow, n == 1 ? 1f / 60f : 1f / 50f, depth, stepped);
+                                            double gone = n == 0 ? 120 * 1.4 / 60.0 : ahead.Gone;
+                                            Vector2 me = On(gone - 2.4), to_ = On(gone + 0.9);
+                                            float high_ = 0f;
+                                            for (int j = -2; j <= 2; j++) high_ += GroundOf(me.X, me.Y + 0.4f * j) / 5f;
+                                            e = new Vector3(me.X + 0.35f, me.Y, high_ + 1.7f + depth * 0.4f + 0.02f * (float)Math.Sin(gone * 9.2));
+                                            t = new Vector3(to_.X, to_.Y, GroundOf(to_.X, to_.Y) + 0.1f) - e;
+                                        }
+
                                         Placed(stand, sky, depth, e, t);
                                         Drawn(stand, sky, depth);
                                         Lit(sky, depth);
@@ -694,6 +832,11 @@ namespace WeatherSurfaces
                 SnowDeepDraw.TestDepth = SnowDeepDraw.TestCrust = null;
                 SnowDeepDraw.TestSun = Vector4.Zero;
                 SnowDeepDraw.Release();
+                SnowDeepLies.Release();
+                SnowDeepPrints.ReleaseForCheck();
+                SnowDeepPrints.Forget();
+                FallShadow.Made = null;
+                FallShadow.Release();
                 SnowDeepStubs.LetGo();
                 ShelterFeed.Pretend(-1, Vector3.Zero, Vector3.Zero, 0f, 0f, 0f, Vector3.Zero);
                 _context?.ClearState();

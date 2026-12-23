@@ -32,9 +32,10 @@ namespace WeatherSurfaces
         // ---- made-up walkers and wheels ----------------------------------------------------------------------------
 
         /// <summary>Somebody who walks a line: each foot stands for three fifths of its round and swings past the other in the rest.</summary>
-        private sealed class MadeWalker
+        internal sealed class MadeWalker
         {
             public Func<double, Vector2> Goes;      // where it is after so many metres
+            public Func<Vector2, float> High = p => 0f;     // how high the ground stands there
             public float Pace = 1.4f, Stride = 0.68f, Slides;
             public double Gone;
             public SnowDeepPrints.FootDown L, R;
@@ -66,7 +67,7 @@ namespace WeatherSurfaces
                     }
 
                     Vector3 way = frame.East * toes.X + frame.North * toes.Y;
-                    Vector3D ankle = frame.Out(new Vector3(foot, 0.187f + lift));
+                    Vector3D ankle = frame.Out(new Vector3(foot, High(foot) + 0.187f + lift));
                     ref SnowDeepPrints.FootDown it = ref side == 0 ? ref L : ref R;
                     if (SnowDeepPrints.Stepped(ref it, ankle, way, lift, Pace, seconds, frame.Up, out Vector3D at, out Vector3 points))
                     {
@@ -79,7 +80,7 @@ namespace WeatherSurfaces
 
         // ---- made-up grids -----------------------------------------------------------------------------------------
 
-        private sealed class MadeGrid
+        internal sealed class MadeGrid
         {
             public MatrixD World;
             public double Size;
@@ -109,7 +110,7 @@ namespace WeatherSurfaces
             return world;
         }
 
-        private static FallShadow.State StateOf(Vector3D camera, params MadeGrid[] grids)
+        internal static FallShadow.State StateOf(Vector3D camera, params MadeGrid[] grids)
         {
             int wide = 0, tall = 1, deep = 1;
             foreach (MadeGrid g in grids) { wide += g.Dims.X; tall = Math.Max(tall, g.Dims.Y); deep = Math.Max(deep, g.Dims.Z); }
