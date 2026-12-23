@@ -43,8 +43,8 @@ Texture2DArray<float> SnowTopAt : register(t6);         // drawing: how high the
 #define SNOW_LIES_CELL(k) (0.25 * exp2(2.0 * (k)))          // 25 cm for 64 m, 1 m for 256 m, 4 m for 1024 m
 #define SNOW_DRIFT_CELLS 512
 #define SNOW_DRIFT_CELL 0.125                               // 64 m
-#define SNOW_BINS 128
-#define SNOW_BIN 0.5                                        // 64 m
+#define SNOW_BINS 256
+#define SNOW_BIN 0.5                                        // 128 m
 #define SNOW_FINEST 0.005
 #define SNOW_TOP_CELLS 1024
 #define SNOW_TOP_SLICES 8                                   // 5 mm for 5 m ... 64 cm for 655 m

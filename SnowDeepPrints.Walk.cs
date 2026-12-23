@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     // each new print asks the game's physics once whether it is ground that is under it, and not a floor.
     internal static partial class SnowDeepPrints
     {
-        private const double Reach = 40.0;              // metres from the camera
+        private const double Reach = 60.0;              // metres from the camera
         private const int WalkersMost = 16, WheelsMost = 48, RestsMost = 24, RaysMost = 12;
 
         // ---- a foot ------------------------------------------------------------------------------------------------
@@ -48,7 +48,8 @@ namespace WeatherSurfaces
             float pace = foot.Known ? (float)(gone.Length() / seconds) : 100f;
             foot.Then = ankle;
             foot.Known = true;
-            bool low = over < 0.05f || over < 0.12f && pace < 0.25f * body;
+            // (`over` alone does not tell: the ankle of the game's body is 10 cm up when it stands, 8 cm under its own measure, and a shuffling foot hardly rises. One that is faster than the body swings.)
+            bool low = (over < 0.05f || over < 0.12f && pace < 0.25f * body) && !(body > 0.5f && pace > 1.15f * body);
             if (!low)
             {
                 // (It was down and never quite still, as in a run on a slope: then where it was slowest.)

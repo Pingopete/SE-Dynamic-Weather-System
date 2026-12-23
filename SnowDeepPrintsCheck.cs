@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     /// 3D snow, prints and drifts outside the game (tools\snow-prints-check.ps1): made-up people and wheels go over the made-up ground through the same code as the game's own, made-up grids stand about.
     /// Numbers to go by, pictures (SnowDeepPrintsCheck, Shaders\Snow3dPrintsCheck.hlsl) and a film. Nothing in the game calls this.
     /// </summary>
-    internal static class SnowDeepPrintsCheck
+    internal static partial class SnowDeepPrintsCheck
     {
         private static bool _right;
         private static Action<string> _say;
@@ -290,6 +290,8 @@ namespace WeatherSurfaces
             Directory.CreateDirectory(folder);
             bool All(string one) => ("," + what + ",").Contains("," + one + ",");
             SnowDeepPrints.WindHeld = true;
+            if (All("models"))
+                Models();
             if (All("steps"))
                 Steps();
             if (!All("numbers") && !All("pictures") && !All("film") && !All("times"))

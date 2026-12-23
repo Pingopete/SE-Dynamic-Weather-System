@@ -10,7 +10,7 @@ namespace WeatherSurfaces
 {
     internal static partial class SnowDeepPrints
     {
-        internal const int Bins = 128, ListMost = 16384, KeptMost = 8192, BinMost = 24;
+        internal const int Bins = 256, ListMost = 16384, KeptMost = 8192, BinMost = 24;
         internal const float Bin = 0.5f;
         internal const int Foot = 0, Wheel = 1, Pad = 2;
 
@@ -109,13 +109,13 @@ namespace WeatherSurfaces
 
         // Which squares of 4 m near by have prints in them. Those that have just come into the reach of the bins are told (their coarser heights were made while they had none), or all: every print is a little
         // shallower than it was.
-        private static readonly bool[] Square = new bool[16 * 16];
-        private static readonly Vector2I[] Told = new Vector2I[16 * 16];
+        private static readonly bool[] Square = new bool[32 * 32];
+        private static readonly Vector2I[] Told = new Vector2I[32 * 32];
         private static readonly Vector2I NotTold = new Vector2I(int.MinValue, 0);
         private static void Squares(SnowFrame frame, bool all)
         {
             Array.Clear(Square, 0, Square.Length);
-            int x0 = (int)Math.Floor((frame.Eye.X - 28f) / 4f), y0 = (int)Math.Floor((frame.Eye.Y - 28f) / 4f);
+            int x0 = (int)Math.Floor((frame.Eye.X - 56f) / 4f), y0 = (int)Math.Floor((frame.Eye.Y - 56f) / 4f);
             for (int n = 0; n < _many; n++)
             {
                 ref Kept one = ref _kept[(_next - 1 - n) % KeptMost];
@@ -123,19 +123,19 @@ namespace WeatherSurfaces
                     continue;
                 Vector3 at = frame.In(one.At);
                 int x = (int)Math.Floor(at.X / 4f) - x0, y = (int)Math.Floor(at.Y / 4f) - y0;
-                if (x >= 0 && y >= 0 && x < 15 && y < 15)
-                    Square[x + 16 * y] = true;
+                if (x >= 0 && y >= 0 && x < 29 && y < 29)
+                    Square[x + 32 * y] = true;
             }
 
             for (int k = 0; k < Told.Length; k++)
-                if (Told[k].X < x0 || Told[k].Y < y0 || Told[k].X >= x0 + 15 || Told[k].Y >= y0 + 15)
+                if (Told[k].X < x0 || Told[k].Y < y0 || Told[k].X >= x0 + 29 || Told[k].Y >= y0 + 29)
                     Told[k] = NotTold;
             for (int k = 0; k < Square.Length; k++)
             {
                 if (!Square[k])
                     continue;
-                var at = new Vector2I(x0 + k % 16, y0 + k / 16);
-                ref Vector2I told = ref Told[(at.X & 15) + 16 * (at.Y & 15)];
+                var at = new Vector2I(x0 + k % 32, y0 + k / 32);
+                ref Vector2I told = ref Told[(at.X & 31) + 32 * (at.Y & 31)];
                 if (!all && told == at)
                     continue;
                 told = at;
@@ -198,7 +198,9 @@ namespace WeatherSurfaces
             if (press < 0.003f)
                 return false;
             at = frame.In(one.At);
-            if (Math.Abs(at.X - frame.Eye.X) > 33f || Math.Abs(at.Y - frame.Eye.Y) > 33f || Math.Abs(at.Z) > 500f)
+            // (The heights at which a boot is still seen end some 37 m away, those for a wheel with the bins.)
+            float reach = one.Kind == Foot ? 38f : 61f;
+            if (Math.Abs(at.X - frame.Eye.X) > reach || Math.Abs(at.Y - frame.Eye.Y) > reach || Math.Abs(at.Z) > 500f)
                 return false;
             way = frame.WayIn(one.Way);
             Vector2 half = Half(way, one);
@@ -212,13 +214,17 @@ namespace WeatherSurfaces
         /// <summary>The prints near the camera into bins, the newest first where there are too many. How many there are.</summary>
         internal static int List(Sheet into, SnowFrame frame)
         {
-            int bx = (int)Math.Floor(frame.Eye.X / Bin) - Bins / 2, by = (int)Math.Floor(frame.Eye.Y / Bin) - Bins / 2, near = 0;
+            int bx = (int)Math.Floor(frame.Eye.X / Bin) - Bins / 2, by = (int)Math.Floor(frame.Eye.Y / Bin) - Bins / 2, near = 0, room = ListMost;
             Array.Clear(Count, 0, Count.Length);
             for (int n = 0; n < _many; n++)
             {
                 int of = (int)((_next - 1 - n) % KeptMost);
                 if (!Near(_kept[of], frame, bx, by, out Vector3 at, out Vector3 way, out float press, out int x0, out int y0, out int x1, out int y1))
                     continue;
+                // (Too many: the oldest are left out.)
+                room -= (x1 - x0 + 1) * (y1 - y0 + 1);
+                if (room < 0)
+                    break;
                 if (near == _found.Length)
                     Array.Resize(ref _found, 2 * near);
                 _found[near++] = new Found { Of = of, X0 = x0, Y0 = y0, X1 = x1, Y1 = y1, At = at, Way = way, Press = press };
