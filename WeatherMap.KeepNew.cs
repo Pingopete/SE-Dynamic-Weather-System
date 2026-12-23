@@ -48,6 +48,7 @@ namespace WeatherSurfaces
             public bool Told;                       // the conditions were given out after it,
             public bool Looked;                     // and they were told from what FindOut found, not from what the step itself did
             public bool Eased;                      // (in a save) the high sheet in them went on from the step before (WeatherMap.KeepHigh.cs)
+            public bool Passed;                     // (in a save) they were given out and then left out of what is shown, because too many came at once: only the high sheet goes by them
         }
 
         // A planet's new weather as it was seen at one moment. Nothing writes to it once it is made.
@@ -251,6 +252,18 @@ namespace WeatherSurfaces
                 StepTaken[] steps = first < 0 || last < first ? new StepTaken[0] : _taken.GetRange(first, last - first + 1).ToArray();
                 for (int n = 0; n < steps.Length; n++)
                     steps[n].Told = steps[n].Clock >= old && (steps[n].Told || steps[n].Clock == next);     // (what is past is not to be given out again)
+
+                // (Nor is one that is to come and has been left out, as happens on a small planet when a fast clock is slowed: what is shown would stand between others than it did.
+                // While what is shown goes over to a moved control it stands on no step, and this says nothing.)
+                double[] clocks = Conditions.Clocks();
+                if (Array.Exists(steps, step => step.Clock == old))
+                    for (int n = 0; n < steps.Length; n++)
+                        if (steps[n].Told && clocks.Length > 0 && steps[n].Clock < clocks[clocks.Length - 1] && steps[n].Clock != old && steps[n].Clock != next && Array.IndexOf(clocks, steps[n].Clock) < 0)
+                        {
+                            steps[n].Told = false;
+                            steps[n].Passed = true;
+                        }
+
                 return new SeenWeather
                 {
                     Key = _key, Seed = _seed, Radius = _radius, Span = _span, LowShare = _lowShare, LowGround = _lowGround, Ordinary = _ordinary,
@@ -364,15 +377,16 @@ namespace WeatherSurfaces
                         alike = Math.Abs(_clock - step.Clock) < 0.5;
                     }
 
-                    if (step.Told && step.Looked && !_air.Looked)
+                    if ((step.Told || step.Passed) && step.Looked && !_air.Looked)
                         _air.FindOut();
-                    if (step.Told && alike && n < seen.Steps.Length - 1)
+                    if ((step.Told || step.Passed) && alike && n < seen.Steps.Length - 1)
                     {
                         Conditions told = Conditions.Blank();
                         FillNew(told);
                         EaseHigh(told.Cells, !step.Eased);
                         told.InOrder();
-                        before.Add(told);
+                        if (step.Told)
+                            before.Add(told);
                         NoteTold();
                     }
                 }

@@ -1231,6 +1231,22 @@ static class StoreCheck
             WeatherMap.TestPassTo(after);
             Expect("   40 steps on the model stands where it stood without the break", WeatherMap.TestState() == later);
 
+            // The high sheet's past alone is no good: it is done without, and the weather is not lost for it.
+            var spoilt = new Dictionary<string, byte[]> { { "cut short", plain.Take(plain.Length - 1000).ToArray() }, { "with numbers in it that are none", plain.Take(less.Length + 1000).Concat(Enumerable.Repeat((byte)255, plain.Length - less.Length - 1000)).ToArray() } };
+            foreach (var one in spoilt)
+            {
+                Leave();
+                WeatherMap.TestLeave();
+                Logged();
+                string torn = World("High sheet " + one.Key);
+                WorldFile hurt = FileOf(Ours(folder));
+                hurt.Sections[hurt.Sections.FindIndex(part => part.Name == section.Name)] = WorldFile.Section.Of(section.Name, section.Version, one.Value);
+                File.WriteAllBytes(Ours(torn), hurt.ToBytes());
+                Come(torn, "High sheet " + one.Key, out session);
+                WorldAt(world);
+                Expect("the high sheet's past " + one.Key + ": the weather goes on from the save without it, the clock and the cells the same, with one line in the log", WeatherMap.TestCome() && WeatherMap.TestShown().StartsWith(shown.Substring(0, shown.IndexOf(" between"))) && WeatherMap.TestCells(place, out back) == cells && Aside() == asideWas && Times(Logged(), "how far the high sheet had come") == 1);
+            }
+
             // Saved as another world, the moment it has been loaded.
             Leave();
             WeatherMap.TestLeave();
@@ -1324,6 +1340,34 @@ static class StoreCheck
             WeatherState.SkySpeed = 240f;
             Leave();
             WeatherMap.TestLeave();
+
+            // On a small planet the steps are short, and when a fast clock is slowed there are more of them ahead than are kept to be shown: one that was given out is left out again.
+            // It is not to come back with the save, or what is shown would stand between two other steps than it did.
+            float size = Sky.TestRadius, hills = Sky.TestMountains;
+            Sky.TestRadius = 9500f;
+            Sky.TestMountains = 1100f;
+            Come(World("Small planet"), "Small planet", out session);
+            WorldAt(5000.0);
+            WeatherMap.TestCome();
+            int stood9 = 0;
+            for (int time = 0; time < 8; time++)
+            {
+                WeatherState.SkySpeed = 240f;
+                WeatherMap.TestPass(4.0 + 0.07 * time);
+                WeatherState.SkySpeed = time % 3;
+                WeatherMap.TestPass(1.0 + 0.4 * (time % 7));
+                shown = WeatherMap.TestShown();
+                WeatherMap.TestLeave();
+                WorldAt(WeatherMap.TestWorld);
+                AnotherInHand();
+                if (WeatherMap.TestCome() && WeatherMap.TestShown() == shown) stood9++;
+            }
+            Expect("on a planet of 9.5 km, the clock slowed from 240 to 0, 1 and 2 and the planet left: it is seen as it was (" + stood9 + " times of 8)", stood9 == 8);
+            Leave();
+            WeatherMap.TestLeave();
+            Sky.TestRadius = size;
+            Sky.TestMountains = hills;
+            WeatherState.SkySpeed = 240f;
 
             // Each world has its own.
             string other = World("Another world");

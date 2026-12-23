@@ -147,10 +147,12 @@ namespace WeatherSurfaces
         {
             string Of(Conditions step)
             {
-                var bytes = new byte[step.Cells.Length * sizeof(Condition)];
+                int cells = step.Cells.Length * sizeof(Condition), frost = step.Frost.Length * sizeof(float);
+                var bytes = new byte[cells + frost];
                 fixed (Condition* from = step.Cells)
                 fixed (byte* to = bytes)
-                    Buffer.MemoryCopy(from, to, bytes.Length, bytes.Length);
+                    Buffer.MemoryCopy(from, to, bytes.Length, cells);
+                Buffer.BlockCopy(step.Frost, 0, bytes, cells, frost);       // (the height of freezing over each cell, which stands beside them)
                 return step.Clock.ToString("R", CultureInfo.InvariantCulture) + " " + Mark(bytes);
             }
 

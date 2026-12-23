@@ -427,9 +427,9 @@ namespace WeatherSurfaces
                     cells[at].HighDeep = Math.Max(cells[at].Top - cells[at].HighBase, 0f);
 
             // (And the height at which the ground freezes: the model knows how warm the ground is where it lies as high as the land round about.)
-            float degree = Conditions.FreezeHeight(1f, Math.Max(_air.Depth, 1f));
+            float degree = Conditions.FreezeHeight(1f, Math.Max(air.Depth, 1f));
             for (int at = 0; at < FN; at++)
-                into.Frost[at] = Math.Max(_air.Region[at], 0f) + _air.Ts[at] * degree;
+                into.Frost[at] = Math.Max(air.Region[at], 0f) + air.Ts[at] * degree;
             Conditions.Even(into.Frost);
             into.FrostKnown = true;
         }

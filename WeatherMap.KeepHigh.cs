@@ -71,7 +71,7 @@ namespace WeatherSurfaces
             bool any = false;
             for (int n = 0; n < steps.Length; n++)
             {
-                if (!steps[n].Told)
+                if (!steps[n].Told && !steps[n].Passed)
                     continue;
                 HighTold one = _highs.Find(high => high.Clock == steps[n].Clock);
                 steps[n].Eased = one != null && one.Eased;
@@ -116,6 +116,8 @@ namespace WeatherSurfaces
             if (!from.ReadBoolean())
                 return null;
             var high = new HighTold { Clock = from.ReadDouble(), Eased = true, Asked = true };
+            if (double.IsNaN(high.Clock) || double.IsInfinity(high.Clock))
+                throw new InvalidDataException("its high sheet's clock is none");
             for (int part = 0; part < 3; part++)
             {
                 float[] one = AirState.Get(from);
@@ -147,24 +149,40 @@ namespace WeatherSurfaces
                 return;
             to.Write(HighLayout);
             foreach (StepTaken step in seen.Steps)
-                to.Write(step.Eased);
+                to.Write((byte)((step.Eased ? 1 : 0) | (step.Passed ? 2 : 0)));
             WriteHigh(to, seen.High);
         }
 
         private static void ReadHighs(BinaryReader from, SeenWeather seen)
         {
-            if (from.BaseStream.Position < from.BaseStream.Length && from.ReadInt32() == HighLayout)
+            try
             {
-                for (int n = 0; n < seen.Steps.Length; n++)
-                    seen.Steps[n].Eased = from.ReadBoolean();
-                seen.High = ReadHigh(from);
-                return;
+                if (from.BaseStream.Position < from.BaseStream.Length && from.ReadInt32() == HighLayout)
+                {
+                    for (int n = 0; n < seen.Steps.Length; n++)
+                    {
+                        byte marks = from.ReadByte();
+                        seen.Steps[n].Eased = (marks & 1) != 0;
+                        seen.Steps[n].Passed = (marks & 2) != 0;
+                    }
+
+                    seen.High = ReadHigh(from);
+                    return;
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException)
+            {
+                // (The weather itself has been read by now, and is not to be lost for this.)
+                Plugin.Log("Weather model: how far the high sheet had come was kept with the world, but cannot be used (" + ex.Message + "); it stands as the model has it, and the weather goes on.");
             }
 
-            // (Saved by a build from before this: the first step that is shown has the sheet as the model has it, and it goes on evenly from there.)
+            // (Without it, as in a save of a build from before this: the first step that is shown has the sheet as the model has it, and it goes on evenly from there.)
             int first = Array.FindIndex(seen.Steps, step => step.Told);
-            for (int n = first + 1; first >= 0 && n < seen.Steps.Length; n++)
-                seen.Steps[n].Eased = seen.Steps[n].Told;
+            for (int n = 0; n < seen.Steps.Length; n++)
+            {
+                seen.Steps[n].Eased = first >= 0 && n > first && seen.Steps[n].Told;
+                seen.Steps[n].Passed = false;
+            }
         }
 
         // ---- at a hot reload ------------------------------------------------------------------------------------------
