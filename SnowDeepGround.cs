@@ -19,7 +19,8 @@ namespace WeatherSurfaces
         internal static ShaderResourceView View, MarkView;
 
         private static int _laid;
-        private static bool _toldOwn;
+        private static int _own;                // how many of the game's ground materials have been asked whether they are snow
+        private static MyVoxelMaterialDefinition _first;
 
         /// <summary>The ground round the camera is known out to where the sheet ends, or as far as there is any.</summary>
         // (The five squares' numbers in the frame outside the game may be made up: SnowDeepStubs.cs. Then the views are not of this part.)
@@ -50,8 +51,8 @@ namespace WeatherSurfaces
                 SnowBed.Lay(new SnowBed.LevelFrame { At = frame.Origin, East = frame.East, North = frame.North, Up = frame.Up });
             }
 
-            if (!_toldOwn)
-                Own();
+            if (!Own())
+                return;
             bool whole = SnowBed.Whole;
             SnowBed.Update(device, context, frame.Camera, frame.Middle);
             View = SnowBed.High;
@@ -63,18 +64,26 @@ namespace WeatherSurfaces
                 SnowDeep.Touched(new Vector2(-1e5f), new Vector2(1e5f));
         }
 
-        // Which of the game's ground materials are snow: by the same words as for the light in it (SnowGround.cs). Once: the materials of a world do not change.
-        private static void Own()
+        // Which of the game's ground materials are snow: by the same words as for the light in it (SnowGround.cs). Some in each frame, as reading a name takes a while; again only for another world's.
+        private static bool Own()
         {
             MyDefinitionManager definitions = MyDefinitionManager.Static;
-            if (definitions == null || definitions.VoxelMaterialCount == 0)
-                return;
-            _toldOwn = true;
-            for (int n = 0; n < 255; n++)
+            if (definitions == null)
+                return false;
+            MyVoxelMaterialDefinition first = definitions.GetVoxelMaterialDefinition(0);
+            if (!ReferenceEquals(first, _first))
             {
-                MyVoxelMaterialDefinition material = definitions.GetVoxelMaterialDefinition((byte)n);
-                SnowBed.Own((byte)n, material != null && GroundWords.SnowShare(material.Id.SubtypeName, material.MaterialTypeName) > 0.5f);
+                _first = first;
+                _own = 0;
             }
+
+            for (int n = 0; n < 16 && _own < 255; n++, _own++)
+            {
+                MyVoxelMaterialDefinition material = definitions.GetVoxelMaterialDefinition((byte)_own);
+                SnowBed.Own((byte)_own, material != null && GroundWords.SnowShare(material.Id.SubtypeName, material.MaterialTypeName) > 0.5f);
+            }
+
+            return _own == 255;
         }
 
         /// <summary>When the game has drawn all that is solid and before the sheet goes over it: a few points of its picture are held against the squares.</summary>
@@ -94,7 +103,8 @@ namespace WeatherSurfaces
             SnowBed.Rest();
             View = MarkView = null;
             _laid = 0;
-            _toldOwn = false;
+            _own = 0;
+            _first = null;
         }
     }
 }

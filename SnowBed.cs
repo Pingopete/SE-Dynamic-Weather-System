@@ -345,6 +345,7 @@ namespace WeatherSurfaces
             if (_making == null)
                 _making = Task.Run(() =>
                 {
+                    Game.Find();                // (building the readers takes some fifty milliseconds)
                     var built = new byte[Parts.Length][];
                     for (int n = 0; n < built.Length; n++)
                         using (ShaderBin.Built one = ShaderBin.Compile(Text, Parts[n][0], Parts[n][1]))

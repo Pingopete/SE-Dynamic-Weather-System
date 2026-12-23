@@ -512,6 +512,16 @@ namespace WeatherSurfaces
 
             Costs("standing still, 3000 more pieces far away", 400, n => camera);
 
+            // The frame of measure laid anew, some way off: all of it in one frame.
+            for (int n = 0; n < 5; n++)
+            {
+                SnowDeep.Lay(_frame, 1L, Corner + _centre, At(10.0 * n, 7.0 * n));
+                SnowBed.Lay(new SnowBed.LevelFrame { At = _frame.Origin, East = _frame.East, North = _frame.North, Up = _frame.Up });
+                Frame(_frame.Origin);
+                _say("  the frame laid anew, all drawn in one: " + _cpu.ToString("0.000") + " ms on the processor, " + _gpu.ToString("0.000") + " on the card, " + SnowBed.Corners / 3 + " triangles so far");
+                Must(SnowBed.Whole, "whole at once");
+            }
+
             // Off and on again.
             SnowBed.Rest();
             Must(SnowBed.High == null, "let go of");

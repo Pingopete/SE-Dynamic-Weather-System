@@ -103,7 +103,7 @@ namespace WeatherSurfaces
                 Expression its = Expression.Convert(owner, actor);
                 Vertices = Expression.Lambda<Func<object, object>>(Expression.Block(new[] { which }, Expression.Condition(Expression.Call(mesh, Expression.Field(one, Held(piece, "m_mesh")), Expression.Constant(0), which),
                     Expression.Convert(Expression.Field(Expression.ArrayIndex(Expression.Field(null, Held(meshes, "LodMeshBuffers")), index), Held(buffers.Type, "VB0")), typeof(object)), Expression.Constant(null))), o).Compile();
-                Read = Expression.Lambda<Reader>(Expression.Block(new[] { which, owner, buffers },
+                Reader read = Expression.Lambda<Reader>(Expression.Block(new[] { which, owner, buffers },
                     Expression.Assign(Expression.Field(f, "Corners"), Expression.Constant(null, typeof(Buffer))),
                     Expression.Assign(Expression.Field(f, "Order"), Expression.Constant(null, typeof(Buffer))),
                     Expression.Assign(owner, Expression.Property(one, Asked(piece, "Owner"))),
@@ -119,6 +119,9 @@ namespace WeatherSurfaces
                                 Expression.Assign(Expression.Field(f, "Count"), Expression.Field(Expression.ArrayIndex(infos, index), "IndicesNum")),
                                 Expression.Assign(Expression.Field(f, "World"), Expression.Property(its, "LastWorldMatrix")),
                                 Expression.Assign(Expression.Field(f, "Local"), Expression.Property(its, "LocalAabb"))))))), o, f).Compile();
+                foreach (Delegate ready in new Delegate[] { Bodies, Planet, Gone, Middle, Offset, Stands, Parts, Many, Copy, Shown, Ring, Vertices, read })
+                    System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(ready);
+                Read = read;
             }
 
             private static Type Kind(string name) => AccessTools.TypeByName(name) ?? throw new MissingMemberException("the game has no " + name);
@@ -169,7 +172,6 @@ namespace WeatherSurfaces
         // Which pieces lie in the squares now, and what is another than it was. False: there is no planet's body there.
         private static bool Gather(Vector3D camera, Vector3D centre)
         {
-            Game.Find();
             object body = Body(centre);
             if (body == null)
                 return false;
