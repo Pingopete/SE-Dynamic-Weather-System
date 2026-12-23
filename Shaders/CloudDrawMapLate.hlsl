@@ -47,9 +47,24 @@ void LateLook(uint n, MapLeaf own, float3 x, out MapLeaf l, out float2 place, ou
     }
 }
 
+// The photograph `l` read at the tile's place `here`: PSFar's end. `t`: how far off the cloud stands if the place holds none.
+MapFarOut LateGive(MapLeaf l, float2 here, float2 px, float begins, bool dirs, float tb, float c, float t, float w)
+{
+    MapFarOut o;
+    float v = dirs ? l.g / MapWindow.z : l.g * sqrt(max(c, 0.1)) / (MapWindow.z * tb), f = l.fine;
+    float copy = v >= f * 0.5 ? saturate((0.6 * f - v) / (0.1 * f)) : 1.0 + log2(f / (2.0 * v));
+    float2 uv = MapTileUv(l.tile, here, copy);
+    float4 A = StoreLight.SampleLevel(Smooth, uv, copy);
+    float2 B = StoreDistance.SampleLevel(Smooth, uv, copy) * 1000.0;
+    o.light = float4(A.a > 1e-4 ? A.rgb : 0.0, A.a) * w;
+    float2 fromNow = dirs ? B.yx : tb * A.a - B.yx;
+    float stood = A.a > 1e-3 ? fromNow.y / A.a : t;
+    o.dist = float4(fromNow * w * 0.001, MapTwice(px, begins, stood) * w, w);
+    return o;
+}
+
 MapFarOut PSFarLate(MapV i)
 {
-    MapFarOut o = (MapFarOut)0;
     MapLeaf l = MapLeaves[i.n];
     float3 d;
     float tb, c, w;
@@ -61,6 +76,18 @@ MapFarOut PSFarLate(MapV i)
         discard;
     float2 ray = MapPlace(l, dirs ? d : d * tb);
     float begins = MapEnds(l, ray).x;
+    [branch] if (asuint(l.spare) == 0u)
+    {
+        // (Little has slid here: as PSFar, word for word.)
+        bool any;
+        float2 near = ray - float2(l.layX, l.layY) + 4.0;
+        float s = MapMiddle(l, near, 0.0, any);
+        [branch] if (!any)
+            s = MapMiddle(l, near, 2.0, any);
+        [branch] if (any)
+            near = MapHere(l, d * (dirs ? s : tb - s) - l.blown);
+        return LateGive(l, near, i.at.xy, begins, dirs, tb, c, dirs ? s : tb - s, w);
+    }
     // Between which distances the line is in cloud at all: the weather's own two ends, the map's beginning, and what the card told of the nearest and the furthest cloud of the photograph and those round it (`spare`: 1000/m, halves).
     float from, to, again, until;
     if (!Slab(d, from, to, again, until))
@@ -76,10 +103,8 @@ MapFarOut PSFarLate(MapV i)
     least = min(max(least, told.y), most);
 
     MapLeaf at;
-    float2 here, end;
-    float off, offEnd;
-    LateLook(i.n, l, d / most, at, here, off);
-    LateLook(i.n, l, d / least, at, end, offEnd);
+    float2 here;
+    float off;
     float2 last = MapHere(l, d / least - l.blown), first = MapHere(l, d / most - l.blown);
     float slid = max(abs(last.x - first.x), abs(last.y - first.y));
     uint steps = (uint)clamp(ceil(slid * 0.5), 1.0, 12.0);
@@ -113,15 +138,5 @@ MapFarOut PSFarLate(MapV i)
     }
     LateLook(i.n, l, d * clamp(t, 1.0 / most, 1.0 / least), at, here, off);
 
-    float v = dirs ? l.g / MapWindow.z : l.g * sqrt(max(c, 0.1)) / (MapWindow.z * tb), f = l.fine;
-    float copy = v >= f * 0.5 ? saturate((0.6 * f - v) / (0.1 * f)) : 1.0 + log2(f / (2.0 * v));
-    float2 uvHere = MapTileUv(at.tile, here, copy);
-    float4 A = StoreLight.SampleLevel(Smooth, uvHere, copy);
-    float2 B = StoreDistance.SampleLevel(Smooth, uvHere, copy) * 1000.0;
-    float3 colour = A.a > 1e-4 ? A.rgb : 0.0;
-    o.light = float4(colour, A.a) * w;
-    float2 fromNow = dirs ? B.yx : tb * A.a - B.yx;
-    float stood = A.a > 1e-3 ? fromNow.y / A.a : t;
-    o.dist = float4(fromNow * w * 0.001, MapTwice(i.at.xy, begins, stood) * w, w);
-    return o;
+    return LateGive(at, here, i.at.xy, begins, dirs, tb, c, t, w);
 }
