@@ -96,6 +96,18 @@ float4 PSSmallDrift(VOut i) : SV_Target
 }
 ";
 
+        // What one look at the field takes, by eight million of them: the two larger sizes as they always were, the same with their multiplications shared, all three sizes, and a picture of the field read once in place of them.
+        private const string SmallLooks = @"
+#undef WsGustNoise
+float3 SmallPlace(VOut i) { return float3(i.uv.x * 90.0 - 45.0, i.uv.y * 3.0, i.uv.y * 90.0 - 45.0) + herePos.xyz - gusty.xyz; }
+float SmallTwo(float broad, float middling) { return clamp((0.6 * broad + 0.4 * middling - 0.5) * 3.0, -1.0, 1.0); }
+float4 PSLookNone(VOut i) : SV_Target { return SmallPlace(i).x; }
+float4 PSLookWas(VOut i) : SV_Target { float3 at = SmallPlace(i); return SmallTwo(WsGustNoise(at / 128.0, 32u), WsGustNoise(at / 32.0, 128u)); }
+float4 PSLookShared(VOut i) : SV_Target { float3 at = SmallPlace(i); return SmallTwo(WsGustFast(at / 128.0, 32u), WsGustFast(at / 32.0, 128u)); }
+float4 PSLookNow(VOut i) : SV_Target { return WsGustAll(SmallPlace(i)); }
+float4 PSLookPicture(VOut i) : SV_Target { float3 at = SmallPlace(i); return Lift.SampleLevel(Round, at.xz / 256.0, 0.0); }
+";
+
         private static double Mean(IEnumerable<double> of) => of.Average();
 
         private static double Follows(IList<double> a, IList<double> b)
@@ -383,7 +395,7 @@ float4 PSSmallDrift(VOut i) : SV_Target
             want.Lens = new Vector2(1.245f, 0.7f);
             int wide = (int)Math.Max(TestSplashWide, 640f);
             // (Snow is seen against the deck and the walls of the yard, blown snow over the open ground beside it, rain on open ground.)
-            YardMoment stands = blown ? YardFrom(new Vector3(-62f, 0.55f, -30f), 25f, 4f) : snow ? YardFrom(new Vector3(-30f, 0.55f, -14f), 65f, 3f) : YardFrom(new Vector3(-60f, 0.6f, 0f), 0f, 7f);
+            YardMoment stands = blown ? YardFrom(new Vector3(-62f, 0.55f, -30f), 25f, 4f) : snow ? YardFrom(new Vector3(-30f, 0.55f, -14f), 65f, 3f) : YardFrom(new Vector3(-80f, 0.6f, 0f), 0f, 7f);     // (in the middle of SmallField's 80 m, and at the same moment)
             float white = TestSplashShown > 0f ? 1f / TestSplashShown : 0f;
             ShaderBin.Built built = blown ? ShaderBin.Compile(GustText + SmallText, "PSSmallDrift", "ps_5_0") : null;
             PixelShader drift = built != null ? new PixelShader(device, built.Bytecode) : null;
@@ -551,7 +563,7 @@ float4 PSSmallDrift(VOut i) : SV_Target
             want.Close = 10f;           // (every splash out to the corners of a part, or each part would be thinner at its rim)
             Func<int, int, YardMoment> over = (x, z) => YardFrom(new Vector3(-side - 40f + (x + 0.5f) * step, YardGround + high, (z + 0.5f) * step - side * 0.5f), 0f, 89.9f);
             YardMoment middle = YardFrom(new Vector3(-side * 0.5f - 40f, YardGround + 1.75f, 0f), 0f, 0f);
-            Vector3D begins = SmallBegins(middle, 0f, TestSmallSeconds);
+            Vector3D begins = SmallBegins(YardFrom(new Vector3(-80f, 0.6f, 0f), 0f, 7f), 8f, TestSmallSeconds);
             var names = new[] { "gusts", "before", "after" };
             foreach (string name in names)
                 Directory.CreateDirectory(Path.Combine(TestSplashOut, "field-" + name + TestSplashTag));
@@ -680,6 +692,35 @@ float4 PSSmallDrift(VOut i) : SV_Target
                             took("the map of the rain round the camera", () => { SmallBind(context); TestRainMap(device, context, use); });
                             TestShower = shower;
                         }
+
+                    if (!snow)
+                    {
+                        SmallBlows(now, start, 50.0, 1f, down);
+                        Constants data = SmallGround(now, use);
+                        context.UpdateSubresource(ref data, _constants);
+                        var said = new System.Text.StringBuilder("  a look at the field, in ms for a million of them:");
+                        double none = 0.0;
+                        foreach (string entry in new[] { "PSLookNone", "PSLookWas", "PSLookShared", "PSLookNow", "PSLookPicture" })
+                            using (ShaderBin.Built built = ShaderBin.Compile(GustText + SmallLooks, entry, "ps_5_0"))
+                            using (var look = new PixelShader(device, built.Bytecode))
+                            {
+                                double took = TestTook(device, context, () =>
+                                {
+                                    SmallBind(context);
+                                    context.PixelShader.SetShaderResource(1, null);
+                                    context.OutputMerger.SetBlendState(null);
+                                    context.OutputMerger.SetRenderTargets(into.Target);
+                                    context.Rasterizer.SetViewport(0, 0, into.Wide, into.Tall);
+                                    context.PixelShader.Set(look);
+                                    context.Draw(3, 0);
+                                    context.OutputMerger.SetRenderTargets((RenderTargetView)null);
+                                });
+                                if (entry == "PSLookNone") none = took;
+                                else said.AppendFormat(CultureInfo.InvariantCulture, " {0} {1:0.0000};", entry.Substring(6), (took - none) / 8.2944);
+                            }
+
+                        YardSay(said.ToString());
+                    }
 
                     foreach (var one in parts)
                     {

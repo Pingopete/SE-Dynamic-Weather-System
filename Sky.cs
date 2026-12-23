@@ -6266,6 +6266,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestPerf      the steps of the PERFORMANCE page's rows that act on the sky, a digit for each: rain in the air, air and haze, cloud shadow, cloud refresh, cloud coarseness (30001: the first at 3, the last at 1; under 0: as the settings say).
         //   TestPerfFrom, TestPerfTo   the measured pictures they hold for; before and after, everything is at full quality. (A row changed in the middle of a moving picture.)
         //   TestPerfTurns (with TestTime) so many rounds, in each of which every step up to TestPerf's is timed in its turn, so that other work on the card falls on all of them alike; the quickest and the middle one of each are said.
+        //   TestSmallGusts  the gusts blow (TestSplashStrength), with so much of the smallest size of them; 0: only the two larger. Under 0: none at all, as before.
+        public static float TestSmallGusts = -1f;
         public static float TestPerf = -1f, TestPerfFrom = 0f, TestPerfTo = 1e6f, TestPerfTurns = 0f;
         //   TestFlash     how bright a flash of lightning is, three kilometres ahead and to the right, in the measured pictures TestFlashAt and the one after, and again half as bright three pictures on (0: none).
         //   TestWallBars  over 0: the wall (TestWall) is a railing of bars so many metres apart, each a tenth of that thick, and open between them.
@@ -7332,6 +7334,13 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 instead.DriftWhite = instead.DriftBright = null;
                             }
 
+                            if (TestSmallGusts >= 0f)
+                            {
+                                Gusts.Put(new Vector3D(700.0, 0.0, 300.0), TestSplashStrength);
+                                Gusts.PutSmall(Vector3D.Zero, east * 8f, out_, 0.0, TestSmallGusts);
+                                frame.Gusty = new Vector4(700f, 0f, 300f, TestSplashStrength);
+                                frame.HerePos = Vector4.Zero;
+                            }
                             if (TestDropsTrue > 0.5f)
                                 TestFalls(use, ref frame, instead);
                             Constants data = Pack(use, ref frame, instead);
