@@ -673,6 +673,8 @@ namespace WeatherSurfaces
                     "How fast drops land on surfaces. AUTO: by how hard it rains.");
                 AddSlider(ref y, "Drops on glass (x)", 0f, 10f, 2, () => WeatherState.GlassAmount, v => WeatherState.GlassAmount = v, 1f, null,
                     "Extra scale on drops landing on glass. 1: as on other surfaces.");
+                AddSlider(ref y, "Gust bursts on glass (x)", 0f, 2f, 2, () => WeatherState.GlassBursts, v => WeatherState.GlassBursts = v, 1f, null,
+                    "How far windows and the visor follow each gust: a burst of drops as it hits, running drops blown aside, fewer after it. 0: hardly. 1: as the rain and wind outside.");
 
                 AddSlider(ref y, "Spray", 0f, 1f, 2, () => WeatherState.RainLee, v => WeatherState.RainLee = v, 0.1856f, null,
                     "Rain that still reaches surfaces facing away.");

@@ -1286,7 +1286,9 @@ namespace WeatherSurfaces
             var held = new List<IDisposable>();
             bool sizes = only == DropSizes;
             _keepIn = sizes && folder != null ? folder : null;
+            bool gusts = only == GlassGustsOnly && folder != null;
             if (sizes && hardware) { Wide = 3840; Tall = 2160; }
+            if (gusts) { Wide = 1920; Tall = 1080; }
             try
             {
                 // The shaders: what stands in for the game once, then each overlay for each kind of surface.
@@ -1382,6 +1384,13 @@ namespace WeatherSurfaces
                 {
                     said.Append(LookAtDropSizes(settings, one_, held, folder, hardware));
                     passed = said.ToString().Contains("DROP SIZES PASSED");
+                    return said.ToString();
+                }
+
+                if (gusts)
+                {
+                    said.Append(LookAtGlassGusts(settings, one_, held, folder));
+                    passed = said.ToString().Contains("GLASS GUSTS DRAWN");
                     return said.ToString();
                 }
 

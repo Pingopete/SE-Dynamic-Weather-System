@@ -49,6 +49,12 @@ namespace WeatherSurfaces
                         return;
                     }
 
+                    if (what != null && what.StartsWith("gusts"))
+                    {
+                        GustBursts(what.Length > 6 ? what.Substring(6) : null);
+                        return;
+                    }
+
                     if (what == "blocks")
                     {
                         Blocks(true);
@@ -66,6 +72,7 @@ namespace WeatherSurfaces
                     SeenThrough();
                     GlassTurns();
                     Blocks(false);
+                    GustBursts(null);
                 }
                 catch (Exception ex)
                 {

@@ -237,17 +237,24 @@ namespace WeatherSurfaces
             snow = air.Snow;
             rate = NewRains(use, over, falls.From * falls.Low, falls.Wind, falls.Clock, air.Snow) * CloudFalls.Ramp(ref air, over.Swell, falls.Depth, falls.Over) * SurvivingRain(use, ref falls);
 
-            float ripples = Gusts.Strength * Materials.Seen(use, air.Snow, m => m.CurtainRipple);
+            float ripples = Gusts.Strength * Ripple(use, air.Snow);
             if (ripples > 0.001f && rate > 0f)
             {
-                float depth = air.Base - falls.Ground;
-                Vector3 landing = falls.Blown - falls.Wind * (Trails(use, Math.Max(depth, 0f), depth) * Slower(air.Snow))
-                    + falls.Way * (falls.Fallen - falls.Over - depth);
-                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)landing), 0f));
+                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)Foot(use, ref falls)), 0f));
             }
 
             rate = Sat(rate * use.PrecipDensity);
             return true;
+        }
+
+        // How strong the gusts' sheets in the rain are, before how gusty it is; and from a place to where what falls past it comes to the ground, metres: there the sheets are looked up (RainIn in Sky.cs).
+        private static float Ripple(Resolved use, float snow) => Materials.Seen(use, snow, m => m.CurtainRipple);
+
+        private static Vector3 Foot(Resolved use, ref Falling falls)
+        {
+            float depth = falls.Air.Base - falls.Ground;
+            return falls.Blown - falls.Wind * (Trails(use, Math.Max(depth, 0f), depth) * Slower(falls.Air.Snow))
+                + falls.Way * (falls.Fallen - falls.Over - depth);
         }
 
         private static float SurvivingRain(Resolved use, ref Falling falls) =>
@@ -311,6 +318,8 @@ namespace WeatherSurfaces
             public float Drops;                         // how large its drops are against the owner's setting; 0: nothing comes down
             public float Outflow;                       // 0 to 1: the edge of a storm's cold air is going over
             public Vector3 OutflowWay;                  // which way it blows
+            public float Ripple;                        // how strong the gusts' sheets in what falls here are, before how gusty it is
+            public Vector3 Foot;                        // from the camera to where what falls past it comes to the ground, metres
         }
 
         private static HereNew _newHere;
@@ -348,6 +357,7 @@ namespace WeatherSurfaces
                             GroundRain = comes.Rain * ramp * SurvivingRain(use, ref falls),
                             Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle,
                             Drops = comes.Rain > 0.002f && ramp > 0f ? comes.Drops : 0f,
+                            Ripple = Ripple(use, falls.Air.Snow), Foot = Foot(use, ref falls),
                         };
                     }
                 }
