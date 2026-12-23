@@ -21,6 +21,7 @@ param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$Overlay = (Join-Path $PSScriptRoot "..\Shaders\Overlay.hlsli"),
+    [switch]$PuddleEdges,                # the puddles' edge, margin and ripples as built in (1); without it 0, as when the kept pictures were made
     [string]$Against = "18befa0",       # what to compare with: a file, or a commit whose Shaders\Overlay.hlsli it is. (18befa0 is the overlay as the owner last judged it, before anything was made of more than one material.)
     [string]$Approved = (Join-Path $PSScriptRoot "..\presets\heavy-rain.txt"),            # the settings of the rain the owner judged excellent
     [string]$Settings = (Join-Path $PSScriptRoot "..\presets\baseline-2026-12-05.txt"),   # the settings every other scene is drawn with
@@ -129,6 +130,13 @@ if ($Against) {
 }
 $approvedText = [IO.File]::ReadAllText((Resolve-Path $Approved).Path)
 $settingsText = $(if ($Settings) { [IO.File]::ReadAllText((Resolve-Path $Settings).Path) } else { $null })
+if (-not $PuddleEdges) {
+    # The pictures that are kept were made before the puddles had an uneven edge, a wet margin and ripples: at 0 where the settings do not say.
+    foreach ($key in "puddleEdge", "puddleMargin", "windRipples") {
+        if ($approvedText -notmatch "(?im)^\s*$key\s*=") { $approvedText += "`r`n$key=0`r`n" }
+        if ($settingsText -and $settingsText -notmatch "(?im)^\s*$key\s*=") { $settingsText += "`r`n$key=0`r`n" }
+    }
+}
 if ($WithoutGlassHaze) {
     # Only the two preset strings in memory. The normal comparison still checks all effects.
     function Get-PresetWithoutGlassHaze([string]$text) {

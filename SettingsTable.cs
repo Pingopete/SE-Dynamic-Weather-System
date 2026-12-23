@@ -393,9 +393,9 @@ namespace WeatherSurfaces
             Number("wetSheen", nameof(WeatherState.WetSheen), () => WeatherState.WetSheen, v => WeatherState.WetSheen = v, 0.3551f, 0f, 1f).Slider(MenuPage.Surface, "Wet gloss", 0f, 1f, 2);
             Number("skyMirrorDull", nameof(WeatherState.SkyMirrorDull), () => WeatherState.SkyMirrorDull, v => WeatherState.SkyMirrorDull = v, 2.5797f, 0f, 8f).Slider(MenuPage.Surface, "Wet reflection", 0f, 8f, 2);
             Number("puddles", nameof(WeatherState.Puddles), () => WeatherState.Puddles, v => WeatherState.Puddles = v, 1f, 0f, 3f).Slider(MenuPage.Surface, "Puddles", 0f, 3f, 2);
-            Number("puddleEdge", nameof(WeatherState.PuddleEdge), () => WeatherState.PuddleEdge, v => WeatherState.PuddleEdge = v, 0f, 0f, 2f).Slider(MenuPage.Surface, "Puddle edge roughness", 0f, 2f, 2);
-            Number("puddleMargin", nameof(WeatherState.PuddleMargin), () => WeatherState.PuddleMargin, v => WeatherState.PuddleMargin = v, 0f, 0f, 2f).Slider(MenuPage.Surface, "Puddle wet margin", 0f, 2f, 2);
-            Number("windRipples", nameof(WeatherState.WindRipples), () => WeatherState.WindRipples, v => WeatherState.WindRipples = v, 0f, 0f, 2f).Slider(MenuPage.Surface, "Wind ripples", 0f, 2f, 2);
+            Number("puddleEdge", nameof(WeatherState.PuddleEdge), () => WeatherState.PuddleEdge, v => WeatherState.PuddleEdge = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Puddle edge roughness", 0f, 2f, 2);
+            Number("puddleMargin", nameof(WeatherState.PuddleMargin), () => WeatherState.PuddleMargin, v => WeatherState.PuddleMargin = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Puddle wet margin", 0f, 2f, 2);
+            Number("windRipples", nameof(WeatherState.WindRipples), () => WeatherState.WindRipples, v => WeatherState.WindRipples = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Wind ripples", 0f, 2f, 2);
             Number("wetKeeps", nameof(WeatherState.WetKeeps), () => WeatherState.WetKeeps, v => WeatherState.WetKeeps = v, 1f, 0f, 1f).Slider(MenuPage.Surface, "Dry under cover", 0f, 1f, 2);
             Number("sunBrightness", nameof(WeatherState.SunBrightness), () => WeatherState.SunBrightness, v => WeatherState.SunBrightness = v, 1f, 0f, 4f).Slider(MenuPage.Lighting, "Sun brightness", 0f, 4f, 2);
             Number("sunSpread", nameof(WeatherState.SunSpread), () => WeatherState.SunSpread, v => WeatherState.SunSpread = v, 1f, 0.25f, 2f).Slider(MenuPage.Lighting, "Glare spread", 0.25f, 2f, 2);
