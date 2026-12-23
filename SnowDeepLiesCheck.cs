@@ -133,7 +133,7 @@ namespace WeatherSurfaces
                 SnowDeepLies.MadeUp = true;
                 SnowDeepStubs.Fill(device, c, frame, "gdp");
                 float low = (float)(frame.Origin - frame.Middle).Length() - 500f;      // (the origin lies 500 m over the low ground)
-                var table = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 1 };
+                var table = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 1, Lies = new Vector4[41 * 41 * 16] };
                 void Lay(float depth) { for (int n = 0; n < table.Lies.Length; n++) table.Lies[n] = new Vector4(depth, 1f, 0.8f, depth); }
                 Lay(0.3f);
                 SnowDeepLies.TestHand(table);
@@ -165,7 +165,7 @@ namespace WeatherSurfaces
                 float before = lies[0][At(3f, 1f)];
 
                 // A table with a third more: told of and made in so many frames; one with nothing new: not a thing.
-                var second = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 2 };
+                var second = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = 2, Lies = new Vector4[41 * 41 * 16] };
                 table = second; Lay(0.4f);
                 SnowDeepLies.TestHand(second);
                 for (frames = 0; frames < 40; frames++) { frame.Number++; SnowDeepLies.Step(device, c, frame); }
@@ -239,7 +239,7 @@ namespace WeatherSurfaces
     {
         /// <summary>
         /// The weather for some days over a planet's real ground (Sky.TestGround), the ground record after it with its depth, bare or as it is usual at the beginning; and what comes to lie where.
-        /// `asked`: days (of 24 h), into (a folder for the tables), bare (1: begun with no snow at all), heat (Sun's heat), seed.
+        /// `asked`: days (of 24 h), into (a folder for the tables), bare (1: begun with no snow at all), off (1: the 3D snow off), every (hours between the looks), seed.
         /// </summary>
         internal static void SnowDays(string asked, Action<string> say, Action<string, bool, string> expect)
         {
@@ -283,7 +283,7 @@ namespace WeatherSurfaces
                 PlanetFrame frame = Planets.Now;
                 var ask = new GroundRecord.Ask { Store = store, Player = store.Player + Math.Min(more, 10.0), Planet = store.Planet + more, Camera = camera, Far = store.Radius + 600.0, LowRadius = frame.LowGround, MinRadius = Math.Min(frame.Sky.MinRadius, frame.LowGround), MaxRadius = frame.Sky.MaxRadius, Near = GroundRecord.NearMost };
                 GroundRecord.Settle(ask);
-                ask.Deep = true;
+                ask.Deep = plan.Number("off", 0f) <= 0f;
                 long began = System.Diagnostics.Stopwatch.GetTimestamp();
                 GroundRecord.DeepTook = 0.0;
                 GroundRecord.PassNow(ask);
@@ -362,6 +362,8 @@ namespace WeatherSurfaces
             byte[] without = GroundRecord.Pack(store, store.Player, store.Planet);
             expect("saved and taken up again it is the same to the last bit", twice != null && kept.SequenceEqual(twice), why ?? "");
             say("  in the world's file, pressed: " + F(Pressed(kept) / 1024.0, "0") + " KB with the depth, " + F(Pressed(without) / 1024.0, "0") + " without");
+            using (var sums = System.Security.Cryptography.SHA256.Create())
+                say("  the cover, which the paint goes by, and all else but the depth: " + BitConverter.ToString(sums.ComputeHash(without), 0, 8) + " (the same with off=1, the 3D snow off)");
             GroundRecord.Store old = GroundRecord.Unpack(without, 0.0, 0.0, out _);
             expect("a world kept without a depth is taken up", old != null && old.Deep == null, "");
             GroundRecord.Reset();

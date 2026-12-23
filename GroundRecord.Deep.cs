@@ -497,7 +497,7 @@ namespace WeatherSurfaces
             public int FirstX, FirstY, FirstZ;          // the first place, in steps from the frame's origin, and the first height, in steps over the low ground
             public float StepUp;                        // metres from one height to the next
             public float LowRadius;                     // what the heights are over
-            public readonly Vector4[] Lies = new Vector4[Across * Across * Up];     // x = metres, y = cover 0 to 1, z = how fresh, w = metres that are to be seen of it (Seen)
+            public Vector4[] Lies;     // x = metres, y = cover 0 to 1, z = how fresh, w = metres that are to be seen of it (Seen)
             public int Changed;                         // rises when it says something else, to be seen, than before: what has been made by it is to be made again
         }
 
