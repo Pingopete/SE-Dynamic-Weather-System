@@ -21,11 +21,14 @@ cbuffer SprayFrame : register(b2)
     float4 sprayReach;      // which of the drops are drawn as splashes: as splashReach (Splashes.hlsl)
     float4 sprayFoot;       // xyz: from the camera to where the curtain of rain it is in meets the ground, metres; w: how much more of it there is in a full gust, as a share
     float4 sprayMore;       // x: 1 when the game's pictures of the surfaces are to hand; y: 1 while any of the grids is under way; z: the sea's radius from the planet's middle, metres (0: none known); w: how hard it rains where the map of the rain says nothing, 0 to 1
+    float4 sprayDials;      // x: how light it is itself; y: how it goes with the rain (SprayRain); z: how much of the gusts' sheets is taken out of the rain it goes by, 0 to 1; w: what is left of it in a lull, as a share
+    float4 sprayGrades;     // x: how slowly it comes in where the splashes thin out (a power, 1: just as they leave off); y: how much of its glow towards the sun
 };
 
 #define SPRAY_CELL 4                // pixels to a place of the small pictures, each way
 #define SPRAY_TILE 8                // and places of those to a tile
 static const float SprayLeast = 0.015;       // what hides less than this of what is behind it is left out: nobody sees it, and from above it would be all over the picture
+static const float SprayBacks = 0.22;        // metres: a layer higher than this is looked for no further back along the look than one so high (SprayBack goes by a level surface, and over tens of metres no country is level)
 static const float SprayLongest = 60.0;     // so many times the layer's height a look goes through it at the most
 
 Texture2D<float4> SprayLies : register(t78);        // the game's GBuffer1. a: what the surface is, as this plugin marks it (SplashLies in Splashes.hlsl): a third for all that grows
@@ -143,22 +146,36 @@ void CSSprayGusts(uint3 id : SV_DispatchThreadID)
     SprayGustyOut[id.xy] = WsGustSignal(fallsSide.xyz * q.x + fallsNorth.xyz * q.y + sprayFoot.xyz + herePos.xyz - gusty.xyz);
 }
 
+// How much of it there is with so much rain, 1: in the hardest. (sprayDials.y under 1: more of it in lighter rain, over 1: less. None without rain at any.)
+float SprayRain(float many)
+{
+    return sprayDials.y == 1.0 ? many * sqrt(many) : many > 0.0 ? pow(many, 1.5 * sprayDials.y) : 0.0;
+}
+
 // How deep the layer lies at a place (from the camera, along the world's axes) on a surface that faces `normal`. `what`: as SprayLies has it.
 float SprayDeep(float3 at, float3 normal, float sine, float away, float what, float deep)
 {
     // How hard it rains there. (A little more than in step with how many drops there are: in light rain they are small as well as few.)
     float3 p = float3(dot(at, fallsSide.xyz), dot(at, fallsNorth.xyz), dot(at, fallsUp.xyz));
     float many = falls.z > 0.5 ? DropsFor(DropFallen(p)) : sprayMore.w;
-    deep *= many * sqrt(many);
+    float2 q = p.xy - falls.xy * (p.z * 0.9 * rooms.z);
+    float gust = 0.0;
+    [branch] if (max(sprayFoot.w, sprayDials.z) > 0.001)
+        gust = SprayGusty.SampleLevel(Smooth, q / (SPRAY_GUSTS * SPRAY_GUSTS_WIDE) + 0.5, 0);
+    [branch] if (sprayDials.z > 0.001 && falls.z > 0.5)
+    {
+        // (Even, whatever the gusts do: the rain as it is without the sheets they make in it. As RainIn has those, in Sky.cs; where a lull has left next to none there is nothing to go by, and so it is.)
+        float rain = RainMap.SampleLevel(Smooth, saturate(0.5 + q / (2.0 * RainReach())), 0).r / max(tall.y, 0.01);
+        many = DropsFor(saturate(rain / lerp(1.0, max(1.0 + gusty.w * lasts.z * 1.6 * gust, 0.2), sprayDials.z)));
+        deep *= 1.0 + 0.3 * sprayDials.z;       // (as much of it on the whole as with the gusts, of which the strong ones make more than the lulls take away)
+    }
+    deep *= SprayRain(many);
     [branch] if (deep * (1.0 + sprayFoot.w) < SprayLeast * max(sine, 1.0 / SprayLongest))
         return 0.0;         // (too little to be seen in the fullest gust: near the camera, and from above)
 
     // With the gusts: that of the sheet of falling rain that lands there, as thickens the sheet in the air (RainIn in Sky.cs). So it is the same pattern, at the same place and moment.
     [branch] if (sprayFoot.w > 0.001)
-    {
-        float2 q = p.xy - falls.xy * (p.z * 0.9 * rooms.z);
-        deep *= max(1.0 + sprayFoot.w * SprayGusty.SampleLevel(Smooth, q / (SPRAY_GUSTS * SPRAY_GUSTS_WIDE) + 0.5, 0), 0.1);
-    }
+        deep *= max(1.0 + sprayFoot.w * gust, sprayDials.w);
     [branch] if (deep < SprayLeast * max(sine, 1.0 / SprayLongest))
         return 0.0;         // (too little to be seen: the shelter need not be asked)
 
@@ -238,7 +255,10 @@ uint SprayOf(int2 place, out float has)
     float away = length(v) / max(near, 1e-9);
     [branch] if (near <= 0.0 || away >= sprayLook.w || away < 1.0)
         return SprayPacked(near, 1.0, 0.0);
-    float deep = sprayLook.y * (1.0 - SprayDrawn(away)) * smoothstep(sprayLook.w, sprayLook.z, away);
+    float left = 1.0 - SprayDrawn(away);
+    if (sprayGrades.x != 1.0)
+        left = pow(max(left, 0.0), sprayGrades.x);
+    float deep = sprayLook.y * left * smoothstep(sprayLook.w, sprayLook.z, away);
     [branch] if (deep <= 1e-5)
         return SprayPacked(near, 1.0, 0.0);
 
@@ -309,6 +329,14 @@ void CSSprayFrom(uint3 id : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint n
 float SprayLong(float sine, float from)
 {
     return (1.0 - exp(-from / sprayLook.x)) / max(sine, 1.0 / SprayLongest);
+}
+
+// What counts of a surface found `off` metres ahead for a look that ends at something solid nearer than that: the ground seen under a ship's hull lies behind it, and what its slope would be at the hull is chance. (Under the layer's usual
+// height that is never seen, for nothing of it reaches so high. A higher one stands before whole hulls, and was in stripes there.)
+float SprayBefore(float off, float solid)
+{
+    float tall = saturate(sprayLook.x / SprayBacks - 1.0);
+    return tall > 0.0 ? 1.0 - tall * saturate((off / solid - 1.0) * 10.0) : 1.0;
 }
 
 // Which way is down on the picture at a place, in whole places along the longer of its two directions. (The camera may be on its side.)
@@ -388,7 +416,7 @@ float3 SprayLit(float3 at, float3 dir)
     float passes = DropSky.SampleLevel(Smooth, clamp(8.0 + p.xy / fallsAt.w * 8.0, 0.5, 15.5) / float2(16.0, 17.0), 0).r;
     sky *= recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - passes);
     float towards = saturate(dot(dir, sun.xyz) * 0.5 + 0.5);
-    sunlight *= passes * (0.7 + 0.7 * towards * towards * towards * towards);      // (no more than that: with the sun low under thick cloud a whole field of it glowed brighter than the sky behind it)
+    sunlight *= passes * (0.7 + 0.7 * sprayGrades.y * towards * towards * towards * towards);      // (no more than that: with the sun low under thick cloud a whole field of it glowed brighter than the sky behind it)
     [branch] if (tuneC.w > 0.5 && dot(sunlight, 1.0) > 0.02 * dot(sky, 1.0))
         sunlight *= VolumeSun(at, false);
     int count = (int)(falls4.y + 0.5);
@@ -404,7 +432,7 @@ float3 SprayLit(float3 at, float3 dir)
             lamps += lampHue[n].rgb * lights;
         }
     }
-    return (sunlight + sky) * sunGives.rgb * (tuneG.x * 0.25 / 1.1) + lamps * 0.7 + Flashes(at) * (0.5 * ground.y);
+    return sprayDials.x * (sunlight + sky) * sunGives.rgb * (tuneG.x * 0.25 / 1.1) + lamps * (0.7 * sprayDials.x) + Flashes(at) * (0.5 * ground.y * sprayDials.x);
 }
 
 // How deep the layer lies, on the mean, along a look through it that ends at `x` (as the camera has it), on a surface at that level where it is `deep`: parts of the way are looked at further back. Where the surface has
@@ -452,7 +480,7 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
     // Over its own surface.
     float through = SprayLong(own.sine, own.sine * slant * solid);
     [branch] if (own.near > 0.0 && (own.deep > 0.0 ? 2.0 * own.deep : own.sine < 0.7 ? sprayLook.y * (1.0 + sprayFoot.w) : 0.0) * through > SprayLeast)       // (or too little to be seen, even with more of it further back)
-        most = SprayBack(here, v * solid, v / slant, upIs, own.deep, min(1.0 / own.sine, SprayLongest) * sprayLook.x) * through;
+        most = SprayBack(here, v * solid, v / slant, upIs, own.deep, min(1.0 / own.sine, SprayLongest) * min(sprayLook.x, SprayBacks)) * through;
 
     // Over one further down the picture that the line has passed: of all of them the one there is most of.
     [branch] if (any(down != 0.0))
@@ -480,7 +508,7 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
                 float off = 1.0 / a.near, drop = a.sine * length(q), rises = dot(upIs, r - q);
                 float ends = min(drop > rises * 1.0001 ? off * drop / (drop - rises) : 1e6, min(solid, 2.0 * off + 2.0));
                 float high = dot(upIs, v - q) * ends - drop * (ends - off);
-                float there1 = a.deep * SprayLong(a.sine, a.sine * length(q) * off) * exp(-max(high, 0.0) / sprayLook.x) * saturate((46.0 - n) / 12.0);
+                float there1 = a.deep * SprayLong(a.sine, a.sine * length(q) * off) * exp(-max(high, 0.0) / sprayLook.x) * saturate((46.0 - n) / 12.0) * SprayBefore(off, solid);
                 if (there1 > bestMost)
                 {
                     bestMost = there1;
@@ -509,9 +537,9 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
             float rises = dot(upIs, SprayWay(lerp((float2)from, (float2)to, upper) + 0.5) - q);
             float ends = min(drop > rises * 1.0001 ? off * drop / (drop - rises) : 1e6, min(solid, 2.0 * off + 2.0));
             float high = dot(upIs, v - q) * ends - drop * (ends - off);
-            float deep = SprayBack(there, q * off, q / length(q), upIs, a.deep, max(min(1.0 / a.sine, SprayLongest) * sprayLook.x, 4.0));
+            float deep = SprayBack(there, q * off, q / length(q), upIs, a.deep, max(min(1.0 / a.sine, SprayLongest) * min(sprayLook.x, SprayBacks), 4.0));
             deep *= saturate((deep / max(a.deep, 1e-6) - 0.26) / 0.74);      // (the wind takes it off a small thing, a crate, a man's head, before there is a layer of it to stand over that: it takes some two metres of the way the look goes)
-            float over = deep * SprayLong(a.sine, a.sine * length(q) * off) * exp(-max(high, 0.0) / sprayLook.x) * saturate((46.0 - best) / 12.0);
+            float over = deep * SprayLong(a.sine, a.sine * length(q) * off) * exp(-max(high, 0.0) / sprayLook.x) * saturate((46.0 - best) / 12.0) * SprayBefore(off, solid);
             if (over > most)
             {
                 most = over;

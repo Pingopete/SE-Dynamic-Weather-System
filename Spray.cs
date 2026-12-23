@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
@@ -12,9 +11,13 @@ namespace WeatherSurfaces
 {
     internal static partial class WeatherState
     {
-        // The haze that hard rain throws up from what it lands on, further off than single splashes are seen (Spray.cs): how much of it, 1: as rain makes it by the photographs it was set by; 0: none. And how high it stands.
+        // The haze that hard rain throws up from what it lands on, further off than single splashes are seen (Spray.cs): how much of it, and so how much it hides, 1: as rain makes it by the photographs it was set by; 0: none.
+        // How high it stands. How light it is itself. How it goes with the rain: in the hardest it is the same at any setting, in less rain there is the less of it the higher this is. And how far it goes along with the gusts.
         public static float SplashHaze = 1f;
         public static float SplashHazeHeight = 1f;
+        public static float SplashHazeBright = 1f;
+        public static float SplashHazeRain = 1f;
+        public static float SplashHazeGusts = 1f;
     }
 
     /// <summary>
@@ -31,13 +34,14 @@ namespace WeatherSurfaces
         private const int Orders = 32;              // bytes: what is drawn (corners, tiles, 0, 0), and from 16 on how much work there is (groups, 1, 1)
         private const float High = 0.22f;           // metres: the height over which it thins to about a third
         private const float Deep = 0.0135f;         // how much of what is under it it hides from straight above, in the hardest rain
+        private const float Fills = 0.7f;           // a taller layer has more in it, by this power of its height: with as much in it at any height it was only the thinner for being tall, and hardly to be seen higher up
         private const float FadesFrom = 130f, GoneBy = 240f;    // metres: from there on the sheets of rain in the air hide the ground's own haze
         private const float InGusts = 0.75f;        // how much more there is of it in a full gust, times how gusty it is, beside what the rain map has of the gusts already
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Frame
         {
-            public Vector4 Size, Look, Reach, Foot, More;
+            public Vector4 Size, Look, Reach, Foot, More, Dials, Grades;
         }
 
         private static Device _device;
@@ -99,12 +103,13 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>How much of it there is with this much rain: 0, none, and nothing is to be run. `rain`: how much rain is shown at the most (0 to 1); `flakes`: how much of what falls is snow.</summary>
-        internal static float Many(float rain, float flakes)
+        /// <summary>How much of it there is with this much rain: 0, none, and nothing is to be run. `rain`: how much rain is shown at the most (0 to 1); `flakes`: how much of what falls is snow; `everywhere`: it rains so hard all
+        /// over, by hand, and it is here that "Splash haze needs rain" has its say. (Else that goes by how hard it rains at each place, on the card.)</summary>
+        internal static float Many(float rain, float flakes, bool everywhere = false)
         {
             // (Wet snow throws up little: by the square of what of it is rain.)
             float wet = MathHelper.Clamp(1f - flakes, 0f, 1f);
-            return rain <= 0.001f || WeatherState.SplashHaze <= 0.001f ? 0f : Math.Min(WeatherState.SplashHaze, 10f) * Math.Min(rain, 1f) * wet * wet;
+            return rain <= 0.001f || WeatherState.SplashHaze <= 0.001f ? 0f : Math.Min(WeatherState.SplashHaze, 10f) * (everywhere ? (float)Math.Pow(Math.Min(rain, 1f), Needs) : Math.Min(rain, 1f)) * wet * wet;
         }
 
         // About 4.7 MB for a screen of 3840 by 2160, for as long as there is rain about.
@@ -174,9 +179,7 @@ namespace WeatherSurfaces
             public ShaderResourceView Depth, Lies;      // how far off things are; the game's GBuffer1, or null
         }
 
-        // How far the haze goes along with the gusts: the control the splashes have for that, "Splash gust waves", where this build has it. (It came in beside this one. Looked up once, by name.)
-        private static readonly FieldInfo GustWaves = typeof(WeatherState).GetField("SplashGusts", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-        private static float Waves => GustWaves != null && GustWaves.GetValue(null) is float waves ? MathHelper.Clamp(waves, 0f, 4f) : 1f;
+        private static float Needs => MathHelper.Clamp(WeatherState.SplashHazeRain, 0.1f, 5f);
 
         /// <summary>
         /// It is found. With everything on the compute stage that RainDrops.Find has there, and this frame's light of the drops drawn already, or the last one's.
@@ -186,13 +189,18 @@ namespace WeatherSurfaces
             if (_fromPicture == null || _wide != want.Wide || _tall != want.Tall)
                 Make(_device, want.Wide, want.Tall);
             int w = (_wide + Cell - 1) / Cell, h = (_tall + Cell - 1) / Cell;
+            float gusts = MathHelper.Clamp(WeatherState.SplashHazeGusts, 0f, 4f), tall = MathHelper.Clamp(WeatherState.SplashHazeHeight, 0.05f, 10f), bright = MathHelper.Clamp(WeatherState.SplashHazeBright, 0f, 5f);
             var frame = new Frame
             {
                 Size = new Vector4(_wide, _tall, w, h),
-                Look = new Vector4(High * MathHelper.Clamp(WeatherState.SplashHazeHeight, 0.05f, 10f), Deep * want.Many, FadesFrom, GoneBy),
+                Look = new Vector4(High * tall, Deep * want.Many * (float)Math.Pow(tall, Fills), FadesFrom, GoneBy),
                 Reach = want.Reach,
-                Foot = new Vector4(want.Foot, InGusts * Math.Max(want.Gusty, 0f) * Waves),
+                Foot = new Vector4(want.Foot, InGusts * Math.Max(want.Gusty, 0f) * gusts),
                 More = new Vector4(want.Lies != null ? 1f : 0f, want.Moving ? 1f : 0f, Splashes.SeaRadius, 1f),
+                // (Under 1 the sheets that the gusts make in the rain itself are taken out of it too, by so much; over 1 less and less is left in the lulls, until the ground between the gusts is clear.)
+                Dials = new Vector4(bright, Needs, want.Gusty > 0.001f ? Math.Max(1f - gusts, 0f) : 0f, 0.1f * MathHelper.Clamp(2f - gusts, 0f, 1f)),
+                // (Made much thicker it would begin at a line across the ground a few steps off: so there it comes in the more slowly. And made brighter it does not glow the more towards a low sun.)
+                Grades = new Vector4(1f + 0.6f * (float)Math.Log(MathHelper.Clamp(WeatherState.SplashHaze * 0.5f, 1f, 5f), 2.0), 1f / Math.Max(bright, 1f), 0f, 0f),
             };
             context.UpdateSubresource(ref frame, _frame);
             _deepest = frame.Look.Y * (1f + frame.Foot.W);
@@ -213,7 +221,7 @@ namespace WeatherSurfaces
                 return;
             }
 
-            if (frame.Foot.W > 0.001f)
+            if (frame.Foot.W > 0.001f || frame.Dials.Z > 0.001f)
             {
                 card.SetUnorderedAccessView(0, _gustInto);
                 card.Set(_gusts);
@@ -396,7 +404,7 @@ namespace WeatherSurfaces
         // reads is on the pixel stage, and the sky's constants are this frame's. The light is that of the drops, as they had it a frame ago (on the first frame with rain there is none yet, and no haze). An error in it stops it alone.
         private static void SprayRun(Device device, DeviceContext context, RenderTargetView target, in RainDrops.Wanted rain, in Constants data, ShaderResourceView depth, ShaderResourceView lies, ShaderResourceView maps, Buffer mapSettings, FallShadow.State state)
         {
-            float many = Spray.Many(rain.Many, rain.Flakes);
+            float many = Spray.Many(rain.Many, rain.Flakes, data.Falls.Z <= 0.5f);
             if (many <= 0f || !RainDrops.HasLight(device) || Faults.Spray.Stopped && Faults.Holds(Faults.Spray))
                 return;
             ComputeShaderStage card = context.ComputeShader;
