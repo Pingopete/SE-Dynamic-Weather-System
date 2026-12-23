@@ -668,6 +668,7 @@ namespace WeatherSurfaces
             Number("dropsAmount", nameof(WeatherState.DropsAmount), () => WeatherState.DropsAmount, v => WeatherState.DropsAmount = v, 1f, 0f, 10f);
             Number("dropsFarLong", nameof(WeatherState.DropsFarLong), () => WeatherState.DropsFarLong, v => WeatherState.DropsFarLong = v, 1f, 0f, 3f).Slider(MenuPage.Precipitation, "Far drop length (x)", 0f, 3f, 2).In("x");
             Number("edgeDrips", nameof(WeatherState.EdgeDrips), () => WeatherState.EdgeDrips, v => WeatherState.EdgeDrips = v, 1f, 0f, 4f).Slider(MenuPage.Precipitation, "Edge drips (x)", 0f, 4f, 2).In("x");
+            Number("dripsInGusts", nameof(WeatherState.DripsInGusts), () => WeatherState.DripsInGusts, v => WeatherState.DripsInGusts = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Drips in gusts", 0f, 2f, 2);
             Number("splashes", nameof(WeatherState.Splashes), () => WeatherState.Splashes, v => WeatherState.Splashes = v, 1f, 0f, 3f).Slider(MenuPage.Precipitation, "Splashes (x)", 0f, 3f, 2).In("x");
             Number("splashSize", nameof(WeatherState.SplashSize), () => WeatherState.SplashSize, v => WeatherState.SplashSize = v, 1f, 0.3f, 3f).Slider(MenuPage.Precipitation, "Splash size (x)", 0.3f, 3f, 2).In("x");
             Number("splashBright", nameof(WeatherState.SplashBright), () => WeatherState.SplashBright, v => WeatherState.SplashBright = v, 1f, 0.2f, 4f).Slider(MenuPage.Precipitation, "Splash brightness (x)", 0.2f, 4f, 2).In("x");

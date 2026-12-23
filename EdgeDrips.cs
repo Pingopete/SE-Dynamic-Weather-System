@@ -291,10 +291,13 @@ namespace WeatherSurfaces
             public Vector3 Goes;        // through the world
             public float Size;          // against a drop of rain: what comes off an edge has run together there first, and is larger
             public float Shows;         // 0 to 1
+            public float Ago, Left;     // seconds since it let go, and until it lands (these and its own number: for the checks)
+            public ulong Own;
         }
 
         internal static readonly Live[] Lives = new Live[LiveMost];
         internal static int LivesNow, PointsNow;
+        internal static Found FoundNow => Volatile.Read(ref _found);
 
         private static double _clock;
         private static Vector3 _goes;
@@ -372,7 +375,7 @@ namespace WeatherSurfaces
         /// </summary>
         internal static int Drop(FallShadow.State state, Vector3 east, Vector3 north, Vector3 up, Vector3 right, Vector3 over, Vector3 ahead, Vector2 lens)
         {
-            LivesNow = PointsNow = 0;
+            LivesNow = PointsNow = ShakenNow = SpentNow = 0;
             Found found = Volatile.Read(ref _found);
             Edge[] edges = found.Edges;
             if (edges.Length == 0 || Wet <= 0f)
@@ -408,8 +411,10 @@ namespace WeatherSurfaces
 
                 PointsNow++;
                 float fades = MathHelper.Clamp((1f - away / Reach) * 4f, 0f, 1f);
+                int air = _shakes && along.LengthSquared() < GoesAlong * GoesAlong ? AirAt(state.CameraThen + at, lands) : -1;
                 float every = 0.4f + 1f * Share(Chance(edge.Seed, 12u, 0u, 0u));
-                double turns = _clock / every + Share(Chance(edge.Seed, 13u, 0u, 0u));
+                float phase = Share(Chance(edge.Seed, 13u, 0u, 0u));
+                double turns = _clock / every + phase;
                 long from = (long)Math.Floor(turns - lands / every) - 1, to = (long)Math.Floor(turns + HangsFor / every);
                 for (long k = from; k <= to && LivesNow < LiveMost; k++)
                 {
@@ -421,7 +426,9 @@ namespace WeatherSurfaces
                     float wet = WetAgo(ago);
                     if (rank >= wet || Share(Chance(its, 15u, 0u, 0u)) > 0.35f + 0.65f * wet)
                         continue;
-                    var live = new Live { Size = 1.5f + 0.7f * Share(Chance(its, 16u, 0u, 0u)), Shows = fades };
+                    if (air >= 0 && Spent(air, (k - (double)phase) * every + 0.5 * every * Share(its), its))
+                        continue;
+                    var live = new Live { Size = 1.5f + 0.7f * Share(Chance(its, 16u, 0u, 0u)), Shows = fades, Ago = ago, Left = lands - ago, Own = (ulong)edge.Seed << 32 | (uint)k << 1 };
                     if (ago < 0f)
                     {
                         // Still on the edge, growing.
@@ -438,6 +445,9 @@ namespace WeatherSurfaces
                     if (Vector3.Dot(live.At, ahead) > 0.15f)
                         Lives[LivesNow++] = live;
                 }
+
+                if (air >= 0)
+                    ShakenOff(air, edge.Seed, rank, lands, fades, at, along, up, ahead, fall);
             }
 
             return LivesNow;

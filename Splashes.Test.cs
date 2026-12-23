@@ -576,6 +576,8 @@ namespace WeatherSurfaces
                         case "field": YardField(device, context, use, want, falls); break;
                         case "look": YardLooks(device, context, use, want, falls * pace); break;
                         case "pictures": YardPictures(device, context, use, want, falls * pace); break;
+                        case "airdrips": AirDripping(device, context, use, want, pace); break;
+                        case "airtime": AirTimes(device, context, use, want, pace); break;
                     }
                 }
             }

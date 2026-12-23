@@ -6664,6 +6664,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 Vector3 calm = WeatherState.WindDirection * WeatherState.WindSpeedLand - up * fallingSpeed;
                 FallShadow.Give(RainDrops.Flow, new Vector3(Vector3.Dot(calm, east), Vector3.Dot(calm, north), Vector3.Dot(calm, up)) * Materials.Seen(use, _flakes, m => m.Pace));
                 DripsWeather(bare, RainDrops.Flow, RainDrops.Speed, east, north, up, seconds);
+                EdgeDrips.Blow(Gusts.Travel(out _, out float gusts), WeatherState.WindDirection * WeatherState.WindSpeedLocal, Materials.Seen(use, _flakes, m => m.Pace), bare ? 0f : gusts);
 
 
                 _falls = new Vector4(_lean.X, _lean.Y, _fallsFollow ? 1f : 0f, _fallsShown);

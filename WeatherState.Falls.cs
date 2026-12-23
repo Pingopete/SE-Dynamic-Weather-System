@@ -23,6 +23,9 @@ namespace WeatherSurfaces
         // Drops that fall from the edges of roofs and rocks (EdgeDrips.cs): how many points of an edge drip, 1: three to two metres. 0: none.
         public static float EdgeDrips = 1f;
 
+        // How many more drops a gust shakes off wet edges, and how much less they drip after it (EdgeDrips.Gusts.cs). 0: they drip as if it blew evenly.
+        public static float DripsInGusts = 1f;
+
         // Flakes in the air: the same for snow.
         public static bool FlakesAuto = true;
         public static float FlakesHand = 1f;
