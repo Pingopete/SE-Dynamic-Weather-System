@@ -25,13 +25,14 @@ float FarFlashRain(float2 pos, float solid, float far)
 float3 FarFlashLit(uint n, float3 p)
 {
     float3 a = farAt[n].xyz, ab = (farTo[n].w >= 0.0 ? farTo[n].xyz : a) - a, d = p - (a + ab * saturate(dot(p - a, ab) / max(dot(ab, ab), 1.0)));
-    float far2 = dot(d, d), left = saturate(1.0 - far2 / (FarFlashReach * FarFlashReach));
+    // (On a planet of ten kilometres, whose storms are a few hundred metres wide, one flash lit a third of the side in view.)
+    float far2 = dot(d, d), as2 = far2 / (farSmall.x * farSmall.x), left = saturate(1.0 - as2 / (FarFlashReach * FarFlashReach));
     float3 upward = normalize(a - planet.xyz), m = p - a;
     float h = dot(m, upward), side = length(m - upward * h);
     // (How many times as far off as the edge of its cloud the place is, that way.)
     float out1 = length(float2(side / farBody[n].x, h / (h > 0.0 ? farBody[n].y : farBody[n].z)));
     float thick = 0.008 * FarFlashFilled * ground.w * sqrt(far2) / max(out1, 1.0);
-    return farHue[n].rgb * (farAt[n].w * FlashReach(far2) * left * left * rsqrt(1.0 + 0.25 * thick));
+    return farHue[n].rgb * (farAt[n].w * FlashReach(as2) * left * left * rsqrt(1.0 + 0.25 * thick));
 }
 
 // What there is of cloud at this pixel. The near rays': `near`, how much each of the four lines round the pixel counts here, times how much its first body of cloud hides and how much the rest behind that does; and
@@ -131,7 +132,7 @@ float4 PSFarFlash(FarFlashOut i) : SV_Target
     // (Not where the line goes past all that the flash can light.)
     float3 seen = AsDrawn(farAt[n].xyz), channel = farTo[n].w >= 0.0 ? farTo[n].xyz - farAt[n].xyz : 0.0;
     float by = length(seen - dir * max(dot(seen, dir), 0.0));
-    [branch] if (by < FarFlashReach + length(channel))
+    [branch] if (by < FarFlashReach * farSmall.x + length(channel))
     {
         float solid = Solid(dir, i.uv, stretch);
         FarFlashCloud cloud = FarFlashSees(i.pos.xy, solid);

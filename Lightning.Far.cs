@@ -22,6 +22,9 @@ namespace WeatherSurfaces
 
         internal const int FarMost = 48;
 
+        /// <summary>How much smaller than the stock planet's this planet's storms are, 1 at the most.</summary>
+        internal static float FarSmall => MathHelper.Clamp((float)Resolved.Now.Planet.AirDepthLess, 0.05f, 1f);
+
         /// <summary>Whether the cheap light is drawn (it goes with the new drawing of the cloud). If not, none are made for it and the two full lights keep all they have.</summary>
         internal static volatile bool FarDrawn;
 
@@ -264,6 +267,7 @@ namespace WeatherSurfaces
             long now = Clock();
             double reach = use.Planet.LightningReach;
             int count = 0;
+            float small = FarSmall;
             lock (Sync)
             {
                 foreach (Flash flash in Flashes)
@@ -284,7 +288,7 @@ namespace WeatherSurfaces
                         At = new Vector4((Vector3)(flash.At - camera), bright),
                         To = new Vector4((Vector3)(flash.To - camera), flash.Bolt ? flash.Seed : -1f),
                         Hue = new Vector4(Coloured(flash, use.LightningColour), Grown(flash, aged)),
-                        Body = new Vector4(Math.Max(flash.Wide, 300f), Math.Max(flash.Over, 150f), Math.Max(flash.Under, 150f), 0f),
+                        Body = new Vector4(Math.Max(flash.Wide, 300f * small), Math.Max(flash.Over, 150f * small), Math.Max(flash.Under, 150f * small), 0f),
                     };
                 }
             }

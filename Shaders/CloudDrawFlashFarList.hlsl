@@ -8,6 +8,7 @@ cbuffer FarFlashes : register(b9)
     float4 farHue[48];      // rgb: its colour; w: how far the channel has got
     float4 farBody[48];     // x: half as wide as its storm, metres; y: how much of that is over the flash; z: under it; w: how much of its channel is shown
     float4 farRect[48];     // the part of the picture: left, top, right, bottom, 0 to 1
+    float4 farSmall;        // x: how much smaller than the stock planet's this planet's storms are (1: not at all): its flashes light so much less far
 };
 
 struct FarFlashOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; nointerpolation uint n : TEXCOORD1; };

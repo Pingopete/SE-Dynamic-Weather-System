@@ -87,7 +87,7 @@ namespace WeatherSurfaces
             [StructLayout(LayoutKind.Sequential)]
             private struct Numbers
             {
-                public fixed float Of[5 * 4 * Lightning.FarMost];
+                public fixed float Of[5 * 4 * Lightning.FarMost + 4];
             }
 
             private readonly VertexShader _rects;
@@ -168,17 +168,19 @@ namespace WeatherSurfaces
                 if (lit == 0)
                     return false;
                 Lightning.FarLight[] from = TestFarLights ?? _lit;
+                float small = Lightning.FarSmall;
                 int count = 0, bolts = 0;
                 double pictures = 0.0, near = data.FlashAt0.W + data.FlashAt1.W;
                 fixed (float* of = _n.Of)
                 {
                     Vector4* to = (Vector4*)of;
+                    to[5 * Lightning.FarMost] = new Vector4(small, 0f, 0f, 0f);
                     for (int n = 0; n < lit && count < Lightning.FarMost; n++)
                     {
                         Vector3 at = Drawn(Three(from[n].At), ref data), end = Drawn(Three(from[n].To), ref data);
                         bool channel = from[n].To.W >= 0f;
                         double along = channel ? (end - at).Length() : 0.0;
-                        if (!Rect(channel ? (at + end) * 0.5f : at, Reach + 0.5 * along, ref data, width, height, out Vector4 rect))
+                        if (!Rect(channel ? (at + end) * 0.5f : at, Reach * small + 0.5 * along, ref data, width, height, out Vector4 rect))
                             continue;
                         double part = (rect.Z - rect.X) * (double)(rect.W - rect.Y);
                         if (part > PicturesMost ? near > 0.0 : pictures + part > PicturesMost)
