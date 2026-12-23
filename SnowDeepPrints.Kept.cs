@@ -157,6 +157,16 @@ namespace WeatherSurfaces
         private static readonly ushort[] Count = new ushort[Bins * Bins];
         private static readonly int[] Starts = new int[Bins * Bins];
 
+        // A print that is near, as the first look over them all found it.
+        private struct Found
+        {
+            public int Of, X0, Y0, X1, Y1;
+            public Vector3 At, Way;
+            public float Press;
+        }
+
+        private static Found[] _found = new Found[256];
+
         // Made anew when something has been pressed or the camera has gone on, at most every third update.
         private static void Listed(SnowFrame frame)
         {
@@ -206,9 +216,12 @@ namespace WeatherSurfaces
             Array.Clear(Count, 0, Count.Length);
             for (int n = 0; n < _many; n++)
             {
-                if (!Near(_kept[(_next - 1 - n) % KeptMost], frame, bx, by, out _, out _, out _, out int x0, out int y0, out int x1, out int y1))
+                int of = (_next - 1 - n) % KeptMost;
+                if (!Near(_kept[of], frame, bx, by, out Vector3 at, out Vector3 way, out float press, out int x0, out int y0, out int x1, out int y1))
                     continue;
-                near++;
+                if (near == _found.Length)
+                    Array.Resize(ref _found, 2 * near);
+                _found[near++] = new Found { Of = of, X0 = x0, Y0 = y0, X1 = x1, Y1 = y1, At = at, Way = way, Press = press };
                 for (int y = y0; y <= y1; y++)
                     for (int x = x0; x <= x1; x++)
                     {
@@ -230,18 +243,18 @@ namespace WeatherSurfaces
 
             into.Many = all;
             into.Laid = frame.Laid;
-            for (int n = 0; n < _many; n++)
+            for (int n = 0; n < near; n++)
             {
-                ref Kept one = ref _kept[(_next - 1 - n) % KeptMost];
-                if (!Near(one, frame, bx, by, out Vector3 at, out Vector3 way, out float press, out int x0, out int y0, out int x1, out int y1))
-                    continue;
+                ref Found it = ref _found[n];
+                ref Kept one = ref _kept[it.Of];
+                Vector3 at = it.At, way = it.Way;
                 float flat = (float)Math.Sqrt(way.X * way.X + way.Y * way.Y), sharp = MathHelper.Clamp(1f - (float)(_filled - one.Filled) / 0.05f, 0f, 1f);
                 if (flat < 0.01f)
                     continue;
                 var where = new Vector4(at.X, at.Y, way.X / flat * one.Long, way.Y / flat * one.Long);
-                var how = new Vector4(one.Wide, press, one.Kind, sharp);
-                for (int y = y0; y <= y1; y++)
-                    for (int x = x0; x <= x1; x++)
+                var how = new Vector4(one.Wide, it.Press, one.Kind, sharp);
+                for (int y = it.Y0; y <= it.Y1; y++)
+                    for (int x = it.X0; x <= it.X1; x++)
                     {
                         int k = (x & (Bins - 1)) + Bins * (y & (Bins - 1));
                         if (Count[k] == 0)

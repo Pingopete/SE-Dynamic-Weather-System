@@ -644,11 +644,13 @@ namespace WeatherSurfaces
                 }
 
                 Say("drifts being shaped, a frame", card, own);
-                // A walk with twenty wheels beside it.
+                // Somebody walks, wheels roll beside him: a rover's four, then twenty.
+                foreach (int wheels in new[] { 4, 20 })
+                {
                 SnowDeepPrints.Forget();
                 var made = new int[1];
                 var who = new MadeWalker { Goes = q => new Vector2(0f, (float)q) };
-                var tracks = new SnowDeepPrints.Track[20];
+                var tracks = new SnowDeepPrints.Track[wheels];
                 card.Clear(); own.Clear();
                 var game = new List<double>();
                 for (int n = 0; n < 1500; n++)
@@ -665,9 +667,10 @@ namespace WeatherSurfaces
                     if (n > 100) { card.Add(ms); own.Add(s * 1000.0 / Stopwatch.Frequency); }
                 }
 
-                Say("prints handed to the card (one walks, twenty wheels roll; " + SnowDeepPrints.Status + ")", card, own);
+                Say("prints handed to the card (one walks, " + wheels + " wheels roll; " + SnowDeepPrints.Status + ")", card, own);
                 game.RemoveRange(0, 100);
                 Say("the same on the game's thread, its physics not in it", new List<double> { 0 }, game);
+                }
             }
 
             void Say(string what, List<double> card, List<double> own)
