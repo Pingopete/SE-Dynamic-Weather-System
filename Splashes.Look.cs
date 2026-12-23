@@ -84,6 +84,8 @@ namespace WeatherSurfaces
 
         private static void YardLamp(ref Constants data, YardMoment now)
         {
+            if (_yardNight)
+                data.SunGives = new Vector4(0f, 0f, 0f, data.SunGives.W);
             if (_yardLampAt == null)
                 return;
             data.LampAt0 = new Vector4(YardWorld(_yardLampAt.Value + now.Went - now.Eye), 14f);

@@ -25,6 +25,7 @@ cbuffer SplashFrame : register(b2)
     float4 splashClock;     // x: the clock, seconds; y: how long this frame is; z: half a pixel at a metre off; w: the sea's radius from the planet's middle, metres (0: none known)
     uint4 splashNow;        // x: how many places are looked at on this frame; y: how many splashes there is room for; z: another number every frame; w: which of the two marks is in use
     uint4 splashGrids[2];   // for each grid that keeps the rain off: a number that stays its own while it is about, and 0 in the lowest bit unless it is under way
+    float4 splashShows;     // x: how much a splash fades the squarer its surface is looked at (0: not at all); y: how much of it is there, 0 to 1; z: how many times as bright; w: nothing
 };
 
 struct Splash
@@ -285,7 +286,7 @@ struct SplashSeen
     float3 on : TEXCOORD0;                          // where in it, in sizes of its own: across, and up along the way its surface faces; and how far ahead of the camera
     nointerpolation float4 light : TEXCOORD1;       // its light, and how strongly it shows
     nointerpolation float4 how : TEXCOORD2;         // how far through its life it is; how flat its surface is seen (the sine of the angle); how much of its height is seen; how plain it is, 0 a few pixels to 1
-    nointerpolation float3 own : TEXCOORD3;         // its chance, as an angle; how many of its sizes one pixel is; and how far behind its middle the surface under it can be, metres (a window: anything)
+    nointerpolation float4 own : TEXCOORD3;         // its chance, as an angle; how many of its sizes one pixel is; how far behind its middle the surface under it can be, metres (a window: anything); and how much of it is left to see (SplashFacing, and the control)
 };
 
 // Where a splash is now, from the camera, and which way its surface faces. False: it is no more.
@@ -308,6 +309,19 @@ bool SplashAt(Splash s, out float3 at, out float3 faces)
         faces = normalize(r0 * faces.x + r1 * faces.y + r2 * faces.z);
     }
     return true;
+}
+
+// How much of a splash is left to see on a surface that is looked at so squarely (`flat`: 1 straight on, 0 along it). Along a deck all of it; straight at a wall next to nothing,
+// for there the ring is a full circle and nothing stands up from the wall. On a wall, with the control at 1, by the degrees from straight on: 98 % at 75, 78 % at 60, 34 % at 45, 7 % at 30, 4 % straight on
+// (it goes so far to the sides that a wall one stands before fades from end to end, and not in its middle alone).
+// `level`: how nearly the surface lies level, facing up. What lies level gets the rain full on, and half of its splashes are left when one looks straight down at one's own feet, 82 % at 45 degrees: with
+// as few as on a wall a bare round patch went about with whoever looked down. The control is a power of the whole: at 2 it takes away twice over what it does at 1, and near 0 next to nothing.
+float SplashFacing(float flat, float level)
+{
+    float square = flat * flat;
+    level *= level;
+    level *= level;
+    return splashShows.x > 0.0 ? pow(lerp(lerp(0.04, 0.5, level), 1.0, pow(max(1.0 - square * square, 1e-4), lerp(4.0, 1.5, level))), splashShows.x) : 1.0;
 }
 
 SplashSeen VSSplash(uint id : SV_VertexID)
@@ -338,8 +352,13 @@ SplashSeen VSSplash(uint id : SV_VertexID)
     if (solid < v.z - near || (!pane && solid > v.z + near))
         return o;
 
+    // How much of it is to be seen? (Under this the picture drops it pixel by pixel.)
+    float flat = saturate(abs(square) / max(length(v), 1e-3)), left = SplashFacing(flat, saturate(dot(faces, fallsUp.xyz))) * splashShows.y;
+    if (left <= 0.004)
+        return o;
+
     // Its shape on the picture: `rise` is the way its surface faces there. Not smaller than can be seen: a far one is a speck, the fainter for being drawn larger than it is.
-    float size = splashLook.x * (0.55 + 0.9 * chance * chance) * (pane ? 0.75 : 1.0), flat = saturate(abs(square) / max(length(v), 1e-3));
+    float size = splashLook.x * (0.55 + 0.9 * chance * chance) * (pane ? 0.75 : 1.0);
     float2 rise = out3.xy - here * out3.z;
     float tall = min(length(rise), 1.0);
     rise = tall > 1e-3 ? normalize(rise) : float2(0.0, 1.0);
@@ -353,7 +372,8 @@ SplashSeen VSSplash(uint id : SV_VertexID)
     o.on = float3(on, v.z);
     o.light = float4(f16tof32(s.light & 0xFFFF), f16tof32(s.light >> 16), f16tof32(s.more & 0xFFFF), f16tof32(s.more >> 16) * fainter * (pane && square > 0.0 ? 0.8 : 1.0));     // (from behind it is seen through the pane)
     o.how = float4(t, max(flat, 0.12), tall, saturate((drawn / pixel - 2.5) / 5.0));
-    o.own = float3(chance * 6.2831853, pixel / drawn, pane ? 1e9 : near + 2.0 * size);
+    o.light.rgb = min(o.light.rgb * splashShows.z, 60000.0);        // (brighter than that a pixel counts as broken and is left out: BadWeatherPixel)
+    o.own = float4(chance * 6.2831853, pixel / drawn, pane ? 1e9 : near + 2.0 * size, left);
     return o;
 }
 
@@ -391,7 +411,7 @@ float4 PSSplash(SplashSeen i) : SV_Target
         }
     }
 
-    float shows = saturate(lerp(speck, shape, i.how.w) * i.light.w);
+    float shows = saturate(lerp(speck, shape, i.how.w) * i.light.w) * i.own.w;
     clip(shows - 0.004);
     float4 result = float4(i.light.rgb * shows, shows * 0.6);       // (some of what is behind it is seen through it: it adds more light than it hides)
     return BadWeatherPixel(result) ? 0.0 : result;

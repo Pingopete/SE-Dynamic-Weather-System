@@ -89,7 +89,7 @@ namespace WeatherSurfaces
         {
             var hit = new YardHit { Far = -1f };
             var ray = new Ray(from, way);
-            BoundingBox[] blocks = _yardRails ? YardRailed : YardBlocks;
+            BoundingBox[] blocks = _yardRails ? YardRailed : _yardFacade ? YardFacaded : YardBlocks;
             for (int n = 0; n <= blocks.Length; n++)
             {
                 bool isRock = n == blocks.Length;
@@ -145,7 +145,7 @@ namespace WeatherSurfaces
                 {
                     var at = new Vector3((x + ((part & 3) + 0.5f) / 4f - dims.X / 2) * 2.5f, (y + ((part >> 2 & 3) + 0.5f) / 4f - 1f) * 2.5f, (z + ((part >> 4) + 0.5f) / 4f - dims.Z / 2) * 2.5f);
                     bool full = YardSlope.Contains(at) != ContainmentType.Disjoint && Vector3.Dot(at - new Vector3(6.25f, 0f, 0f), SlopeUp) <= 0.01f;
-                    foreach (BoundingBox box in YardBlocks)
+                    foreach (BoundingBox box in _yardFacade ? YardFacaded : YardBlocks)
                         full |= box.Contains(at) != ContainmentType.Disjoint;
                     foreach (BoundingBox box in PaneParts)
                         full |= box.Contains(at) != ContainmentType.Disjoint;
@@ -561,6 +561,9 @@ namespace WeatherSurfaces
                         case "time": YardTimes(device, context, want, falls * pace); break;
                         case "maps": YardOnMaps(device, context, want, falls); break;
                         case "leaves": YardLeaves(device, context, want, falls); break;
+                        case "angles": YardAngles(device, context, want, falls); break;
+                        case "same": YardSame(device, context, want, falls); break;
+                        case "facing": YardFacing(device, context, use, want, falls * pace); break;
                         case "look": YardLooks(device, context, use, want, falls * pace); break;
                         case "pictures": YardPictures(device, context, use, want, falls * pace); break;
                     }
@@ -572,7 +575,7 @@ namespace WeatherSurfaces
                 _yardMeadow = false;
                 _yardTold = true;
                 _yardMaps = 0;
-                _yardRails = false;
+                _yardRails = _yardFacade = _yardNight = false;
                 _yardLampAt = null;
                 RainDirections.Release();
                 _testData = had;
