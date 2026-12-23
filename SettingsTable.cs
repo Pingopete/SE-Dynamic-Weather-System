@@ -387,6 +387,10 @@ namespace WeatherSurfaces
             Number("visorGlare", nameof(WeatherState.VisorGlare), () => WeatherState.VisorGlare, v => WeatherState.VisorGlare = v, 0.177f, 0f, 3f).Slider(MenuPage.Player, "Visor scratches", 0f, 3f, 2);
             Switch("visorBreathAuto", nameof(WeatherState.VisorBreathAuto), () => WeatherState.VisorBreathAuto, v => WeatherState.VisorBreathAuto = v, true);
             Number("visorBreathSpread", nameof(WeatherState.VisorBreathSpread), () => WeatherState.VisorBreathSpread, v => WeatherState.VisorBreathSpread = v, 0f, 0f, 1f).Slider(MenuPage.Player, "Breath mist reach", 0f, 1f, 2);
+            Number("visorFrost", nameof(WeatherState.VisorFrost), () => WeatherState.VisorFrost, v => WeatherState.VisorFrost = v, 1f, 0f, 2f).Slider(MenuPage.Player, "Visor frost", 0f, 2f, 2);
+            Number("visorFrostGrain", nameof(WeatherState.VisorFrostGrain), () => WeatherState.VisorFrostGrain, v => WeatherState.VisorFrostGrain = v, 1f, 0f, 2f).Slider(MenuPage.Player, "Visor frost grain", 0f, 2f, 2);
+            Number("visorFrostBuild", nameof(WeatherState.VisorFrostBuild), () => WeatherState.VisorFrostBuild, v => WeatherState.VisorFrostBuild = v, 45f, 5f, 300f).Slider(MenuPage.Player, "Frost build-up (s)", 5f, 300f, 0).In("s");
+            Number("visorFrostFade", nameof(WeatherState.VisorFrostFade), () => WeatherState.VisorFrostFade, v => WeatherState.VisorFrostFade = v, 40f, 5f, 300f).Slider(MenuPage.Player, "Frost fade (s)", 5f, 300f, 0).In("s");
             Number("wetShineFar", nameof(WeatherState.WetShineFar), () => WeatherState.WetShineFar, v => WeatherState.WetShineFar = v, 600f, 0f, 20000f).Slider(MenuPage.Surface, "Wet shine distance (m)", 0f, 5000f, 0).In("m");
             Number("puddleSize", nameof(WeatherState.PuddleSize), () => WeatherState.PuddleSize, v => WeatherState.PuddleSize = v, 4.119f, 0.1f, 20f).Slider(MenuPage.Surface, "Puddle size", 0.1f, 20f, 2);
             Number("puddleCover", nameof(WeatherState.PuddleCover), () => WeatherState.PuddleCover, v => WeatherState.PuddleCover = v, 0.4287f, 0f, 1f).Slider(MenuPage.Surface, "Puddle cover", 0f, 1f, 2);

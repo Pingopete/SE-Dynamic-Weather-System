@@ -460,6 +460,14 @@ namespace WeatherSurfaces
                 "Your breath fogging the visor. AUTO: by how damp the air is.");
             AddSlider(ref y, "Breath mist reach", 0f, 1f, 2, () => WeatherState.VisorBreathSpread, v => WeatherState.VisorBreathSpread = v, 0f, null,
                 "0: a patch at the mouth. 1: the whole visor.");
+            AddSlider(ref y, "Visor frost", 0f, 2f, 2, () => WeatherState.VisorFrost, v => WeatherState.VisorFrost = v, 1f, null,
+                "Mist and grain that rain leaves on the visor. 0: none.");
+            AddSlider(ref y, "Visor frost grain", 0f, 2f, 2, () => WeatherState.VisorFrostGrain, v => WeatherState.VisorFrostGrain = v, 1f, null,
+                "How grainy that frost is. 0: a smooth mist only.");
+            AddSlider(ref y, "Frost build-up (s)", 5f, 300f, 0, () => WeatherState.VisorFrostBuild, v => WeatherState.VisorFrostBuild = v, 45f, null,
+                "Seconds in heavy rain until the visor is nearly frosted over.");
+            AddSlider(ref y, "Frost fade (s)", 5f, 300f, 0, () => WeatherState.VisorFrostFade, v => WeatherState.VisorFrostFade = v, 40f, null,
+                "Seconds until the frost has gone, once out of the rain.");
             AddSlider(ref y, "Visor scale", 0.55f, 3f, 2, () => WeatherState.RainVisorScale, v => WeatherState.RainVisorScale = v, 0.9097f, null,
                 "How large drops and grime on the visor look.");
             AddSlider(ref y, "Head bob", 0f, 2f, 2, () => WeatherState.RainVisorBob, v => WeatherState.RainVisorBob = v, 0.4448f, null,
@@ -515,7 +523,7 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Snow hiss", 0f, 2f, 2, () => WeatherState.SnowVolume, v => WeatherState.SnowVolume = v, 0.4f, null,
                     "Soft hiss of flakes reaching you and snow blowing past your feet. Zero mutes it.");
 
-                AddSection(ref y, "Visor: frost");
+                AddSection(ref y, "Visor: ice");
                 AddSlider(ref y, "Visor ice", 0f, 2f, 2, () => WeatherState.VisorIce, v => WeatherState.VisorIce = v, 1.2904f, null,
                     "Ice growing on the visor in the cold. 0: none.");
                 AddSlider(ref y, "Ice build time (s)", 2f, 600f, 0, () => WeatherState.VisorIceSeconds, v => WeatherState.VisorIceSeconds = v, 60f, null,
@@ -677,13 +685,13 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Lamp glints", 0f, 5f, 2, () => WeatherState.RainGlint, v => WeatherState.RainGlint = v, 5f, null,
                     "How strongly drops on glass catch lamps.");
                 AddSlider(ref y, "Glass mist", 0f, 1f, 2, () => WeatherState.RainMist, v => WeatherState.RainMist = v, 0.6574f, null,
-                    "Soft blur between drops where rain reaches the glass. 0 turns it off.");
+                    "Soft blur between drops where rain reaches windows. 0: none. The visor has its own: Player, Visor frost.");
                 AddSlider(ref y, "Glass grain", 0f, 1f, 2, () => WeatherState.RainFrost, v => WeatherState.RainFrost = v, 0.1346f, null,
-                    "Fine ripple distortion between drops on wet glass. 0 turns it off.");
+                    "Fine ripple distortion between drops on wet windows. 0: none. The visor has its own: Player, Visor frost grain.");
                 AddSlider(ref y, "Mist & grain time (s)", 1f, 15f, 1, () => WeatherState.RainFrostSeconds, v => WeatherState.RainFrostSeconds = v, 9.4892f, null,
-                    "Seconds for mist and grain to gather.");
+                    "Seconds for mist and grain to gather on windows. The visor has its own: Player, Frost build-up.");
                 AddSlider(ref y, "Grain wind hold", 0.25f, 6f, 2, () => WeatherState.RainFrostHold, v => WeatherState.RainFrostHold = v, 3.948f, null,
-                    "How much wind the grain survives. 1 is normal.");
+                    "How much wind the grain on windows survives. 1 is normal.");
                 AddToggle(ref y, "Exact surface angles", () => WeatherState.RainDetailedSurfaces, v => WeatherState.RainDetailedSurfaces = v,
                     "Read which way glass really faces. Off: cheaper, grid axes only.");
                 AddToggle(ref y, "Drops on glass only", () => WeatherState.RainGlassOnly, v => WeatherState.RainGlassOnly = v,

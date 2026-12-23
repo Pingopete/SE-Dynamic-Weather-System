@@ -449,6 +449,13 @@ namespace WeatherSurfaces
         public static bool VisorBreathAuto = true;  // how heavily breath mists the visor goes by how damp the air is; off, as set by hand
         public static float VisorBreathNow = 1f;    // how heavily it is misting just now
         public static float VisorBreathSpread;      // how much of the visor breath mists: 0 only in front of the mouth, 1 all of it
+
+        /// <summary>The mist and grain that rain leaves on the visor (VisorFilm.cs), apart from those on windows: how strong, and how grainy (1 = normal, 0 = none).</summary>
+        public static float VisorFrost = 1f, VisorFrostGrain = 1f;
+
+        /// <summary>Seconds in heavy rain from a bare visor to one nearly frosted over; and from there until it has gone, out of the rain.</summary>
+        public static float VisorFrostBuild = 45f, VisorFrostFade = 40f;
+
         public static float WetShineFar = 600f;     // how far off wet ground still shines, metres (0 = any distance)
         public static float PuddleSize = 4.119f, PuddleCover = 0.4287f;   // puddles: how big (1 = hollows of some three metres), and how much of flat ground they come to cover at the wettest
         public static float WetSheen = 0.3551f;        // how glossy wet ground and wet surfaces get, short of standing water (0 a damp sheen, 1 nearly a mirror)
