@@ -875,6 +875,12 @@ namespace WeatherSurfaces
             }
 
             _context.PixelShader.SetShaderResource(PaneShadow.TextureSlot, test.Net && !_unbound ? _net?.Picture : null);
+            if (Resolved.Now.PuddleEdge + Resolved.Now.PuddleMargin + Resolved.Now.WindRipples > 0f)
+            {
+                if (PuddleShore.View == null)
+                    PuddleShore.Make(_device, PuddleShore.Drawn());
+                PuddleShore.Bind(_context.PixelShader);
+            }
         }
 
         private static void Draw(Overlay overlay, Case test, View view)
@@ -1274,6 +1280,7 @@ namespace WeatherSurfaces
             var said = new StringBuilder();
             passed = false;
             var held = new List<IDisposable>();
+            PuddleShore.TestFills = true;       // (its picture is made on the way, Reads)
             try
             {
                 // The shaders: what stands in for the game once, then each overlay for each kind of surface.

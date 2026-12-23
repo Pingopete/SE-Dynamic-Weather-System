@@ -663,6 +663,8 @@ namespace WeatherSurfaces
                     Leaned(device, vanilla, folder);
                 if (what.Contains("pictures"))
                     Pictures(device, vanilla, folder);
+                if (what.Contains("edge"))
+                    Edges(device, hardware, vanilla, folder, what);
                 LightLattice.Release();
                 _ground = null;
                 _skyView?.Dispose();

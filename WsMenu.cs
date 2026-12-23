@@ -616,6 +616,12 @@ namespace WeatherSurfaces
                     "How much of flat ground is under water when soaked.");
                 AddSlider(ref y, "Puddle size", 0.1f, 20f, 2, () => WeatherState.PuddleSize, v => WeatherState.PuddleSize = v, 4.119f, null,
                     "Size of the pools. Cover stays the same.");
+                AddSlider(ref y, "Puddle edge roughness", 0f, 2f, 2, () => WeatherState.PuddleEdge, v => WeatherState.PuddleEdge = v, 0f, null,
+                    "How ragged the water's edge is, by the bumps of the ground. 0: smooth.");
+                AddSlider(ref y, "Puddle wet margin", 0f, 2f, 2, () => WeatherState.PuddleMargin, v => WeatherState.PuddleMargin = v, 0f, null,
+                    "How far dark, patchily shining ground reaches round puddles. 0: none.");
+                AddSlider(ref y, "Wind ripples", 0f, 2f, 2, () => WeatherState.WindRipples, v => WeatherState.WindRipples = v, 0f, null,
+                    "Small waves on puddles, stronger in wind. 0: always still.");
                 AddSlider(ref y, "Puddle reflection", 0f, 100f, 1, () => WeatherState.SkyMirror, v => WeatherState.SkyMirror = v, 22.4427f, null,
                     "How bright the sky shows in standing water. Needs Sky light (LIGHTING).");
                 AddSlider(ref y, "Puddle sharpness", 0.1f, 8f, 2, () => WeatherState.SkyMirrorSharp, v => WeatherState.SkyMirrorSharp = v, 1.0985f, null,

@@ -1,0 +1,9 @@
+def eye=1.7 down=18 fov=62 hour=0 x=80 z=60 bright=0.6 ez=3 dark=0.45 ripples=0
+soil-today ground=soil today=1
+soil ground=soil
+concrete ground=concrete
+deck ground=plate
+road ground=concrete turn=95 down=20 ex=6 ez=-2 dark=0.09 fov=55 bright=0.5 eye=1.6
+mud ground=soil turn=95 down=20 ex=6 ez=-2 dark=0.12 fov=55 bright=0.5 eye=1.6
+sunset ground=soil hour=2 bright=0.7
+night ground=concrete hour=1 bright=1
