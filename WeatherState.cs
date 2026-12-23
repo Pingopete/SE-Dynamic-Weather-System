@@ -401,6 +401,7 @@ namespace WeatherSurfaces
         public static string OvercastStatus = "Overhead: not known yet.";
         public static bool MoonShadows = true;          // at night a planet or a moon in the sky throws shadows (MoonShadow.cs)
         public static float MoonShadowStrength = 1f;    // how dark they are: 1 none of its light is left in them
+        public static float MoonShadowSharpness = 1f;   // how crisp their edges are, 0 to 2 (MoonShadow.Sharpness)
         public static float LightningShadows = 1f;      // how dark the shadows of a bolt of lightning outside the cloud are (BoltShadow.cs); 0: none of it is worked out
         public static float CloudGroundShadow = 1f;   // how dark cloud shadow on the ground is
         public static float CloudRays = 1.4681f;         // shafts of light and shadow in the air under the cloud
