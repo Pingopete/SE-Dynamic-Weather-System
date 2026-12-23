@@ -99,7 +99,7 @@ namespace WeatherSurfaces
             /// <summary>The finer levels round the camera, the coarsest first, as they lay at the last pass (GroundRecord.Near.cs). None on a planet nobody has been to yet.</summary>
             public Square[] Squares = new Square[0];
 
-            /// <summary>How deep the snow lies, for the 3D snow; null while that has never been on (GroundRecord.Deep.cs). And how much time has gone since it was last moved on, on each clock, in how many passes; and with the 3D snow off.</summary>
+            /// <summary>How deep the snow lies, for the 3D snow, kept whether that is on or off; null until there has been weather (GroundRecord.Deep.cs). And how much time has gone since it was last moved on, on each clock, in how many passes; and without its being kept (the checks).</summary>
             public Depths Deep;
             public double DeepPlayer, DeepPlanet, DeepOff;
             public int DeepPasses;
@@ -251,7 +251,8 @@ namespace WeatherSurfaces
             public bool ByItself;           // how fast ground dries is left to the weather; or it is HandDries
             public float HandDries;         // the player's seconds for what is wet here to dry, as surfaces at the camera do
             public Paces Paces;
-            public bool Deep;               // the 3D snow is on: how deep the snow lies is kept too (GroundRecord.Deep.cs)
+            public bool Deep;               // how deep the snow lies is kept too (GroundRecord.Deep.cs): always, but for the checks
+            public bool Shown;              // the 3D snow is on, and is to be told of it
             public bool Coming;             // the fault view that shows what is coming down is on
             public int Near;                // how many finer levels there may be round the camera. None: the planet's own cells and nothing else, which the camera has no part in (a check may want that)
         }
@@ -364,7 +365,8 @@ namespace WeatherSurfaces
             Resolved use = Resolved.Now;
             ask.Use = use;
             ask.NewCloud = true;
-            ask.Deep = SnowDeep.On;
+            ask.Deep = true;
+            ask.Shown = SnowDeep.On;
             ask.ByItself = WeatherState.FadeAuto;
             ask.HandDries = Math.Max(WeatherState.DryingNow, 1f);
             ask.Paces = new Paces
@@ -563,7 +565,7 @@ namespace WeatherSurfaces
             if (model)
                 Airs(ask, looks, Under(ask.Camera));        // (for whoever wants to know how it is where the camera is)
             looks.View = null;
-            if (ask.Deep)
+            if (ask.Deep && ask.Shown)
                 SnowDeepLies.Told(store, looks, ask);
         }
 

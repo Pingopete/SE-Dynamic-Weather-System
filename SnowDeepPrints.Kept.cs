@@ -37,6 +37,9 @@ namespace WeatherSurfaces
         private static int _listedLaid = -1;
         private static float _listedDial = -1f;
 
+        /// <summary>Metres of new and blown snow that have filled whatever was pressed or empty, since the start.</summary>
+        internal static double FilledNow => _filled;
+
         /// <summary>A new print; the answer is its number, for Keep.</summary>
         internal static long Press(in Kept one)
         {

@@ -161,6 +161,15 @@ float SnowTopIn(float2 p, float slice)
     return SnowTopAt.SampleLevel(SnowRound, float3(p / (SNOW_TOP_CELLS * SNOW_FINEST * exp2(slice)), slice), 0);
 }
 
+// What the depth remembers of each of its cells (SnowDeepLies.StandsView, R32_UINT, laid out as t2 is): how much stands there without the dial, metres, and how. For whoever binds it: the carving.
+#define SNOW_STANDS_OPEN 1u         // open to the sky: as much as the weather has laid
+#define SNOW_STANDS_COVERED 2u      // under cover, wholly or in part
+#define SNOW_STANDS_HOLE 3u         // what covered it is gone: so much was left, and it fills with new and blown snow only
+#define SNOW_STANDS_MOST 4.0        // metres
+uint SnowStandsPut(float metres, uint how) { return (uint)(saturate(metres / SNOW_STANDS_MOST) * 16777215.0 + 0.5) | how << 24; }
+float SnowStandsHigh(uint v) { return (v & 0xFFFFFFu) * (SNOW_STANDS_MOST / 16777215.0); }
+uint SnowStandsHow(uint v) { return v >> 24; }
+
 // ---- small things ------------------------------------------------------------------------------
 // Bumps, about -1 to 1, a unit apart; the same at the same place for ever.
 float SnowLumps(float2 p)

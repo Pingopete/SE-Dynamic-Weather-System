@@ -18,8 +18,8 @@ namespace WeatherSurfaces
     // What takes it: warmth, four millimetres of water a day for each degree over freezing, as Land.SnowLasts takes the cover, which it has as ten of them; the air, next to nothing; rain. And no depth may
     // stand where the paint under it has gone bare, or it would be white in the air over brown earth: so as the cover goes thin the depth goes with it, all of it by the time the paint shows holes (Goes).
     //
-    // It is only kept while the 3D snow is switched on (Ask.Deep). Never switched on, nothing of it is made or saved. Where there is a cover and no depth is known (an old world, or the first time
-    // it is switched on) what lies there is told by the cover and by how cold the place is (Usual).
+    // It is kept whether the 3D snow is switched on or off, so that this stands at its right height at once when it is switched on. Where there is a cover and no depth is known (a world from before
+    // there was one, or from when it was kept only with the 3D snow on) what lies there is told by the cover and by how cold the place is (Usual).
     internal static partial class GroundRecord
     {
         internal const float WaterAnHour = 5f;      // millimetres of water that the hardest fall there is lays in an hour of the planet's: a heavy snowstorm. (Ordinary steady snow is a tenth to a third of that.)

@@ -118,7 +118,7 @@ namespace WeatherSurfaces
         private static Func<DepthStencilView> _depth;
         private static Func<RenderTargetView> _lit;
         private static Func<int> _samples;
-        private static bool _hooked;
+        private static bool _hooked, _keeps;
 
         /// <summary>The game's three pictures of surfaces and its depth, to be drawn into (AfterGeometry), and the picture of light (Through).</summary>
         internal static RenderTargetView[] Surfaces => _surfaces?.Invoke();
@@ -159,6 +159,10 @@ namespace WeatherSurfaces
         /// <summary>Once an update, on the game's thread, after the ground record (Plugin.Update).</summary>
         public static void Update()
         {
+            // (Switched off, nothing is kept but how deep the snow lies, which the ground record has: prints and tracks are let go of. Carving: its trails here too.)
+            if (_keeps && !WeatherState.Snow3D)
+                SnowDeepPrints.Reset();
+            _keeps = WeatherState.Snow3D;
             if (!WeatherState.Snow3D || !_hooked || Faults.Holds(Faults.Snow3D))
                 return;
             try

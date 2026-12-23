@@ -10,10 +10,15 @@ cbuffer SnowLiesJob : register(b1)
     float4 l_much;          // x = the owner's dial; y = metres of snow on the planet's own snow, the dial in it; zw = how steep ground can be that snow lies on (ws_slopes.xy of the painted snow)
     float4 l_ways;          // the frame's east and north, along the table's axes
     float4 l_grain;         // and along the pattern's
-    float4 l_piece[64];     // the pieces of 16 by 16 cells to be made: xy = first cell, z = slice
+    float4 l_stand;         // x = a bit for each grid that stands here (SnowDeepLies.SeeGrids)
+    float4 l_was;           // xy = where this frame's origin lies in the frame of measure before it, w = 1 if what stood there is handed over (SnowStoodAt)
+    float4 l_wasWays;       // and its east and north, along the axes of that one
+    float4 l_piece[64];     // the pieces of 16 by 16 cells to be made: xy = first cell, z = slice + 8 x how (1: this map does not know what stood there, 2: the frame before or the coarser slice may, 4: its holes are carved, and it is whole again without them, 8: what covered it was only guessed at), w = metres of new and blown snow since it was last made
 };
 Texture3D<float4> SnowTable : register(t7);         // x = metres of snow, y = how whole the paint is, z = how fresh it is
+Texture2DArray<uint> SnowStoodAt : register(t9);    // what stood where by the frame of measure before
 RWTexture2DArray<float2> SnowLiesTo : register(u0);
+RWTexture2DArray<uint> SnowStandsTo : register(u1); // SNOW_STANDS_* (SnowDeep.hlsli)
 
 #define LIES_ACROSS 41.0
 #define LIES_UP 16.0
@@ -26,7 +31,7 @@ float LiesOpen(float3 from)
     int count = (int)(fallHead.x + 0.5);
     [loop] for (int e = 0; e < count && open > 0.0; e++)
     {
-        [branch] if (fallStands[e].w > 0.05)
+        [branch] if (((uint)(l_stand.x + 0.5) >> e & 1u) && fallStands[e].w > 0.05)
         {
             float3 up = FallTurned(e, s_up.xyz);
             up /= max(max(abs(up.x), max(abs(up.y), abs(up.z))), 1e-6);
@@ -40,7 +45,8 @@ float LiesOpen(float3 from)
 {
     float4 piece = l_piece[group.z];
     int2 cell = (int2)piece.xy + (int2)id.xy;
-    int slice = (int)piece.z;
+    int slice = (int)piece.z & 7;
+    uint how = (uint)piece.z >> 3, stood = 0u;
     float t = SNOW_LIES_CELL(slice);
     float2 p = ((float2)cell + 0.5) * t, lies = 0.0;
     int3 to = int3(cell & (SNOW_LIES_CELLS - 1), slice);
@@ -50,6 +56,7 @@ float LiesOpen(float3 from)
     {
         // (How high and how steep it is nobody knows: no snow with a shape.)
         SnowLiesTo[to] = 0.0;
+        SnowStandsTo[to] = 0u;
         return;
     }
 
@@ -76,18 +83,35 @@ float LiesOpen(float3 from)
         float2 q = p.x * l_grain.xy + p.y * l_grain.zw + l_high.zw;
         depth *= max(1.0 + 0.14 * SnowLumps(q / 23.0 + 7.7) + 0.10 * SnowLumps(q / 6.1 + 3.1) + (t < 2.0 ? 0.06 * SnowLumps(q / 2.2 + 5.3) : 0.0), 0.4);
 
+        float open = 1.0;
         // Under a roof none, and it runs out just before the edge of one, not after.
         [branch] if (fallHead.x > 0.5)
         {
             float3 from = SnowFromCamera(float3(p, high + 0.12));
             float side = max(0.35, 0.4 * t);
             float3 a = s_east.xyz * side, b = s_north.xyz * side;
-            float open = LiesOpen(from) + LiesOpen(from + a) + LiesOpen(from - a) + LiesOpen(from + b) + LiesOpen(from - b);
-            depth *= smoothstep(0.55, 1.0, open * 0.2);
+            open = smoothstep(0.55, 1.0, (LiesOpen(from) + LiesOpen(from + a) + LiesOpen(from - a) + LiesOpen(from + b) + LiesOpen(from - b)) * 0.2);
         }
 
-        lies = float2(depth, fresh);
+        // What stood here until now, if anybody knows: this map, that of the frame of measure before, or roughly the coarser slice.
+        uint had = how & 1u ? 0u : SnowStandsTo[to];
+        [branch] if (how & 2u)
+        {
+            float2 before = l_was.xy + p.x * l_wasWays.xy + p.y * l_wasWays.zw;
+            [branch] if (l_was.w > 0.5) { if (SnowOut(p, SNOW_LIES_CELLS, t) < 0.97) had = SnowStoodAt.Load(int4((int2)floor(before / t) & (SNOW_LIES_CELLS - 1), slice, 0)); }
+            else if (slice < SNOW_LIES_SLICES - 1) had = SnowStandsTo[int3((int2)floor(p / SNOW_LIES_CELL(slice + 1)) & (SNOW_LIES_CELLS - 1), slice + 1)];
+        }
+        uint was = SnowStandsHow(had);
+        if (((how & 4u) && was == SNOW_STANDS_HOLE) || ((how & 8u) && was == SNOW_STANDS_COVERED)) was = 0u;
+
+        // What covers a place clears it at once. When that is gone the place stays as it was left, and fills with what falls and blows in. (In metres without the dial, so that turning that changes nothing of what is kept.)
+        float dial = max(l_much.x, 0.01), whole = depth / dial, stands = whole * open;
+        if (was > SNOW_STANDS_OPEN) stands = min(stands, SnowStandsHigh(had) + piece.w);
+        if (stands > whole - 0.004) stands = whole;
+        stood = SnowStandsPut(stands, stands >= whole ? SNOW_STANDS_OPEN : open < 0.999 ? SNOW_STANDS_COVERED : SNOW_STANDS_HOLE);
+        lies = float2(stands * dial, fresh);
     }
 
+    SnowStandsTo[to] = stood;
     SnowLiesTo[to] = lies;
 }
