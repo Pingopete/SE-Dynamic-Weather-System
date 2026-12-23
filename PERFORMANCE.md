@@ -318,17 +318,28 @@ near 98 for 169. It is worked out by one go of the card for each line of sight
 in place of a draw for each of 128 sheets. The saving is there at every step,
 so the rows for haze have less left to save than they had.
 
-Before the haze and the rain (below) became cheaper, the owner's view at the base in
-heavy rain came to about 15.0 ms
-at "full" (from 15.8), 14.4 at "high", 13.2 at "good", 12.4 at "medium",
-12.0 at "low" and 11.6 at "fastest". These are sums of the table and not a
-measurement of a frame: `/ws perf levels` there is the judge. Measured in
-one go on the build before the rain became cheaper (below), all of the cloud
-and rain drawing at its lowest saves 0.95 ms of 4.64 under a rain deck and 0.38 of 3.09 before a front.
+Before the haze and the rain (below) became cheaper, the owner's view at the
+base in heavy rain came to about 15.0 ms at "full" (from 15.8), 14.4 at "high",
+13.2 at "good", 12.4 at "medium", 12.0 at "low" and 11.6 at "fastest". These are
+sums of the table and not a measurement of a frame: `/ws perf levels` there is
+the judge.
 
-The cheaper rain should take about 1.0 ms more off "full", and 0.6 to 0.8 off
-the steps below it, where the rain was already refreshed less often (a sum
-too, not yet measured in the game).
+The two together, measured in one build against the one before them (night-coming
+46d955d), in turn, the card alone, 3840 x 2160, 23 December 2026, everything at
+full. The quickest of the frames, ms, and in brackets the middle one:
+
+| View | Haze before | Haze now | Rain before | Rain now | Saved together |
+| --- | --- | --- | --- | --- | --- |
+| Heavy rain under the deck | 1.68 (1.73) | 0.43 (0.44) | 1.60 (1.65) | 0.51 (0.54) | 2.3 (2.4) |
+| Under a storm at sunset, a flash lit | 1.67 (1.72) | 0.45 (0.60) | 1.65 (2.42) | 0.32 (0.95) | 2.5 (2.6) |
+| No rain (scattered cloud) | 1.63 | 0.43 | 0.16 | 0.12 | 1.2 |
+
+In a run in which nothing is waited for between the parts, as in the game, the
+rain went from 2.09 to 0.53. All of our sky under the deck takes about 6.7 ms
+there now, and took about 9.3. The time without rain was taken partly beside
+other work on the card. So "full" at the base should come to about 12.6 ms. The
+lower steps gain less than that, since the rows for haze and rain have less left
+to save (sums, not yet measured in the game).
 
 ### What the rain volumes cost, and why less than before
 
