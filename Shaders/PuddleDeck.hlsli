@@ -9,8 +9,8 @@
 // metres wide, and the pools and beads are round drops worked out one to a square.
 
 #ifndef WS_DECK_LOOK
-#define WS_DECK_LOOK 4      // for looking at: 0 as earth; 1 round pools, film and beads; 2 plate by plate; 3 by the metal's own gloss, grime and scratches; 4 the best of them together, the one in use;
-                            // 5 as 4, but on smooth metal its edges are broken up along the grime and scratches as in 3 (on the floor with a tread it is 4)
+#define WS_DECK_LOOK 5      // for looking at: 0 as earth; 1 round pools, film and beads; 2 plate by plate; 3 by the metal's own gloss, grime and scratches; 4 the best of them together, in use on the floor with a tread;
+                            // 5 as 4, but on smooth metal its edges are broken up along the grime and scratches as in 3 (on the floor with a tread it is 4): the one in use, by the owner's choice of 23 December 2026
 #endif
 
 // How glossy and how much of a metal the whole of a surface's own pictures are on the mean (their smallest size, one point for all of it): what calls WS_Shore puts it here, 0 where that is not known.
