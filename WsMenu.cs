@@ -1246,8 +1246,8 @@ namespace WeatherSurfaces
                 "How many splashes rain makes on ground, blocks and windows. They follow the rain and the drop density and speed above. Zero: none.");
             AddSlider(ref y, "Splash size (x)", 0.3f, 3f, 2, () => WeatherState.SplashSize, v => WeatherState.SplashSize = v, 1f, null,
                 "How large each splash is.");
-            AddSlider(ref y, "Splash brightness (x)", 0f, 4f, 2, () => WeatherState.SplashBright, v => WeatherState.SplashBright = v, 1f, null,
-                "Scales the light each splash gets from sky, sun and lamps.");
+            AddSlider(ref y, "Splash brightness (x)", 0.2f, 4f, 2, () => WeatherState.SplashBright, v => WeatherState.SplashBright = v, 1f, null,
+                "How bright splashes are, by day and by lamps. For fainter ones lower the opacity instead: dim ones look grey.");
             AddSlider(ref y, "Splash opacity", 0f, 1f, 2, () => WeatherState.SplashOpacity, v => WeatherState.SplashOpacity = v, 1f, null,
                 "How solid splashes are. Lower: more see-through.");
             AddSlider(ref y, "Splash angle fade", 0f, 3f, 2, () => WeatherState.SplashFacing, v => WeatherState.SplashFacing = v, 1f, null,
