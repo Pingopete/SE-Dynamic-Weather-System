@@ -24,7 +24,7 @@ namespace WeatherSurfaces
         internal static float Cell(int slice) => 0.04f * (1 << slice);
 
         private const int Tiles = Cells / TileCells;
-        private const float Walls = 0.24f, Bank = 0.45f;    // metres that a wall leans at the most, and that what is pushed away spreads (Snow3dCarve.hlsl: BANK)
+        private const float Walls = 0.24f, Bank = 0.55f;    // metres that a wall leans at the most, and that what is pushed away spreads (Snow3dCarve.hlsl: BANK)
         private const int FieldMost = 720;                  // cells of a field each way: larger things have wider cells
         private const int WorkMost = 24576, LooksMost = 2048;
         private const int FillEach = 48;                    // tiles a frame

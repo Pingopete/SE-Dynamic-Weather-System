@@ -40,10 +40,10 @@ float SnowCarved(float2 p, float t, float lies)
     [branch] if (t < 0.03)
     {
         float fine = saturate(0.016 / t - 1.0), some = saturate(0.045 / t - 1.0);
-        float2 q = p + some * float2(0.014 * SnowLumps(p / 0.07 + 2.0) + 0.007 * fine * SnowLumps(p / 0.025), 0.014 * SnowLumps(p / 0.07 + 11.0) + 0.007 * fine * SnowLumps(p / 0.025 + 7.0));
+        float2 q = p + some * float2(0.007 * SnowLumps(p / 0.11 + 2.0) + 0.002 * fine * SnowLumps(p / 0.025), 0.007 * SnowLumps(p / 0.11 + 11.0) + 0.002 * fine * SnowLumps(p / 0.025 + 7.0));
         had = SnowCarvedLook(q, t);
         float clods = 0.55 * SnowLumps(p / 0.085 + 3.0) + 0.4 * SnowLumps(p / 0.04 + 5.0) + 0.3 * fine * SnowLumps(p / 0.02 + 8.0);
-        had.y *= saturate(1.0 + some * clods);
+        had.y = max(had.y * (1.0 + 0.2 * some * clods) + 0.022 * some * clods * saturate(had.y / 0.06), 0.0);
         had.x -= some * min(0.18 * had.x, 0.012) * saturate(0.5 + clods);
     }
     // (The dial of the footprints: at half of it things press half as deep.)

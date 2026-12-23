@@ -33,7 +33,7 @@ RWTexture2D<uint> SecondTo : register(u2);
 RWStructuredBuffer<uint4> Went : register(u3);  // for each thing: how much, and where from, each times how much
 
 #define OVER 0.30                               // metres over the snow that the walls are made (banks stand against them)
-#define BANK 0.45                               // metres that what is pushed away spreads
+#define BANK 0.55                               // metres that what is pushed away spreads
 
 uint Put(float x, float y) { return f32tof16(x) | f32tof16(y) << 16; }
 float2 Get(uint v) { return float2(f16tof32(v & 0xFFFFu), f16tof32(v >> 16)); }
@@ -146,7 +146,7 @@ float PSBone(Low i) : SV_Target
 }
 
 // The walls. How steep: 0.6 m high over 6 cm in settled snow (84 degrees), over 12 cm in powder (78); here more and there less.
-float Steep(float2 p) { return lerp(165.0, 42.0, saturate(SnowLies(p).y)) * (1.0 + 0.45 * SnowLumps(p / 0.23)); }
+float Steep(float2 p) { return lerp(165.0, 42.0, saturate(SnowLies(p).y)) * (1.0 + 0.3 * SnowLumps(p / 0.4)); }
 [numthreads(8, 8, 1)] void CSAcross(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID)
 {
     int4 work = Work[c_work.x + group.x];
@@ -288,14 +288,14 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
     float2 p = ((float2)cell + 0.5) * t, had = Map(cell, k), lies = Lies(p);
     if (lies.x < 0.004) return;
     // (Half of the way round is free, so a good half of what went lies there again; the rest is pressed together, in powder more of it. Crumbly: here more and there less.)
-    float free_ = saturate((had.x - lies.x) / 0.06), crumbs = saturate(0.8 + 0.9 * SnowLumps(p / 0.21 + 9.0)) * (1.0 + 0.6 * SnowLumps(p / 0.09 + 3.0));
+    float free_ = saturate((had.x - lies.x) / 0.06), crumbs = 1.0 + 0.45 * SnowLumps(p / 0.55 + 9.0) + 0.25 * SnowLumps(p / 0.17 + 3.0);
     float y = had.y + sum * lerp(1.9, 1.35, lies.y) * free_ * crumbs, highest = 0.25 + 1.1 * lies.x;
     if (y > 0.6 * highest) y = lerp(had.y, y, saturate((highest - had.y) / (0.4 * highest)));
-    // (Heaped snow does not stand steeper than about 45 degrees outward.)
+    // (Heaped snow slides down where it stands steeper than about 37 degrees outward.)
     float2 b0 = Map(cell + int2(1, 0), k), b1 = Map(cell - int2(1, 0), k), b2 = Map(cell + int2(0, 1), k), b3 = Map(cell - int2(0, 1), k);
     float4 by = float4(b0.x < lies.x ? y : b0.y, b1.x < lies.x ? y : b1.y, b2.x < lies.x ? y : b2.y, b3.x < lies.x ? y : b3.y);
-    float over = y - 1.1 * t - min(min(by.x, by.y), min(by.z, by.w));
-    if (over > 0.0) y -= 0.35 * over;
+    float over = y - 0.75 * t - min(min(by.x, by.y), min(by.z, by.w));
+    if (over > 0.0) y -= 0.5 * over;
     y = min(y, max(had.x - lies.x, 0.0));
     if (y > had.y) Write(cell, k, float2(had.x, y));
 }
