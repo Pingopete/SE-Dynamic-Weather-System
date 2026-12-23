@@ -498,6 +498,8 @@ namespace WeatherSurfaces
                     "Recorded rain at your character. Under cover it changes to the interior sound. Zero mutes both.");
                 AddSlider(ref y, "Interior rain (x)", 0f, 2f, 2, () => WeatherState.InteriorRainVolume, v => WeatherState.InteriorRainVolume = v, 1f, null,
                     "Rain heard from under cover: a sealed room, a roof or a sealed cockpit. Times Local rain. 1 is normal.");
+                AddSlider(ref y, "Rain sound direction", 0f, 2f, 2, () => WeatherState.RainSoundDirection, v => WeatherState.RainSoundDirection = v, 1f, null,
+                    "A gust's heavier rain is a little louder on the side it is on as it passes. Moves Local rain, and Interior rain half as much. As loud as before. 0: none.");
             }
             else if (_playerKind == KindSnow)
             {

@@ -40,6 +40,8 @@ namespace WeatherSurfaces
         /// <summary>How many voices of our own are on the game's effects bus now: never more than one for each loop (snow, local rain, interior rain).</summary>
         internal static int Voices { get; private set; }
 
+        private static readonly float[] Sides = new float[2];      // for SetChannelVolumes, on the game's thread alone
+
         internal static float[] Noise()
         {
             // Independent left/right samples. White noise has no phase to
@@ -81,7 +83,7 @@ namespace WeatherSurfaces
 
         // Independent looping voices on the game's effects bus. Keep the
         // buffer through brief lulls, changing only the gain and filter.
-        private sealed class Loop
+        internal sealed class Loop
         {
             private readonly string _name, _recording;
             private readonly bool _airTone;
@@ -91,8 +93,12 @@ namespace WeatherSurfaces
             private XAudio2 _engine;
             private FieldInfo _mixer;
             private long _retry;
-            private float _quiet;
+            private float _quiet, _sideSet;
+            private bool _oneSided;
             internal float Level { get; private set; }
+
+            /// <summary>The share of the power to move to the right (above 0) or left (below), and what the low-pass's cutoff is multiplied by (RainSides). 0 and 1: as recorded.</summary>
+            internal float Side, Tone = 1f;
 
             /// <summary>recording: the embedded loop, or none for the made hiss. airTone: the low-pass of thin air (or of RSP's listener) is put on it while the character is out in the open.</summary>
             internal Loop(string name, string recording, bool airTone) { _name = name; _recording = recording; _airTone = airTone; }
@@ -123,6 +129,7 @@ namespace WeatherSurfaces
                 if (_voice != null)
                     throw new InvalidOperationException("This loop has a voice already.");
                 _voice = new SourceVoice(_engine, format, VoiceFlags.UseFilter);
+                _sideSet = 0f;
                 Voices++;
                 _voice.SetOutputVoices(sends);
                 _voice.SetVolume(0f);
@@ -155,13 +162,15 @@ namespace WeatherSurfaces
                     {
                         // (Near the top of its range the engine's low-pass raises what is at half the sample rate, without
                         // end at the very corner: its Q is eased there by just enough. See SoundGuard.)
-                        float frequency = SoundGuard.Frequency(MathHelper.Clamp(_tone, 30f, 8000f), Rate);
+                        float frequency = SoundGuard.Frequency(MathHelper.Clamp(_tone, 30f, 8000f) * Tone, Rate);
                         _voice.SetFilterParameters(new FilterParameters
                         {
                             Type = FilterType.LowPassFilter, OneOverQ = SoundGuard.SafeOneOverQ(frequency, 1.4142f), Frequency = frequency
                         }, 0);
                     }
                     _voice.SetVolume(Level);
+                    if (Side != _sideSet && (Side == 0f || Math.Abs(Side - _sideSet) > 0.002f))
+                        Balance();
                     if (_quiet > 2f) ReleaseVoice();
                 }
                 catch (Exception ex)
@@ -169,6 +178,25 @@ namespace WeatherSurfaces
                     Stop();
                     _retry = now + 10 * Stopwatch.Frequency;
                     Plugin.Log(_name + " unavailable. " + ex.Message);
+                }
+            }
+
+            // The voice's own two channels, before it is sent out: whatever the speakers are, and with no word to them. A new
+            // voice begins with both at 1, and nothing is set on it for as long as nothing leans.
+            private void Balance()
+            {
+                if (_oneSided)
+                    return;
+                try
+                {
+                    RainSides.Gains(Side, out Sides[0], out Sides[1]);
+                    _voice.SetChannelVolumes(2, Sides, 0);
+                    _sideSet = Side;
+                }
+                catch (Exception ex)
+                {
+                    _oneSided = true;       // (the sound itself goes on)
+                    Plugin.Log(_name + " cannot be heard by side. " + ex.Message);
                 }
             }
 
@@ -389,7 +417,9 @@ namespace WeatherSurfaces
                 {
                     _next = now + Stopwatch.Frequency / 12;
                     var feet = person.PositionComp.GetPosition();
-                    Measure(now, person, Head(person), feet, camera.Position);
+                    Vector3D head = Head(person);
+                    Measure(now, person, head, feet, camera.Position);
+                    RainSides.Measure(now, head, _place != 0 && WeatherState.LocalRainVolume > 0f);
                 }
                 _atPlayer = WeatherState.FlakesAuto ? (_open ? _fall : 0f) : -1f;
                 if (audio == null)
@@ -405,11 +435,18 @@ namespace WeatherSurfaces
                 bool sounding = _level > 0f;
                 // (All the rain voices together under one ceiling: the sound guard allows what is set.)
                 SoundGuard.Local(ref local, ref interior);
+                // (And a little more of it from the side a sheet of it is on, by the way the camera looks.)
+                MatrixD view = camera.WorldMatrix;
+                RainSides.Step(dt, (Vector3)view.Right, (Vector3)view.Forward);
+                Rain.Side = RainSides.Shift(1f, SoundGuard.Together);
+                Rain.Tone = RainSides.Tone;
+                Inside.Side = RainSides.Shift(RainSides.Under, SoundGuard.Together);
                 Rain.Update(audio, now, local, dt, measure, true, sounding);
                 Inside.Update(audio, now, interior, dt, false, true, sounding);
                 if (measure && WsMenu.IsOpen)
                     Status = $"Rain here {_rain:P0}: local {Rain.Level:F4}, interior {Inside.Level:F4}"
                         + (_place == 2 ? _seat ? " (sealed cockpit)" : _room ? " (sealed room)" : " (under cover)" : "")
+                        + $", {Math.Abs(RainSides.Right):P0} to the {(RainSides.Right < 0f ? "left" : "right")}"
                         + $" | Snow hiss {_fall:P0}, drift {_powder:P0}, gain {Snow.Level:F4}" + (_rsp ? " (RSP)" : "");
             }
             catch (Exception ex)
@@ -426,6 +463,7 @@ namespace WeatherSurfaces
             Snow.Stop();
             Rain.Stop();
             Inside.Stop();
+            RainSides.Stop();
             float none = 0f, nothing = 0f;
             SoundGuard.Local(ref none, ref nothing);
             _atPlayer = -1f;
