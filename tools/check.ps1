@@ -7,12 +7,15 @@
 #      value landed in the field the shader reads it from.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\check.ps1
+#         -WholeList: this and every other check of the list, several at once (tools\check-all.ps1, which has more switches).
 
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [string]$Overlay = (Join-Path $PSScriptRoot "..\Shaders\Overlay.hlsli")
+    [string]$Overlay = (Join-Path $PSScriptRoot "..\Shaders\Overlay.hlsli"),
+    [switch]$WholeList
 )
+if ($WholeList) { & (Join-Path $PSScriptRoot "check-all.ps1") -PluginDll $PluginDll; exit $LASTEXITCODE }
 
 $ErrorActionPreference = "Stop"
 $failed = $false

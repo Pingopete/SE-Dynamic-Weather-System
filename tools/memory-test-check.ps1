@@ -16,6 +16,7 @@
 #      the array made anew by the plugin's own code must be fast again.
 #
 # Usage:  powershell -NoProfile -ExecutionPolicy Bypass -File tools\memory-test-check.ps1 [-Card]     (-Card: on the graphics card, not the processor)
+# It stays in software even inside a turn on the card, unless -Card is given: on the card it takes 14 GB of its memory, beside others that draw there.
 # The last line is MEMORY TEST CHECK PASSED or FAILED.
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",

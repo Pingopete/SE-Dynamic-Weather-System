@@ -15,7 +15,7 @@
 # of three sizes with the real overlay on their ground; ground-views.png, the ground fault views (/ws ground 1 to 5); ground-near.png, the
 # finer squares under a made-up snow shower.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\ground-check.ps1 [-New] [-Drawn] [-Out folder] [-Hardware] [-SettingsFile <file>]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\ground-check.ps1 [-New] [-Drawn | -Sums] [-Out folder] [-Hardware] [-SettingsFile <file>]
 #         There is one weather: the check always runs it (-New is still taken, and does nothing more).
 # The last line is GROUND CHECK PASSED or GROUND CHECK FAILED.
 param(
@@ -25,10 +25,12 @@ param(
     [string]$SettingsFile = "",    # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
     [switch]$New,                  # (taken for old command lines: the weather's own model is always the one that runs)
     [switch]$Drawn,                # only what is drawn (the shader and the pictures): for -Hardware, so that the card is not held for the rest
+    [switch]$Sums,                 # everything but what is drawn: the other half of -Drawn, for the processor alone
     [switch]$Hardware, [switch]$Software,             # the graphics card itself; without it the processor stands in for one
     [string]$Only = ""             # only these parts, by name, with commas between (Rule, ByHand, Reading, Weather, Falls, NearFalls, Nearby, Kept, NoNumbers, ModelOff, Card); the check then cannot pass as a whole
 )
-. (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
+if ($Sums) { $Only = "Rule,ByHand,Reading,Weather,Falls,NearFalls,Nearby,Kept,NoNumbers,ModelOff"; $Drawn = $false }
+if (-not $Only -or $Only -match "Card") { . (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters }
 
 $ErrorActionPreference = "Stop"
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
@@ -87,5 +89,5 @@ $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
 # (Fifty things are looked at, and four where only the drawn is. Fewer lines than that means the check stopped part of the way.)
-$least = if ($Drawn) { 4 } elseif ($Only) { 1 } else { 50 }
+$least = if ($Drawn) { 4 } elseif ($Sums) { 46 } elseif ($Only) { 1 } else { 50 }
 if ($faults -eq 0 -and $passes -ge $least) { Write-Output "GROUND CHECK PASSED ($passes things looked at)" } else { Write-Output "GROUND CHECK FAILED ($faults faults, $passes passed)"; exit 1 }

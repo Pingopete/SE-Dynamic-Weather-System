@@ -9,12 +9,12 @@ function Use-Card([bool]$Hardware, [bool]$Software, [string]$Script = "", $Given
     if ($Hardware) { $env:WS_CHECK_CARD = '1'; return $true }
     if ($env:WS_CARD -eq 'held') { Write-Host "(drawn on the graphics card, whose turn this run has; -Software draws in software)"; $env:WS_CHECK_CARD = '1'; return $true }
     $env:WS_CHECK_CARD = '0'
-    # The same call again, through card.ps1.
+    # The same call again, through card.ps1. (As one -Command: a loose -Out card.ps1 would take for PowerShell's own -OutVariable, and not start.)
     $words = @(); if ($Given) { foreach ($k in $Given.Keys) { $v = $Given[$k]
         if ($v -is [Management.Automation.SwitchParameter] -or $v -is [bool]) { if ([bool]$v) { $words += "-$k" } }
-        else { $words += "-$k"; $words += $(if ("$(@($v) -join ',')" -match '[\s";]|^$') { '"' + (@($v) -join ',') + '"' } else { @($v) -join ',' }) } } }
+        else { $words += "-$k"; $words += (@($v) | ForEach-Object { "'" + ("$_" -replace "'", "''") + "'" }) -join ',' } } }
     $at = @("..\..\..\Weather Surfaces\docs-research", "..\docs-research") | ForEach-Object { Join-Path $PSScriptRoot "$_\tools\night\card.ps1" } | Where-Object { Test-Path $_ } | Select-Object -First 1
     $card = if ($at) { (Resolve-Path $at).Path } else { "<main>\docs-research\tools\night\card.ps1" }
-    Write-Host ("DRAWN IN SOFTWARE by the processor, for this run has no turn on the graphics card. On the card: `$env:WS_CARD_SHARE='1'; powershell -NoProfile -ExecutionPolicy Bypass -File `"$card`" powershell -NoProfile -ExecutionPolicy Bypass -File `"$Script`" $($words -join ' ')").TrimEnd()
+    Write-Host ("DRAWN IN SOFTWARE by the processor, for this run has no turn on the graphics card. On the card: `$env:WS_CARD_SHARE='1'; powershell -NoProfile -ExecutionPolicy Bypass -File `"$card`" powershell -NoProfile -ExecutionPolicy Bypass -Command `"& '$Script'$(-join ($words | ForEach-Object { " $_" }))`"")
     return $false
 }
