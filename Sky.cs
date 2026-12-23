@@ -4173,6 +4173,11 @@ Drawn PSDraw(VOut i)
                 float bolt = Bolt(dir, AsDrawn(flashAt[f].xyz), AsDrawn(flashTo[f].xyz), flashTo[f].w, flashHue[f].w, boltFar);
                 if (bolt > 0.002 && boltFar < solid)
                     added += lerp(flashHue[f].rgb, 1.0, 0.5) * (bolt * flashAt[f].w * 8.0 * ground.y * max(sunGives.r, max(sunGives.g, sunGives.b)) * air.a * (clouded && boltFar > cloudAt ? through : 1.0));
+#ifdef NEAR_STRUCK
+                // (Its glow goes on for ever, fainter and fainter. What it still is where it is cut off is taken from all of it, or a bolt near by stood in a pale band with hard sides.)
+                if (bolt > 0.002 && boltFar < solid)
+                    added -= lerp(flashHue[f].rgb, 1.0, 0.5) * (0.002 * flashAt[f].w * 8.0 * ground.y * max(sunGives.r, max(sunGives.g, sunGives.b)) * air.a * (clouded && boltFar > cloudAt ? through : 1.0));
+#endif
             }
         }
 
@@ -4962,6 +4967,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
             data.WeatherLook = new Vector4(WeatherState.WindMap, use.SunGlare, use.SnowSparkle, 0f);
             data.LocalWeather = new Vector4(use.LocalShadowRange, use.CloudInterior, use.CloudScatter - 1f, use.CloudScatterDepth - 1f);
+            Scattered = data.LocalWeather.Z != 0f || data.LocalWeather.W != 0f;
             data.SunHere = new Vector4(use.SunBrightness, use.SunSpread, use.SunRays, localAir);
             data.Trust = new Vector4(0f, 0f, frame.TrustSnow, 0f);
             // (Always: something solid has its own picture of the cloud only where it cuts the cloud short. It was a switch while

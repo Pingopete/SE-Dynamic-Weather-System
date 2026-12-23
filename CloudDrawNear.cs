@@ -49,6 +49,15 @@ namespace WeatherSurfaces
         // (What belongs to the near rays stands between #ifdef NEAR_RAYS and #endif in the sky's text: every other shader gets the text without it, WithoutNear.)
         internal static string NearText => _nearText ?? (_nearText = "#define NEAR_RAYS 1\n" + WithoutStruck(WholeText));
 
+        // (The same with "Light scattered in cloud" and "Scattering depth" taken for 1, as they are built in: that they were only asked for, at every step of every ray, cost a millisecond of the card at 4K.
+        // Only the walk is built from it. The line is changed here and not in the shader's text, or every shader of the sky had to be built again.)
+        private const string ScatterAsked = "bool ScatterSet() { return localWeather.z != 0.0 || localWeather.w != 0.0; }";
+        private static string _plainText;
+        private static string PlainText => _plainText ?? (_plainText = NearText.Replace(ScatterAsked, "bool ScatterSet() { return false; }"));
+
+        /// <summary>Whether one of the two sliders stands off 1, as this frame's numbers for the shaders have it (Sky.cs, where they are filled in). Drawing thread.</summary>
+        internal static bool Scattered;
+
         private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "CSNearPattern:cs_5_0", "CSNearWish:cs_5_0", "CSNearEnough:cs_5_0" };
 
         // (What lays all of it over the world, and what makes the rain soft: with their part for cells of the rain wider than at full, RAIN_WIDE. By itself, or a word changed in that had the near rays' walk built again too.)
@@ -76,6 +85,7 @@ namespace WeatherSurfaces
         // For the list of those to be built ahead (Shaders).
         internal static void NearShaders(List<string[]> into)
         {
+            into.Add(new[] { PlainText, "CSNear", "cs_5_0" });
             foreach (string one in NearEntries)
             {
                 string[] named = one.Split(':');
@@ -226,7 +236,7 @@ namespace WeatherSurfaces
             private readonly FlashBox _flash;
             private bool _struck;                               // the last frame drawn has a flash in it
             public PixelShader Draw => _struck ? _drawStruck : _draw;
-            private readonly ComputeShader _cut, _spread, _walkList, _far, _pattern, _wish, _enough;
+            private readonly ComputeShader _cut, _spread, _walkList, _walkPlain, _far, _pattern, _wish, _enough;
             private readonly Level _told;                       // the rays' own answers, each at its place among the finest corners (two lots)
             private const int ListMost = 524288;
             private readonly Buffer _numbers, _list, _args, _asked, _sums, _sumsRead, _shots;
@@ -375,6 +385,7 @@ namespace WeatherSurfaces
                 _cut = Compute(device, "CSOneCut");
                 _spread = Compute(device, "CSOneSpread");
                 _walkList = Compute(device, "CSNear");
+                _walkPlain = Compute(device, "CSNear", PlainText);
                 _far = Compute(device, "CSOneFar");
                 _dummy = Compute(device, "CSNearDummy");
                 _pattern = Compute(device, "CSNearPattern");
@@ -465,7 +476,7 @@ namespace WeatherSurfaces
                 foreach (Level l in _levels) l.Dispose();
                 _told?.Dispose(); _wasFar?.Dispose(); _pattern?.Dispose(); _wish?.Dispose(); _enough?.Dispose();
                 foreach (Tile t in _tiles) t.Dispose();
-                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rainPartNumbers, _rainSoft, _rainSoftWide, _draw, _drawStruck, _flash, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
+                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rainPartNumbers, _rainSoft, _rainSoftWide, _draw, _drawStruck, _flash, _cut, _spread, _walkList, _walkPlain, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
                 foreach (Buffer b in _sumsLate) b.Dispose();
                 foreach (Query done in _copied) done?.Dispose();
@@ -715,7 +726,7 @@ namespace WeatherSurfaces
                     c.ComputeShader.SetUnorderedAccessView(5, _sumsTo);
                     c.ComputeShader.SetUnorderedAccessView(6, MapShotsTo ?? _shotsTo);
                     c.ComputeShader.SetUnorderedAccessView(7, l.To[4]);
-                    c.ComputeShader.Set(_walkList);
+                    c.ComputeShader.Set(Scattered ? _walkList : _walkPlain);
                     Walk(c, k);
                     To(c, null, false);
                     c.ComputeShader.SetShaderResource(78, null);
@@ -1078,7 +1089,7 @@ namespace WeatherSurfaces
                 c.ComputeShader.SetUnorderedAccessView(5, _sumsTo);
                 c.ComputeShader.SetUnorderedAccessView(6, MapShotsTo ?? _shotsTo);
                 c.ComputeShader.SetUnorderedAccessView(7, _told.To[4]);
-                c.ComputeShader.Set(_walkList);
+                c.ComputeShader.Set(Scattered ? _walkList : _walkPlain);
                 Walk(c, lot);
                 To(c, null, false);
                 c.ComputeShader.SetShaderResource(78, null);
