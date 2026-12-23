@@ -1884,16 +1884,22 @@ void WS_MarkSnow(inout MaterialOutputInterface output, float own, float planets,
 #include "Ripples.hlsli"
 #include "PuddleShore.hlsli"
 
-// How glossy a block's own picture is on the mean, for the look of water on metal (PuddleDeck.hlsli): the smallest size of the game's own gloss picture, only read. The ground's materials have none of
-// that name (they are known by what their declarations take in), nor has what is not the game's own material file.
+// How glossy a block's own picture is on the mean, and where that does not tell how much of a metal, for the look of water on metal (PuddleDeck.hlsli): the smallest size of the game's own pictures,
+// only read. (Where they are not to be had: the metalness of the place itself.) The ground's materials have none of that name (they are known by what their declarations take in), nor has what is not the game's own material file.
 #if defined(WS_OPAQUE_PASS) && defined(PIXEL_UTILS_MATERIALS_H) && !defined(USE_VOXEL_DATA) && !defined(TRIPLANAR_MATERIAL_CONSTANTS)
 #ifdef USE_TEXTURE_INDICES
+#define WS_OWN_TREAD(p) WS_DECK_TREAD(NormalGlossArrayTexture, TextureSampler, float3(WS_DECK_MARK, (p).custom.texIndices.y))
 #define WS_OWN_GLOSS(p) NormalGlossArrayTexture.SampleLevel(TextureSampler, float3((p).custom.texcoord0, (p).custom.texIndices.y), 15.0).w
+#define WS_OWN_METAL(p, here) ColorMetalArrayTexture.SampleLevel(TextureSampler, float3((p).custom.texcoord0, (p).custom.texIndices.x), 15.0).w
 #else
+#define WS_OWN_TREAD(p) WS_DECK_TREAD(NormalGlossTexture, TextureSampler, WS_DECK_MARK)
 #define WS_OWN_GLOSS(p) NormalGlossTexture.SampleLevel(TextureSampler, (p).custom.texcoord0, 15.0).w
+#define WS_OWN_METAL(p, here) ColorMetalTexture.SampleLevel(TextureSampler, (p).custom.texcoord0, 15.0).w
 #endif
 #else
+#define WS_OWN_TREAD(p) false
 #define WS_OWN_GLOSS(p) 0.0
+#define WS_OWN_METAL(p, here) (here)
 #endif
 
 void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3 geomNormal, bool terrain)
@@ -2035,6 +2041,12 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                         // every second frame near a roof's edge, when the one was worked out and the next taken over.)
                         float even = terrain ? 1.0 : round(openToRain * 255.0) / (255.0 * max(openToRain, 1e-3));
                         WS_ownGloss = WS_OWN_GLOSS(pixel);
+#ifdef WS_DECK_TREAD
+                        WS_ownTread = WS_OWN_TREAD(pixel);
+#endif
+                        [branch]
+                        if (!terrain && WS_ownGloss <= WS_DECK_GLOSS)
+                            WS_ownMetal = WS_OWN_METAL(pixel, output.metalness);
                         WS_Shore(camRel, geomN, detailN, up, terrain, level, saturate(laid.x * 1.25 * even), openToRain, dryGloss, dryAo, had, hadPuddle, output);
                     }
                 }

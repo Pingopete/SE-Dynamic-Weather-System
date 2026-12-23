@@ -12,6 +12,7 @@ cbuffer Place : register(b0)
     float4 sun;         // w: how bright
     float4 water;       // x: how wet; y: how much of the rain and wind gets here; z: 1 only the lay of the unevenness is shown; w: the ground's colour times this
     float4 shift;       // xyz: what is added to a place for the water's sums; w: 1 a dark roof stands over a part of it
+    float4 ship;        // x: how wide a block of the deck is, metres; yz: the way the deck's own first axis runs over it; w: how far the deck leans against what is level, as the sine
 };
 cbuffer Shore : register(b1)
 {
@@ -37,15 +38,21 @@ struct FrameScreen { float2 resolution; };
 struct FrameAll { FrameEnvironment Environment; FrameScreen Screen; };
 static FrameAll frame_;
 struct WS_EntryHere { float4 row0; };
-static const WS_EntryHere ws_entries[1] = { { float4(0.4, 0, 0, 0) } };      // (blocks of 2.5 m)
+static WS_EntryHere ws_entries[1];
+#define SHIP_ENTRY ws_entries[0].row0 = float4(1.0 / ship.x, 0, 0, 0)
+#define SHIP_UP normalize(float3(ship.w, sqrt(1.0 - ship.w * ship.w), 0))
 struct MaterialOutputInterface { float3 base_color; float3 normal; float gloss; float metalness; float ao; float emissive; };
 void WS_RainFrame(float3 camRel, bool terrain, out float3 pos, out float3 ax, out float3 ay, out float3 az, out int index)
 {
-    pos = camRel + eye.xyz + shift.xyz;
     ax = float3(1, 0, 0); ay = float3(0, 1, 0); az = float3(0, 0, 1);
+    if (!terrain) { ax = float3(ship.y, 0, ship.z); az = float3(-ship.z, 0, ship.y); }
+    pos = float3(dot(camRel + eye.xyz, ax), camRel.y + eye.y, dot(camRel + eye.xyz, az)) + shift.xyz;
     index = terrain ? -1 : 0;
 }
 //WS_HASH
+#ifndef TREAD
+#define TREAD false    // the ground is the floor with a tread, of which only a corner without the mark of WS_DECK_TREAD is drawn
+#endif
 #ifndef METAL
 #define METAL 0.3      // how much of its metalness the ground is drawn with
 #endif
@@ -219,7 +226,7 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
     float pixel = m.t * 2 * up_.w / size.y;
     float3 c = 0.2, n = m.n, p = m.at;
     float gloss = 0.35, metal = 0, bare = 0, ao = 1, wear = Fbm(p * 1.7, 4);
-    float2 face = abs(n.y) > 0.5 ? p.xz : abs(n.x) > 0.5 ? p.zy : p.xy, across = p.xz / size.w;
+    float2 face = abs(n.y) > 0.5 ? p.xz : abs(n.x) > 0.5 ? p.zy : p.xy, across = float2(dot(p.xz, ship.yz), dot(p.xz, float2(-ship.z, ship.y))) / size.w;
     bool floor_ = m.kind == 1 && n.y > 0.5;
     // (How the pictures of the ground shrink is worked out, not asked of the neighbouring pixels, which may show something else.)
     float3 stepX = right_.xyz * (2 * right_.w / size.x) * (m.t / len), stepY = up_.xyz * (-2 * up_.w / size.y) * (m.t / len);
@@ -227,13 +234,13 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
     stepY -= way * (stepY.y / min(way.y, -1e-3));
     [branch] if (floor_)
     {
-        float2 gx = stepX.xz / size.w, gy = stepY.xz / size.w;
+        float2 gx = float2(dot(stepX.xz, ship.yz), dot(stepX.xz, float2(-ship.z, ship.y))) / size.w, gy = float2(dot(stepY.xz, ship.yz), dot(stepY.xz, float2(-ship.z, ship.y))) / size.w;
         float4 cm = GroundColour.SampleGrad(Tiled, across, gx, gy), ng = GroundNormal.SampleGrad(Tiled, across, gx, gy), add = GroundMore.SampleGrad(Tiled, across, gx, gy);
         c = cm.rgb * (LAND ? 1 : 0.62) * water.w;
         bare = cm.a;
         metal = LAND ? 0 : cm.a * METAL;
         float3 q = ng.xyz * 2 - 1;
-        n = normalize(float3(q.x, max(q.z, 0.05), -q.y));      // (the pictures have green up)
+        n = normalize(float3(q.x * ship.y + q.y * ship.z, max(q.z, 0.05), q.x * ship.z - q.y * ship.y));      // (the pictures have green up)
         gloss = ng.a;
         ao = add.r;
     }
@@ -267,7 +274,8 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
         made.metalness = LAND ? 0 : bare; made.ao = ao; made.emissive = 0; made.normal = n;
         made.base_color = c * lerp(1, 0.6, wet * (1 - metal));
         made.gloss = lerp(gloss, max(gloss, lerp(0.35, 0.86, saturate(ws_wet2.z))), wet);
-        float3 camRel = p - eye.xyz, up = float3(0, 1, 0);
+        float3 camRel = p - eye.xyz, up = float3(0, 1, 0), level = SHIP_UP;
+        SHIP_ENTRY;
         [branch] if (ws_shore.w > 0.5)
         {
             float held = 0;
@@ -284,8 +292,12 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
             {
 #ifdef WS_DECK_ASKS
                 WS_ownGloss = GroundNormal.SampleLevel(Tiled, across, 15.0).w;
+#ifdef WS_DECK_TREAD
+                WS_ownTread = TREAD || WS_DECK_TREAD(GroundNormal, Tiled, WS_DECK_MARK);
 #endif
-                WS_Shore(camRel, up, n, up, LAND, 1.0, wet, water.y * lets, dryGloss, dryAo, false, held, made);
+                [branch] if (WS_ownGloss <= WS_DECK_GLOSS) WS_ownMetal = GroundColour.SampleLevel(Tiled, across, 15.0).w;
+#endif
+                WS_Shore(camRel, up, n, level, LAND, saturate((dot(up, level) - 0.9945) / 0.004), wet, water.y * lets, dryGloss, dryAo, false, held, made);
             }
         }
         else
@@ -382,6 +394,7 @@ float4 PSCost(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
     if (way.y > -1e-3)
         return 0;
     float3 camRel = way * (eye.y / -way.y), n = normalize(GroundNormal.Load(int3(at.xy & 1023, 0)).xzy * 2 - 1);
+    SHIP_ENTRY;
     MaterialOutputInterface made;
     made.metalness = LAND ? 0 : 0.4; made.ao = 1; made.emissive = 0; made.normal = n; made.base_color = 0.2; made.gloss = 0.53;
     [branch] if (water.z < 1.5)
@@ -391,6 +404,10 @@ float4 PSCost(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             float held = 0;
 #ifdef WS_DECK_ASKS
             WS_ownGloss = GroundNormal.SampleLevel(Tiled, camRel.xz, 15.0).w;
+#ifdef WS_DECK_TREAD
+            WS_ownTread = TREAD || WS_DECK_TREAD(GroundNormal, Tiled, WS_DECK_MARK);
+#endif
+            [branch] if (WS_ownGloss <= WS_DECK_GLOSS) WS_ownMetal = GroundColour.SampleLevel(Tiled, camRel.xz, 15.0).w;
 #endif
             WS_Shore(camRel, up, n, up, LAND, 1.0, water.x, water.y, LAND ? 0.4 : 0.47, 1, false, held, made);
         }
