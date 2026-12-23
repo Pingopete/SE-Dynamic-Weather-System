@@ -84,9 +84,18 @@ float3 WS_WaterLean(float3 camRel, float3 at, float2 q, float3 s, float3 t, int 
 float WS_OwnUneven(float3 detailN, float3 geomN, float3 toWater, float ao, bool terrain, float foot, out float has)
 {
     float3 tilt = detailN - geomN * dot(detailN, geomN);
-    float steep = length(tilt), fades = 1.0 / (1.0 + foot * foot * 6500.0);
+    float steep = length(tilt), fades = 1.0 / (1.0 + foot * foot * 12000.0);
     has = saturate(steep * 7.0) * fades;
     return clamp(-1.25 * dot(tilt, toWater) / (steep * 0.6 + 0.10) - (terrain ? 0.0 : 1.5 * steep / (steep + 0.2)) - 1.6 * (1.0 - ao), -1.0, 1.0) * fades;
+}
+
+// The gloss on the way from the wet ground to water, `t` of the way. The lighting mirrors the sky dimly in what is dull and brightly in what is nearly a mirror (SurfaceSky.hlsli, from 0.88 to 0.95),
+// and at 0.88, between the two, it is darkest of all: 94, where wet ground is 117 and water 131. So a gloss that went evenly from the one to the other drew a thin dark line round each spot of
+// water, as round the islands on a map. Half way it steps from where it was to 0.922, which is as bright as wet ground is. (`step`: how much of the way a pixel covers.)
+float WS_ToWater(float from, float to, float t, float step)
+{
+    float over = lerp(max(0.922, from), max(to, from), saturate(t * 2.0 - 1.0));
+    return lerp(from, over, saturate((t - 0.5) / max(step, 0.12) + 0.5));
 }
 
 // In place of the plain puddle of WS_Apply. `held`: how near the shore this place was found to be (0: dry and out of the margin, 1: in deep water, else between), kept for the next frames
@@ -115,10 +124,12 @@ void WS_Shore(float3 camRel, float3 geomN, float3 detailN, float3 up, bool terra
 
     // How far the unevenness moves the shore, and how far out the wet margin goes: wide on earth and rock, less on a deck, least on smooth paint.
     float matt = terrain ? 1.0 : 1.0 - saturate((dryGloss - 0.35) / 0.35);
-    float moves = ws_shore.x * (terrain ? 0.36 : lerp(0.09, 0.2, matt)), reach = max(ws_shore.y * (terrain ? 1.35 : lerp(0.4, 0.8, matt)), 1e-3);
+    // (And with "Puddle size" low, no further than such small hollows leave room for: or all between them would be margin.)
+    float moves = min(ws_shore.x * (terrain ? 0.36 : lerp(0.09, 0.2, matt)), 0.12 * wide), reach = clamp(ws_shore.y * (terrain ? 1.35 : lerp(0.4, 0.8, matt)), 1e-3, 0.3 * wide);
+    float soft = 0.02 + 0.12 * moves + 0.55 * along;
     float seen = saturate((1200.0 - far) / 600.0);
     [branch]
-    if (shore < -max(reach * 1.5, 1.3 * moves) - 0.03 * wide)
+    if (shore < -max(reach * 1.5, 1.3 * moves + soft) - 0.05 * wide)
     {
         held = 0.0;
         return;
@@ -137,9 +148,9 @@ void WS_Shore(float3 camRel, float3 geomN, float3 detailN, float3 up, bool terra
         float has;
         float own = WS_OwnUneven(detailN, geomN, toWater, ao, terrain, foot, has);
         // (Ours: two sizes, turned against each other, so that it is not seen to come again. On a deck without its finest part: on smooth plate water draws itself together and its edge is round.)
-        float rounder = terrain ? 0.0 : 4.6 - 2.4 * matt;
-        float2 one = WS_ShorePicture.SampleLevel(WS_WaterSampler, WS_ShoreUv(at, q, which, 0, WS_SHORE_TURN, terrain ? WS_SHORE_WIDE : WS_SHORE_WIDE * 0.6), max(log2(max(foot * 512.0 / WS_SHORE_WIDE, 1e-3)), rounder)).rg;
-        float2 two = WS_ShorePicture.SampleLevel(WS_WaterSampler, WS_ShoreUv(at, q, which, 1, WS_SHORE_TURN2, terrain ? WS_SHORE_WIDE2 : WS_SHORE_WIDE2 * 0.6), max(log2(max(foot * 512.0 / WS_SHORE_WIDE2, 1e-3)), rounder - 1.4)).rg;
+        float rounder = terrain ? 0.0 : 4.6 - 2.4 * matt, by = terrain ? 1.0 : 0.6;
+        float2 one = WS_ShorePicture.SampleLevel(WS_WaterSampler, WS_ShoreUv(at, q, which, 0, WS_SHORE_TURN, WS_SHORE_WIDE * by), max(log2(max(foot * 512.0 / (WS_SHORE_WIDE * by), 1e-3)), rounder)).rg;
+        float2 two = WS_ShorePicture.SampleLevel(WS_WaterSampler, WS_ShoreUv(at, q, which, 1, WS_SHORE_TURN2, WS_SHORE_WIDE2 * by), max(log2(max(foot * 512.0 / (WS_SHORE_WIDE2 * by), 1e-3)), rounder - 1.4)).rg;
         float broadly = two.r * 2.0 - 1.0, finely = (terrain ? one.r : one.g) * 2.0 - 1.0;
         // (The surface's own has next to nothing that is wider than a hand or two, so of the broad part of ours some is always missing.)
         uneven = ws_shore.w < 1.5 ? own * 0.75 + broadly * 0.45 + finely * (0.62 * (1.0 - has)) : ws_shore.w < 2.5 ? own : broadly * 0.55 + finely * 0.62;
@@ -148,23 +159,25 @@ void WS_Shore(float3 camRel, float3 geomN, float3 detailN, float3 up, bool terra
         patchy = ws_shore.w < 1.5 ? clamp(uneven * 0.8 + broadly * 0.4, -1.2, 1.2) : uneven;
     }
 
-    float apart = shore - moves * uneven, soft = 0.02 + 0.12 * moves + 0.55 * along;
+    float apart = shore - moves * uneven;
     float plain = smoothstep(fills, fills + 0.05, hollows) * level;
     float puddle = lerp(plain, smoothstep(-soft, soft, apart), saturate(ws_shore.x * 2.5)) * seen;
     float deep = lerp(plain, saturate(apart / 0.2), saturate(ws_shore.x * 2.5));
 
     // The margin: ground dark with water, and on it the places that lie low, wet enough to mirror. Few and faint at its outer side, more and stronger towards the water, till they run together in it.
     float near = ws_shore.y > 0.0 ? saturate(1.0 + (shore - 0.42 * reach * patchy) / reach) * saturate(wet * 4.0) * seen : 0.0;
-    float dark = smoothstep(0.0, 0.8, near), from = lerp(0.85, -0.8, near), sheen = smoothstep(from, from + 0.55 + min(foot * 12.0, 0.5), -patchy) * smoothstep(0.0, 0.35, near);
+    float blurs = min(along * 14.0, 1.0);
+    float dark = smoothstep(0.0, 0.8, near), from = lerp(0.85, -0.8, near) - 0.3 * blurs, sheen = smoothstep(from, from + 0.55 + blurs, -patchy) * smoothstep(0.0, 0.35, near);
 
     output.base_color *= lerp(1.0, terrain ? lerp(0.55, 0.45, saturate(ws_shore.y)) : 0.85, max(puddle, dark));
-    float shallow = 1.0 - deep;
+    float shallow = (1.0 - deep) * saturate(ws_shore.x * 2.5);
     // (All of the margin has a film of water on it that the surface's own bumps stand in: they carry a fine sheen, more of it towards the water.)
     output.gloss = lerp(output.gloss, max(output.gloss, 0.885), near * near * (0.75 - 0.35 * patchy));
-    output.gloss = lerp(output.gloss, max(output.gloss, 0.91 + 0.035 * near), sheen);
+    float one = along / soft;
+    output.gloss = WS_ToWater(output.gloss, 0.91 + 0.035 * near, sheen, one);
     output.normal = normalize(lerp(output.normal, up, sheen * 0.65));
-    output.gloss = lerp(output.gloss, 0.96 - 0.008 * shallow * saturate(ws_shore.x * 2.5), puddle);
-    output.normal = normalize(lerp(output.normal, up, puddle * (0.97 - 0.07 * shallow * saturate(ws_shore.x * 2.5))));
+    output.gloss = lerp(lerp(output.gloss, 0.96 - 0.0076 * shallow, puddle), WS_ToWater(output.gloss, 0.96 - 0.0076 * shallow, puddle, one), saturate(ws_shore.x * 2.5));
+    output.normal = normalize(lerp(output.normal, up, puddle * (0.97 - 0.07 * shallow)));
     output.ao = lerp(output.ao, 1.0, max(puddle, sheen) * 0.5);
 
     [branch]
@@ -173,6 +186,17 @@ void WS_Shore(float3 camRel, float3 geomN, float3 detailN, float3 up, bool terra
         float lost;
         float3 lean = WS_WaterLean(camRel, at, q, s, t, which, open, puddle * smoothstep(0.0, 0.6, deep), along, lost);
         output.normal = normalize(output.normal - lean * puddle);
-        output.gloss -= min(lost, 1.0) * 0.0076 * puddle;
+        output.gloss -= min(lost, 1.0) * (1.0 - shallow) * 0.0076 * puddle;
     }
+    // (The gloss of water is 0.9524 to 0.96, and no less whatever stirs it: the lighting may read from it that rain falls here, and how far to draw the mirrored picture out.)
+#ifdef WS_RIP_LAYERS
+    // The rings of rain (Ripples.hlsli, to be taken in before this file).
+    [branch]
+    if (ws_ripples.x > 0.0 && puddle > 0.02 && open > 0.02)
+    {
+        float still = output.gloss;
+        WS_RainRings(camRel, up, terrain, puddle * smoothstep(0.0, 0.6, deep), open, output.normal, output.gloss);
+        output.gloss = max(output.gloss, min(still, 0.9524));
+    }
+#endif
 }

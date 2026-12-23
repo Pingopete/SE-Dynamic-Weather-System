@@ -1917,7 +1917,12 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
                 {
                     [branch]
                     if (level > 0.0 && (!had || hadPuddle > 0.0))
-                        WS_Shore(camRel, geomN, detailN, up, terrain, level, wet, openToRain, dryGloss, dryAo, had, hadPuddle, output);
+                    {
+                        // (How open it is, by the steps it is kept in for the next frame: the water's edge goes by it so finely that it stood a finger's breadth elsewhere in
+                        // every second frame near a roof's edge, when the one was worked out and the next taken over.)
+                        float even = terrain ? 1.0 : round(openToRain * 255.0) / (255.0 * max(openToRain, 1e-3));
+                        WS_Shore(camRel, geomN, detailN, up, terrain, level, saturate(laid.x * 1.25 * even), openToRain, dryGloss, dryAo, had, hadPuddle, output);
+                    }
                 }
                 else if (had ? hadPuddle > 0.0 : level > 0.0)
                 {

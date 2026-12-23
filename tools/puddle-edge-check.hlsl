@@ -11,7 +11,7 @@ cbuffer Place : register(b0)
     float4 size;        // xy: the picture; z: 1 the ground is land, 0 a deck; w: how many metres the ground's pictures are wide
     float4 sun;         // w: how bright
     float4 water;       // x: how wet; y: how much of the rain and wind gets here; z: 1 only the lay of the unevenness is shown; w: the ground's colour times this
-    float4 shift;       // xyz: what is added to a place for the water's sums
+    float4 shift;       // xyz: what is added to a place for the water's sums; w: 1 a dark roof stands over a part of it
 };
 cbuffer Shore : register(b1)
 {
@@ -108,6 +108,12 @@ Met Look(float3 o, float3 d, float most, bool hills)
             m.kind = Boxes[k].kind;
             m.box = (Boxes[k].low + Boxes[k].high) * 0.5;
         }
+    [branch] if (shift.w > 0.5)
+    {
+        static const float3 Roof[] = { float3(-5, 2.9, -9), float3(6, 3.15, -1.5), float3(-5, 0, -9), float3(-4.8, 2.9, -8.8), float3(5.8, 0, -9), float3(6, 2.9, -8.8), float3(-5, 0, -1.7), float3(-4.8, 2.9, -1.5), float3(5.8, 0, -1.7), float3(6, 2.9, -1.5) };
+        for (int r = 0; r < 5; r++)
+            if (Slab(o, inv, Roof[r * 2], Roof[r * 2 + 1], m.t, n)) { m.n = n; m.kind = 10; m.box = 0; }
+    }
     // (Posts of the rails, one each 2 m.)
     for (int side = LAND ? 3 : -1; side <= 1; side += 2)
     {
@@ -247,7 +253,10 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
     // What WS_Apply does with rain on it (without drops, and lying dead level).
     [branch] if (floor_)
     {
-        float wet = water.x, dryGloss = gloss, dryAo = ao;
+        // (Under the roof: dry from half a metre in, on the side the wind comes from, and shut in.)
+        float2 under = min(p.xz - float2(-5, -9), float2(6, -1.5) - p.xz);
+        float covered = shift.w > 0.5 ? smoothstep(0.1, 0.9, min(under.x, under.y)) : 0, lets = 1 - covered * saturate(shift.w - 1);
+        float wet = water.x * lets, dryGloss = gloss, dryAo = ao;
         MaterialOutputInterface made;
         made.metalness = metal; made.ao = ao; made.emissive = 0; made.normal = n;
         made.base_color = c * lerp(1, 0.6, wet * (1 - metal));
@@ -266,7 +275,7 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
                 made.normal = up;
             }
             else
-                WS_Shore(camRel, up, n, up, LAND, 1.0, wet, water.y, dryGloss, dryAo, false, held, made);
+                WS_Shore(camRel, up, n, up, LAND, 1.0, wet, water.y * lets, dryGloss, dryAo, false, held, made);
         }
         else
         {
@@ -279,7 +288,7 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
             made.normal = normalize(lerp(made.normal, up, puddle * 0.97));
             made.ao = lerp(made.ao, 1.0, puddle * 0.5);
         }
-        c = made.base_color; gloss = made.gloss; n = made.normal; ao = made.ao;
+        c = made.base_color; gloss = made.gloss; n = made.normal; ao = made.ao * lerp(1, 0.3, covered);
     }
     if (m.kind == 0)
         return o;

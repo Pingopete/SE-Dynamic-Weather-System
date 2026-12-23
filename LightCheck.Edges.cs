@@ -85,6 +85,7 @@ namespace WeatherSurfaces
             private double _tanX, _tanY;
             private int _hour;
             private Vector3 _forWater, _air;
+            private float _roof;            // 1: a dark roof over a part of the ground, that keeps no rain off (water that has run in there); 1.6: one that keeps three fifths of it off; 2: all
             public readonly int Wide, High;
 
             private T Own<T>(T one) where T : IDisposable
@@ -227,6 +228,7 @@ namespace WeatherSurfaces
                 var up = new Vector3(0f, 1f, 0f);
                 float goes = after / Math.Max(shot.Of("frames", 1f) / shot.Of("fps", 30f), 1e-3f), wet = MathHelper.Lerp(shot.Of("wet", 1f), shot.Of("wet1", shot.Of("wet", 1f)), goes);
                 _forWater = new Vector3(shot.Of("x", 0f), 0f, shot.Of("z", 0f));
+                _roof = shot.Of("roof", 0f);
                 _air = new Vector3(shot.Of("wind", 0f), 0f, 0f);
                 _air = new Vector3(_air.X * 0.8f, 0f, _air.X * 0.6f);
                 var eye = new Vector3D(shot.Of("ex", 0f) + shot.Of("walkx", 0f) * after, shot.Of("eye", 1.7f), shot.Of("ez", 3.6f) + shot.Of("walkz", 0f) * after);
@@ -270,7 +272,7 @@ namespace WeatherSurfaces
                 var place = new EdgePlace
                 {
                     Eye = new Vector4((Vector3)eye, _hour), Right = new Vector4((Vector3)_look.Right, (float)_tanX), Up = new Vector4((Vector3)_look.Up, (float)_tanY), Back = new Vector4((Vector3)_look.Backward, (float)near),
-                    Size = new Vector4(Wide, High, land ? 1f : 0f, wide), Sun = new Vector4(Sun, Beam.X), Water = new Vector4(wet, open, lay, dark), Shift = new Vector4(_forWater + new Vector3(100f, 100f, 100f), 0f),
+                    Size = new Vector4(Wide, High, land ? 1f : 0f, wide), Sun = new Vector4(Sun, Beam.X), Water = new Vector4(wet, open, lay, dark), Shift = new Vector4(_forWater + new Vector3(100f, 100f, 100f), _roof),
                 };
                 _c.UpdateSubresource(ref place, _place);
                 _frame?.Dispose();
