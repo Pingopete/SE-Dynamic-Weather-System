@@ -226,7 +226,7 @@ public static class TestSoundGuard {
               "the limit is soft: louder asked is never quieter set, it never steps, it is nothing at all up to the knee and it never reaches the ceiling");
 
         // ---- 4. the loudness figures ----
-        string[] files = { Path.Combine(sounds, "RainLocal.wav"), Path.Combine(sounds, "RainInteriorLoop.wav"), Path.Combine(events, "Rain_Light.wav"), Path.Combine(events, "Rain_Heavy.wav") };
+        string[] files = { Path.Combine(sounds, "RainLocal.wav"), Path.Combine(sounds, "RainInsideDry.wav"), Path.Combine(events, "Rain_Light.wav"), Path.Combine(events, "Rain_Heavy.wav") };
         for (int i = 0; i < 4; i++) {
             float level, top; Levels(Read(files[i], out rate, out ch), out level, out top);
             check(Math.Abs(level - levels[i]) <= 0.02f * levels[i] + 0.001f && Math.Abs(top - peaks[i]) <= 0.02f * peaks[i] + 0.001f,

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Reflection;
+using System.Threading.Tasks;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Character;
 using Sandbox.Game.World;
@@ -18,14 +19,13 @@ namespace WeatherSurfaces
     // recording of it landing on them, and the recording of it heard from
     // under cover (a sealed room, a roof, a sealed cockpit). Both go by how
     // hard it rains outside at that place, and change places in half a second.
-    internal static class LocalWeatherSound
+    // The one from under cover is in two recordings, with the echo of a large room and without: LocalWeatherSound.Inside.cs.
+    internal static partial class LocalWeatherSound
     {
         internal const int Rate = 48000;
         internal const float SwitchSeconds = 0.5f;
         private static readonly Loop Snow = new Loop("Snow hiss", null, true);
         private static readonly Loop Rain = new Loop("Local rain", "RainLocal.wav", true);
-        // Recorded indoors: no thin-air or open-air low-pass on top of it.
-        private static readonly Loop Inside = new Loop("Interior rain", "RainInteriorLoop.wav", false);
         private static long _last, _next, _retry;
         private static float _fall, _powder, _rain, _air, _tone, _level, _mix;
         private static int _place;
@@ -37,7 +37,7 @@ namespace WeatherSurfaces
         private static float _atPlayer = -1f;
         internal static float SnowAtPlayer => _atPlayer >= 0f ? _atPlayer : WeatherState.LocalSnow;
 
-        /// <summary>How many voices of our own are on the game's effects bus now: never more than one for each loop (snow, local rain, interior rain).</summary>
+        /// <summary>How many voices of our own are on the game's effects bus now: never more than one for each loop (snow, local rain, interior rain with the echo of a room and without).</summary>
         internal static int Voices { get; private set; }
 
         private static readonly float[] Sides = new float[2];      // for SetChannelVolumes, on the game's thread alone
@@ -67,7 +67,9 @@ namespace WeatherSurfaces
         // with a hot reload and never needs a path to the source recording.
         internal static DataStream Recording() => Embedded("RainLocal.wav");
 
-        internal static DataStream InteriorRecording() => Embedded("RainInteriorLoop.wav");
+        internal static DataStream InteriorRecording() => Embedded(WetLoop);
+
+        internal static DataStream InteriorDryRecording() => Embedded(DryLoop);
 
         private static DataStream Embedded(string name)
         {
@@ -88,6 +90,8 @@ namespace WeatherSurfaces
             private readonly string _name, _recording;
             private readonly bool _airTone;
             private DataStream _data;
+            private Task<DataStream> _reading;      // (a loop of a minute is eleven megabytes: read off the game's thread)
+            private int _from;
             private SourceVoice _voice;
             private object _audio;
             private XAudio2 _engine;
@@ -103,6 +107,39 @@ namespace WeatherSurfaces
             /// <summary>recording: the embedded loop, or none for the made hiss. airTone: the low-pass of thin air (or of RSP's listener) is put on it while the character is out in the open.</summary>
             internal Loop(string name, string recording, bool airTone) { _name = name; _recording = recording; _airTone = airTone; }
 
+            /// <summary>Whether the recording is there to be played; it is read beside the game, and this is asked again until it is.</summary>
+            private bool Ready()
+            {
+                if (_data != null || _recording == null)
+                    return true;
+                if (_reading == null)
+                {
+                    string recording = _recording;
+                    _reading = Task.Run(() => Embedded(recording));
+                }
+                if (!_reading.IsCompleted)
+                    return false;
+                Task<DataStream> done = _reading;
+                _reading = null;
+                _data = done.GetAwaiter().GetResult();      // (what went wrong in it is said here)
+                return true;
+            }
+
+            /// <summary>Where it is in its recording just now, frames from the start; -1 where it does not play.</summary>
+            internal int Place
+            {
+                get
+                {
+                    if (_voice == null || _data == null || _recording == null)
+                        return -1;
+                    try { return (int)((_from + (long)_voice.State.SamplesPlayed) % (_data.Length / 4)); }
+                    catch { return -1; }
+                }
+            }
+
+            /// <summary>Where it begins when it next gets a voice: at the place of the one it takes over from. -1: at its start.</summary>
+            internal int Begins = -1;
+
             private void Start(object audio)
             {
                 const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
@@ -115,14 +152,9 @@ namespace WeatherSurfaces
 
                 if (_data == null)
                 {
-                    if (_recording != null)
-                        _data = Embedded(_recording);
-                    else
-                    {
-                        var noise = Noise();
-                        _data = new DataStream(noise.Length * sizeof(float), true, true);
-                        _data.WriteRange(noise);
-                    }
+                    var noise = Noise();
+                    _data = new DataStream(noise.Length * sizeof(float), true, true);
+                    _data.WriteRange(noise);
                 }
                 _data.Position = 0;
                 var format = _recording != null ? new WaveFormat(Rate, 16, 2) : WaveFormat.CreateIeeeFloatWaveFormat(Rate, 2);
@@ -133,9 +165,12 @@ namespace WeatherSurfaces
                 Voices++;
                 _voice.SetOutputVoices(sends);
                 _voice.SetVolume(0f);
+                int frames = (int)(_data.Length / format.BlockAlign);
+                _from = _recording != null && Begins > 0 && Begins < frames ? Begins : 0;
+                Begins = -1;
                 _voice.SubmitSourceBuffer(new AudioBuffer
                 {
-                    Stream = _data, AudioBytes = (int)_data.Length, LoopCount = AudioBuffer.LoopInfinite
+                    Stream = _data, AudioBytes = (int)_data.Length, PlayBegin = _from, LoopBegin = 0, LoopLength = frames, LoopCount = AudioBuffer.LoopInfinite
                 }, null);
                 _voice.Start();
             }
@@ -154,7 +189,7 @@ namespace WeatherSurfaces
                     _quiet = target > 0f || keep ? 0f : _quiet + dt;
                     if (_voice == null)
                     {
-                        if (Level <= 0.00001f) return;
+                        if (Level <= 0.00001f || !Ready()) return;
                         Start(audio);
                         refresh = true;
                     }
@@ -217,6 +252,8 @@ namespace WeatherSurfaces
             internal void Stop()
             {
                 ReleaseVoice();
+                _reading?.ContinueWith(late => late.Result?.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
+                _reading = null;
                 _data?.Dispose();
                 _data = null;
             }
@@ -329,7 +366,11 @@ namespace WeatherSurfaces
             _fall = _powder = _rain = 0f;
             _seat = SealedSeat(person);
             InSealedSeat = _seat && nearby;
-            if (_air <= 0.05f) return;
+            if (_air <= 0.05f)
+            {
+                _even = 0f;
+                return;
+            }
 
             _room = nearby ? WeatherState.IndoorsHere : Scene.SealedAt(head);
             if (nearby)
@@ -356,10 +397,11 @@ namespace WeatherSurfaces
                     _fall = 0f;
                 }
             }
-            if (_rain + _fall + _powder <= 0.0001f)
+            if (_rain + _even + _fall + _powder <= 0.0001f)
                 return;
             _open = !_room && !_seat && Visor.OpenAt(head);
-            _place = Place(_rain, _air, _room, _seat, _open);
+            // (By the rain without its gusts too: in a hard lull it still rains on the roof.)
+            _place = Place(Math.Max(_rain, _even), _air, _room, _seat, _open);
             _tone = 80f * (float)Math.Pow(100.0, _air);
             _rsp = Listener.Read(now, ref _air, ref _tone);
         }
@@ -426,13 +468,14 @@ namespace WeatherSurfaces
                 {
                     Snow.Stop();
                     Rain.Stop();
-                    Inside.Stop();
+                    StopInside();
                     return;
                 }
                 float hit = _open ? Math.Min(_fall + _powder * 0.6f, 1f) : 0f;
                 Snow.Update(audio, now, 0.075f * snow * _air * hit, dt, measure);
                 RainMix(ref _level, ref _mix, _rain, _air, _place, dt, out float local, out float interior);
-                bool sounding = _level > 0f;
+                interior = InsideGain(Head(person), dt);
+                bool sounding = _level > 0f || _within > 0f;
                 // (All the rain voices together under one ceiling: the sound guard allows what is set.)
                 SoundGuard.Local(ref local, ref interior);
                 // (And a little more of it from the side a sheet of it is on, by the way the camera looks.)
@@ -440,11 +483,10 @@ namespace WeatherSurfaces
                 RainSides.Step(dt, (Vector3)view.Right, (Vector3)view.Forward);
                 Rain.Side = RainSides.Shift(1f, SoundGuard.Together);
                 Rain.Tone = RainSides.Tone;
-                Inside.Side = RainSides.Shift(RainSides.Under, SoundGuard.Together);
                 Rain.Update(audio, now, local, dt, measure, true, sounding);
-                Inside.Update(audio, now, interior, dt, false, true, sounding);
+                UpdateInside(audio, now, interior, dt, sounding);
                 if (measure && WsMenu.IsOpen)
-                    Status = $"Rain here {_rain:P0}: local {Rain.Level:F4}, interior {Inside.Level:F4}"
+                    Status = $"Rain here {_rain:P0}: local {Rain.Level:F4}, interior {InsideLevel:F4} {_swell:+0.0;-0.0;0.0} dB with the gusts"
                         + (_place == 2 ? _seat ? " (sealed cockpit)" : _room ? " (sealed room)" : " (under cover)" : "")
                         + $", {Math.Abs(RainSides.Right):P0} to the {(RainSides.Right < 0f ? "left" : "right")}"
                         + $" | Snow hiss {_fall:P0}, drift {_powder:P0}, gain {Snow.Level:F4}" + (_rsp ? " (RSP)" : "");
@@ -462,7 +504,7 @@ namespace WeatherSurfaces
         {
             Snow.Stop();
             Rain.Stop();
-            Inside.Stop();
+            StopInside();
             RainSides.Stop();
             float none = 0f, nothing = 0f;
             SoundGuard.Local(ref none, ref nothing);

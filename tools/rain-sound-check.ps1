@@ -18,6 +18,9 @@ public static class TestRainSound {
             string file=Path.Combine(bin,new AssemblyName(e.Name).Name+".dll");
             return File.Exists(file) ? Assembly.LoadFrom(file) : null;
         };
+        Go(path);       // (it has the game's own vectors in it, which are found only by what stands above)
+    }
+    static void Go(string path) {
         var a=Assembly.Load(File.ReadAllBytes(path));
         var state=a.GetType("WeatherSurfaces.WeatherState",true);
         var sound=a.GetType("WeatherSurfaces.LocalWeatherSound",true);
@@ -140,11 +143,44 @@ public static class TestRainSound {
         seated.SetValue(null,true); float inSeat=(float)heard.GetValue(null); seated.SetValue(null,false);
         check(open>0f && indoors<open && inSeat==indoors && (float)heard.GetValue(null)==open,"the general rain is heard from a sealed cockpit as from a sealed room");
 
+        // ---- the interior voice and the gusts ----
+        var evened=method("Evened"); var swells=method("Swells");
+        float even=0f; even=(float)evened.Invoke(null,new object[]{even,0.6f,1f/60f});
+        check(even==0.6f,"rain that has only begun to be heard is taken as it is");
+        float lowest=9f, highest=0f;
+        for(int i=0;i<3600;i++){ even=(float)evened.Invoke(null,new object[]{even,0.6f*(1f+0.9f*(float)Math.Sin(i/60.0*2)),1f/60f}); if(i>1200){lowest=Math.Min(lowest,even);highest=Math.Max(highest,even);} }
+        check(highest-lowest<0.12f,"the rain rate's own gusts are evened out before the interior voice ("+lowest.ToString("0.000")+" to "+highest.ToString("0.000")+" of 0.06 to 1.14)");
+        for(int i=0;i<3600;i++) even=(float)evened.Invoke(null,new object[]{even,0f,1f/60f});
+        check(even==0f,"and when the rain is over it ends");
+        var gusts=a.GetType("WeatherSurfaces.Gusts",true);
+        var up=new VRageMath.Vector3(0,1,0);
+        double slowly=(float)sound.GetField("SwellSeconds",flags).GetRawConstantValue();
+        // WS_SWELLS: a file for the swell of each frame at 12 m/s, decibels, to make a recording with (three minutes, 60 a second).
+        string keep=Environment.GetEnvironmentVariable("WS_SWELLS"); var kept=new System.Text.StringBuilder();
+        foreach(float speed in new[]{4f,12f,25f}) foreach(float set2 in new[]{1f,3f}) {
+            var head=new VRageMath.Vector3D(1234,60000,-777); var wind=new VRageMath.Vector3(speed,0,0);
+            double sum=0,sq=0,lo=99,hi=-99,eased=0,quick=0,was=0; int n=0,turns=0; bool upward=false;
+            for(int i=0;i<60*180;i++){
+                double t=i/60.0;
+                gusts.GetMethod("Put",flags).Invoke(null,new object[]{new VRageMath.Vector3D(speed*t,0,0),1f});
+                gusts.GetMethod("PutSmall",flags).Invoke(null,new object[]{head,wind,up,t,1f,true});
+                float db=(float)swells.Invoke(null,new object[]{head,1f,1f,set2});
+                eased+=(db-eased)*(1-Math.Exp(-1/60.0/slowly)); if(speed==12f && set2==1f) kept.Append(eased.ToString("0.000",System.Globalization.CultureInfo.InvariantCulture)).Append('\n'); if(i<120){was=eased;continue;}
+                sum+=eased; sq+=eased*eased; lo=Math.Min(lo,eased); hi=Math.Max(hi,eased); n++;
+                quick=Math.Max(quick,Math.Abs(eased-was)*60); if(eased>was!=upward){upward=!upward;turns++;} was=eased;
+            }
+            double mean=sum/n, sd=Math.Sqrt(sq/n-mean*mean);
+            Console.WriteLine("  wind "+speed+" m/s, slider "+set2+": mean "+mean.ToString("+0.00;-0.00")+" dB, usual "+sd.ToString("0.00")+", from "+lo.ToString("0.0")+" to "+hi.ToString("+0.0;-0.0")+", at most "+quick.ToString("0.0")+" dB a second, a rise or fall each "+(180.0/turns).ToString("0.0")+" s");
+            if(set2==1f) check(Math.Abs(mean)<0.8 && sd>0.4 && sd<1.8 && lo>=-4.6 && hi<=4.6,"the swell of the gusts is heard and is gentle");
+        }
+        if(!string.IsNullOrEmpty(keep)) File.WriteAllText(keep,kept.ToString());
+        check((float)swells.Invoke(null,new object[]{new VRageMath.Vector3D(1,2,3),1f,1f,0f})==0f && (float)swells.Invoke(null,new object[]{new VRageMath.Vector3D(1,2,3),0f,1f,1f})==0f,"slider at 0, or no gusts: as even as the recording");
+
         // ---- the recordings ----
-        foreach(var which in new[]{new object[]{"Recording",10,2.0},new object[]{"InteriorRecording",26,1.5}}) {
-            int length=(int)which[1]; double overlap=(double)which[2];
+        foreach(var which in new[]{new object[]{"Recording",10,2.0},new object[]{"InteriorRecording",59.2,3.0},new object[]{"InteriorDryRecording",59.2,3.0}}) {
+            double length=Convert.ToDouble(which[1]); double overlap=(double)which[2];
             using(var stream=(Stream)method((string)which[0]).Invoke(null,null)) {
-                check(stream.Length==48000L*4*length,which[0]+": embedded "+length+" s of 48 kHz stereo PCM16");
+                check(stream.Length==4L*(long)Math.Round(48000.0*length),which[0]+": embedded "+length+" s of 48 kHz stereo PCM16");
                 var bytes=new byte[stream.Length];
                 stream.Position=0;
                 check(stream.Read(bytes,0,bytes.Length)==bytes.Length,which[0]+": survives the decoder's disposal");
@@ -171,7 +207,7 @@ public static class TestRainSound {
         }
     }
 }
-'@
+'@ -ReferencedAssemblies (Join-Path $GameBin 'VRage.Math.dll'), 'System.Core', ([Reflection.Assembly]::Load('netstandard, Version=2.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51').Location)
 try { [TestRainSound]::Run($GameBin,(Resolve-Path -LiteralPath $PluginDll).Path) }
 catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; Write-Output ("RAIN SOUND CHECK FAILED: " + $e.Message); exit 1 }
 Write-Output 'RAIN SOUND CHECK PASSED'
