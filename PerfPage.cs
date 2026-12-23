@@ -49,7 +49,7 @@ namespace WeatherSurfaces
             Names = new[] { "full", "three quarters", "half", "three eighths" },
             Values = new[] { 1f, 4f / 3f, 2f, 8f / 3f },
             Hint = "How finely the picture of far rain, snow curtains and dust is drawn. They are soft, and the edges of ships and hills in front of them stay sharp at every step. Lost at the left: the edge of a shower and the sheets in it grow a little softer.",
-            Quality = new[] { 0, 0, 1, 1, 2, 3 },
+            Quality = new[] { 0, 0, 0, 2, 2, 3 },
             Card = FrameTest.OurSky,
             NearFarOnly = true,
         };
@@ -62,7 +62,7 @@ namespace WeatherSurfaces
             Label = "Rain volume depth",
             Names = new[] { "full", "fine", "medium", "coarse" },
             Values = new[] { 1f, 2f, 4f, 8f },
-            Hint = "How many places are looked at from front to back through far rain and snow curtains. The first of them, close to you, stay as fine at every step. Lost at the left: the front and back of a shower far off are less exact, with a touch of grain.",
+            Hint = "How many places are looked at from front to back through far rain and snow curtains. The first of them, close to you, stay as fine at every step. Lost at the left: some sheets of a curtain far off are a shade lighter or darker.",
             Quality = new[] { 0, 0, 0, 1, 2, 3 },
             Card = FrameTest.OurSky,
             NearFarOnly = true,

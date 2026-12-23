@@ -271,7 +271,9 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 | --- | --- | --- | --- |
 | Bounce and sky light | a quarter | 0.13 to 0.50; over grass 0.36 to 0.50; nothing where too few pixels fit together, or where nearly all is sky | a trace of grain on fine bumps, and grass in shade a little softer, seen only enlarged |
 | Bounce light updates | every 2nd, 4th, 8th | 0.20, 0.30, 0.35; in the game 0.28, 0.41, 0.48 (e) | the light follows a changing sky up to 8 frames late |
-| Rain in the air | every 2nd, 3rd, 4th | 0.4, 0.5, 0.6 in heavy rain or snow; nothing without | a little grain, and rain just uncovered is coarser for a moment |
+| Rain volume refresh | every 2nd, 3rd, 4th, 6th, 8th | 0.08, 0.14, 0.18, 0.19, 0.19 in heavy rain; 0.15 to 0.28 in heavy snow; 0.01 to 0.03 with a shower far off; nothing without | a slight unrest where rain meets the ground while you move |
+| Rain volume detail | three quarters, half, three eighths | 0.05, 0.18, 0.20 in heavy rain; none, 0.03, 0.04 with a shower before you; while snow blows over the ground every step is as the first | the edges of railings and hills in rain a little less clean |
+| Rain volume depth | fine, medium, coarse | none, 0.03, 0.10 in heavy rain or snow; 0.02 to 0.04 with a shower far off | sheets of a curtain far off a shade lighter or darker in places, seen only side by side |
 | Air and haze | every 2nd, 3rd, 4th | 0.6, 0.8 (e), 1.2 (1.64 to 0.41 of the air grid's own time) | shafts beside moving ships come up to 0.1 s late |
 | Wetness and rain shelter | every 2nd, 4th | 0.30, 0.45 (0.37 on the move) | thin lines along wet edges while moving |
 | Sky light updates | half rate, a quarter, an eighth | 0.14, 0.21, 0.25 (e) | the light follows drifting cloud in small steps |
@@ -294,13 +296,39 @@ For the owner's view at the base in heavy rain that comes to about 15.0 ms
 at "full" (from 15.8), 14.4 at "high", 13.2 at "good", 12.4 at "medium",
 12.0 at "low" and 11.6 at "fastest". These are sums of the table and not a
 measurement of a frame: `/ws perf levels` there is the judge. Measured in
-one go on the joined build, all of the cloud and rain drawing at its lowest
+one go on the build before the rain became cheaper (below), all of the cloud and rain drawing at its lowest
 saves 0.95 ms of 4.64 under a rain deck and 0.38 of 3.09 before a front.
+
+### What the rain volumes cost, and why less than before
+
+Far rain, snow curtains and dust in the air took 1.37 ms at 3840 x 2160
+under a heavy rain deck. By leaving out one part at a time: the light on
+the rain about 0.73 (the shadow maps 0.22, hills 0.18, sky light 0.14,
+cloud shadow 0.09), the sheets that gusts make 0.14, roofs and ground
+overhead 0.13, dust and drifting snow 0.04. All of it was worked out at
+every step of every line. What changes over hundreds of metres now stands
+in a coarse grid before the camera (`Shaders/CloudDrawRain.hlsl`, 107 x 60
+columns of 68), new in every frame, in 0.04 ms; the walk reads between its
+places. The quickest of twenty, old and new in the same run, RTX 5080:
+
+| View | Before | Now, full | All three rows at their lowest |
+| --- | --- | --- | --- |
+| Heavy rain under the deck | 1.37 | 0.38 | 0.15 |
+| Heavy snow | 1.29 | 0.46 | 0.16 |
+| Heavy rain at night | 1.19 | 0.38 | 0.15 |
+| Before a rain front | 0.32 | 0.14 | 0.09 |
+| A shower 9 km off | 0.39 | 0.13 | 0.07 |
+| Under the deck at 600 m | 0.44 | 0.11 | 0.08 |
+
+Over ten moving pictures at 3840 x 2160 the new one is within two levels of
+256 of the old, before a front within eight (0.11 on the mean).
 
 The lower steps keep pictures on the card. At 3840 x 2160, counted from the
 code: air and haze 177 MB, bounce and sky light at a quarter 27, wetness 66,
-rain in the air 11, so about 290 MB with all of them down. They are let go
+rain volumes 11, so about 290 MB with all of them down. They are let go
 within half a minute of going back to full quality, but for the rain's 11.
+The rain's coarse grid (10.5 MB) and the gusts' noise (4) are there at full too,
+the grid from the first rain on.
 At full quality it is 3.5 MB more than before. Where the card's memory is
 already full that can cost more than the row saves: look at the frame time
 for a minute after moving a row, not only at once.
