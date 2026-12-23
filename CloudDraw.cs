@@ -571,6 +571,9 @@ namespace WeatherSurfaces
             /// <summary>A frame without the new drawing: the rain that is carried from frame to frame ("Rain volume refresh" of the PERFORMANCE page) is not of the frame before when it is next drawn.</summary>
             internal static void Skipped() => _nearRays?.Rested();
 
+            /// <summary>For the checks (Sky.TestRainSound): what is unsound in the rain's picture as it is handed to the next frame.</summary>
+            internal static string RainSound(DeviceContext c) => _nearRays?.RainSound(c) ?? "";
+
             /// <summary>Drop all near and far GPU resources on shutdown, device change or prolonged disuse.</summary>
             internal static void Release()
             {

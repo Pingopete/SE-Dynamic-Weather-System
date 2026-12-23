@@ -21,7 +21,20 @@ OneRained PSOneRainPart(VOut i)
     return RainCell(i);
 }
 
-OneRained PSOneRainCarry(VOut i)
+// What this pass writes is read by itself in the next frame. One place that is not a number would be there for good and take in its neighbours, one place further in every frame:
+// a number times nought is nought, but no number times nought is no number, so not even a weight of nothing keeps it out. So none is ever written: there is no rain there for a frame instead.
+OneRained FallKept(OneRained o, float solid)
+{
+    [flatten] if (!all(isfinite(o.rain)) || !all(isfinite(o.at.xyz)))
+    {
+        o.rain = 0.0;
+        o.at = float4(0.0, 0.0, 0.0, solid);
+        o.flash = 0.0;
+    }
+    return o;
+}
+
+OneRained RainCarried(VOut i, out float solid)
 {
     int2 cell = int2(i.pos.xy), most = int2(oneRain.xy) - 1;
     int every = (int)oneShare.x;
@@ -33,6 +46,7 @@ OneRained PSOneRainCarry(VOut i)
         o.rain = OneFall.Load(own);
         o.at = OneFallAt.Load(own);
         o.flash = OneFallLit.Load(own);
+        solid = o.at.w;
         return o;
     }
 
@@ -40,7 +54,7 @@ OneRained PSOneRainCarry(VOut i)
     float2 uv = (cell + 0.5) * oneRain.z * oneSize.zw;
     float stretch;
     float3 dir = Line(uv, stretch);
-    float solid = CellEnd(cell, dir, uv, stretch);
+    solid = CellEnd(cell, dir, uv, stretch);
 
     // The cells worked out just now round about that end at the same thing: their mean, their least and most.
     float4 sum = 0.0, sumAt = 0.0, least = 1e9, more4 = 0.0, flash = 0.0;
@@ -67,6 +81,9 @@ OneRained PSOneRainCarry(VOut i)
         }
     }
 
+    // (One of them has to do by itself, or there is no least and most to hold the carried rain to. Until the evening of 22 December the six weights together were enough: where each was next to
+    // nothing, among leaves and grass, the carried rain was held between a thousand million and nought, and where it lies was multiplied by as much below nought. Three such frames in a row gave
+    // infinity, and from there it grew over the whole sky: a light blob without the rain in front of it, the owner's.)
     bool found = alike > 0.02;
     float4 rain = sum / max(weight, 1e-5), at = sumAt / max(weight, 1e-5);
     o.flash = flash / max(weight, 1e-5);
@@ -115,10 +132,10 @@ OneRained PSOneRainCarry(VOut i)
                 {
                     float4 room = 0.5 * (more4 - least) + 0.02 * more4 + float4(0.0, 0.0, 0.0, 0.004);
                     float4 held = clamp(old, least - room, more4 + room);
-                    float far0 = old.a > 0.002 ? held.a / old.a : 0.0;
+                    held = max(held, 0.0);
                     // (Where it lies goes with how much it hides.)
-                    oldAt.xyz = old.a > 0.002 ? oldAt.xyz * far0 : at.xyz;
-                    old = max(held, 0.0);
+                    oldAt.xyz = (old.a > 0.002 ? oldAt.xyz / old.a : at.xyz / max(rain.a, 0.002)) * held.a;
+                    old = held;
                 }
 
                 float sure = saturate(kept * 4.0);
@@ -132,4 +149,11 @@ OneRained PSOneRainCarry(VOut i)
     // Nothing to carry: this cell has just come into view, from behind something or at the window's edge. It is worked out now, out of its turn: they are few, and what stands round about, the best
     // part of a hundred pixels off with one cell in eight, was a block of another brightness along the edge of a view that turns.
     return RainCell(i);
+}
+
+OneRained PSOneRainCarry(VOut i)
+{
+    float solid;
+    OneRained o = RainCarried(i, solid);
+    return FallKept(o, solid);
 }
