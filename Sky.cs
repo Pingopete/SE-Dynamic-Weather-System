@@ -7621,6 +7621,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                                 drawing.WasBack = -forward;
                             }
 
+                            if (TestRefreshTurns > 0.5f && shot == 0)
+                                TestRefreshTimed(device, context, drawing, _testData, weatherRate);
+
                             // (TestTime: the new drawing's own passes, the lay over the world left out, timed on the card over so many frames after
                             // the picture's own, each with nothing waited for inside it. The map goes on taking photographs meanwhile, as in the game.)
                             if (TestTime > 0.5f && shot == shots - 1)
@@ -8024,7 +8027,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     }
 
                     nearSaid = (_nearRays != null ? _nearRays.Said() : "") + (CloudDraw.On ? "\n  " + CloudDraw.Said : "")
-                        + (CloudDraw.On && _drawNewMs > 0.0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the new drawing: {0:0.000} ms a frame for {1} x {2} pixels, its own passes without the lay over the world (mean of {3} frames{4})", _drawNewMs, wide, tall, Math.Max((int)TestTime, 1), TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") + _turnsSaid : "");
+                        + _refreshSaid + (CloudDraw.On && _drawNewMs > 0.0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "\n  the new drawing: {0:0.000} ms a frame for {1} x {2} pixels, its own passes without the lay over the world (mean of {3} frames{4})", _drawNewMs, wide, tall, Math.Max((int)TestTime, 1), TestHardware > 0.5f ? ", on the card" : ", on the processor standing in for the card: not the card's time") + _turnsSaid : "");
                     Release();
                 }
 
