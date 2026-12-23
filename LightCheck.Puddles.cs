@@ -578,6 +578,8 @@ namespace WeatherSurfaces
                 Rain(0, 0f);
                 deck.Settled();
                 bool[] pool = deck.Pool();
+                double tan = Math.Tan(39.0 * Math.PI / 180.0) * 9.0 / 16.0, below = 0.5 + 0.5 * Math.Tan(0.24) / tan;
+                _say("   (the rings by themselves are drawn over " + F(100.0 * below, "0") + "% of the picture)");
                 _say("== what it costs, 3840 x 2160, water over " + F(100.0 * pool.Count(p => p) / pool.Length, "0") + "% of the picture (each the middle of " + times + ", five rounds in turns)");
                 var held = new Dictionary<string, List<double>>();
                 void Note(string name, Action work)

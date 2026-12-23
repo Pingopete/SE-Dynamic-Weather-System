@@ -313,13 +313,13 @@ float4 WS_ShownSpread(float4 seen, float3 N, float3 V, float gloss, float3 posit
             float2 pixel = floor((lands.xy / max(lands.w, 1e-4) * 0.5 + 0.5) * frame_.Screen.resolution);
             float by = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
             float4 sum = 0.0;
-            [loop] for (int n = 0; n < 5; n++)
+            [loop] for (int n = 0; n < 4; n++)
             {
-                float t = (n + by) * 0.4 - 1.0;
+                float t = (n + by) * 0.5 - 1.0;
                 float3 way = reflect(-V, normalize(N + lies * (t * 1.5 * wide)));
                 way -= N * (2.0 * min(dot(N, way), 0.0));
                 float4 one = WS_ShownAt(way);
-                sum += float4(one.rgb * one.w, one.w) * (1.0 - t * t) * 0.3;
+                sum += float4(one.rgb * one.w, one.w) * (1.0 - t * t) * 0.375;
             }
             seen = float4(sum.rgb / max(sum.w, 1e-4), sum.w);
         }
