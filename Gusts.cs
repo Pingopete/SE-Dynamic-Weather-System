@@ -88,8 +88,8 @@ namespace WeatherSurfaces
 
         private static double Folded(double value) => value - Math.Floor(value / Wrap) * Wrap;
 
-        /// <summary>For the checks: the smallest gusts as they are for a camera there, with the pattern carried so far (Put) by a steady wind that has blown for so long. 0: none.</summary>
-        internal static void PutSmall(Vector3D camera, Vector3 wind, Vector3 up, double seconds, float set)
+        /// <summary>For the checks: the smallest gusts as they are for a camera there, with the pattern carried so far (Put) by a steady wind that has blown for so long. 0: none. `goes`: false where the camera is taken through the air instead.</summary>
+        internal static void PutSmall(Vector3D camera, Vector3 wind, Vector3 up, double seconds, float set, bool goes = true)
         {
             lock (Gate)
             {
@@ -102,7 +102,7 @@ namespace WeatherSurfaces
                 Vector3 along = Vector3.Normalize(wind - up * Vector3.Dot(wind, up));
                 _pocketsAt = Laid(camera, along, up);
                 _pocketsCamera = camera;
-                Carry(wind, up, (Vector3D)wind * seconds, seconds, camera, set);
+                Carry(wind, up, goes ? (Vector3D)wind * seconds : Vector3D.Zero, seconds, camera, set);
             }
         }
 
@@ -173,6 +173,27 @@ namespace WeatherSurfaces
                 _drift = drift;
                 Strength = strength;
             }
+        }
+
+        /// <summary>The whole field as it is at one moment, for what has to know later how it blew then (a drop that a gust has shaken off an edge): how far the air had gone is not enough, the smallest gusts change as they go.</summary>
+        internal struct Moment
+        {
+            internal Vector3D Gone;
+            internal float Strength;
+            internal object Small;
+        }
+
+        internal static Moment Now()
+        {
+            lock (Gate)
+                return new Moment { Gone = _drift, Strength = Strength, Small = Volatile.Read(ref _pockets) };
+        }
+
+        internal static float Then(in Moment moment, Vector3D place)
+        {
+            Vector3 p = Wrapped(place - moment.Gone, Wrap);
+            var on = moment.Small as Pockets;
+            return on != null && on.Ride > 0f ? Ride(SignalWithout(p), Pocket(on, p), on.Ride) : SignalWithout(p);
         }
 
         // Rain also samples this on the game thread. Copy the three doubles together.

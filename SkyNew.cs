@@ -50,7 +50,7 @@ namespace WeatherSurfaces
             return left.Substring(0, left.Length - 1);      // (as WithoutStruck: to the letter what it was)
         }
 
-        // Which of the sky's own shaders ask for the gust at a place. (The check of the texts looks that none is left out: SmallGustCheck.)
+        // Which of the sky's own shaders ask for the gust at a place. (Found by reading what each of them calls. The near cloud's rain, PSOneRain and its like, has its own: CloudDrawNear.NearTextFor.)
         internal static string TextFor(string entry) => entry == "PSRainMap" || entry == "PSHere" || entry == "PSRain" || entry == "PSRainDust" || entry == "PSDraw" ? GustText : NewText;
 
         private static string _wholeText;

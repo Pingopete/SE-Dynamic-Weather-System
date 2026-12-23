@@ -1285,7 +1285,8 @@ namespace WeatherSurfaces
             passed = false;
             var held = new List<IDisposable>();
             bool sizes = only == DropSizes;
-            bool gusts = only == GlassGustsOnly && folder != null || only == GlassGustsTime;
+            _glassSmall = only == GlassGustsSmall;
+            bool gusts = (only == GlassGustsOnly || _glassSmall) && folder != null || only == GlassGustsTime;
             _keepIn = sizes || gusts ? folder : null;
             if (sizes && hardware) { Wide = 3840; Tall = 2160; }
             if (gusts) { Wide = 1920; Tall = 1080; }

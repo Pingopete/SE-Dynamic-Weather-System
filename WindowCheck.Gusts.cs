@@ -17,7 +17,9 @@ namespace WeatherSurfaces
             public Vector3D At;
             public float Intensity, Amount, Level, Seen, Wind, Extra;
             public Vector3 Way = new Vector3(-0.6f, 0f, 0.8f), Ship, Air, Fall;       // which way it blows; how fast the glass goes; and the air and the rain past it, as the drops have them
+            public float Small;                     // how strong the smallest gusts are (0: as before there were any)
             private int _tick;
+            private double _clock;
             private GlassGusts.Sum _sum;
 
             private readonly Vector3 _up;
@@ -43,6 +45,8 @@ namespace WeatherSurfaces
             public void Step(float seconds, float speed)
             {
                 At -= (Vector3D)Way * (speed * seconds);
+                if (Small > 0f)
+                    Gusts.PutSmall(At, Way * speed, _up, _clock += seconds, Small, false);
                 float sheet = Math.Max(1f + Ripples * 1.6f * Gusts.At(At), 0f);
                 Seen = Math.Min(Rain * sheet, 1f);
                 if (_tick++ % 6 == 0)

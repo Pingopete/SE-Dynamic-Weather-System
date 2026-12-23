@@ -648,13 +648,37 @@ namespace WeatherSurfaces
             var wind = new Vector3(10f, 0f, 0f);
             var marker = start + (Vector3D)wind * 15.0;
             var air = new Sky.HereNew { Rising = 0.2f, GroundRain = 0.1f, Outflow = 0.1f };
-            float rain = WeatherState.RainHere, ripple = WeatherState.PrecipRipple, gusts = WeatherState.Gustiness;
+            float rain = WeatherState.RainHere, ripple = WeatherState.PrecipRipple, gusts = WeatherState.Gustiness, small = WeatherState.SmallGusts;
             Sky.HereNew previous = Sky.NewHere;
             try
             {
                 Sky.PretendNewHere(air);
                 WeatherState.Gustiness = 1f;
+                WeatherState.SmallGusts = 1f;
                 WeatherState.RainHere = WeatherState.PrecipRipple = 0f;
+                Conditions.HoldClock(100.0, 0.0);
+                Gusts.Update(wind, start);
+                var some = new Vector3D[40];
+                for (int n = 0; n < some.Length; n++)
+                    some[n] = start + new Vector3D(n * 7.3 - 140.0, n % 5, n * 3.1 - 60.0);
+                float[] before = Array.ConvertAll(some, place => Gusts.At(place));
+                Gusts.Update(wind, start + new Vector3D(90.0, 3.0, -40.0));
+                float moved = 0f, went = 0f, twoWent = 0f;
+                for (int n = 0; n < some.Length; n++)
+                    moved = Math.Max(moved, Math.Abs(Gusts.At(some[n]) - before[n]));
+                Judge(Gusts.SmallOn && moved < 0.002f, "with the smallest gusts too the field stays where it is as the camera moves (" + N(moved) + ")");
+                float[] two = Array.ConvertAll(some, place => Gusts.SignalWithout(Gusts.Wrapped(place - Gusts.Travel(out _, out _), Gusts.Wrap)));
+                Conditions.HoldClock(100.1, 1.0);
+                Gusts.Update(wind, start);
+                for (int n = 0; n < some.Length; n++)
+                {
+                    Vector3D place = some[n] + (Vector3D)wind * 0.1;
+                    went = Math.Max(went, Math.Abs(Gusts.At(place) - before[n]));
+                    twoWent = Math.Max(twoWent, Math.Abs(Gusts.SignalWithout(Gusts.Wrapped(place - Gusts.Travel(out _, out _), Gusts.Wrap)) - two[n]));
+                }
+                Judge(went < 0.15f && twoWent < 0.001f, "a tenth of a second on, all of it has gone a metre with the wind, and the smallest part has changed a little as it went (" + N(went) + ")");
+                // (The rest goes with the two larger sizes alone, which only travel.)
+                WeatherState.SmallGusts = 0f;
                 Conditions.HoldClock(100.0, 0.0);
                 Gusts.Update(wind, start);
                 float here = Gusts.At(start), there = Gusts.At(marker), strength = Gusts.Strength;
@@ -730,6 +754,7 @@ namespace WeatherSurfaces
                 WeatherState.RainHere = rain;
                 WeatherState.PrecipRipple = ripple;
                 WeatherState.Gustiness = gusts;
+                WeatherState.SmallGusts = small;
                 Sky.PretendNewHere(previous);
                 Conditions.Clear();
             }

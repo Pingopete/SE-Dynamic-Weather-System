@@ -11,6 +11,10 @@
 // many places in it, and each place is taken by chance from the brick's own count and the place's. Nothing is kept from
 // one frame to the next and nothing is moved, and there are no rows, since no two places have anything to do with each other.
 //
+// That one motion is that of the steady wind. What the gusts do to it each drop finds out for itself: it asks the one field of the gusts (Gusts.hlsli) at its own place,
+// and is moved from where the steady wind has it by what that gust has added over the last while (DropCarried). So a gust that crosses the view is seen in
+// what falls just where it is, and nowhere else. (Where there are no smallest gusts, all go with the gust at the camera, as they did before there were any.)
+//
 // How many. As many as fall near the camera cannot be drawn out to where they can still be told apart, and need not be: so
 // from a few metres out there are fewer the further off, by the square of the distance, each standing for those left out.
 // To have that without rings or swaps, every drop has a distance of its own at which it is given up, whatever way the

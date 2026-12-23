@@ -13,7 +13,8 @@ namespace WeatherSurfaces
     // -Only glass-gusts-time -Hardware: no pictures, but what a step of the drops takes through the same gust, on the card and on the processor (the card alone: card.ps1 without WS_CARD_SHARE).
     internal static unsafe partial class OverlayCheck
     {
-        private const string GlassGustsOnly = "glass-gusts", GlassGustsTime = "glass-gusts-time";
+        private const string GlassGustsOnly = "glass-gusts", GlassGustsTime = "glass-gusts-time", GlassGustsSmall = "glass-gusts-small";
+        private static bool _glassSmall;       // (-Only glass-gusts-small: both with the gusts on the glass, the first without the smallest size of them and the second with it)
 
         private static string LookAtGlassGusts(string settings, Overlay overlay, List<IDisposable> held, string folder)
         {
@@ -32,7 +33,7 @@ namespace WeatherSurfaces
             {
                 // Where in the first ten minutes the plainest gust comes: so much more lands just after so little.
                 WeatherState.GlassBursts = 1f;
-                var look = new WindowCheck.Gusty(Hard, Wind, Gusty, way, Up);
+                var look = new WindowCheck.Gusty(Hard, Wind, Gusty, way, Up) { Small = _glassSmall ? 1f : 0f };
                 int best = 0;
                 float most = 0f;
                 var lands = new List<float>();
@@ -52,7 +53,8 @@ namespace WeatherSurfaces
                 for (int go = 0; go < (folder == null ? 2 * Rounds : 2); go++)
                 {
                     int run = go & 1;
-                    WeatherState.GlassBursts = run;
+                    WeatherState.GlassBursts = _glassSmall ? 1f : run;
+                    Gusts.PutSmall(Vector3D.Zero, Vector3.Zero, Vector3.Up, 0.0, 0f);
                     var test = new Case { Falls = Hard, Wet = Hard, LandWet = 0.5f };
                     SetWeather(test);
                     MakeRecord(test);
@@ -60,7 +62,7 @@ namespace WeatherSurfaces
                     DrawScene(view);
                     _rainEye = view.Eye;
                     DropSim.Reset();
-                    var rain = new WindowCheck.Gusty(Hard, Wind, Gusty, way, Up);
+                    var rain = new WindowCheck.Gusty(Hard, Wind, Gusty, way, Up) { Small = _glassSmall ? run : 0f };
                     string into = folder == null ? null : Path.Combine(folder, run == 0 ? "today" : "new");
                     if (into != null) Directory.CreateDirectory(into);
                     var table = new StringBuilder("seconds,sheet,wind,lands\n");
@@ -125,6 +127,7 @@ namespace WeatherSurfaces
             {
                 WeatherState.GlassBursts = had;
                 Gusts.Strength = gusty;
+                Gusts.PutSmall(Vector3D.Zero, Vector3.Zero, Vector3.Up, 0.0, 0f);
                 _rainEye = null;
                 GlassGusts.Reset();
             }
