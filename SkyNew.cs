@@ -239,16 +239,36 @@ namespace WeatherSurfaces
             snow = air.Snow;
             rate = NewRains(use, over, falls.From * falls.Low, falls.Wind, falls.Clock, air.Snow) * CloudFalls.Ramp(ref air, over.Swell, falls.Depth, falls.Over) * SurvivingRain(use, ref falls);
 
-            float ripples = Gusts.Strength * Materials.Seen(use, air.Snow, m => m.CurtainRipple);
+            float ripples = Ripples(use, ref falls);
             if (ripples > 0.001f && rate > 0f)
-            {
-                float depth = air.Base - falls.Ground;
-                Vector3 landing = falls.Blown - falls.Wind * (Trails(use, Math.Max(depth, 0f), depth) * Slower(air.Snow))
-                    + falls.Way * (falls.Fallen - falls.Over - depth);
-                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)landing), 0f));
-            }
+                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)Landing(use, ref falls)), 0f));
 
             rate = Sat(rate * use.PrecipDensity);
+            return true;
+        }
+
+        // How strong the gusts' sheets are in what falls there, and from the place to where that comes down on the ground: there the gust is asked.
+        private static float Ripples(Resolved use, ref Falling falls) =>
+            Gusts.Strength * Materials.Seen(use, falls.Air.Snow, m => m.CurtainRipple);
+
+        private static Vector3 Landing(Resolved use, ref Falling falls)
+        {
+            float depth = falls.Air.Base - falls.Ground;
+            return falls.Blown - falls.Wind * (Trails(use, Math.Max(depth, 0f), depth) * Slower(falls.Air.Snow))
+                + falls.Way * (falls.Fallen - falls.Over - depth);
+        }
+
+        /// <summary>The same two for the rain sound's sides (RainSides), with which way is up. False where there is no weather to ask.</summary>
+        internal static bool SheetsAt(Vector3D place, out float ripples, out Vector3 landing, out Vector3 up)
+        {
+            Resolved use = Resolved.Now;
+            ripples = 0f;
+            landing = up = Vector3.Zero;
+            if (!FallsFrom(use, place, out Falling falls))
+                return false;
+            ripples = Ripples(use, ref falls);
+            landing = Landing(use, ref falls);
+            up = falls.Way;
             return true;
         }
 

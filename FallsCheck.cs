@@ -293,7 +293,7 @@ namespace WeatherSurfaces
         // ---- how often it flashes -----------------------------------------------------------------------------------------
 
         // A made-up scene given out round a place, with the clock held where it is put.
-        private static void Scene(int scene, Vector3 middle, float depth)
+        internal static void Scene(int scene, Vector3 middle, float depth)
         {
             Sky.TestScene = scene;
             PlanetFrame frame = Planets.MadeUp();
@@ -303,7 +303,7 @@ namespace WeatherSurfaces
             Sky.TellRainPlanet();
         }
 
-        private static Vector3 Middle => Vector3.Normalize(new Vector3(0.55f, 0.31f, 0.77f));
+        internal static Vector3 Middle => Vector3.Normalize(new Vector3(0.55f, 0.31f, 0.77f));
 
         private static void Flashes()
         {
