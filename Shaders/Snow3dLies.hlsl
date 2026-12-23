@@ -5,9 +5,11 @@
 
 cbuffer SnowLiesJob : register(b1)
 {
-    float4 l_table;         // xy = the table's first place, in steps from the frame's origin; z = its first height, in steps over the low ground; w = 1 / metres of a step up
-    float4 l_high;          // x = metres that the frame's origin lies over the low ground; y = 1 / the planet's radius there; zw = where the frame's origin is along the planet, metres, to 8192 and round: so that the unevenness stays where it is when the frame is laid anew
+    float4 l_table;         // xy = the table's first place, in steps from the frame's origin, along the table's own axes; z = its first height, in steps over the low ground; w = 1 / metres of a step up
+    float4 l_high;          // x = metres that the frame's origin lies over the low ground; y = 1 / the planet's radius there; zw = where the frame's origin is in the pattern of the unevenness, metres: so that this stays where it is when the frame is laid anew
     float4 l_much;          // x = the owner's dial; y = metres of snow on the planet's own snow, the dial in it; zw = how steep ground can be that snow lies on (ws_slopes.xy of the painted snow)
+    float4 l_ways;          // the frame's east and north, along the table's axes
+    float4 l_grain;         // and along the pattern's
     float4 l_piece[64];     // the pieces of 16 by 16 cells to be made: xy = first cell, z = slice
 };
 Texture3D<float4> SnowTable : register(t7);         // x = metres of snow, y = how whole the paint is, z = how fresh it is
@@ -57,7 +59,7 @@ float LiesOpen(float3 from)
     float holds = min(min(e_, w), min(n_, s_)) < 0.5 ? 0.0 : saturate((rsqrt(1.0 + dot(slope, slope)) - l_much.z) * l_much.w);
 
     float over = l_high.x + high + 0.5 * dot(p, p) * l_high.y;
-    float3 at = float3(p / LIES_STEP - l_table.xy, over * l_table.w - l_table.z);
+    float3 at = float3((p.x * l_ways.xy + p.y * l_ways.zw) / LIES_STEP - l_table.xy, over * l_table.w - l_table.z);
     float4 table = SnowTable.SampleLevel(SnowClamped, (at + 0.5) / float3(LIES_ACROSS, LIES_ACROSS, LIES_UP), 0);
 
     // No depth where the paint has holes, by the slope as by the thaw (GroundRecord.Seen), and less of it the steeper it is.
@@ -71,7 +73,7 @@ float LiesOpen(float3 from)
     [branch] if (depth > 0.0005)
     {
         // Nowhere does it lie quite even: some metres wide, a tenth or two.
-        float2 q = p + l_high.zw;
+        float2 q = p.x * l_grain.xy + p.y * l_grain.zw + l_high.zw;
         depth *= max(1.0 + 0.14 * SnowLumps(q / 23.0 + 7.7) + 0.10 * SnowLumps(q / 6.1 + 3.1) + (t < 2.0 ? 0.06 * SnowLumps(q / 2.2 + 5.3) : 0.0), 0.4);
 
         // Under a roof none, and it runs out just before the edge of one, not after.

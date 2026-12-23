@@ -122,7 +122,7 @@ namespace WeatherSurfaces
             float stepUp = Math.Max(0.4f * reader.Degree, 1f);
             Vector3 eye = frame.In((Vector3D)ask.Camera * ask.Far + frame.Middle);
             int x0 = (int)Math.Round(eye.X / Step) - Across / 2, y0 = (int)Math.Round(eye.Y / Step) - Across / 2, z0 = (int)Math.Round(under / stepUp) - Up / 2;
-            bool same = had != null && had.Laid == frame.Laid && had.StepUp == stepUp && had.LowRadius == ask.LowRadius, moved = !same || Math.Abs(x0 - had.FirstX) >= 2 || Math.Abs(y0 - had.FirstY) >= 2 || Math.Abs(z0 - had.FirstZ) >= 3;
+            bool same = had != null && had.Frame.Laid == frame.Laid && had.StepUp == stepUp && had.LowRadius == ask.LowRadius, moved = !same || Math.Abs(x0 - had.FirstX) >= 2 || Math.Abs(y0 - had.FirstY) >= 2 || Math.Abs(z0 - had.FirstZ) >= 3;
             if (!moved && ++_passes < 4)
                 return;
             _passes = 0;
@@ -134,7 +134,7 @@ namespace WeatherSurfaces
             }
 
             long began = Stopwatch.GetTimestamp();
-            var made = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = x0, FirstY = y0, FirstZ = z0, StepUp = stepUp, LowRadius = ask.LowRadius, Lies = _spare ?? new Vector4[Across * Across * Up] };
+            var made = new GroundRecord.DeepTable { Frame = frame, FirstX = x0, FirstY = y0, FirstZ = z0, StepUp = stepUp, LowRadius = ask.LowRadius, Lies = _spare ?? new Vector4[Across * Across * Up] };
             _spare = null;
             for (int y = 0; y < Across; y++)
                 for (int x = 0; x < Across; x++)
@@ -145,9 +145,26 @@ namespace WeatherSurfaces
 
             // Does it say anything that is to be seen, against what the map was last made by?
             GroundRecord.DeepTable said = _said;
-            bool news = said == null || said.Laid != made.Laid || said.StepUp != made.StepUp || said.LowRadius != made.LowRadius;
+            bool news = said == null || said.Frame.Planet != frame.Planet || said.StepUp != made.StepUp || said.LowRadius != made.LowRadius;
             int both = 0;
-            for (int y = 0; y < Across && !news; y++)
+            bool other = !news && said.Frame.Laid != frame.Laid;
+            for (int y = 0; y < Across && other && !news; y++)
+                for (int x = 0; x < Across && !news; x++)
+                {
+                    // (The frame has been laid anew since: at the same places of the world.)
+                    Vector3 at = said.Frame.In(frame.Out(new Vector3((x0 + x) * Step, (y0 + y) * Step, 0f)));
+                    float sx = at.X / Step - said.FirstX, sy = at.Y / Step - said.FirstY;
+                    if (sx < 0f || sy < 0f || sx > Across - 1 || sy > Across - 1)
+                        continue;
+                    both++;
+                    for (int k = Math.Max(0, said.FirstZ - z0); k < Math.Min(Up, Up + said.FirstZ - z0); k++)
+                    {
+                        float was = Between(said, sx, sy, k + z0 - said.FirstZ).W, now = made.Lies[(x + y * Across) * Up + k].W;
+                        news |= Math.Abs(now - was) > Math.Max(0.004f, 0.04f * was);
+                    }
+                }
+
+            for (int y = 0; y < Across && !other && !news; y++)
                 for (int x = 0; x < Across && !news; x++)
                 {
                     int sx = x + x0 - said.FirstX, sy = y + y0 - said.FirstY, rise = z0 - said.FirstZ;
@@ -176,15 +193,23 @@ namespace WeatherSurfaces
             TableTook = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
         }
 
-        /// <summary>What the newest table has at a place of the frame of measure, the ground there so high over the low ground: depth (no dial, no slope, no roof), cover, freshness, depth to be seen.</summary>
-        internal static Vector4 At(Vector2 place, float height)
+        /// <summary>What the newest table has at a place of a frame of measure, the ground there so high over the low ground: depth (no dial, no slope, no roof), cover, freshness, depth to be seen.</summary>
+        internal static Vector4 At(SnowFrame frame, Vector2 place, float height)
         {
             GroundRecord.DeepTable from = Volatile.Read(ref _table);
             if (from == null)
                 return Vector4.Zero;
+            Vector3 at = from.Frame.Laid == frame.Laid ? new Vector3(place, 0f) : from.Frame.In(frame.Out(new Vector3(place, 0f)));
+            return Between(from, at.X / GroundRecord.DeepTable.Step - from.FirstX, at.Y / GroundRecord.DeepTable.Step - from.FirstY, height / from.StepUp - from.FirstZ);
+        }
+
+        // (In steps from the table's first.)
+        private static Vector4 Between(GroundRecord.DeepTable from, float x, float y, float z)
+        {
             const int Across = GroundRecord.DeepTable.Across, Up = GroundRecord.DeepTable.Up;
-            float x = MathHelper.Clamp(place.X / GroundRecord.DeepTable.Step - from.FirstX, 0f, Across - 1.001f), y = MathHelper.Clamp(place.Y / GroundRecord.DeepTable.Step - from.FirstY, 0f, Across - 1.001f);
-            float z = MathHelper.Clamp(height / from.StepUp - from.FirstZ, 0f, Up - 1.001f);
+            x = MathHelper.Clamp(x, 0f, Across - 1.001f);
+            y = MathHelper.Clamp(y, 0f, Across - 1.001f);
+            z = MathHelper.Clamp(z, 0f, Up - 1.001f);
             int i = (int)x, j = (int)y, k = (int)z;
             Vector4 sum = Vector4.Zero;
             for (int c = 0; c < 8; c++)
@@ -194,7 +219,7 @@ namespace WeatherSurfaces
 
         // ---- on the drawing thread -----------------------------------------------------------------------------------
 
-        private const int JobRows = 3;
+        private const int JobRows = 5, JobPieces = 64;
         private static Texture2D _picture;
         private static UnorderedAccessView _into;
         private static ComputeShader _shader;
@@ -203,7 +228,7 @@ namespace WeatherSurfaces
         private static Buffer _numbers, _job;
         private static SamplerState _round, _clamped;
         private static GroundRecord.DeepTable _sent;
-        private static readonly Vector4[] Job = new Vector4[JobRows + 64];
+        private static readonly Vector4[] Job = new Vector4[JobRows + JobPieces];
 
         private const byte Good = 0, Stale = 1, Other = 2;                      // Stale: made anew without a word; Other: and the drawing is told
         private static readonly long[] Held = new long[Slices * Pieces * Pieces];       // which piece of the ground lies there (Key)
@@ -213,7 +238,11 @@ namespace WeatherSurfaces
         private static readonly List<SnowDeep.Touch> Touches = new List<SnowDeep.Touch>();
         private static bool _whole;
         internal static bool MadeUp;            // (outside the game only: over the made-up ground of SnowDeepStubs.cs)
-        private static int _laid, _made, _rest, _waiting;
+        private static bool _goesOn;            // the frame has been laid anew and the map was whole: all of it is made in one frame, and nobody sees a thing
+        private static SnowFrame _frame;        // the last one
+        private static Vector2 _grain, _grainEast, _grainNorth;     // where the frame's origin and its axes lie in the pattern of the unevenness, which goes on over a frame laid anew
+        private static readonly List<Vector4> Jobs = new List<Vector4>();
+        private static int _made, _rest, _waiting;
         private static float _dial;
         private static Vector4 _groundLast;
 
@@ -254,8 +283,8 @@ namespace WeatherSurfaces
             how.AddressU = how.AddressV = how.AddressW = TextureAddressMode.Clamp;
             _clamped = new SamplerState(device, how);
             Array.Clear(Held, 0, Held.Length);
-            _whole = false;
-            _laid = 0;
+            _whole = _goesOn = false;
+            _frame = null;
             _sent = null;
         }
 
@@ -270,17 +299,28 @@ namespace WeatherSurfaces
                 Make(device);
             }
 
-            if (_laid != frame.Laid)
+            if (_frame == null || _frame.Laid != frame.Laid)
             {
-                _laid = frame.Laid;
+                _goesOn = Turn(_frame, frame) && (_whole || _goesOn);
                 _whole = false;
                 Array.Clear(Held, 0, Held.Length);
                 Grids.Clear();
+                if (_goesOn)
+                    SeeGrids(frame);
             }
 
+            _frame = frame;
             GroundRecord.DeepTable table = Volatile.Read(ref _table);
-            if (table == null || table.Laid != frame.Laid || !_whole && !SnowDeepGround.Ready)
+            if (table == null || table.Frame.Planet != frame.Planet || !_whole && !SnowDeepGround.Ready)
                 return;
+            // (One of the frame before will do as long as the camera has not left the middle of it.)
+            if (table.Frame.Laid != frame.Laid)
+            {
+                Vector3 eye = table.Frame.In(frame.Camera) / GroundRecord.DeepTable.Step;
+                if (Math.Max(Math.Abs(eye.X - table.FirstX - GroundRecord.DeepTable.Across / 2), Math.Abs(eye.Y - table.FirstY - GroundRecord.DeepTable.Across / 2)) > 6f)
+                    return;
+            }
+
             SnowNumbers numbers = SnowDeep.Told(frame);
             if (MadeUp)
                 SnowDeepStubs.Drive(ref numbers);
@@ -294,13 +334,14 @@ namespace WeatherSurfaces
                 _sent = table;
             }
 
-            float radius = (float)(frame.Origin - frame.Middle).Length();
-            Job[0] = new Vector4(table.FirstX, table.FirstY, table.FirstZ, 1f / table.StepUp);
-            Vector3D from = frame.Origin - frame.Middle;
-            Job[1] = new Vector4((float)((frame.Origin - frame.Middle).Length() - table.LowRadius), 1f / radius, Along(Math.Atan2(from.Z, from.X) * -Math.Sqrt(from.X * from.X + from.Z * from.Z)), Along(Math.Asin(MathHelper.Clamp((float)(from.Y / from.Length()), -1f, 1f)) * radius));
+            double radius = (frame.Origin - frame.Middle).Length();
+            Vector3 begins = table.Frame.In(frame.Origin) / GroundRecord.DeepTable.Step, east = table.Frame.WayIn(frame.East), north = table.Frame.WayIn(frame.North);
+            Job[0] = new Vector4(table.FirstX - begins.X, table.FirstY - begins.Y, table.FirstZ, 1f / table.StepUp);
+            Job[1] = new Vector4((float)(radius - table.LowRadius), (float)(1.0 / radius), _grain.X, _grain.Y);
+            Job[3] = new Vector4(east.X, east.Y, north.X, north.Y);
+            Job[4] = new Vector4(_grainEast, _grainNorth.X, _grainNorth.Y);
             Job[2] = new Vector4(frame.Depth, OnOwn * frame.Depth, Materials.Snow.SlopeNone, 1f / Math.Max(Materials.Snow.SlopeFull - Materials.Snow.SlopeNone, 0.01f));
             context.UpdateSubresource(ref numbers, _numbers);
-            context.UpdateSubresource(Job, _job);
             ComputeShaderStage card = context.ComputeShader;
             SnowDeep.Unbind(card);
             card.Set(_shader);
@@ -313,10 +354,39 @@ namespace WeatherSurfaces
             card.SetShaderResource(7, _tableView);
             FallShadow.Bind(card);
             card.SetUnorderedAccessView(0, _into);
-            context.Dispatch(Piece / 8, Piece / 8, Due.Count);
+            for (int first = 0; first < Jobs.Count; first += JobPieces)
+            {
+                int count = Math.Min(Jobs.Count - first, JobPieces);
+                Jobs.CopyTo(first, Job, JobRows, count);
+                context.UpdateSubresource(Job, _job);
+                context.Dispatch(Piece / 8, Piece / 8, count);
+            }
+
             SnowDeep.Unbind(card);
             FallShadow.Unbind(card);
             _made += Due.Count;
+        }
+
+        // The pattern of the unevenness lies on in a frame laid after another as it lay in that; after a jump it begins by where on the planet it is. Gives whether it went on.
+        private static bool Turn(SnowFrame had, SnowFrame frame)
+        {
+            Vector3 at = had == null || had.Planet != frame.Planet ? new Vector3(1e6f) : had.In(frame.Origin);
+            bool on = Math.Abs(at.X) + Math.Abs(at.Y) < 3000f;
+            Vector2 grain = _grain + _grainEast * at.X + _grainNorth * at.Y;
+            if (on && Math.Abs(grain.X) + Math.Abs(grain.Y) < 30000f)      // (further off a number no longer tells a centimetre)
+            {
+                Vector3 east = had.WayIn(frame.East);
+                _grain = grain;
+                _grainEast = Vector2.Normalize(_grainEast * east.X + _grainNorth * east.Y);
+                _grainNorth = new Vector2(-_grainEast.Y, _grainEast.X);
+                return true;
+            }
+
+            Vector3D from = frame.Origin - frame.Middle;
+            _grain = new Vector2(Along(Math.Atan2(from.Z, from.X) * -Math.Sqrt(from.X * from.X + from.Z * from.Z)), Along(Math.Asin(MathHelper.Clamp((float)(from.Y / from.Length()), -1f, 1f)) * from.Length()));
+            _grainEast = Vector2.UnitX;
+            _grainNorth = Vector2.UnitY;
+            return on;
         }
 
         private static float Along(double metres) => (float)(metres - Math.Floor(metres / 8192.0) * 8192.0);
@@ -357,7 +427,7 @@ namespace WeatherSurfaces
             else
             {
                 _dial = frame.Depth;
-                if (_sent != null && _sent.Laid == frame.Laid)
+                if (_sent != null && _sent.Frame.Laid == frame.Laid)
                     table = _sent;
             }
 
@@ -385,7 +455,7 @@ namespace WeatherSurfaces
                     }
             }
 
-            if (Due.Count > AtOnce)
+            if (Due.Count > AtOnce && !_goesOn)
             {
                 Due.Sort((a, b) => a.Key.CompareTo(b.Key));
                 Due.RemoveRange(AtOnce, Due.Count - AtOnce);
@@ -395,6 +465,7 @@ namespace WeatherSurfaces
                     Due.Add(new KeyValuePair<float, int>(0f, _rest));
 
             _waiting = Math.Max(waiting - Due.Count, 0);
+            Jobs.Clear();
             for (int n = 0; n < Due.Count; n++)
             {
                 int k = Due[n].Value / (Pieces * Pieces), i = Due[n].Value % Pieces, j = Due[n].Value / Pieces % Pieces;
@@ -404,7 +475,7 @@ namespace WeatherSurfaces
                 Held[at] = Key(x, y);
                 State[at] = Good;
                 Grounded[at] = OnGround(numbers, x * wide, y * wide, wide);
-                Job[JobRows + n] = new Vector4(x * Piece, y * Piece, k, 0f);
+                Jobs.Add(new Vector4(x * Piece, y * Piece, k, 0f));
                 // (Not of a piece that is read from the finer slice, all of it.)
                 if (tell && (k == 0 || Math.Max(Math.Abs((x + 0.5f) * wide - frame.Eye.X), Math.Abs((y + 0.5f) * wide - frame.Eye.Y)) + 0.5f * wide > 0.9f * 0.46f * Cells * SnowDeepStubs.LiesCell(k - 1)))
                     SnowDeep.Touched(new Vector2(x * wide - t, y * wide - t), new Vector2((x + 1) * wide + t, (y + 1) * wide + t), 0, 7, true);
@@ -413,6 +484,7 @@ namespace WeatherSurfaces
             if (!_whole && _waiting == 0)
             {
                 _whole = true;
+                _goesOn = false;
                 SnowDeep.Touched(new Vector2(-1e5f), new Vector2(1e5f), 0, 7, true);
             }
 
@@ -534,12 +606,12 @@ namespace WeatherSurfaces
                 for (int n = 0; n < 5; n++)
                 {
                     var off = new Vector2(n == 1 ? 100f : n == 2 ? -100f : 0f, n == 3 ? 100f : n == 4 ? -100f : 0f);
-                    Vector4 at = At(new Vector2(frame.Eye.X, frame.Eye.Y) + off, WeatherState.GroundHigh + (Planets.Now.Sky?.MinRadius ?? table.LowRadius) - table.LowRadius);
+                    Vector4 at = At(frame, new Vector2(frame.Eye.X, frame.Eye.Y) + off, WeatherState.GroundHigh + (Planets.Now.Sky?.MinRadius ?? table.LowRadius) - table.LowRadius);
                     into.AppendLine((n == 0 ? "here" : n == 1 ? "100 m east" : n == 2 ? "100 m west" : n == 3 ? "100 m north" : "100 m south") + ", on ground as high as here: " + (100f * at.X).ToString("0.0", c) + " cm, cover " + at.Y.ToString("0.00", c)
                         + ", fresh " + at.Z.ToString("0.00", c) + ", to be seen " + (100f * at.W).ToString("0.0", c) + " cm");
                 }
 
-                into.AppendLine("the table: " + table.Changed + " times something new, laid at " + table.FirstX + " " + table.FirstY + " " + table.FirstZ + ", " + table.StepUp.ToString("0.0", c) + " m a step up; its frame " + table.Laid + " (now " + frame.Laid + ")");
+                into.AppendLine("the table: " + table.Changed + " times something new, laid at " + table.FirstX + " " + table.FirstY + " " + table.FirstZ + ", " + table.StepUp.ToString("0.0", c) + " m a step up; its frame " + table.Frame.Laid + " (now " + frame.Laid + ")");
             }
 
             into.AppendLine("pieces of the map made so far: " + _made + ", waiting " + _waiting + (_whole ? "" : ", the map is not whole yet") + "; grids that stand here: " + Grids.Count);
@@ -564,7 +636,9 @@ namespace WeatherSurfaces
             _shader = null;
             _sent = null;
             _whole = false;
-            _laid = _waiting = 0;
+            _goesOn = false;
+            _frame = null;
+            _waiting = 0;
             Volatile.Write(ref _table, null);
             Grids.Clear();
         }

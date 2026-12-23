@@ -493,7 +493,7 @@ namespace WeatherSurfaces
         {
             public const int Across = 41, Up = 16;
             public const float Step = 32f;              // metres from one place to the next: 640 m to every side
-            public int Laid;                            // of which frame of measure
+            public SnowFrame Frame;                     // by which frame of measure: read by way of it, it is good in the one laid after that too
             public int FirstX, FirstY, FirstZ;          // the first place, in steps from the frame's origin, and the first height, in steps over the low ground
             public float StepUp;                        // metres from one height to the next
             public float LowRadius;                     // what the heights are over
