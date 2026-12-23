@@ -61,11 +61,13 @@ namespace WeatherSurfaces
 
         // (The rain in the air, whole and for some of its cells a frame: what only it reads stands behind the text, or a word changed in it had the near rays' walk built again, a quarter of an hour's work.
         // Twice over: without the dust in the air and the snow blown over the ground, which are two thirds of it, and with them.)
-        private static readonly string[] _rainText = new string[2];
-        private static readonly string[] RainEntries = { "PSOneRainAll", "PSOneRainPart", "PSOneRainCarry" };
+        // (And once more with the part that goes by the height of the 3D snow: drawn with only while there is any, SnowDeepStands.cs.)
+        private static string NearStandsText => "#define SNOW_STANDS 1\n#define SMALL_GUSTS 1\n#define NEAR_RAYS 1\n" + WithoutStruck(WithoutPart(StandsText, "RAIN_WIDE"));
+        private static readonly string[] _rainText = new string[3];
+        internal static readonly string[] RainEntries = { "PSOneRainAll", "PSOneRainPart", "PSOneRainCarry" };
         private static string _rainGridText;
         private static string RainGridText => _rainGridText ?? (_rainGridText = NearText + "\n#define RAIN_GRID 1\n" + ShaderText.Get("CloudDrawRain.hlsl"));
-        private static string RainText(int drifts) => _rainText[drifts] ?? (_rainText[drifts] = NearGustText + (drifts > 0 ? "\n#define RAIN_DRIFTS 1\n" : "\n") + ShaderText.Get("CloudDrawRain.hlsl") + "\n" + ShaderText.Get("CloudDrawRainPart.hlsl"));
+        internal static string RainText(int drifts) => _rainText[drifts] ?? (_rainText[drifts] = (drifts > 1 ? NearStandsText : NearGustText) + (drifts > 0 ? "\n#define RAIN_DRIFTS 1\n" : "\n") + ShaderText.Get("CloudDrawRain.hlsl") + "\n" + ShaderText.Get("CloudDrawRainPart.hlsl"));
 
         // The most looks a near ray may have, and a place of the map's, at each step of "Cloud coarseness" (PerfPage.CloudCoarse). A lot of rays takes the card as long as its longest line, however many or
         // few there are of the rest: letting four times as much pass before a square is cut left a third of the near rays out and saved nothing that could be measured, and "Cloud detail" hardly moves the
@@ -247,7 +249,7 @@ namespace WeatherSurfaces
             private readonly Texture2D[] _partTex = new Texture2D[3], _oldTex = new Texture2D[3];
             private readonly RenderTargetView[] _partTo = new RenderTargetView[3], _oldTo = new RenderTargetView[3];
             private readonly ShaderResourceView[] _partSee = new ShaderResourceView[3], _oldSee = new ShaderResourceView[3];
-            private readonly PixelShader[] _rainBy = new PixelShader[6];     // (RainEntries, without dust and drifting snow and then with them)
+            private readonly PixelShader[] _rainBy = new PixelShader[9];     // (RainEntries, without dust and drifting snow and then with them)
             private bool _rainDrifts, _rainBlows;
             private int _rainStill = 600;                       // frames since snow last blew over the ground
             private readonly ComputeShader _rainGrid;           // how hard it rains and how it is lit, on a coarse grid before the camera (CSRainGrid): three pictures with depth, made when it first rains and kept
@@ -364,7 +366,7 @@ namespace WeatherSurfaces
 
                 _tile = Pixel(device, "PSOneTile");
                 _nextTile = Pixel(device, "PSOneTiles");
-                for (int n = 0; n < _rainBy.Length; n++)
+                for (int n = 0; n < 6; n++)
                     _rainBy[n] = Pixel(device, RainEntries[n % 3], RainText(n / 3));
                 _rainPartNumbers = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(RainPartNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudDrawNear.rainPartNumbers");
                 _rainSoft = Pixel(device, "PSOneRainSoft", DrawText(0));
@@ -856,7 +858,7 @@ namespace WeatherSurfaces
                     c.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainTo[go * 3], _rainTo[go * 3 + 1], _rainTo[go * 3 + 2]);
                     c.Rasterizer.SetViewport(0, 0, _rainWide, _rainTall);
                     for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, go == 1 ? _rainSee[n] : null);
-                    c.PixelShader.Set(go == 0 ? _rainBy[_rainDrifts ? 3 : 0] : RainWide ? _rainSoftWide : _rainSoft);
+                    c.PixelShader.Set(go == 0 ? RainShader(0) : RainWide ? _rainSoftWide : _rainSoft);
                     c.Draw(3, 0);
                 }
 
@@ -864,9 +866,20 @@ namespace WeatherSurfaces
                 RainSees(c, false);
             }
 
+            // Which shader the rain is drawn by. (The three that go by the height of the 3D snow are made the first time there is snow blown over any.)
+            private PixelShader RainShader(int which)
+            {
+                if (!_rainDrifts)
+                    return _rainBy[which];
+                if (!SnowDeepStands.Made)
+                    return _rainBy[3 + which];
+                return _rainBy[6 + which] ?? (_rainBy[6 + which] = Pixel(_deviceOf, RainEntries[which], RainText(2)));
+            }
+
             // The gusts' two noises and the grid. (Not in the places from 113 on: those are the game's surfaces', and what they hold must stay.)
             private void RainSees(DeviceContext c, bool on)
             {
+                if (SnowDeepStands.Made) SnowDeepStands.Bind(c.PixelShader, on);
                 for (int n = 0; n < 2; n++) c.PixelShader.SetShaderResource(65 + n, on ? _diceSee[n] : null);
                 for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(n == 0 ? 99 : 101 + n, on ? _gridSee[n] : null);
             }
@@ -908,13 +921,13 @@ namespace WeatherSurfaces
                 Put(c);
                 c.OutputMerger.SetRenderTargets((DepthStencilView)null, _partTo[0], _partTo[1], _partTo[2]);
                 c.Rasterizer.SetViewport(0, 0, (_rainWide + every - 1) / every, _rainTall);
-                c.PixelShader.Set(_rainBy[_rainDrifts ? 4 : 1]);
+                c.PixelShader.Set(RainShader(1));
                 c.Draw(3, 0);
                 c.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainTo[0], _rainTo[1], _rainTo[2]);
                 c.Rasterizer.SetViewport(0, 0, _rainWide, _rainTall);
                 for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, _partSee[n]);
                 for (int n = 0; n < 2; n++) c.PixelShader.SetShaderResource(104 + n, _oldSee[n]);
-                c.PixelShader.Set(_rainBy[_rainDrifts ? 5 : 2]);
+                c.PixelShader.Set(RainShader(2));
                 c.Draw(3, 0);
                 for (int n = 0; n < 2; n++) c.PixelShader.SetShaderResource(104 + n, null);
             }

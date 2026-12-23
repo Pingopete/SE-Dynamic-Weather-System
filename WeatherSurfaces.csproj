@@ -29,6 +29,8 @@
     <EmbeddedResource Include="Shaders\Snow3dPrints.hlsl" LogicalName="Snow3dPrints.hlsl" />
     <EmbeddedResource Include="Shaders\Snow3dPrintsCheck.hlsl" LogicalName="Snow3dPrintsCheck.hlsl" />
     <EmbeddedResource Include="Shaders\Snow3dSheet.hlsl" LogicalName="Snow3dSheet.hlsl" />
+    <EmbeddedResource Include="Shaders\Snow3dStands.hlsl" LogicalName="Snow3dStands.hlsl" />
+    <EmbeddedResource Include="Shaders\SnowStands.hlsli" LogicalName="SnowStands.hlsli" />
     <EmbeddedResource Include="Shaders\Snow3dStubs.hlsl" LogicalName="Snow3dStubs.hlsl" />
     <EmbeddedResource Include="Shaders\Conditions.hlsl" LogicalName="Conditions.hlsl" />
     <EmbeddedResource Include="Shaders\WorldSun.hlsli" LogicalName="WorldSun.hlsli" />

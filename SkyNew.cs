@@ -43,7 +43,10 @@ namespace WeatherSurfaces
         /// <summary>The whole text, with what only the near rays' shaders read in it (between #ifdef NEAR_RAYS and its #else or #endif).</summary>
         internal static string WholeText => _wholeText ?? (_wholeText = WithoutPart(WithoutPart(AllText, "RAIN_WIDE"), "SMALL_GUSTS"));
         // (With the part, too, that only the passes have which lay the rain by wide cells: CloudDrawNear.cs, DrawText.)
-        internal static string AllText => _allText ?? (_allText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
+        internal static string AllText => _allText ?? (_allText = WithoutPart(StandsText, "SNOW_STANDS"));
+        // (And with the part that goes by the height of the 3D snow, for the three passes and the one map that draw snow blown over it: SnowDeepStands.cs. To all others it is as if there were none.)
+        internal static string StandsText => _standsText ?? (_standsText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
+        private static string _standsText;
         // Which of the sky's own shaders ask for the gust at a place. (Found by reading what each of them calls. The rain in the air and the last lay have their own: CloudDrawNear, RainText and DrawText.)
         internal static string TextFor(string entry) => entry == "PSRainMap" || entry == "PSHere" || entry == "PSRain" || entry == "PSRainDust" || entry == "PSDraw" ? GustText : NewText;
 

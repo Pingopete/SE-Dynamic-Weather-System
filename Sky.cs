@@ -1914,6 +1914,9 @@ Rained RainWalk(VOut i, float3 dir, float solid)
 // it lies on is drawn: the last few metres of each line of sight that ends on snowy ground.
 // How high a place (from the camera) is over the ground: the real ground, as the game has it, near the camera. A great
 // height where that is not known (further off than the square of ground that is kept, or not asked about yet).
+#ifdef SNOW_STANDS
+//@SnowStands.hlsli
+#endif
 float OverLayer(float3 q, bool powder, out float loose, out float gain, out float age)
 {
     loose = gain = age = 0.0;
@@ -1934,10 +1937,31 @@ float OverLayer(float3 q, bool powder, out float loose, out float gain, out floa
     loose = surface.y;
     gain = surface.z;
     float r = length(q - planet.xyz);
+#ifdef SNOW_STANDS
+    // Near the camera, where there is snow with a shape, by the snow's own height: the survey has one height for each 12.5 metres, which is out by a metre and more between them and knows of no drift. What hangs in
+    // the air over the ground there (the powder that has blown off a crest) hangs as high over the snow.
+    float over = farOff.y > 0.5 ? OverBase(q, r) - ((nearEast.w - planet.w) + high) : r - (nearEast.w + high);
+    float share, wake, local, real = SnowStandsOver(q, share, wake, local);
+    standsWake = 0.0;
+    [branch] if (share > 0.0)
+    {
+        float hangs = 0.0;
+        [branch] if (powder)
+        {
+            float ground = NearGround.SampleLevel(Smooth, at + float2(0.0, 0.5), 0).x;
+            hangs = ground < -3000.0 ? 0.0 : max(high - ground, 0.0);
+        }
+        over = lerp(over, real - hangs, share);
+        gain += share * local;
+        standsWake = share * wake * saturate(1.0 - hangs);
+    }
+    return over;
+#else
     // (On a large planet from the camera's own height: a layer of blown snow a few metres deep was cut into steps of six to twelve centimetres.)
     [branch] if (farOff.y > 0.5)
         return OverBase(q, r) - ((nearEast.w - planet.w) + high);
     return r - (nearEast.w + high);
+#endif
 }
 
 float OverLayer(float3 q, bool powder, out float loose, out float gain)
@@ -1986,6 +2010,14 @@ float Drift(float3 q, float over, float loose, float gain, float age)
     float lifts = lift * loose;
     if (lifts <= 0.01)
         return 0.0;
+#ifdef SNOW_STANDS
+    // Off a drift's crest it streams on level and comes down behind; under it, in the lee and in a deep print, there is little.
+    [flatten] if (standsWake > 0.0 && over > 0.0)
+    {
+        lifts *= lerp(0.25, 1.0, smoothstep(0.0, 1.0, over / standsWake));
+        over = max(over - standsWake, 0.0);
+    }
+#endif
     // Keep the launch edge and upper shape. Let older billows taper below
     // the advected surface too, using the same noise without a second lookup.
     float down, depth = DriftDepth(lift, loose, age, down);
@@ -2038,6 +2070,9 @@ void DriftWalk(VOut i, float3 dir, float solid)
     float3 lighting = 0.0;
     float deepest = drifty.y * 1.55 * (1.0 + tuneB.z);
     float bottom = -3.0 - 0.5 * drifty.y * 1.55 * tuneB.z;
+#ifdef SNOW_STANDS
+    deepest += 1.0;     // (the wake of a crest: Snow3dStands.hlsl)
+#endif
 
     // It is a real layer of the air, a few metres deep, lying on the real ground, and it is walked as one: all along the
     // line of sight, and wherever the line is within the layer's depth of the ground under it there is blown snow on
@@ -3227,6 +3262,9 @@ float4 PSRainMap(VOut i) : SV_Target
         else
             lifted = 0.0;
     }
+#ifdef SNOW_STANDS
+    over -= 0.6 * standsWake;       // (the flakes stream over a crest as the haze of them does)
+#endif
 
     return float4(falling, lifted, over, billows);
 }
