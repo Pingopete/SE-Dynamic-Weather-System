@@ -9,7 +9,7 @@ namespace WeatherSurfaces
         public static float ModelMoisture = 1f;         // how much water the air holds: cloud, rain and fog
         public static float ModelRising = 1f;           // how readily air goes up over warm ground: heaps of cloud, showers
         public static float ModelLid = 1f;              // how firmly the warm air over them holds the heaps down until the day is at its warmest
-        public static float ModelInstability = 1f;      // how readily a heap grows on into a shower or a thunderstorm
+        public static float ModelInstability = 1f;      // how many of the heaps that could grow on into a thunderstorm do (CellRule.Few.cs)
         public static float ModelWind = 1f;             // the wind, at every height
         public static float ModelSpin = 1f;             // how fast the planet goes round, as the wind feels it
         public static float ModelLowsLikely = 1f;       // how many lows are born

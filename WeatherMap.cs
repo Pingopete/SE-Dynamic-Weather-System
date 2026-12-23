@@ -921,7 +921,10 @@ namespace WeatherSurfaces
         private void Step()
         {
             StepNew();
+            if (TakesAfterStep) StormsTake();
         }
+
+        internal static bool TakesAfterStep;      // (trial TryStorms, for checks that step the weather as play does)
 
         // Smooth lumps, 0 to 1.
         private static float Patch(float x, float y)

@@ -98,7 +98,7 @@ namespace WeatherSurfaces
         private float Raises(int i)
         {
             float cold = Comes[i] > 0f ? Comes[i] / AirRules.ComesBy : 0f; cold *= cold; cold = cold * cold / (1f + cold * cold);
-            return AirRules.FrontRaises * Math.Min(By.Instability, 1f) * cold * Sat(0.5f - 1.5f * Under[i]) * Damp[i] * Richer[i];
+            return AirRules.FrontRaises * Math.Min(By.Instability, 1f) * cold * Sat(0.5f - 1.5f * Under[i]) * Damp[i] * Thins[i] * Richer[i];
         }
 
         /// <summary>
@@ -141,7 +141,8 @@ namespace WeatherSurfaces
             // At low settings require stronger gusts as well as less dust.
             // Bound the cubic before scaling so a very fast wind cannot
             // silently turn a 0.07 storm setting into a full-strength wall.
-            ratio *= (0.45f + 0.55f * Sat(amount)) * (1f - 0.45f * shelter);
+            // (Only well below a half: taken all the way up to 1 there was no dust left anywhere under a half.)
+            ratio *= (0.45f + 0.55f * Ease(0.05f, 0.5f, amount)) * (1f - 0.45f * shelter);
             if (ratio <= 1f) return 0f;
             float dry = 1f - Ease(0.60f, 0.95f, rh);
             float lifted = Sat(loose * (ratio * ratio * ratio - ratio) / 12f);
@@ -154,7 +155,7 @@ namespace WeatherSurfaces
             Spread(CSteerE, _upE, windComponent: true);
             Spread(CSteerN, _upN, windComponent: true);
             Dips(); Level();
-            float D = Depth, tall = D / 5700f, perLid = 1f / Math.Max(By.Lid, 0.1f), lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
+            float D = Depth, tall = D / 5700f, perLid = By.LidHigh, lifts = 7f * (float)Math.Sqrt(Gravity / 9.81f / Math.Max(Density, 0.05f));
             Bands(cy =>
             {
                 for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++)
@@ -162,7 +163,7 @@ namespace WeatherSurfaces
                     Condition c;
                     float land = Math.Max(Region[i], 0f), cover = Cover[i], layered = Layer[i], fog = Fog[i], rises = Rises[i], high = HighCover[i], under = Under[i];
                     float east = CloudE[i], north = CloudN[i], wind = (float)Math.Sqrt(east * east + north * north), ge = GroundE[i], gn = GroundN[i], blow = (float)Math.Sqrt(ge * ge + gn * gn);
-                    float warms = AirRules.Swing * By.Heat * AirHeats[i] * (Heat[i] - 0.3f), full = Full(Ts[i]), rh = Math.Min(Damp[i] / full, 1f), fogs = Ease(0.04f, 0.3f, _fogs[i]);
+                    float warms = AirRules.Swing * By.Heat * AirHeats[i] * (Heat[i] - 0.3f), full = Full(Ts[i]), rh = Math.Min(Damp[i] * Thins[i] / full, 1f), fogs = Ease(0.04f, 0.3f, _fogs[i]);
 
                     // The air mass at the low ground's height, with nearly half of what the sun has put on the ground just now.
                     c.Air = Warm[i] + 0.45f * warms;

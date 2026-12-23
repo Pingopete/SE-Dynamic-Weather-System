@@ -26,7 +26,7 @@ namespace WeatherSurfaces
         private static readonly bool EightWide = Eight();
 
         /// <summary>The quick form runs.</summary>
-        public static bool Wide => EightWide && !Plain;
+        public static bool Wide => EightWide && !Plain && AirRules.TryPlain == 0f;
 
         private static bool Eight()
         {
@@ -102,13 +102,14 @@ namespace WeatherSurfaces
             float D = Depth, tall = D / 5700f, scale = AirRules.Scale * tall, perScale = 1f / scale, perD = 1f / D, heatBy = By.Heat, day = DayShare * AirRules.HourWarms * heatBy, per = dt / Crossing;
             float grow = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.07 * Sun.Day : 1200.0)) : 0f, sinks = moves ? 1f - (float)Math.Exp(-dt / (dayLong ? 0.06 * Sun.Day : 1200.0)) : 0f;
             float takes = per / AirRules.AirTakes, gives = per / AirRules.GivesOff, chillGone = dt / (2400f * (float)Math.Sqrt(tall)), dews = Math.Min(per * 16f, 0.5f), holds = Holds, swing = AirRules.Swing * heatBy, perFull = 1f / (AirRules.CloudFull - AirRules.CloudFrom);
-            float perLid = 1f / Math.Max(By.Lid, 0.1f), perComes = 1f / AirRules.ComesBy, raisesBy = Math.Min(By.Instability, 1f);
+            float perLid = By.LidHigh, lidWarms = By.LidWarms, keeps = AirRules.StormsKeep * Math.Min(By.Rising, 1f), perComes = 1f / AirRules.ComesBy, raisesBy = Math.Min(By.Instability, 1f), storms = By.Storms;
+            float source = AirRules.TrySource > 0f ? By.Moisture * By.Moisture * By.Moisture : 1f;
             const float room = 0.86f;
 
             V one = V.One, none = V.Zero, two = new V(2f), three = new V(3f), half = new V(0.5f), seventh = new V(1f / 7f), sixteenth = new V(0.0625f);
             V vD = new V(D), vTall = new V(tall), vScale = new V(scale), vPerScale = new V(perScale), vPerD = new V(perD), vHeatBy = new V(heatBy), vDay = new V(day), vPer = new V(per), vGrow = new V(grow), vSinks = new V(sinks);
             V vTakes = new V(takes), vGives = new V(gives), vChillGone = new V(chillGone), vDews = new V(dews), vHolds = new V(holds), vSwing = new V(swing), vPerFull = new V(perFull), vPerLid = new V(perLid), vPerComes = new V(perComes), leastRoom = new V(0.04f * D);
-            V byRising = new V(By.Rising), byInstability = new V(By.Instability), byHigh = new V(By.High), byRain = new V(By.Rain);
+            V byRising = new V(By.Rising), byInstability = new V(By.StormsWorth), byHigh = new V(By.High), byRain = new V(By.Rain);
 
             float* room1 = stackalloc float[8 * 20];
             float* hand = room1, aBreaks = room1 + 24, aRises = room1 + 32, aThick = room1 + 40, aCover = room1 + 48, aVirga = room1 + 56, aShowers = room1 + 64, aThunder = room1 + 72, aRs = room1 + 96, aHigh = room1 + 104, aFog = room1 + 112, aArid = room1 + 120, aDry = room1 + 128, aLid = room1 + 136, aDeep = room1 + 144, aPours = room1 + 152;
@@ -116,7 +117,7 @@ namespace WeatherSurfaces
 
             fixed (float* table = _full, coarseHeat = CHeat, coarseLift = CLift, coarseRain = CRain, coarseShow = CShow)
             fixed (float* warmA = Warm, dampA = Damp, chillA = Chill, warmKept = WarmKept, dampKept = DampKept, chillKept = ChillKept, warmSince = WarmSince, dampSince = DampSince, chillSince = ChillSince, heatA = Heat, mixedA = Mixed, shadeA = Shade, soilA = Soil)
-            fixed (float* airWater = AirWater, airHeats = AirHeats, answers = Answers, colder = Colder, richer = Richer, clime = Clime, mass = Mass, crags = Crags, aridA = Arid, riseE = RiseE, riseN = RiseN)
+            fixed (float* airWater = AirWater, airHeats = AirHeats, answers = Answers, colder = Colder, richer = Richer, clime = Clime, mass = Mass, crags = Crags, aridA = Arid, thinsA = Thins, riseE = RiseE, riseN = RiseN)
             fixed (float* conv0 = Conv, front0 = Front, comes0 = Comes, cloudE = CloudE, cloudN = CloudN, groundE = GroundE, groundN = GroundN, highF = HighDampF, highWarm = HighWarmF, sunLag = SunLagF, sinLon = SinLon, cosLon = CosLon)
             fixed (float* outTs = Ts, outCover = Cover, outFog = Fog, outLift = Lift, outRises = Rises, outBreaks = Breaks, outSteady = Steady, outDrizzle = Drizzle, outShowers = Showers, outThunder = Thunder, outFull = TopFull, outBase = BaseOver, outHigh = HighCover, outUnder = Under, outLayer = Layer, outSinks = Sinks)
                 for (int y = cy * 4; y < cy * 4 + 4; y++)
@@ -125,7 +126,7 @@ namespace WeatherSurfaces
                     for (int x = 0; x < W; x += 8)
                     {
                         int i = x + y * W, ci = cy * CW + (x >> 2);
-                        V t = Of(warmA + i), q = Of(dampA + i), ch = Of(chillA + i), heats = Of(airHeats + i), water = Of(airWater + i);
+                        V thins = Of(thinsA + i), t = Of(warmA + i), q = Of(dampA + i) * thins, ch = Of(chillA + i), heats = Of(airHeats + i), water = Of(airWater + i);
                         water += (one - water) * new V(0.6f) * Of(soilA + i);
 
                         // ---- the ground and the sun
@@ -156,7 +157,7 @@ namespace WeatherSurfaces
                         V before = Sat8(half - new V(1.5f) * under), line = cold * before, pushes = new V(AirRules.FrontLifts) * line;
                         V slope = (Of(cloudE + i) * Of(riseE + i) + Of(cloudN + i) * Of(riseN + i)) * new V(1f / 1.5f); slope = Vector.Max(Vector.Min(slope, one), -one);
                         V climbs = Vector.Max(slope, none);
-                        V broad = one - (one - new V(0.8f) * lift) * (one - new V(0.9f) * front) * (one - new V(0.25f) * climbs);
+                        V broad = one - (one - new V(0.8f) * lift) * (one - new V(0.9f) * front) * (one - new V(AirRules.TryClimbs) * climbs);
                         sink = If(Vector.LessThan(slope, none), sink - half * slope, sink); sink += new V(AirRules.ColdSinks) * cold * (one - before);
                         V arid = Of(aridA + i); broad *= one - new V(0.7f) * arid; sink = Vector.Max(sink, new V(0.8f) * arid);
 
@@ -170,7 +171,8 @@ namespace WeatherSurfaces
                         if (moves) { mixed += (reach - mixed) * If(Vector.GreaterThan(reach, mixed), vGrow, vSinks); Into(mixedA + i, mixed); }
 
                         // ---- rising air
-                        V stirs = new V(2.05f) * sunny / Vector.SquareRoot(sunny + new V(0.1f)) + If(warmed, new V(0.45f) * under, none), rises = stirs + new V(1.3f) * front + pushes + half * lift + half * climbs;
+                        V deepens = Vector.Min(mixed * vPerD * new V(AirRules.StirsDeep), new V(1.2f));
+                        V bySun = new V(2.05f) * sunny / Vector.SquareRoot(sunny + new V(0.1f)) * (new V(1f - AirRules.StirsLag) + new V(AirRules.StirsLag) * deepens), stirs = bySun + If(warmed, new V(0.45f) * under, none), rises = stirs + new V(1.3f) * front + pushes + half * lift + half * climbs;
                         rises = If(Vector.GreaterThan(ch, new V(0.3f)), rises / (one + new V(0.35f) * ch), rises);
                         rises = Vector.Min(rises * byRising, three);
 
@@ -183,20 +185,23 @@ namespace WeatherSurfaces
                         V cover = Sat8((top - new V(AirRules.CloudFrom)) * vPerFull); cover = cover * cover * (three - two * cover);
                         V sheet = Sat8((top - new V(AirRules.SheetFrom)) * new V(AirRules.SheetBy));
                         cover *= Vector.Max(new V(0.25f) + new V(0.75f) * act, sheet);
+                        V goesUp = cover; cover *= one - new V(AirRules.HeapsOpen) * (one - new V(0.7f) * high1) * Sat8(bySun * new V(AirRules.HeapsOpenBy));      // (between heaps that the sun stirs the sky opens, all the more the drier the air above)
                         V ge = Of(groundE + i), gn = Of(groundN + i), blow = Vector.SquareRoot(ge * ge + gn * gn);
-                        V still = Sat8((new V(4.5f) - blow) * half), lies = rs + new V(AirRules.FogNight) * still * water * (one - cover) * (one - Sat8(heat * new V(4f)));
+                        V still = Sat8((new V(AirRules.FogStill) - blow) * new V(AirRules.FogStillBy)), lies = rs + new V(AirRules.FogNight) * still * water * (one - cover) * (one - Sat8(heat * new V(4f)));
                         V fog = If(Vector.GreaterThan(lies, new V(0.92f)), Sat8((lies - new V(0.92f)) * new V(12f)) * (one - act) * still * (one - half * cover) * (one - arid), none);
 
                         // ---- what low air is worth, lifted, against the air above it
                         V above = Of(highWarm + i);
-                        V worth = (t + (ts - ground) + (new V(2.5f) + new V(AirRules.FrontFeeds) * line) * q * Of(richer + i)) - (above + new V(2.125f) * Full8(above, table, hand)) - new V(AirRules.AridLid) * arid, feeds = new V(AirRules.DryEats) + new V(AirRules.DampFeeds) * high1;
+                        V over1 = If(Vector.LessThan(warms, none), warms * new V(1f - AirRules.NightKept), warms) - ch;
+                        V worth = (t + over1 + (new V(2.5f) + new V(AirRules.FrontFeeds) * line) * q * Of(richer + i)) - (above + new V(2.125f) * Full8(above, table, hand)) - new V(AirRules.AridLid) * arid - new V(lidWarms), feeds = new V(AirRules.DryEats) + new V(AirRules.DampFeeds) * high1;
                         V breaks = If(Vector.BitwiseAnd(Vector.GreaterThan(worth, none), Vector.GreaterThan(feeds, none)), worth * feeds * byInstability / new V(AirRules.BreaksBy), none);
                         breaks = breaks / Vector.SquareRoot(one + breaks * breaks * new V(1f / 2.25f));
+                        rises = Vector.Max(rises, Sat8((breaks - new V(0.1f)) / new V(0.2f)) * new V(keeps));
 
                         // ---- rain
                         V showery = one - new V(0.7f) * Sat8(breaks * (stirs + pushes) * new V(1.2f));
                         V moist = Sat8((top - new V(0.72f)) * new V(4f)) * Sat8((high - new V(0.35f)) * new V(2.5f));
-                        V layered = Sat8(new V(2.2f) * (broad - new V(0.12f))) * Sat8((top - new V(0.7f)) * new V(4f)) * showery; cover = Vector.Max(cover, layered);
+                        V layered = Sat8(new V(2.2f) * (broad - new V(0.12f))) * Sat8((top - new V(0.7f)) * new V(4f)) * showery; cover = Vector.Max(cover, layered); goesUp = Vector.Max(goesUp, layered);
                         V virga = (one - new V(0.75f) * Sat8((baseOver / vTall - new V(800f)) * new V(1f / 1200f))) * (one - new V(0.8f) * arid);
                         V steady = Sat8(new V(AirRules.SteadyBy) * (broad - new V(AirRules.SteadyFrom))) * moist * virga * showery;
                         // (How dry the air round the cloud is, as the conditions tell it, one by one: in moist air heaps grow higher and rain from lower down. What a front raises the lid by goes with the Thunderstorms control too.)
@@ -219,7 +224,7 @@ namespace WeatherSurfaces
                                     d1 = thick1 < rains ? 1f - thick1 / rains : 0f;
                                     s1 = CellShare(0.42f * aCover[n] * aVirga[n], rainsFrom + Seen, thick1, u, strong);
                                     p1 = CellShare(0.42f * aCover[n] * aVirga[n], rains, thick1, u, strong);
-                                    t1 = CellShare(0.11f * aCover[n] * aVirga[n], 0.62f, thick1, u, strong) * CellRule.GoesOn(aBreaks[n]);
+                                    t1 = CellShare(0.11f * aCover[n] * aVirga[n], Thunders(thick1), thick1, u, strong) * CellRule.GoesOn(aBreaks[n]) * storms;
                                 }
 
                                 aShowers[n] = s1; aPours[n] = p1; aThunder[n] = t1; aDeep[n] = d1;
@@ -228,12 +233,14 @@ namespace WeatherSurfaces
                             showers = Of(aShowers); pours = Of(aPours); thunder = Of(aThunder); deep = Of(aDeep);
                         }
 
-                        V drizzle = cover * Sat8((top - new V(AirRules.DrizzleFrom)) * new V(6f)) * (one - steady) * Sat8((mixed - new V(0.6f) * baseOver) * vPerD * new V(16f)) * (one - Sat8(pours * new V(6f)));
+                        V drizzle = cover * Sat8((top - new V(AirRules.DrizzleFrom)) * new V(6f)) * (one - steady) * Sat8((mixed - new V(0.6f) * baseOver) * vPerD * new V(16f)) * (one - Sat8(pours * new V(6f))) * Sat8((cover - new V(AirRules.DrizzleClosed)) * new V(8f));
 
                         // ---- the sun through the cloud, for the next step
-                        V highCover = Sat8((high - new V(0.45f)) * new V(1f / 0.55f)); highCover = highCover * highCover * (three - two * highCover);
+                        V highCover = Sat8((high - new V(AirRules.TryHighFrom)) / new V(AirRules.TryHighFull - AirRules.TryHighFrom)); highCover = AirRules.TryHighRoot > 0f ? one - Vector.SquareRoot(one - highCover) : highCover * highCover * (three - two * highCover);
                         highCover = Vector.Min(highCover * byHigh, one);
 
+                        V slopeRain = new V(AirRules.TrySlopeRain) * Vector.Max(Of(cloudE + i) * Of(riseE + i) + Of(cloudN + i) * Of(riseN + i), none) * new V(Crossing / 4000f) * Sat8((top - new V(0.8f)) * new V(5f));
+                        if (AirRules.TrySlopeShown > 0f) { V all = Vector.Max(Sat8((slopeRain - new V(AirRules.TrySlopeShown)) * new V(1f / 1.1f)), steady); slopeRain -= new V(1.1f) * (all - steady); steady = all; }
                         Into(outTs + i, ts); Into(outCover + i, cover); Into(outFog + i, fog); Into(outLift + i, broad); Into(outRises + i, rises); Into(outBreaks + i, breaks); Into(outSteady + i, steady); Into(outDrizzle + i, drizzle); Into(outShowers + i, showers); Into(outThunder + i, thunder);
                         Into(outFull + i, top); Into(outBase + i, baseOver); Into(outHigh + i, highCover); Into(outUnder + i, under); Into(outLayer + i, layered); Into(outSinks + i, sink);
                         if (!moves) continue;
@@ -242,21 +249,21 @@ namespace WeatherSurfaces
                         Into(shadeA + i, one - new V(0.72f) * (one - (one - over * (new V(0.75f) + new V(0.25f) * broad)) * (one - new V(0.35f) * highCover)));
 
                         // ---- what that does to the air
-                        V falls = (new V(1.1f) * steady + new V(3.2f) * pours * (half + half * deep) + new V(0.12f) * drizzle) * byRain;     // (by where showers pour, as in AirModel.Step.cs)
-                        V heaps = ra * half * rises * cover * (new V(0.3f) + breaks) * vPer, upward = heaps + ra * new V(4f) * broad * broad * vPer;
+                        V falls = (new V(1.1f) * steady + new V(3.2f) * pours * (half + half * deep) + new V(0.12f) * drizzle + slopeRain) * byRain * new V(AirRules.TryRainDries);     // (by where showers pour, as in AirModel.Step.cs)
+                        V heaps = ra * half * rises * goesUp * (new V(0.3f) + breaks) * vPer, upward = heaps + ra * new V(4f) * broad * broad * vPer;
                         Add8(coarseLift + ci, upward * sixteenth, hand); Add8(coarseRain + ci, (steady + new V(1.5f) * pours) * sixteenth, hand); Add8(coarseShow + ci, pours * deep * sixteenth, hand);
-                        V lost = (q * (falls + If(Vector.GreaterThan(top, one), new V(1.5f) * (top - one), none)) + q * (one - new V(0.7f) * high1) * new V(AirRules.Dries) * (new V(0.25f) + intoAir + new V(0.8f) * sink + new V(AirRules.HighLandDries) * Vector.Max(Of(colder + i) - new V(AirRules.HighLandFrom), none))) * vPer + heaps * full * half;
-                        V can = full * vHolds, give = Vector.Min(water * (new V(0.4f) + new V(0.1f) * blow) * (new V(AirRules.GivesDark) + new V(AirRules.GivesSun) * heat) * vGives, one);
+                        V lost = (q * (falls + If(Vector.GreaterThan(top, one), new V(1.5f) * (top - one), none)) + q * (one - new V(0.7f) * high1) * new V(AirRules.Dries) * (new V(0.25f) + intoAir + new V(0.8f) * sink + new V(AirRules.HighLandDries) * Vector.Max(Of(colder + i) - new V(AirRules.HighLandFrom), none))) * vPer + heaps * full * new V(AirRules.TryVents);
+                        V can = full * vHolds, give = Vector.Min(water * (new V(0.4f) + new V(0.1f) * blow) * (new V(AirRules.GivesDark) + new V(AirRules.GivesSun) * heat) * vGives * new V(source), one);
                         V dq = If(Vector.GreaterThan(can, q), (can - q) * give, none) - If(Vector.GreaterThan(q, full), (q - full) * vDews, none) - lost; dq = If(Vector.LessThan(q + dq, new V(0.05f)), new V(0.05f) - q, dq);
                         V dt2 = (climate - t) * vTakes * (new V(0.6f) + new V(0.6f) * heats);
                         V wet3 = Vector.Min(pours * three, one);
                         V dch = (wet3 * byRain * new V(9f) * (new V(0.35f) + new V(0.65f) * (one - Vector.Min(rs, one))) - ch) * vChillGone; dch = If(Vector.LessThan(ch + dch, none), -ch, dch);
 
-                        q += dq; t += dt2; ch += dch;
+                        q += dq; t += dt2; ch += dch; q /= thins; dq /= thins;
                         if (keep) { Into(warmKept + i, t); Into(dampKept + i, q); Into(chillKept + i, ch); Into(warmSince + i, none); Into(dampSince + i, none); Into(chillSince + i, none); }
                         else { Into(warmSince + i, Of(warmSince + i) + dt2); Into(dampSince + i, Of(dampSince + i) + dq); Into(chillSince + i, Of(chillSince + i) + dch); }
                         Into(warmA + i, t); Into(dampA + i, q); Into(chillA + i, ch);
-                        V soil = Of(soilA + i); soil += (Sat8(falls) * three - soil * (new V(0.25f) + new V(0.8f) * heat)) * vPer; Into(soilA + i, Sat8(soil));
+                        V soil = Of(soilA + i); soil += (Sat8(falls / new V(AirRules.TryRainDries)) * three - soil * (new V(0.25f) + new V(0.8f) * heat)) * vPer; Into(soilA + i, Sat8(soil));
                     }
                 }
         }

@@ -11,11 +11,23 @@ namespace WeatherSurfaces
         /// daily warmth. Kept so that its slope for a radian is the push on the air in m/s2, whatever the planet's size: the
         /// same picture on a planet twice as large then has the same winds.
         /// </summary>
+        private readonly float[] _upSmooth = new float[CN]; public readonly float[] CLevel = new float[CN];
+        // (trial TryMoistBy) How ready a place is for a low that lives on rain: low air that is worth more than the air above it, and moist air up there, so that what rises goes on and is not eaten.
+        private static float Rainy(float warm, float damp, float upWarm, float upDamp) { return Sat((warm + 2.5f * damp - upWarm - 2.125f * Full(upWarm)) * 0.1f + 0.5f) * Sat((upDamp - 0.35f) * 3f); }
+
         private void Pressure()
         {
             Mean(Warm, CWarm);
             Array.Copy(CWarm, CSmooth, CN);
             Smooth(CSmooth, CW, CH, CCos, 0.07f, 2);
+            if (AirRules.TryUpWind > 0f) { Array.Copy(HighWarm, _upSmooth, CN); Smooth(_upSmooth, CW, CH, CCos, 0.07f, 2); }
+            // (trial TryLevel) Where the planet turns the air little no slope of warmth stays in the air higher up: waves even it out over all that country at once. So up there it is as warm as the country far round has made it, and not as the ground right under it.
+            Array.Copy(CSmooth, CLevel, CN);
+            if (AirRules.TryLevel > 0f)
+            {
+                Smooth(CLevel, CW, CH, CCos, AirRules.TryLevel, 2);
+                for (int i = 0; i < CN; i++) { float turned = _fC[i] * R / AirRules.TryWave; turned *= turned; CLevel[i] = CSmooth[i] + (CLevel[i] - CSmooth[i]) / (1f + turned * turned); }
+            }
 
             // The mean of each belt of latitude about the sun's axis, in thirty-six belts, eased between.
             Array.Clear(_zone, 0, _zone.Length); Array.Clear(_zoneN, 0, _zoneN.Length);
@@ -30,14 +42,15 @@ namespace WeatherSurfaces
             float globe = (float)(all / area);
             for (int k = 0; k < 38; k++) _zone[k] = _zoneN[k] > 0f ? _zone[k] / _zoneN[k] : globe;
 
+            bool released = Release();
             for (int i = 0; i < CN; i++)
             {
                 float at = (_latC[i] / (float)Math.PI + 0.5f) * 35.999f; int k = (int)at; float f = at - k;
                 float zone = _zone[k] + (_zone[k + 1] - _zone[k]) * f;
                 float warmer = CSmooth[i] - (globe + (zone - globe) * BeltShare);         // where there are belts they already stand for the warmth of their latitude
                 warmer /= (float)Math.Sqrt(1f + warmer * warmer / (AirRules.WarmMost * AirRules.WarmMost));
-                CPress[i] = _beltC[i] - AirRules.WarmLow * (warmer + Tide[i]);
-                CPressUp[i] = AirRules.WarmHigh * CSmooth[i] + 0.4f * CPress[i];
+                CPress[i] = _beltC[i] - AirRules.WarmLow * (warmer + Tide[i] + (released ? _released[i] : 0f));
+                CPressUp[i] = AirRules.WarmHigh * (AirRules.TryUpWind > 0f ? CSmooth[i] + (AirRules.TryUpSlope * _upSmooth[i] - CSmooth[i]) * AirRules.TryUpWind : CLevel[i]) + 0.4f * CPress[i];
             }
 
             Spread(CPress, PressLow);
@@ -52,8 +65,16 @@ namespace WeatherSurfaces
                     float ge = (CPressUp[r + y * CW] - CPressUp[l + y * CW]) / (2f * CStep * CCos[y]);
                     float up = y > 0 ? CPressUp[x + (y - 1) * CW] : CPressUp[turn], down = y < CH - 1 ? CPressUp[x + (y + 1) * CW] : CPressUp[turn + y * CW];
                     float gn = (up - down) / (2f * CStep);
+                    if (AirRules.TryFlatTropics > 0f)
+                    {
+                        // What part of its warmth's slope the air higher up can keep: where the planet's turning is weak it runs level at once.
+                        float edge = Belts > 0f ? (float)Math.Sin(AirRules.TryFlatTropics * Math.PI / (2.0 * Belts)) * 2f * SpinRate * By.Spin : 0f, keeps = Belts > 0f ? _fC[i] * _fC[i] * _fC[i] * _fC[i] / (_fC[i] * _fC[i] * _fC[i] * _fC[i] + edge * edge * edge * edge) : 1f;
+                        float te = (CSmooth[r + y * CW] - CSmooth[l + y * CW]) / (2f * CStep * CCos[y]), tu = y > 0 ? CSmooth[x + (y - 1) * CW] : CSmooth[turn], td = y < CH - 1 ? CSmooth[x + (y + 1) * CW] : CSmooth[turn + y * CW], tn = (tu - td) / (2f * CStep);
+                        ge -= AirRules.WarmHigh * te * (1f - keeps); gn -= AirRules.WarmHigh * tn * (1f - keeps);
+                    }
                     Balance(-ge, -gn, _fC[i], AirRules.RubUpper, AirRules.RubUpperMore, out float ve, out float vn);
-                    float soft = By.Wind / (float)Math.Sqrt(1f + (ve * ve + vn * vn) / (40f * 40f));
+                    // (Bounded with the control in it: multiplied after, Wind at 3 let it blow at 120 m/s up there and tore every tower over.)
+                    float soft = By.Wind / (float)Math.Sqrt(1f + By.Wind * By.Wind * (ve * ve + vn * vn) / (40f * 40f));
                     CSteerE[i] = ve * soft; CSteerN[i] = vn * soft;
                     // The upper air itself goes only along the lines of pressure: what flows across them up there sinks and comes back below.
                     float g = (float)Math.Sqrt(ge * ge + gn * gn), s = (float)Math.Sqrt(ve * ve + vn * vn), rub = AirRules.RubUpper + AirRules.RubUpperMore * s, across = rub / (rub * rub + _fC[i] * _fC[i] + 1e-12f);
@@ -213,6 +234,8 @@ namespace WeatherSurfaces
 
         private static readonly float[] RingCos = { 1f, 0.7071068f, 0f, -0.7071068f, -1f, -0.7071068f, 0f, 0.7071068f }, RingSin = { 0f, 0.7071068f, 1f, 0.7071068f, 0f, -0.7071068f, -1f, -0.7071068f };
 
+        private float RainyAt(Vector3 at, float warm, float damp) { Place(at, CW, CH, out float x, out float y); return Rainy(warm, damp, At(HighWarm, CW, CH, x, y), At(HighDamp, CW, CH, x, y)); }
+
         private void LiveLows()
         {
             int keep = 0;
@@ -236,7 +259,7 @@ namespace WeatherSurfaces
                     }
                     sum1 += (float)Math.Sqrt(a * a + b * b) * 0.25f / 3f;
                 }
-                float contrast = sum1 / 4f, moist = Sat((warm - 20f) / 8f) * Sat((damp - 8f) / 5f), hot = Sat((heat - 0.25f) / 0.35f);
+                float contrast = sum1 / 4f, moist = AirRules.TryMoistBy > 0f ? RainyAt(low.At, warm, damp) : Sat((warm - 20f) / 8f) * Sat((damp - 8f) / 5f), hot = Sat((heat - 0.25f) / 0.35f);
                 float fed = low.Contrast * Math.Min(contrast, 1.6f) + low.Moist * 1.3f * moist + low.Heat * 0.9f * hot;
                 // Its own air is wound up and mixed as it turns: after some three turns there is little left in it to feed on.
                 float used = low.Turns / AirRules.LowMixes; fed *= (float)Math.Exp(-used * used);
@@ -247,6 +270,17 @@ namespace WeatherSurfaces
                 low.Grown = Math.Min(low.Grown, 1f);
 
                 Vector3 go = WindAt(CSteerE, CSteerN, low.At) * AirRules.Steer;
+                if (AirRules.TryLowSteer > 0f && low.Moist > 0f)
+                {
+                    // One that lives on rain in warm wet air has no wind higher up to lean on: it goes with the low wind round it (its own wind cancels round the ring).
+                    Vector3 by = Vector3.Zero;
+                    for (int k = 0; k < 8; k++)
+                    {
+                        Vector3 p = Vector3.Normalize(low.At + (east * RingCos[k] + north * RingSin[k]) * size * 2.5f); Place(p, W, H, out float px, out float py); Axes(p, out Vector3 pe, out Vector3 pn);
+                        by += (pe * At(CarryE, W, H, px, py) + pn * At(CarryN, W, H, px, py)) / 8f;
+                    }
+                    by -= low.At * Vector3.Dot(by, low.At); go += (by - go) * AirRules.TryLowSteer * low.Moist;
+                }
                 go *= 1f / (float)Math.Sqrt(1f + go.LengthSquared() / (14f * 14f));
                 float lat = Vector3.Dot(low.At, Sun.Axis); Vector3 poleward = Sun.Axis * Math.Sign(lat); poleward -= low.At * Vector3.Dot(poleward, low.At);
                 go += poleward * (AirRules.LowDrift * low.Grown * BeltShare * (1f - Ease(0.7f, 0.9f, Math.Abs(lat))));
@@ -281,9 +315,9 @@ namespace WeatherSurfaces
                     float front = Math.Min(contrast * contrast, 4f) * spins;
                     // Down the far side of high ground: the wind higher up goes down the slope at so many m/s.
                     float lee = Sat(-(CSteerE[i] * _cRiseE[i] + CSteerN[i] * _cRiseN[i]) / 1.2f) * Sat(contrast * 1.5f) * spins;
-                    float moist = Sat((CWarm[i] - 21f) / 7f) * Sat((CDamp[i] - 9f) / 5f) * Sat((sinLat - 0.05f) / 0.12f);
+                    float moist = (AirRules.TryMoistBy > 0f ? Rainy(CWarm[i], CDamp[i], HighWarm[i], HighDamp[i]) : Sat((CWarm[i] - 21f) / 7f) * Sat((CDamp[i] - 9f) / 5f)) * Sat((sinLat - 0.05f) / 0.12f);
                     float hot = Sat((CHeat[i] - 0.4f) / 0.3f) * Sat((CWarm[i] - 18f) / 10f);
-                    float rate = front + 0.8f * lee + 0.5f * moist + 0.3f * hot;
+                    float rate = front + 0.8f * lee + AirRules.TryMoistBorn * moist + 0.3f * hot;
                     if (rate > 0f)
                     {
                         Vector3 n = CWay(x, y);
@@ -293,7 +327,7 @@ namespace WeatherSurfaces
                             if (d2 < 36f) rate *= Sat((d2 - 5f) / 20f);
                         }
                     }
-                    CRate[i] = rate; _kindA[i] = front + 0.8f * lee; _kindB[i] = 0.5f * moist; _kindC[i] = 0.3f * hot;
+                    CRate[i] = rate; _kindA[i] = front + 0.8f * lee; _kindB[i] = AirRules.TryMoistBorn * moist; _kindC[i] = 0.3f * hot;
                     sum += rate * CCos[y] * CStep * CStep;
                 }
             double want = Draw(), where = Draw(); ReadyFor = sum;
@@ -309,8 +343,8 @@ namespace WeatherSurfaces
                     float all = _kindA[i] + _kindB[i] + _kindC[i] + 1e-6f, a = _kindA[i] / all, b = _kindB[i] / all, c = _kindC[i] / all;
                     float f = Vector3.Dot(at, _spin);
                     var low = new Low { At = at, Born = at, Contrast = a, Moist = b, Heat = c, Grown = 0.2f };
-                    low.Size = MathHelper.Clamp(AirRules.LowSize * (float)Math.Exp(AirRules.LowSpread * Bell()) * (a + 0.6f * b + 0.8f * c), 0.02f, 0.16f);
-                    low.Want = MathHelper.Clamp(AirRules.LowWind * (float)Math.Exp(AirRules.LowWindSpread * Bell()) * (a + 1.35f * b + 0.5f * c), 4f, 34f);
+                    low.Size = MathHelper.Clamp(AirRules.LowSize * (float)Math.Exp(AirRules.LowSpread * Bell()) * (a + AirRules.TryMoistSize * b + 0.8f * c), 0.02f * AirRules.TryRoom, 0.16f * AirRules.TryRoom);
+                    low.Want = MathHelper.Clamp(AirRules.LowWind * (float)Math.Exp(AirRules.LowWindSpread * Bell()) * (a + AirRules.TryMoistWind * b + 0.5f * c), 4f, 34f);
                     low.Way = Math.Abs(f) > 1e-7f ? Math.Sign(f) : Draw() < 0.5 ? -1f : 1f;
                     Lows[LowCount++] = low; BornSoFar++;
                     return;

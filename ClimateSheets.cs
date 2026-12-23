@@ -296,6 +296,7 @@ namespace WeatherSurfaces
 
         private static void Words()
         {
+            Sky.TestScene = 1f;     // (these are made-up scenes, and every cell of them that can be a storm is one: CellRule.StormsOf)
             Compass();
             Sorting();
 

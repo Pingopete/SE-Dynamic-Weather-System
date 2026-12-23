@@ -143,17 +143,21 @@ namespace WeatherSurfaces
             Judge(worst < 0.03f, "upper wind across the two poles, worst error " + N(worst) + " m/s");
 
             bool bounded = true;
+            float under = 0f;
             foreach (float climb in new[] { 0.05f, 0.4f, 1f })
             {
-                float previous = 0f;
+                // (In a gentle wind it leans by so much of the shear as lies between its own base and top: a quarter for the lowest, all of it for a full tower, and as many times as far as the shear is stronger.)
+                float previous = 0f, share = CellRule.CloudLean(wind * 0.025f, 1f, climb).Length() / (wind.Length() * 0.025f * 0.35f / 12f);
+                bounded &= share > under && share >= 0.249f && share < 1.001f && (climb < 1f || share > 0.999f);
+                under = share;
                 for (int i = 0; i <= 600; i++)
                 {
                     Vector3 shear = wind * (i / 40f);
                     Vector3 lean = CellRule.CloudLean(shear, 1f, climb);
                     float slope = lean.Length();
-                    bounded &= slope >= previous && slope <= (climb < 0.08f ? 0.38f : 0.68f)
+                    bounded &= slope >= previous && slope <= (climb < 0.08f ? 0.22f : 0.45f)
                         && Vector3.Dot(lean, shear) >= 0f && Vector3.Cross(lean, shear).Length() < 0.0001f;
-                    if (i <= 12) bounded &= lean == shear * (0.35f / 12f);
+                    if (i <= 9) bounded &= (lean - shear * (share * 0.35f / 12f)).Length() < 1e-5f;
                     previous = slope;
                 }
             }
