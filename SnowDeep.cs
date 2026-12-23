@@ -457,6 +457,7 @@ namespace WeatherSurfaces
                 if (!ReferenceEquals(device, _device) || into == null || depth == null)
                     return;
                 DeviceContext context = device.ImmediateContext;
+                SnowDeepGround.Hold(context, frame);     // (before the sheet covers the ground)
                 GpuTime.Open(context);
                 SnowDeepDraw.Sheet(device, context, frame, into, depth);
                 GpuTime.Close(context, "3D snow: the sheet");
