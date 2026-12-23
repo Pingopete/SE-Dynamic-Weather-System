@@ -272,7 +272,7 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 | Bounce and sky light | a quarter | 0.13 to 0.50; over grass 0.36 to 0.50; nothing where too few pixels fit together, or where nearly all is sky | a trace of grain on fine bumps, and grass in shade a little softer, seen only enlarged |
 | Bounce light updates | every 2nd, 4th, 8th | 0.20, 0.30, 0.35; in the game 0.28, 0.41, 0.48 (e) | the light follows a changing sky up to 8 frames late |
 | Rain volume refresh | every 2nd, 3rd, 4th, 6th, 8th | 0.08, 0.14, 0.18, 0.19, 0.19 in heavy rain; 0.15 to 0.28 in heavy snow; 0.01 to 0.03 with a shower far off; nothing without | a slight unrest where rain meets the ground while you move |
-| Rain volume detail | three quarters, half, three eighths | 0.05, 0.18, 0.20 in heavy rain; none, 0.03, 0.04 with a shower before you; while snow blows over the ground every step is as the first | the edges of railings and hills in rain a little less clean |
+| Rain volume detail | three quarters, half, three eighths | 0.05, 0.18, 0.20 in heavy rain; none, 0.03, 0.04 with a shower before you; while snow blows over the ground every step is as the first | small dark marks along the horizon and beside posts in rain, a shower's edge a little softer |
 | Rain volume depth | fine, medium, coarse | none, 0.03, 0.10 in heavy rain or snow; 0.02 to 0.04 with a shower far off | sheets of a curtain far off a shade lighter or darker in places, seen only side by side |
 | Air and haze | every 2nd, 3rd, 4th | 0.6, 0.8 (e), 1.2 (1.64 to 0.41 of the air grid's own time) | shafts beside moving ships come up to 0.1 s late |
 | Wetness and rain shelter | every 2nd, 4th | 0.30, 0.45 (0.37 on the move) | thin lines along wet edges while moving |
@@ -326,7 +326,10 @@ places. The quickest of twenty, old and new in the same run, RTX 5080:
 | Under the deck at 600 m | 0.44 | 0.11 | 0.08 |
 
 Over ten moving pictures at 3840 x 2160 the new one is within two levels of
-256 of the old, before a front within eight (0.11 on the mean).
+256 of the old, before a front within eight (0.11 on the mean). Measured a
+second time, in other views: 1.55 to 0.38 and 0.16 in heavy rain, 1.49 to 0.38
+and 0.16 in heavy snow, 1.26 to 0.37 and 0.13 at night. In fair weather and
+from high up the grid costs 0.02 to 0.03 more than there was before.
 
 The lower steps keep pictures on the card. At 3840 x 2160, counted from the
 code: air and haze 177 MB, bounce and sky light at a quarter 27, wetness 66,
