@@ -1147,6 +1147,7 @@ static class StoreCheck
             string[] lines, back;
             string shown = WeatherMap.TestShown(), cells = WeatherMap.TestCells(place, out lines);
             double world = WeatherMap.TestWorld;
+            Condition[][] atSave = WeatherMap.TestShownCells();
             Say("         at the save it is shown at " + shown);
             Say("         round the stormiest place there are " + cells);
             Save(session, "1");
@@ -1186,7 +1187,7 @@ static class StoreCheck
                 Expect(times + "it goes on from it", goesOn && said != null);
                 if (said != null) Say("         log: " + said.Substring(said.IndexOf("Weather model", StringComparison.Ordinal)).Trim() + " (On the game's thread it is read out of the file in " + read.ToString("0", c) + " ms; it is there to be seen after " + took.ToString("0", c) + ".)");
                 Expect("   what is shown is the same to the bit: the clock, and the conditions of the steps on either side of it", again == shown);
-                if (again != shown) Say("         it is shown at " + again);
+                if (again != shown) Say("         it is shown at " + again + "; what is apart: " + WeatherMap.TestApart(atSave));
                 Expect("   there are the same cells round that place, each of them to the bit (" + cellsBack + ")", cellsBack == cells);
                 if (visit == 1) Two("the cells there that rain hardest:", lines, back, 4);
                 WeatherMap.TestPassTo(after);
@@ -1203,6 +1204,48 @@ static class StoreCheck
             Come(folder, "New weather", out session);
             WorldAt(world);
             Expect("loaded over the running world from the game's own menu: it stands as in the save, and not as it had come to stand", WeatherMap.TestCome() && WeatherMap.TestShown() == shown && WeatherMap.TestCells(place, out back) == cells && Same(File.ReadAllBytes(Ours(folder)), file));
+
+            // The same world saved by a build that did not keep the high sheet's past (before 22 December 2026): nothing is lost but that, and the next save has it.
+            string earlier = World("Saved before");
+            WeatherMap.TestWithoutHigh = true;
+            Come(earlier, "Saved before", out session);
+            WorldAt(world);
+            WeatherMap.TestLeave();
+            Load(folder, "New weather", 1.0);
+            WorldStore.Update();
+            WorldAt(world);
+            WeatherMap.TestCome();
+            CopyOf(MySession.Static, "2", "Saved before").Save(null, null, null);
+            WeatherMap.TestWithoutHigh = false;
+            byte[] less = FileOf(Ours(earlier)).Sections.First(one => one.Name == Air(earlier)).Unpacked(out why);
+            WorldFile.Section small = FileOf(Ours(earlier)).Sections.First(one => one.Name == Air(earlier));
+            Leave();
+            WeatherMap.TestLeave();
+            int asideWas = Aside();
+            Come(earlier, "Saved before", out session);
+            WorldAt(world);
+            Expect("saved without the high sheet's past, as builds before it did: it goes on from it, the clock and the cells the same, and nothing is set aside", WeatherMap.TestCome() && WeatherMap.TestShown().StartsWith(shown.Substring(0, shown.IndexOf(" between"))) && WeatherMap.TestCells(place, out back) == cells && Aside() == asideWas);
+            Say("         what is apart: " + WeatherMap.TestApart(atSave));
+            Say("         the high sheet's past is " + (plain.Length - less.Length) + " bytes of the " + plain.Length + ", and packed " + (section.Bytes.Length - small.Bytes.Length) + " of " + section.Bytes.Length);
+            Expect("   and what was saved without it is the beginning of what is saved with it, so that a build from before it reads that one as it reads its own", less.SequenceEqual(plain.Take(less.Length)));
+            WeatherMap.TestPassTo(after);
+            Expect("   40 steps on the model stands where it stood without the break", WeatherMap.TestState() == later);
+
+            // The high sheet's past alone is no good: it is done without, and the weather is not lost for it.
+            var spoilt = new Dictionary<string, byte[]> { { "cut short", plain.Take(plain.Length - 1000).ToArray() }, { "with numbers in it that are none", plain.Take(less.Length + 1000).Concat(Enumerable.Repeat((byte)255, plain.Length - less.Length - 1000)).ToArray() } };
+            foreach (var one in spoilt)
+            {
+                Leave();
+                WeatherMap.TestLeave();
+                Logged();
+                string torn = World("High sheet " + one.Key);
+                WorldFile hurt = FileOf(Ours(folder));
+                hurt.Sections[hurt.Sections.FindIndex(part => part.Name == section.Name)] = WorldFile.Section.Of(section.Name, section.Version, one.Value);
+                File.WriteAllBytes(Ours(torn), hurt.ToBytes());
+                Come(torn, "High sheet " + one.Key, out session);
+                WorldAt(world);
+                Expect("the high sheet's past " + one.Key + ": the weather goes on from the save without it, the clock and the cells the same, with one line in the log", WeatherMap.TestCome() && WeatherMap.TestShown().StartsWith(shown.Substring(0, shown.IndexOf(" between"))) && WeatherMap.TestCells(place, out back) == cells && Aside() == asideWas && Times(Logged(), "how far the high sheet had come") == 1);
+            }
 
             // Saved as another world, the moment it has been loaded.
             Leave();
@@ -1298,6 +1341,34 @@ static class StoreCheck
             Leave();
             WeatherMap.TestLeave();
 
+            // On a small planet the steps are short, and when a fast clock is slowed there are more of them ahead than are kept to be shown: one that was given out is left out again.
+            // It is not to come back with the save, or what is shown would stand between two other steps than it did.
+            float size = Sky.TestRadius, hills = Sky.TestMountains;
+            Sky.TestRadius = 9500f;
+            Sky.TestMountains = 1100f;
+            Come(World("Small planet"), "Small planet", out session);
+            WorldAt(5000.0);
+            WeatherMap.TestCome();
+            int stood9 = 0;
+            for (int time = 0; time < 8; time++)
+            {
+                WeatherState.SkySpeed = 240f;
+                WeatherMap.TestPass(4.0 + 0.07 * time);
+                WeatherState.SkySpeed = time % 3;
+                WeatherMap.TestPass(1.0 + 0.4 * (time % 7));
+                shown = WeatherMap.TestShown();
+                WeatherMap.TestLeave();
+                WorldAt(WeatherMap.TestWorld);
+                AnotherInHand();
+                if (WeatherMap.TestCome() && WeatherMap.TestShown() == shown) stood9++;
+            }
+            Expect("on a planet of 9.5 km, the clock slowed from 240 to 0, 1 and 2 and the planet left: it is seen as it was (" + stood9 + " times of 8)", stood9 == 8);
+            Leave();
+            WeatherMap.TestLeave();
+            Sky.TestRadius = size;
+            Sky.TestMountains = hills;
+            WeatherState.SkySpeed = 240f;
+
             // Each world has its own.
             string other = World("Another world");
             Come(other, "Another world", out session);
@@ -1348,7 +1419,7 @@ static class StoreCheck
         var bad = new Dictionary<string, byte[]>
         {
             { "damaged", flipped }, { "cut short", good.Take(good.Length / 3).ToArray() }, { "its part cut short", with(section.Version, plain.Take(plain.Length / 2).ToArray()) },
-            { "of a newer build", with(section.Version + 1, plain) }, { "of an older layout", with(section.Version - 1, plain) }, { "of a planet two metres larger", good }
+            { "of a newer build", with(section.Version + 1, plain) }, { "of an older layout", with(0, plain) }, { "of a planet two metres larger", good }
         };
         foreach (KeyValuePair<string, byte[]> one in bad)
         {

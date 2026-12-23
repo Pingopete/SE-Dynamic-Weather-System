@@ -427,9 +427,9 @@ namespace WeatherSurfaces
                     cells[at].HighDeep = Math.Max(cells[at].Top - cells[at].HighBase, 0f);
 
             // (And the height at which the ground freezes: the model knows how warm the ground is where it lies as high as the land round about.)
-            float degree = Conditions.FreezeHeight(1f, Math.Max(_air.Depth, 1f));
+            float degree = Conditions.FreezeHeight(1f, Math.Max(air.Depth, 1f));
             for (int at = 0; at < FN; at++)
-                into.Frost[at] = Math.Max(_air.Region[at], 0f) + _air.Ts[at] * degree;
+                into.Frost[at] = Math.Max(air.Region[at], 0f) + air.Ts[at] * degree;
             Conditions.Even(into.Frost);
             into.FrostKnown = true;
         }
@@ -437,9 +437,7 @@ namespace WeatherSurfaces
         // Only the visible high sheet has inertia. Keep this per planet and out of
         // AirModel, so heating, rainfall, saved state and the owner's look controls
         // all retain their own timing. Existing interpolation runs between updates.
-        private Vector3[] _cirrus;
-        private double _cirrusTime = double.NaN;
-
+        // (What it goes by is kept with the world all the same: WeatherMap.KeepHigh.cs.)
         internal static void AdvanceCirrus(Condition[] cells, Vector3[] history, double elapsed)
         {
             // At the ordinary rate a sustained change reaches 63% in two and a
@@ -479,9 +477,7 @@ namespace WeatherSurfaces
                 return;
             _handedUse = Resolved.Now;
             FillNew(into);
-            if (_cirrus == null) _cirrus = new Vector3[FN];
-            AdvanceCirrus(into.Cells, _cirrus, _set || !double.IsNaN(_shownFrom) ? double.NaN : _clock - _cirrusTime);
-            _cirrusTime = _clock;
+            EaseHigh(into.Cells, _set);
             OldFields(into.Cells);
             _toldClock = _clock;
             into.InOrder();

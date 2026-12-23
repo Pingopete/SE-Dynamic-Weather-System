@@ -364,7 +364,7 @@ namespace WeatherSurfaces
 
                 // The weather that is shown is this one from now on.
                 _air = t.Air;
-            _cirrusTime = double.NaN; // A moved weather control has its own transition.
+                _cirrusTime = double.NaN; // A moved weather control has its own transition.
                 _sky = t.Air.Sun;
                 _air.Threads = 1;
                 for (int at = 0; at < FN; at++)
@@ -382,6 +382,7 @@ namespace WeatherSurfaces
                     _shelf.Add(t.From);
                     _taken.Clear();
                     _taken.AddRange(t.Taken);
+                    _highs.Clear();         // (the run's steps told the high sheet as the model has it)
                     _showsFirst = double.PositiveInfinity;
                 }
 
@@ -446,6 +447,11 @@ namespace WeatherSurfaces
             mixed.Depth = one.Depth * keep + other.Depth * share;
             mixed.Floor = Math.Min(one.Floor, other.Floor);
             mixed.Ceiling = Math.Max(one.Ceiling, other.Ceiling);
+            mixed.MaxSheet = Math.Max(one.MaxSheet, other.MaxSheet);
+            // (And the height at which the ground freezes: what lies on the ground goes by it, in a glide as well.)
+            for (int at = 0; at < FN; at++)
+                mixed.Frost[at] = one.Frost[at] * keep + other.Frost[at] * share;
+            mixed.FrostKnown = one.FrostKnown && other.FrostKnown;
             mixed.Broken = mixed.Held = 0;
             mixed.FirstBroken = string.Empty;
             mixed.Packed();
