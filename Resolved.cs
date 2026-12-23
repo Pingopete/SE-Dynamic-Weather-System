@@ -515,7 +515,7 @@ namespace WeatherSurfaces
             VisorShake, VisorFringe, VisorGrime, VisorGlare, VisorBreathSpread, VisorFrost, VisorFrostGrain, VisorFrostBuild, VisorFrostFade, WetShineFar, PuddleSize, PuddleCover, WetSheen, SkyMirrorDull, Puddles, PuddleEdge, PuddleMargin, WindRipples, PuddleRipples, WetKeeps, EdgeDrips, Splashes, SplashSize, SplashBright, SplashOpacity, SplashFacing, SplashHaze, SplashHazeHeight, SplashHazeBright, SplashHazeRain, SplashHazeGusts, SplashOpacityVary, SplashSizeVary, SplashGusts, SkyLight,
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, LatticeStrength, LatticeFloor, LatticeWork, LatticeLand, OvercastFlat, SunOnWorld, SkyShade, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
             RainVisorBend, RainVisorAmount, RainGlint, RainLee, Lightning, LightningColour, LightningGround, LightningReach, LightningLength, LightningAcross,
-            LightningBolts, LightningLight, LightningFar, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, LocalRainVolume, InteriorRainVolume, RainSoundDirection, WindVolume, SnowVolume, SnowSparkle, SunGlare,
+            LightningBolts, LightningLight, LightningFar, WindHighGround, ThunderCrack, ThunderPeals, ThunderWidth, ThunderVolume, AirStepsFar, RainVolume, LocalRainVolume, InteriorRainVolume, InteriorRainGusts, RainSoundDirection, WindVolume, SnowVolume, SnowSparkle, SunGlare,
             SunBrightness, SunSpread, SunRays, SilverLining, SilverSpread, SnowDriftFlakes, SnowDriftFall, SnowDriftLife, SnowDriftGrowth, SnowDriftFollow, SnowFlakeBright, HorizonPlumeKm, PlumeSize, PlumeTail, PlumeHeightOffset, LocalShadowRange, CloudInterior,
             Gustiness, SmallGusts, GrassBend, SkySpeed, WeatherDepth, WxCellSize, WxCellLife, WxCloudSolid, WxHighSolid, WxCloudBright, WxUnderlight, SkySteps, CloudGroundShadow, MoonShadowStrength, MoonShadowSharpness, LightningShadows, CloudRays,
             AirBright, AirMist, AirDepth, AirHorizon, AirMistHeight, AirMistSharp, AirMistContrast, AirMistPatchy, OutlineSoftness, OutlineSharpness,
@@ -545,6 +545,7 @@ namespace WeatherSurfaces
         // Light in cloud, off ground and walls, in the shade and in haze (the LIGHTING page's finer rows; each 1 as built in).
         public float CloudScatter, CloudScatterDepth, CloudGlow, CloudNight, BounceLight, BounceColour, ShadeColour, CornerShade, HazeGlow;
         public float FlatFarCloud;
+        public bool InteriorRainRoom;
         public bool SkyFillLooks;
         public bool CloudDrawNew;
         public int DrawShow, ShowBorders;

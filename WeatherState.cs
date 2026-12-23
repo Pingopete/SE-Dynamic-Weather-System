@@ -188,6 +188,8 @@ namespace WeatherSurfaces
         public static float RainVolume = 0.6368f;      // light and heavy rain around the camera
         public static float LocalRainVolume = 0.6f;   // drops reaching the character
         public static float InteriorRainVolume = 1f;  // the same rain heard from under cover, times the above
+        public static float InteriorRainGusts = 1f;   // how much it swells and sinks with the gusts at the character, the smallest of them above all (0 = even)
+        public static bool InteriorRainRoom = true;   // it has the echo of a large room in it; off: the same rain without
         public static float RainSoundDirection = 1f;  // how far a passing sheet of rain is heard from its own side (0 = as recorded)
         public static float WindVolume = 0.6f;      // how loud the wind is (0 = no wind sound)
 

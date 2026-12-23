@@ -509,6 +509,8 @@ namespace WeatherSurfaces
             Number("rainVolume", nameof(WeatherState.RainVolume), () => WeatherState.RainVolume, v => WeatherState.RainVolume = v, 0.6368f, 0f, 2f).Slider(MenuPage.Player, "Rain sound", 0f, 2f, 2);
             Number("localRainVolume", nameof(WeatherState.LocalRainVolume), () => WeatherState.LocalRainVolume, v => WeatherState.LocalRainVolume = v, 0.6f, 0f, 2f).Slider(MenuPage.Player, "Local rain", 0f, 2f, 2);
             Number("interiorRainVolume", nameof(WeatherState.InteriorRainVolume), () => WeatherState.InteriorRainVolume, v => WeatherState.InteriorRainVolume = v, 1f, 0f, 2f).Slider(MenuPage.Player, "Interior rain (x)", 0f, 2f, 2);
+            Number("interiorRainGusts", nameof(WeatherState.InteriorRainGusts), () => WeatherState.InteriorRainGusts, v => WeatherState.InteriorRainGusts = v, 1f, 0f, 3f).Slider(MenuPage.Player, "Interior rain in gusts", 0f, 3f, 2);
+            Switch("interiorRainRoom", nameof(WeatherState.InteriorRainRoom), () => WeatherState.InteriorRainRoom, v => WeatherState.InteriorRainRoom = v, true).Toggle(MenuPage.Player, "Interior rain: room echo");
             Number("rainSoundDirection", nameof(WeatherState.RainSoundDirection), () => WeatherState.RainSoundDirection, v => WeatherState.RainSoundDirection = v, 1f, 0f, 2f).Slider(MenuPage.Player, "Rain sound direction", 0f, 2f, 2);
             Number("windVolume", nameof(WeatherState.WindVolume), () => WeatherState.WindVolume, v => WeatherState.WindVolume = v, 0.6f, 0f, 2f).Slider(MenuPage.Player, "Wind volume", 0f, 2f, 2);
             Number("gustiness", nameof(WeatherState.Gustiness), () => WeatherState.Gustiness, v => WeatherState.Gustiness = v, 1.5559f, 0f, 2f).Slider(MenuPage.Precipitation, "Gusts (x)", 0f, 2f, 2);

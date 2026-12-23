@@ -20,7 +20,8 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Sounds\RainLocal.wav" LogicalName="RainLocal.wav" />
-    <EmbeddedResource Include="Sounds\RainInteriorLoop.wav" LogicalName="RainInteriorLoop.wav" />
+    <EmbeddedResource Include="Sounds\RainInsideWet.wav" LogicalName="RainInsideWet.wav" />
+    <EmbeddedResource Include="Sounds\RainInsideDry.wav" LogicalName="RainInsideDry.wav" />
     <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
     <EmbeddedResource Include="Shaders\SnowDeep.hlsli" LogicalName="SnowDeep.hlsli" />
     <EmbeddedResource Include="Shaders\SnowPressed.hlsli" LogicalName="SnowPressed.hlsli" />
