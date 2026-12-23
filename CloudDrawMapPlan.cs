@@ -202,6 +202,7 @@ namespace WeatherSurfaces
         /// <summary>With it: leaves that have a photograph of their own share only so much less of the work (work / Longer). What has just come into view, or wants finer places than there are, has all of it as ever: held to
         /// the same share, a flight over cloud gave half of its leaves back to the near rays, which cost more than was saved.</summary>
         public bool Sparing;
+        public static bool TestNewAsEver;
         /// <summary>Nodes walked this frame, the level of the directions and of the net (for the menu line and the checks).</summary>
         public int Walked, DirectionLevel, NetLevel, BallLeaves, DirectionLeaves, NetLeaves;
         public double Rp => _rp;
@@ -1178,7 +1179,7 @@ namespace WeatherSurfaces
                 Cand c = _cands[(int)(_sortKeys[i] & 4095)];
                 double cost = Cost(c.Dist);
                 if (Took + cost > work || Asks(c.Key)) continue;
-                if (Sparing && !c.New)
+                if (Sparing && !(c.New && TestNewAsEver))
                 {
                     if (again + cost > _againPurse) continue;
                     again += cost;
