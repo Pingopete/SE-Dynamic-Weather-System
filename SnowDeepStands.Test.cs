@@ -65,11 +65,11 @@ float4 PSStandsTold(VOut i) : SV_Target
                 PixelShader Built(string text, string entry) { using (ShaderBin.Built one = ShaderBin.Compile(text, entry, "ps_5_0")) return new PixelShader(device, one.Bytecode); }
                 _was = Built(GustText + StandsTestText, "PSStandsBlown");
                 _is = Built(GustStandsText + StandsTestText, "PSStandsBlown");
-                // (For finding what the walk's time goes on: other texts of it, "name|this=>>that&&this=>>that;;name|...", timed beside it.)
+                // (For finding what the walk's time goes on: other texts of it, "name|this=>>that@@this=>>that;;name|...", timed beside it.)
                 foreach (string one in TestStandsTried.Split(new[] { ";;" }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     string text = GustStandsText.Replace("\r\n", "\n");
-                    foreach (string edit in one.Substring(one.IndexOf('|') + 1).Split(new[] { "&&" }, StringSplitOptions.None))
+                    foreach (string edit in one.Substring(one.IndexOf('|') + 1).Split(new[] { "@@" }, StringSplitOptions.None))
                     {
                         string[] ab = edit.Split(new[] { "=>>" }, StringSplitOptions.None);
                         if (!text.Contains(ab[0]))

@@ -42,4 +42,4 @@ float SurveyOver(float3 q)
     float r = length(q - planet.xyz), over = farOff.y > 0.5 ? OverBase(q, r) - ((nearEast.w - planet.w) + high) : r - (nearEast.w + high);
     return any(at < 0.01) || any(at > 0.99) || high < -3000.0 ? 1e6 : over;
 }
-static const float StandsLow = 9.0;                    // how thick the lowest streamers are, against the blown snow over them
+static const float StandsLow = 16.0;                   // how thick the lowest streamers are, against the blown snow over them
