@@ -118,7 +118,9 @@ for ($level = 1; $level -le $last; $level++) {
     foreach ($name in $names) { Must ((Get-Step $name) -eq (Read-Own $key[$name] 'Quality')[$level]) "at $($levels[$level]) $name stands at $(Get-Step $name)" }
     Must ((Says) -eq $levels[$level]) "at $($levels[$level]) it says $(Says)"
 }
-Must (@($names | Where-Object { (Get-Step $_) -ne $steps[$_] }).Count -eq 0) 'at the fastest not every row is at its lowest'
+# (Far cloud refresh cuts far clouds off in steps by day: the slider leaves it at full, and it alone.)
+foreach ($name in $names) { foreach ($to in (Read-Own $key[$name] 'Quality')) { if ($name -eq 'perfCloudRefresh') { Must ($to -eq 0) 'the slider moves Far cloud refresh' } } }
+Must (@($names | Where-Object { (Get-Step $_) -ne $(if ($_ -eq 'perfCloudRefresh') { 0 } else { $steps[$_] }) }).Count -eq 0) 'at the fastest a row other than Far cloud refresh is not at its lowest'
 Run $page 'SetLevel' @(0) | Out-Null
 Must ((As-Set) -eq $zeros -and (Says) -eq $levels[0]) 'back at the top the rows are not full'
 # The owner's own steps, away and back, by one jump or through every stop on the way.

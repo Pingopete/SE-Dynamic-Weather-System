@@ -100,7 +100,7 @@ namespace WeatherSurfaces
 
         // ---- "Quality against speed" ---------------------------------------------------------------------------------------
 
-        internal const string QualityLabel = "Quality against speed", QualityHint = "Sets all the rows below together, the least visible change first. "
+        internal const string QualityLabel = "Quality against speed", QualityHint = "Sets the rows below together, the least visible change first; Far cloud refresh stays at full. "
             + "Fully right puts them back as you had set them yourself. If you then change a row by hand, this shows \"own mix\". Right-click sets every row to full quality.";
 
         internal static int LastLevel => LevelNames.Length - 1;
@@ -374,11 +374,12 @@ namespace WeatherSurfaces
                     faults.Add(control.Key + ": it needs at least two steps, and a value for each name");
                     continue;
                 }
-                bool right = control.Quality != null && control.Quality.Length == LevelNames.Length && control.Quality[0] == 0 && control.Quality[LastLevel] == control.Last;
+                bool right = control.Quality != null && control.Quality.Length == LevelNames.Length && control.Quality[0] == 0
+                    && (control.Quality[LastLevel] == control.Last || control.Quality[LastLevel] == 0);     // (0 to the end: the slider leaves the row at full)
                 for (int n = 1; right && n < LevelNames.Length; n++)
                     right = control.Quality[n] >= control.Quality[n - 1];
                 if (!right)
-                    faults.Add(control.Key + ": its Quality line must have " + LevelNames.Length + " steps, begin with 0, never go back and end with its last step, " + control.Last);
+                    faults.Add(control.Key + ": its Quality line must have " + LevelNames.Length + " steps, begin with 0, never go back and end with its last step, " + control.Last + ", or stay at 0");
                 if (string.IsNullOrEmpty(control.Hint) || string.IsNullOrEmpty(control.Label) || control.Card == 0)
                     faults.Add(control.Key + ": it has no label, no hint or no part of the frame to be measured in");
                 if (control.Section != section && !sections.Add(section = control.Section))

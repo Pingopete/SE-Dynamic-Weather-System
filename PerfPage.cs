@@ -12,14 +12,14 @@ namespace WeatherSurfaces
     internal static partial class PerfPage
     {
         // How many steps "Quality against speed" has, from full quality to the fastest. Each row's Quality line has one entry
-        // for each of them, the row's own step there: it begins with 0, never goes back, and ends with the row's last step.
+        // for each of them, the row's own step there: it begins with 0, never goes back, and ends with the row's last step (or stays at 0 throughout: a row the slider leaves at full, Far cloud refresh).
         //
         // The lines as they stand, 22 December 2026, by what was measured outside the game (3840 x 2160; what each row saves there is in PERFORMANCE.md): the least visible first.
         //   high     what could not be told from full quality side by side: bounce light and haze every 2nd frame, rain volumes every 3rd, haze in 96 sheets.
-        //   good     what is only seen on the move, if at all: the first step of wetness, sky light and far cloud, haze in 64 sheets and 240 places across.
+        //   good     what is only seen on the move, if at all: the first step of wetness and sky light, haze in 64 sheets and 240 places across.
         //   medium   the same further down, and the first coarser pictures: soft light for a quarter of the pixels, rain volumes at half their detail.
         //   low      nearly every row at its last step or the one before it.
-        //   fastest  every row at its last step: only two grids with light of their own, and the small steps at the rims of cloud.
+        //   fastest  every row but far cloud refresh at its last step: only two grids with light of their own, and the small steps at the rims of cloud.
         private static readonly string[] LevelNames = { "full", "high", "good", "medium", "low", "fastest" };
 
         private const string Often = "Refreshed less often", Fewer = "Worked out for fewer pixels", Reach = "Reach and detail";
@@ -104,8 +104,8 @@ namespace WeatherSurfaces
             Label = "Far cloud refresh",
             Names = new[] { "full rate", "half rate", "a quarter" },
             Values = new[] { 1f, 2f, 4f },
-            Hint = "How often each piece of far cloud is drawn again. Meanwhile it moves with the camera and the wind. Saves most in flight and while the weather's clock runs. Lost at the left: far cloud grows and changes in slightly larger steps.",
-            Quality = new[] { 0, 0, 1, 1, 2, 2 },
+            Hint = "How often each piece of far cloud is drawn again. Saves only while flying. Lower: far clouds are cut off in steps for some seconds as you move. Quality against speed leaves this row at full.",
+            Quality = new[] { 0, 0, 0, 0, 0, 0 },       // (decided 23 December 2026: by day the cuts show at half rate already, for nothing saved standing still)
             Card = FrameTest.OurSky,
             CatchUpMs = FrameTest.CatchUp,
             NearFarOnly = true,
