@@ -706,7 +706,7 @@ namespace WeatherSurfaces
                                 Vector3[] first = LightCheck.Read(device, lit.Picture, wide, high);
                                 float key = Exposure(first, ReadFloats(depthPicture, wide, high, Format.R32_Typeless), sky.Key);
                                 SnowFrame had = snow;
-                                begins = new Vector2(37.313f, -21.747f);
+                                begins = new Vector2(Asked("WS_DEEP_BEGINS", 36f), -20f);       // (by whole cells of the coarsest map, as SnowDeep.Lay does it)
                                 filled = false;
                                 Vector3 moved = new Vector3(begins.X, begins.Y, 0f);
                                 if (!SnowDeepDraw.Keep(device, c, had))
