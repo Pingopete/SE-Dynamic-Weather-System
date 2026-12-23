@@ -96,32 +96,49 @@ FarFlashCloud FarFlashSees(float2 pos, float solid)
     return o;
 }
 
-// The light on the map's cloud here. At the outline of a cloud its photographs have it stand between that cloud and whatever is seen beside it, and where the flash stood so far off there was a bright line along
-// it: so no more light than the brightest of the cloud a few pixels off to four sides has.
+// How far off the map's cloud is at a pixel beside this one, metres; none there: `other`.
+float FarFlashBeside(int2 at, float other)
+{
+    float hides = FarLight.Load(int3(at, 0)).a;
+    [branch] if (hides > 0.004)
+        return FarDistance.Load(int3(at, 0)).y * 1000.0 / hides;
+    return other;
+}
+
+// The light on the map's cloud here. At the outline of a cloud its photographs have it stand between that cloud and whatever is seen beside it, and what stands there, close by a flash further back, is clear air: a
+// bright line ran along every dark cloud before a lit one. (It was held to the brightest of the cloud a few pixels off to four sides; but along a level or upright outline two of those are on the same line.)
+// So where the cloud round about is both nearer and further off than here, it has no more light than its shares of the light of the two. But what is as far off as the pixels next to it is really there; and a deck seen
+// along its length goes on from near to far further out as well, where an outline is over.
 float3 FarFlashFar(uint n, float2 pos, float3 dir, float t)
 {
     float3 light = FarFlashLit(n, Stood(dir, t) * t);
-    float here = dot(light, 1.0);
-    [branch] if (here < 1e-5)
+    [branch] if (dot(light, 1.0) < 1e-5)
         return light;
     float2 many;
     FarLight.GetDimensions(many.x, many.y);
-    int off = max((int)(many.y / 200.0 + 0.5), 2);
-    float most = 0.0;
-    bool any1 = false;
-    [unroll] for (int k = 0; k < 4; k++)
+    int off = max((int)(many.y / 360.0 + 0.5), 2);
+    float least = t, most = t, goes = 0.0, on = 0.0, close = 0.0;
+    [unroll] for (int k = 0; k < 2; k++)
     {
-        int3 at = int3(int2(pos) + int2(k == 0 ? off : k == 1 ? -off : 0, k == 2 ? off : k == 3 ? -off : 0), 0);
-        float hides = FarLight.Load(at).a;
-        [branch] if (hides > 0.02)
+        int2 way = k == 0 ? int2(1, 0) : int2(0, 1), at = int2(pos), next = way * max(off / 2, 1), past = way * off;
+        float a = FarFlashBeside(at - next, t), b = FarFlashBeside(at + next, t), c = FarFlashBeside(at - past, a), d = FarFlashBeside(at + past, b);
+        float low = min(min(a, b), min(c, d)), high = max(max(a, b), max(c, d)), its = max(high, t) - min(low, t);
+        close = max(close, max(abs(a - t), abs(b - t)));
+        least = min(least, low);
+        most = max(most, high);
+        [branch] if (its > goes)
         {
-            float beside = FarDistance.Load(at).y * 1000.0 / hides;
-            most = max(most, dot(FarFlashLit(n, Stood(dir, beside) * beside), 1.0));
-            any1 = true;
+            goes = its;
+            on = abs(FarFlashBeside(at - 2 * past, c) - c) + abs(FarFlashBeside(at + 2 * past, d) - d);
         }
     }
 
-    return any1 ? light * min(1.0, 1.1 * most / here) : light;
+    float all = most - least;
+    [branch] if (all < 0.01 * t || close < 0.1 * all)
+        return light;
+    float3 share = lerp(FarFlashLit(n, Stood(dir, least) * least), FarFlashLit(n, Stood(dir, most) * most), (t - least) / all);
+    float deck = smoothstep(0.35, 0.8, on / goes) * (1.0 - smoothstep(0.2, 0.5, all / least)), real = 1.0 - smoothstep(0.1, 0.3, close / all);
+    return lerp(min(light, share), light, max(deck, real));
 }
 
 float4 PSFarFlash(FarFlashOut i) : SV_Target
