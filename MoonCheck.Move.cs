@@ -169,6 +169,8 @@ float4 PSClouds(F i) : SV_Target
     uint w, h;
     Depth.GetDimensions(w, h);
     float drawn = Depth.Load(int3(i.uv * float2(w, h), 0));
+    if (drawn <= 0)
+        for (int k = 0; k < 16; k++) drawn = max(drawn, Depth.Load(int3(i.pos.xy, 0) * int3(4, 4, 1) + int3(k & 3, k >> 2, 0)));      // (as MoonCloud.hlsl)
     if (drawn <= 0) return 0;
     float deep = abs(lens.w / (drawn + lens.z));
     float3 p = (right.xyz * ((i.uv.x * 2 - 1) * lens.x) + up.xyz * ((1 - i.uv.y * 2) * lens.y) - back.xyz) * deep + from.xyz;
@@ -255,6 +257,8 @@ float4 PSClouds(F i) : SV_Target
             int frames = int.Parse(Word("frames", "40")), wide = int.Parse(Word("wide", "3840")), tall = int.Parse(Word("tall", (wide * 9 / 16).ToString())), every = int.Parse(Word("every", "1"));
             string[] only = Word("only", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
             int[] save = Word("save", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToArray();
+            float[] dials = Word("sharp", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(w => float.Parse(w, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            bool film = words.Contains("film"), judge = words.Contains("judge");
             Directory.CreateDirectory(folder);
             Open(out Harmony harmony, out Harmony quiet);
             OwnersShadows();
@@ -332,6 +336,8 @@ float4 PSClouds(F i) : SV_Target
                     var eachTheirs = new List<double>();
                     double threadOurs = 0, threadTheirs = 0;
                     Motion motion = null;
+                    var dialMotion = new Motion[dials.Length];
+                    var dialTimes = dials.Select(d => new List<double>()).ToArray();
                     double apart = 0, most = 0, some = 0, lots = 0, worked = 0, pixels = 0, rough = 0, roughSome = 0, roughLots = 0, sways = 0, swaysMost = 0, worstMean = 0, seenApart = 0;
                     float[] before = null;
                     int at = 0;
@@ -426,6 +432,78 @@ float4 PSClouds(F i) : SV_Target
                         if (shade == null)
                             throw new InvalidOperationException("no picture of the moon's shade came");
                         Buffer numbers = Ours<Buffer>("_constants");
+
+                        // "Moon shadow sharpness" at several values, by turns, in place of all the rest.
+                        if (dials.Length > 0)
+                        {
+                            if (card && f == 0)
+                                Clock(device, context, ourWay, 200);
+                            byte[] firstOld = null;
+                            if (judge)
+                            {
+                                Other(first);
+                                firstOld = Bytes(device, context, was, 1);
+                            }
+
+                            float[] faces = judge ? Facing(device, context, normals, view.Moon, wide, tall) : null;
+                            for (int d = 0; d < dials.Length; d++)
+                            {
+                                WeatherState.MoonShadowSharpness = dials[d];
+                                if (card)
+                                    dialTimes[d].Add(Clock(device, context, ourWay, 9));
+                                else
+                                    ourWay();
+                                if (card && f == 0)
+                                {
+                                    var parts = new List<string>();
+                                    for (int stop = 1; stop <= 4; stop++)
+                                    {
+                                        MoonShadow.TestStop = stop & 3;
+                                        parts.Add(N(Clock(device, context, ourWay, 25), "0.000"));
+                                    }
+
+                                    _said.Add("  " + view.Name + ", sharpness " + N(dials[d], "0.00") + ", after each of the four steps: " + string.Join(", ", parts) + " ms");
+                                }
+
+                                string name = Path.Combine(folder, view.Name + "-" + f.ToString("00") + "-at" + N(dials[d], "0.00"));
+                                if (judge)
+                                {
+                                    dialMotion[d] = dialMotion[d] ?? new Motion(wide, tall);
+                                    dialMotion[d].Next(Bytes(device, context, Ours<Texture2D>("_moon"), 1), firstOld, Bytes(device, context, Ours<Texture2D>("_tile"), 4), deep, device, context, seen, f + 1);
+                                    dialMotion[d].Judge(faces);
+                                }
+
+                                if (!film && !save.Contains(f))
+                                    continue;
+                                context.UpdateSubresource(ref seen, constants);
+                                Whole(litTarget, wide, tall, _psLight, coloursView, normalsView, deepView, shade);
+                                byte[] picture = Bytes(device, context, lit, 4);
+                                if (save.Contains(f))
+                                {
+                                    File.WriteAllBytes(name + ".rgba", picture);
+                                    File.WriteAllBytes(name + ".r8", Bytes(device, context, Ours<Texture2D>("_moon"), 1));
+                                }
+
+                                if (film)
+                                {
+                                    // (Half as wide and as high, one frame after the other in one file.)
+                                    var half = new byte[wide / 2 * (tall / 2) * 4];
+                                    for (int y = 0; y < tall / 2; y++)
+                                        for (int x = 0; x < wide / 2; x++)
+                                            for (int c = 0; c < 4; c++)
+                                            {
+                                                int from = (y * 2 * wide + x * 2) * 4 + c;
+                                                half[(y * (wide / 2) + x) * 4 + c] = (byte)((picture[from] + picture[from + 4] + picture[from + wide * 4] + picture[from + wide * 4 + 4] + 2) / 4);
+                                            }
+
+                                    using (var to = new FileStream(Path.Combine(folder, view.Name + "-at" + N(dials[d], "0.00") + ".film"), f == 0 ? FileMode.Create : FileMode.Append))
+                                        to.Write(half, 0, half.Length);
+                                }
+                            }
+
+                            continue;
+                        }
+
                         void Other(Way way)
                         {
                             aside.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
@@ -565,6 +643,19 @@ float4 PSClouds(F i) : SV_Target
                         at++;
                     }
 
+                    if (dials.Length > 0)
+                    {
+                        for (int d = 0; d < dials.Length; d++)
+                        {
+                            if (card)
+                                _said.Add("  " + view.Name + ", sharpness " + N(dials[d], "0.00") + ": " + N(dialTimes[d].Average(), "0.000") + " ms on average, " + N(dialTimes[d].Max(), "0.000") + " at most");
+                            if (judge)
+                                _said.Add("  " + view.Name + ", sharpness " + N(dials[d], "0.00") + dialMotion[d].Said());
+                        }
+
+                        continue;
+                    }
+
                     _said.Add("  " + view.Name + ": apart from the first way by " + N(apart / at, "0.0000") + " on average (worst frame " + N(worstMean, "0.0000") + "; as the surfaces face " + N(seenApart / at, "0.0000") + "), at most " + N(most, "0.00")
                         + "; " + N(100 * some / at, "0.000") + " % of the pixels by over 0.1, " + N(100 * lots / at, "0.0000") + " % by over 0.3. The first way from itself with other looks: " + N(rough / at, "0.0000") + ", " + N(100 * roughSome / at, "0.000") + " %, " + N(100 * roughLots / at, "0.0000") + " %. "
                         + (view.Still ? "From frame to frame the difference moves by " + N(sways / at, "0.00000") + " on average, " + N(swaysMost, "0.00000") + " in the worst. " : "") + N(100 * worked / at, "0.0") + " % of the squares have edges in them; " + N(100 * pixels / at, "0") + " % of the picture is drawn on");
@@ -586,6 +677,7 @@ float4 PSClouds(F i) : SV_Target
             {
                 MoonShadow.TestCloud = null;
                 MoonShadow.TestStop = 0;
+                WeatherState.MoonShadowSharpness = 1f;
                 for (int n = let.Count - 1; n >= 0; n--)
                     let[n].Dispose();
             }

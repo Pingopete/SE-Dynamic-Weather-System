@@ -857,6 +857,8 @@ namespace WeatherSurfaces
                 "Shadows by the light of planets and moons.");
             AddSlider(ref y, "Moon shadow strength", 0f, 1f, 2, () => WeatherState.MoonShadowStrength, v => WeatherState.MoonShadowStrength = v, 1f, null,
                 "How dark moon shadows are.");
+            AddSlider(ref y, "Moon shadow sharpness", 0f, 2f, 2, () => WeatherState.MoonShadowSharpness, v => WeatherState.MoonShadowSharpness = v, 1f, null,
+                "How crisp the edges of moon shadows are. Lower is softer and cheaper: at 0 they are blurry, and thin things such as rails throw a faint shadow. Over 1 is crisper and costs no more.");
             MyGuiControlLabel moonLine = Label(string.Empty, new Vector2(Left, y), 0.48f, "White");
             moonLine.OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP;
             Add(moonLine);

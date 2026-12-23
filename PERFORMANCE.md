@@ -528,6 +528,24 @@ frames. Times count only when it has the card alone. `Sky.TestMoonCloud=1`
 with `Sky.TestShadow=1` does the same for the cloud in storm-check's pictures
 (`WS_MOON_CLOUD_WAS`: the path of `tools/moon-cloud-was.hlsl`).
 
+"Moon shadow sharpness" (Lighting page, 0 to 2, built in at 1) sets how much
+is done for the edges. At 1 and over the shaders are the same; over 1 they
+draw for a narrower moon. Under 1 the looks into the squares are spread and
+joined into a smooth picture of their own, a quarter instead of half of the
+pixels are worked out, and those count for less and less. At 0.35 and under
+none is worked out by itself. Milliseconds at 3840 × 2160, alone on the card:
+
+| | 0 | 0.25 | 0.5 | 0.75 | 1 | 1.5 | 2 |
+|---|---|---|---|---|---|---|---|
+| Base, standing | 0.148 | 0.150 | 0.203 | 0.209 | 0.247 | 0.243 | 0.241 |
+| Hangar | 0.153 | 0.154 | 0.198 | 0.204 | 0.258 | 0.248 | 0.237 |
+| Grass | 0.186 | 0.186 | 0.257 | 0.266 | 0.282 | 0.282 | 0.279 |
+| From sun to moon | 0.265 | 0.263 | 0.376 | 0.383 | 0.488 | 0.485 | 0.482 |
+
+`move:<folder>;card;sharp=0,0.5,1,2` goes through such values by turns in
+place of the comparison: the time of each, and with `judge` what changes in
+motion; `save=0,12` writes pictures, `film` every frame at half size.
+
 ## Checking cached rain paths
 
 The game's shaders have no fine trace any more (`FALL_BY_MAPS` in

@@ -8,6 +8,7 @@
 #         draw:<folder>: pictures of a made-up scene (MoonCheck.Draw.cs), as bare bytes, on the processor; draw:<folder>;card: on the graphics card, and timed there.
 #         move:<folder>[;card][;frames=N][;wide=N][;only=name,name][;save=n,n]: moving pictures of a base at night (MoonCheck.Move.cs), each frame held against the way the shadow was
 #             worked out at first, every pixel for itself (tools\moon-shadow-was.hlsl); with card on the graphics card and timed there, the two ways by turns.
+#             With sharp=0,0.5,1,2: "Moon shadow sharpness" at those values by turns instead; judge: what changes in motion; film: every frame at half size.
 # The last line is MOON CHECK PASSED or MOON CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
