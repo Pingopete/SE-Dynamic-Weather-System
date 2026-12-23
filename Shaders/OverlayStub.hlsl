@@ -725,9 +725,25 @@ StubPanes PSPane(float4 at : SV_Position)
     float4 way = 0.0;
     float3 x = stub_base[0].xyz, y = stub_base[1].xyz, z = stub_base[2].xyz;
     float3 o = -float3(dot(x, stub_base[3].xyz), dot(y, stub_base[3].xyz), dot(z, stub_base[3].xyz)), l = float3(dot(x, d), dot(y, d), dot(z, d));
+#ifdef STUB_ROW
+    // (For OverlayCheck.DropRows.cs: panes in the open above the roofs, seen from (-15, 5.5, 4), the side that the rain comes from. 1: four that face the eye side by side, each a quarter of the picture wide, 1, 6, 12
+    // and 3 m off. 2: a long wall of windows to the right of the eye, looked along.)
+#if STUB_ROW == 1
+    static const float away[4] = { 0.846, 5.73, 10.15, 2.55 };
+    [loop] for (int k = 0; k < 4; k++)
+    {
+        float d0 = away[k], left = (-1.0 + k * 0.5 + 0.01) * stub_eye.x * d0, right = (-0.5 + k * 0.5 - 0.01) * stub_eye.x * d0, tall = 0.95 * stub_eye.y * d0;
+        StubSheet(o, l, float3(-1, 0, 0), float3(d0 - 15.0, 5.5, 0), float3(d0 - 15.0, max(5.5 - tall, 3.9), 4.0 + left), float3(d0 - 15.0, min(5.5 + tall, 8.7), 4.0 + right), x, y, z, way);
+    }
+#else
+    [loop] for (int k = 0; k < 8; k++)
+        StubSheet(o, l, float3(-1, 0, 0), float3(-13.6, 5.5, 0), float3(-13.6, 3.9, 0.55 - k * 2.5), float3(-13.6, 7.3, 2.95 - k * 2.5), x, y, z, way);
+#endif
+#else
     // The front of the room: upright, on the outer face of its cells. The front of the cabin: slanted across its cells.
     StubSheet(o, l, float3(-1, 0, 0), float3(3.75, 0, 0), float3(3.75, -1.25, -3.75), float3(3.75, 3.75, 1.25), x, y, z, way);
     StubSheet(o, l, float3(-1, 1, 0), float3(-8.75, -1.25, 0), float3(-8.75, -1.25, 1.25), float3(-6.25, 1.25, 6.25), x, y, z, way);
+#endif
 
     // The ship's windscreen. (Its grid has no map, so the plugin does not know this for a pane.)
     x = stub_ship[0].xyz;

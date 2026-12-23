@@ -279,22 +279,80 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 | Grids with own light | 4, 3, 2 grids | 0.17, 0.30, 0.42; a third of that with bounce and sky light at a quarter | ships left out are lit as if in the open: rooms too bright |
 | Cloud coarseness | coarse | 0.2 to 0.4 | small steps at the rims of cloud, most against a bright sky |
 
-"Rain drop map size" stands apart: it is there for the card's memory, the
-quality slider leaves it alone and `/ws perf levels` does not hold it.
-The maps of windows and visor take 340 MB at full, 236 at five sixths,
-151 at two thirds and 85 at half. The drops' step takes the card 0.40,
-0.29, 0.21 and 0.15 ms. Going over costs about a millisecond once on the
-drawing thread (4 the first time) and 0.3 to 1.5 on the card. The sitting
-drops are then drawn afresh, a map a step, so that what is seen after a
-quarter of a second is the new size and no leftovers of the old; trails
-take four seconds. The driver keeps the old maps for itself until it is
-told to give them back, which is done once, half a second after a move:
-one frame may be held up by it. Until then the card holds both sizes.
+The section "Rain drops on glass" stands apart: its four rows are there for
+the card's memory, the quality slider leaves them alone and
+`/ws perf levels` does not hold them. Windows have up to three sets of
+maps, one round the other: to 1.85 m, to 5.3 m and to 15 m from the
+camera, each with drops 2.85 times as large as the one inside it, three
+maps to a set. The visor has a map of its own.
+
+| Row | Steps |
+| --- | --- |
+| Rain drop map size | full (3072 pixels across), five sixths, two thirds, half, a third (1024), a quarter (768), a sixth (512) |
+| Distant drop map size | as near, the same steps, an eighth (384); for the two outer sets, never finer than the row above |
+| Sets of drop maps | 3, 2, 1 |
+| Drops fade from | 10 m down to 1 m |
+
+MB of the card's memory saved, by Windows' own count, after a move in play
+(windows' maps alone, 324 MB with everything at full; at each step it came
+out as counted from the sizes, to the megabyte). The visor's own map, 9 MB
+or less, is left out:
+
+| | five sixths | two thirds | half | a third | a quarter | a sixth | an eighth |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Rain drop map size | 99 | 180 | 243 | 288 | 304 | 315 | |
+| Distant alone, near at full | 66 | 120 | 162 | 192 | 203 | 210 | 213 |
+| Distant alone, near at half | | | 243 | 273 | 284 | 291 | 294 |
+
+2 sets save 108 and 1 set 216; fading from 4 to 2 metres 108, from 1 metre
+216; fading from 5 metres or further saves none with 3 sets. Below half
+there is little left to save: a third gives 45 MB more, a sixth 27 more.
+
+In heavy rain a step of all windows takes the processor 6.7 ms at full,
+spread over its threads, and the frame waits 3.1 for it. No size of map
+changes that, for the drops are worked out all the same. Fewer sets do: 2
+sets 5.4 and 2.6, 1 set 5.4 and 2.0; fading from 4 to 2 metres about 5.4
+and 2.35, from 1 metre 2.3 and 1.15. (With other programs busy: good to
+half a millisecond.) The card's share is 0.1 to 0.3 ms; what the rows
+change of it was lost in the noise.
+
+The drops themselves stay the same ones at every size; what changes is how
+they are drawn. Down to half each is drawn to suit coarser pixels. Below
+that nearly every drop is smaller than a pixel, and no height helps: drawn
+small it blinks as it slides, drawn large enough to be seen it covers many
+times the glass it should. So there every drop is given a round of two
+pixels at least, and only so many are drawn as leave about as much of the
+glass under water: the larger ones first, and each from first to last or
+not at all. The overlay reads such a map more softly (nine pixels for
+four), so that a drop is round and slides without a step. (The fits:
+`tools/drop-size-fit.js`, `tools/drop-soft-fit.js`.) What is lost is
+detail: a pixel of the near set is 4 mm at a third and 8 at a sixth, and
+of the outer set 88 mm at an eighth, so at the lowest steps drops become
+soft beads and smears. The visor stops at a quarter (512).
+
+With 2 sets the middle one is left out and the outer one, its drops made
+0.6 times as large to stand in for it, begins where the near one ends; so
+drops are seen as far off as with 3. With 1 there is only the middle one,
+finer in the same way, and drops end at 5.3 m.
+
+The other way, leaving out the outermost, was drawn as well: glass past 5
+metres then stands bare in heavy rain, which is seen at once along a row
+of windows, and it saves the same memory. That much is what the fade row
+is for.
+
+A set wholly beyond the end of the fade is let go of. A set that comes in
+is made and filled before anything of it is seen, then grows out from the
+one inside it within 0.6 s; one that goes shrinks away first.
+
+Going over to another size costs about a millisecond once on the drawing
+thread (4 the first time) and 0.3 to 1.5 on the card, one set a frame. The
+sitting drops are then drawn afresh, a map a step, so that what is seen
+after a quarter of a second is the new size and no leftovers of the old;
+trails take four seconds. The driver keeps the old maps for itself until
+it is told to give them back, which is done once, half a second after a
+move: one frame may be held up by it. Until then the card holds both.
 Measured by Windows' own count, what is said to be saved is saved.
-Five sixths can hardly
-be told from full; at two thirds trails break into beads within a metre
-or two of a window; at half drops are plainly coarser there. On the visor
-no step shows much. (`tools/overlay-check.ps1 -Only drop-sizes`)
+(`tools/overlay-check.ps1 -Only drop-sizes` and `-Only drop-rows`)
 
 "Quality against speed" goes by the last column, the least visible first:
 the first three rows' first steps at "high", all but the last two rows at

@@ -53,7 +53,7 @@ namespace WeatherSurfaces
             {
                 said.AppendLine("the drops are as large as " + N(WeatherState.DropSizeNow, "0.00") + " of their usual size, bend " + N(WeatherState.RainBend, "0.00") + ", " + Wide + " x " + Tall + ", " + Card());
                 for (int step = 0; step <= last; step++)
-                    said.AppendLine("  " + PerfPage.DropMaps.Names[step].PadRight(12) + " windows " + DropSim.SizeAt(DropSim.Resolution, step) + ", visor " + DropSim.SizeAt(2048, step) + ": " + N(DropSim.BytesAt(step) / 1048576.0, "0.0") + " MB");
+                    said.AppendLine("  " + PerfPage.DropMaps.Names[step].PadRight(12) + " windows " + DropSim.SizeAt(DropSim.Resolution, step) + ", visor " + DropSim.VisorSizeAt(step) + ": " + N(DropSim.BytesAt(step) / 1048576.0, "0.0") + " MB");
 
                 var shots = new[]
                 {
@@ -83,9 +83,9 @@ namespace WeatherSurfaces
                             WeatherState.PerfDropMaps = step;
                             DropSim.TestPlain = plain;
                             if (!Rain(shot.Falls, 14f))
-                                return said.AppendLine("The drop simulation failed.").ToString();
+                                return said.AppendLine("The drop simulation failed: " + Faults.GlassDrops.Message).ToString();
                             if (drops < 0) drops = DropSim.DropCount;
-                            ok &= drops == DropSim.DropCount;
+                            ok &= drops == DropSim.DropCount || DropSim.Main.Sheets[0].Coarser > 1f;       // (the smallest sizes have larger and fewer ones)
                             byte[] picture = DrawOnly(overlay, test, view);
                             string label = PerfPage.DropMaps.Names[step] + (plain ? " (drawn as at full)" : "");
                             if (!plain)
@@ -188,7 +188,7 @@ namespace WeatherSurfaces
         {
             byte[] map = DropSim.ReadMapOf(slice, of);
             int side = (int)Math.Sqrt(map.Length / 4);
-            float texel = (of ?? DropSim.Main).Period / side;
+            float texel = (of ?? DropSim.Main).Sheets[slice / 3].Period / side;
             const int Rows = 1500;
             var sums = new double[Rows][];
             System.Threading.Tasks.Parallel.For(0, Rows, row =>
@@ -259,6 +259,8 @@ namespace WeatherSurfaces
             var labels = new List<string>();
             double[] first = null;
             said.AppendLine().AppendLine("visor in rain:");
+            int least = DropSim.VisorLast;
+            DropSim.VisorLast = PerfPage.DropMaps.Last;     // (also those it is not given, to see why)
             for (int step = 0; step <= PerfPage.DropMaps.Last; step++)
             {
                 DropSim.Reset();
@@ -268,12 +270,13 @@ namespace WeatherSurfaces
                 DrawOnly(overlay, test, view, true);        // (puts the numbers in the feed; the visor has no water yet)
                 Visor.RainFor(_device, matrix, lens, 25f, 1f, 0.8f);
                 shown.Add(DrawOnly(overlay, test, view, true));
-                labels.Add(PerfPage.DropMaps.Names[step] + ": " + DropSim.SizeAt(2048, step) + " x " + DropSim.SizeAt(2048, step));
+                labels.Add(PerfPage.DropMaps.Names[step] + (step > least ? " (not given)" : "") + ": " + DropSim.VisorSizeAt(step) + " x " + DropSim.VisorSizeAt(step));
                 double[] water = Water(2, DropSim.Visor);
                 if (first == null) first = water;
                 said.AppendLine("  " + PerfPage.DropMaps.Names[step].PadRight(12) + DropSim.Visor.DropCount + " drops; under water " + N(water[0] / first[0] * 100, "0") + "%, its slopes " + N(water[1] / first[1] * 100, "0") + "% of what they are at full");
             }
 
+            DropSim.VisorLast = least;
             if (folder != null)
                 Sheets(shown, labels, Path.Combine(folder, "visor"), 0.5f, 0.5f);
         }
@@ -288,7 +291,7 @@ namespace WeatherSurfaces
 
             // The same rain once at full all along, and once with the maps taken down and up again on the way.
             var maps = new byte[2][];
-            said.AppendLine().AppendLine("going over from one size to another, under water on the wall's nearest map and the sum of its slopes, against what they were before the change:");
+            said.AppendLine().AppendLine("going over from one size to another (down to half, where the drops themselves stay the same; the rest is in -Only drop-rows), under water on the wall's nearest map and the sum of its slopes, against what they were before the change:");
             for (int run = 0; run < 2; run++)
             {
                 DropSim.Reset();
@@ -296,6 +299,7 @@ namespace WeatherSurfaces
                 Rain(1f, 10f);
                 if (run == 1)
                 {
+                    double[] start = Water(0);        // at full, before any change: what each size is judged against, not the size before it
                     foreach (int to in new[] { 1, 2, 3, 0 })
                     {
                         double[] before = Water(0);
@@ -307,12 +311,13 @@ namespace WeatherSurfaces
                         DropSim.FitNow(DropSim.Main);
                         double took = watch.Elapsed.TotalMilliseconds;
                         double[] after = Water(0);
+                        bool same = DropSim.DropCount == drops;        // (asked before it rains on: twelve steps bring new drops)
                         Rain(1f, 12.01f / 60f);
                         double[] soon = Water(0);
-                        bool right = old.IsDisposed && DropSim.DropCount == drops && DropSim.Main.Resolution == DropSim.SizeAt(DropSim.Resolution, to) && after[0] > before[0] * 0.7 && after[0] < before[0] * 1.4
-                            && soon[2] > before[2] * 0.8 && soon[2] < before[2] * 1.25 && soon[3] > before[3] * 0.65 && soon[3] < before[3] * 1.5;
+                        bool right = old.IsDisposed && same && DropSim.Main.Resolution == DropSim.SizeAt(DropSim.Resolution, to) && after[0] > before[0] * 0.7 && after[0] < before[0] * 1.4
+                            && soon[2] > start[2] * (to == 0 ? 0.88 : 0.85) && soon[2] < start[2] * (to == 0 ? 1.12 : 1.45) && soon[3] > start[3] * (to == 0 ? 0.88 : 0.65) && soon[3] < start[3] * (to == 0 ? 1.12 : 1.15);
                         ok &= right;
-                        said.AppendLine("  to " + PerfPage.DropMaps.Names[to].PadRight(12) + N(after[0] / before[0] * 100, "0") + "% " + N(after[1] / before[1] * 100, "0") + "% in the same frame; the sitting drops twelve steps later " + N(soon[2] / before[2] * 100, "0") + "% " + N(soon[3] / before[3] * 100, "0") + "%; " + N(took, "0.0") + " ms of the drawing thread; ours on the card "
+                        said.AppendLine("  to " + PerfPage.DropMaps.Names[to].PadRight(12) + N(after[0] / before[0] * 100, "0") + "% " + N(after[1] / before[1] * 100, "0") + "% in the same frame; the sitting drops twelve steps later, against full at the start, " + N(soon[2] / start[2] * 100, "0") + "% " + N(soon[3] / start[3] * 100, "0") + "%; " + N(took, "0.0") + " ms of the drawing thread; ours on the card "
                             + N(bytes / 1048576.0, "0") + " MB before, " + N(GpuMemory.CountOwn(out _) / 1048576.0, "0") + " after" + (right ? "" : "  FAILED"));
                     }
                 }
@@ -428,7 +433,7 @@ namespace WeatherSurfaces
             long full = OnTheCard(), one = 4L * DropSim.Resolution * DropSim.Resolution * 9;
             bool ok = true;
             said.AppendLine().AppendLine("the card's memory by Windows' own count for this process, the windows' maps alone, MB less than at full (as counted from their sizes):");
-            foreach (int to in new[] { 1, 2, 3, 2, 0, 3, 0 })
+            foreach (int to in new[] { 1, 2, 3, 4, 5, 6, 2, 0, 3, 0 })
             {
                 WeatherState.PerfDropMaps = to;
                 for (int n = 0; n < 60; n++)

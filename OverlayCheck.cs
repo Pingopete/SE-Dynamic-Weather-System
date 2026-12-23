@@ -762,6 +762,7 @@ namespace WeatherSurfaces
         private sealed class Overlay : IDisposable
         {
             public readonly PixelShader[] Parts = new PixelShader[4];
+            public bool OneWater;       // it is from before the three sets of water maps were a picture each
             public bool NoHeights;      // it is from before the record of the ground had heights in it
             public float[][] Out;       // what it made of the view last drawn, one picture after another
             public byte[] Shown;        // and how that looks
@@ -877,14 +878,36 @@ namespace WeatherSurfaces
                 RainDirections.BindSeen(_context.PixelShader);
             }
             _context.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, overlay.NoHeights ? _recordWas : _record);
-            ShaderResourceView water = DropSim.View;
-            if (water != null)
+            if (DropSim.View != null)
             {
-                _context.PixelShader.SetShaderResource(DropSim.TextureSlot, water);
+                if (overlay.OneWater)
+                    _context.PixelShader.SetShaderResource(DropSim.TextureSlot, WaterInOne());
+                else
+                    DropSim.Bind(_context.PixelShader);
                 _context.PixelShader.SetSampler(DropSim.SamplerSlot, DropSim.Sampler);
             }
 
             _context.PixelShader.SetShaderResource(PaneShadow.TextureSlot, test.Net && !_unbound ? _net?.Picture : null);
+        }
+
+        // The water maps as they were kept once, for an overlay from then: all nine in one picture. (They have to be of one size for it, as they are with the rows at their defaults.)
+        private static Texture2D _inOne;
+        private static ShaderResourceView _inOneView;
+
+        private static ShaderResourceView WaterInOne()
+        {
+            DropSim.Set set = DropSim.Main;
+            if (_inOne == null)
+            {
+                Texture2DDescription made = set.Maps.Description;
+                made.ArraySize = 9;
+                _inOne = new Texture2D(_device, made);
+                _inOneView = new ShaderResourceView(_device, _inOne);
+            }
+
+            for (int map = 0; map < 9; map++)
+                _context.CopySubresourceRegion(set.Sheets[map / 3].Maps, map % 3, null, _inOne, map);
+            return _inOneView;
         }
 
         private static void Draw(Overlay overlay, Case test, View view)
@@ -1284,9 +1307,10 @@ namespace WeatherSurfaces
             var said = new StringBuilder();
             passed = false;
             var held = new List<IDisposable>();
-            bool sizes = only == DropSizes;
-            _keepIn = sizes && folder != null ? folder : null;
+            bool sizes = only == DropSizes || only == DropRows;
+            _keepIn = sizes && folder != null ? folder : Environment.GetEnvironmentVariable("WS_KEEP_SHADERS");
             if (sizes && hardware) { Wide = 3840; Tall = 2160; }
+            else if (only == DropRows) { Wide = 1920; Tall = 1080; }
             try
             {
                 // The shaders: what stands in for the game once, then each overlay for each kind of surface.
@@ -1378,10 +1402,11 @@ namespace WeatherSurfaces
                 Overlay one_ = Keep(held, Make(now)), other = against != null ? Keep(held, Make(was)) : null, quiet = against != null ? Keep(held, Make(asWas)) : null;
                 if (other != null)
                     other.NoHeights = !against.Contains("ws_flat");
+                    other.OneWater = !against.Contains("WS_WaterFar");
                 if (sizes)
                 {
-                    said.Append(LookAtDropSizes(settings, one_, held, folder, hardware));
-                    passed = said.ToString().Contains("DROP SIZES PASSED");
+                    said.Append(only == DropRows ? LookAtDropRows(stub, settings, one_, held, folder, hardware) : LookAtDropSizes(settings, one_, held, folder, hardware));
+                    passed = said.ToString().Contains(only == DropRows ? "DROP ROWS PASSED" : "DROP SIZES PASSED");
                     return said.ToString();
                 }
 

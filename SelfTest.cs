@@ -508,6 +508,8 @@ namespace WeatherSurfaces
             if (f[412] != 9f || f[412 + 7] != 1f) return "small drops on the ground (ws_motionSGround, byte 1648)";
             if (Math.Abs(f[484] - 100.65f) > 1e-3f || f[485] != WeatherState.StormHere || f[486] != WeatherState.RainMist || f[487] != WeatherState.RainFilm) return "storm clock and settings (ws_storm, byte 1936)";
             if (f[491] != -1f || f[496] != DropSim.Period || f[497] != DropSim.Reach) return "rain drop simulation placement (ws_sim, byte 1952; ws_simInfo, byte 1984)";
+            float* sets = f + ShelterFeed.SetsIndex;
+            if (DropSim.View == null && (sets[0] != DropSim.Reach || sets[3] != 15f || sets[7] != 0.2f || sets[4] <= 0f || sets[8] <= 0f)) return "the sets of water maps (ws_sets, ws_setPixel, ws_setCoarser)";
             if (f[2] != 2f || f[3] != 1f) return "entry count / fed flag (ws_tune.zw, byte 8)";
             if (f[7] != 0.75f) return "deepest build-up (ws_misc.w, byte 28)";
             if (f[13] != 1f) return "ground up row (ws_groundRow1.y, byte 52)";

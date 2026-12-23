@@ -87,9 +87,9 @@ namespace WeatherSurfaces
                     return;
 
                 // (How fast it is falling now, for how many are running at this moment and for what the air takes of the small ones.)
-                float paceOpen = _falling * _rain * _evenAll;
-                float reach = _set.Reach, part = 2f * reach / SoakParts;
-                int side = _set.HashSide, most = (int)(MaxSitting * 0.98f);
+                float paceOpen = _falling * _rain * _evenAll * _fewer;
+                float reach = _sheet.Reach, part = 2f * reach / SoakParts;
+                int side = _sheet.HashSide, most = (int)(MaxSitting * 0.98f);
                 if (_passed == null || _passed.Length < side * side)
                     _passed = new byte[side * side];
                 Array.Clear(_passed, 0, _passed.Length);
@@ -189,7 +189,7 @@ namespace WeatherSurfaces
                             continue;
 
                         if (AddSitting(plane, x, y, r, grip))
-                            Sit(x, y, r, drawn);
+                            Sit(x, y, r, drawn, grip);
                     }
                 }
             }
@@ -224,7 +224,7 @@ namespace WeatherSurfaces
             // there are places for.)
             private void Reckon(Plane plane, bool whole = false)
             {
-                float landed = _soaked * _evenAll, pace = _falling * _rain * _evenAll, x = _centre.X, y = _centre.Y;
+                float landed = _soaked * _evenAll, pace = _falling * _rain * _evenAll * _fewer, x = _centre.X, y = _centre.Y;
                 plane.Dense = plane.DenseRuns = 0f;
                 plane.SizesKnown = 0;
                 if (landed <= 0.5f)
@@ -236,7 +236,7 @@ namespace WeatherSurfaces
                     often = Sweeps(lets, landed, out float go);
                     Drive(x, y, lets, out float wantX, out float wantY, out _, out _);
                     plane.DenseRuns = go * pace * RunsFor / (Math.Max((float)Math.Sqrt(wantX * wantX + wantY * wantY), 0.03f) * _pace);
-                    float runs = plane.DenseRuns * 4f * _set.Reach * _set.Reach;
+                    float runs = plane.DenseRuns * 4f * _sheet.Reach * _sheet.Reach;
                     if (whole && runs > MaxMoving * 0.95f)
                     {
                         often *= MaxMoving * 0.95f / runs;
@@ -257,7 +257,7 @@ namespace WeatherSurfaces
                 plane.Dense = 30f * before * plane.SizesKnown / plane.Sizes.Length;
                 // (And no more than there are places for, as in Soak.)
                 if (whole)
-                    plane.Dense = Math.Min(plane.Dense, MaxSitting * 0.98f / (4f * _set.Reach * _set.Reach));
+                    plane.Dense = Math.Min(plane.Dense, MaxSitting * 0.98f / (4f * _sheet.Reach * _sheet.Reach));
             }
 
 
@@ -339,7 +339,7 @@ namespace WeatherSurfaces
 
                 float full = Math.Min(1f, r * (1f / FullRadius));
                 float trail = Math.Min(1f, speed * 20f) * (0.6f * full + (0.55f - 0.6f * full) * flat) * (1f - torn);
-                float bucket = _set.Period / _set.HashSide, behind = PathTimes[PathTimes.Length - 1], from = 0f;
+                float bucket = _sheet.Period / _sheet.HashSide, behind = PathTimes[PathTimes.Length - 1], from = 0f;
                 float straighten = 1f - 0.7f * Smooth(0.35f, 0.9f, speed), drifts = (Next() - 0.5f) * 0.5f * _wander;
                 for (int piece = 0; piece < PathTimes.Length; piece++)
                 {
@@ -355,19 +355,19 @@ namespace WeatherSurfaces
                     if (_laidCount < _laid.Length)
                     {
                         ref Instance o = ref _laid[_laidCount++];
-                        float u = (x + toX) * 0.5f / _set.Period, v = (y + toY) * 0.5f / _set.Period;
+                        float u = (x + toX) * 0.5f / _sheet.Period, v = (y + toY) * 0.5f / _sheet.Period;
                         o.U = u - (float)Math.Floor(u);
                         o.V = v - (float)Math.Floor(v);
                         o.AX = ax;
                         o.AY = ay;
-                        o.Long = length * 0.55f / _set.Period;
-                        o.Wide = r * drawn * 1.15f / _set.Period;
+                        o.Long = length * 0.55f / _sheet.Period;
+                        o.Wide = r * drawn * 1.15f / _sheet.Period;
                         o.LocX = 0.3f;
                         o.LocY = 1.15f;
                         o.Height = -0.125f * left * (1f - flat);    // (an eighth wipes a lane quite clean; below nothing, since there is no drop here: see PSMoving)
                         o.BackRatio = 1f;
                         o.Trail = Math.Max(trail - ago * 0.25f, 0f);
-                        o.Pad = 0f;
+                        o.Pad = _sheet.Shaped != null ? grip : 0f;
                     }
 
                     byte mark = (byte)MathHelper.Clamp(ago * 20f, 1f, 255f);
@@ -382,7 +382,7 @@ namespace WeatherSurfaces
 
                     x = toX;
                     y = toY;
-                    if (Math.Abs(x - _centre.X) > _set.Reach || Math.Abs(y - _centre.Y) > _set.Reach)
+                    if (Math.Abs(x - _centre.X) > _sheet.Reach || Math.Abs(y - _centre.Y) > _sheet.Reach)
                         break;
                 }
             }

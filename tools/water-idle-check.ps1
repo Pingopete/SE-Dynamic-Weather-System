@@ -26,9 +26,10 @@ try {
     Invoke-Step $grid
     Invoke-Step $visor
     $gridMap=$grid.Maps; $visorMap=$visor.Maps
-    $views=@($grid.Targets)+@($grid.View)
+    $all=@($grid.Sheets | ForEach-Object { $_.Maps })+@($visorMap)
+    $views=@($grid.Sheets | ForEach-Object { $_.Targets; $_.View; $_.Maps })
     $total=0
-    foreach ($tex in $gridMap,$visorMap) { $s=$tex.Description; $total+=$s.Width*$s.Height*$s.ArraySize*4 }
+    foreach ($tex in $all) { $s=$tex.Description; $total+=$s.Width*$s.Height*$s.ArraySize*4 }
     Invoke-Rest Main 119
     Invoke-Rest Main 0
     Assert-Water (!$gridMap.IsDisposed) 'Early release'
@@ -37,7 +38,7 @@ try {
     Assert-Water (!$gridMap.IsDisposed) 'Active step did not reset timer'
     Invoke-Rest Main 119
     Invoke-Rest Main 120
-    Assert-Water ($gridMap.IsDisposed -and $null -eq $grid.View -and $null -eq $grid.Targets -and $null -eq $grid.Maps) 'Grid release failed'
+    Assert-Water ($gridMap.IsDisposed -and $null -eq $grid.View -and $null -eq $grid.Sheets[2].Targets -and $null -eq $grid.Maps) 'Grid release failed'
     foreach ($v in $views) {Assert-Water $v.IsDisposed 'A view leaked'}
     Assert-Water (!$visorMap.IsDisposed) 'Visor affected by grid release'
     Invoke-Rest Visor 120

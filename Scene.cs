@@ -2301,6 +2301,8 @@ entry.Id = entityId;
                 int due = -1;
                 for (int level = 0; level < DropSim.Levels && due < 0; level++)
                 {
+                    if (!DropSim.Here(level))
+                        continue;
                     bool have = _surfaces != null && _surfaces[level] != null && _surfaces[level].Grid == grid.EntityId;
                     Vector3 moved = eye - SurfaceEye[level];
                     float far = Math.Max(Math.Abs(moved.X), Math.Max(Math.Abs(moved.Y), Math.Abs(moved.Z)));

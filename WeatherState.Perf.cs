@@ -38,6 +38,15 @@ namespace WeatherSurfaces
         /// <summary>How large the maps are that the drops on windows and visor are drawn into. (Not one of those the slider over the page moves.)</summary>
         public static int PerfDropMaps;
 
+        /// <summary>The same for the two sets of windows' maps further out.</summary>
+        public static int PerfDropFar;
+
+        /// <summary>How many sets of those maps there are.</summary>
+        public static int PerfDropSets;
+
+        /// <summary>From how far off the drops on windows fade out.</summary>
+        public static int PerfDropFade;
+
         /// <summary>Where "Quality against speed" stands: 0 is the top, where the rows are the owner's own.</summary>
         public static int PerfQuality;
 
