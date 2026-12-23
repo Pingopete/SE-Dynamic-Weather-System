@@ -22,6 +22,7 @@ cbuffer SprayFrame : register(b2)
     float4 sprayFoot;       // xyz: from the camera to where the curtain of rain it is in meets the ground, metres; w: how much more of it there is in a full gust, as a share
     float4 sprayMore;       // x: 1 when the game's pictures of the surfaces are to hand; y: 1 while any of the grids is under way; z: the sea's radius from the planet's middle, metres (0: none known); w: how hard it rains where the map of the rain says nothing, 0 to 1
     float4 sprayDials;      // x: how light it is itself; y: how it goes with the rain (SprayRain); z: how much of the gusts' sheets is taken out of the rain it goes by, 0 to 1; w: what is left of it in a lull, as a share
+    float4 sprayGrades;     // x: how slowly it comes in where the splashes thin out (a power, 1: just as they leave off); y: how much of its glow towards the sun
 };
 
 #define SPRAY_CELL 4                // pixels to a place of the small pictures, each way
@@ -165,6 +166,7 @@ float SprayDeep(float3 at, float3 normal, float sine, float away, float what, fl
         // (Even, whatever the gusts do: the rain as it is without the sheets they make in it. As RainIn has those, in Sky.cs; where a lull has left next to none there is nothing to go by, and so it is.)
         float rain = RainMap.SampleLevel(Smooth, saturate(0.5 + q / (2.0 * RainReach())), 0).r / max(tall.y, 0.01);
         many = DropsFor(saturate(rain / lerp(1.0, max(1.0 + gusty.w * lasts.z * 1.6 * gust, 0.2), sprayDials.z)));
+        deep *= 1.0 + 0.3 * sprayDials.z;       // (as much of it on the whole as with the gusts, of which the strong ones make more than the lulls take away)
     }
     deep *= SprayRain(many);
     [branch] if (deep * (1.0 + sprayFoot.w) < SprayLeast * max(sine, 1.0 / SprayLongest))
@@ -252,7 +254,10 @@ uint SprayOf(int2 place, out float has)
     float away = length(v) / max(near, 1e-9);
     [branch] if (near <= 0.0 || away >= sprayLook.w || away < 1.0)
         return SprayPacked(near, 1.0, 0.0);
-    float deep = sprayLook.y * (1.0 - SprayDrawn(away)) * smoothstep(sprayLook.w, sprayLook.z, away);
+    float left = 1.0 - SprayDrawn(away);
+    if (sprayGrades.x != 1.0)
+        left = pow(max(left, 0.0), sprayGrades.x);
+    float deep = sprayLook.y * left * smoothstep(sprayLook.w, sprayLook.z, away);
     [branch] if (deep <= 1e-5)
         return SprayPacked(near, 1.0, 0.0);
 
@@ -402,7 +407,7 @@ float3 SprayLit(float3 at, float3 dir)
     float passes = DropSky.SampleLevel(Smooth, clamp(8.0 + p.xy / fallsAt.w * 8.0, 0.5, 15.5) / float2(16.0, 17.0), 0).r;
     sky *= recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - passes);
     float towards = saturate(dot(dir, sun.xyz) * 0.5 + 0.5);
-    sunlight *= passes * (0.7 + 0.7 * towards * towards * towards * towards);      // (no more than that: with the sun low under thick cloud a whole field of it glowed brighter than the sky behind it)
+    sunlight *= passes * (0.7 + 0.7 * sprayGrades.y * towards * towards * towards * towards);      // (no more than that: with the sun low under thick cloud a whole field of it glowed brighter than the sky behind it)
     [branch] if (tuneC.w > 0.5 && dot(sunlight, 1.0) > 0.02 * dot(sky, 1.0))
         sunlight *= VolumeSun(at, false);
     int count = (int)(falls4.y + 0.5);

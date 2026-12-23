@@ -34,13 +34,14 @@ namespace WeatherSurfaces
         private const int Orders = 32;              // bytes: what is drawn (corners, tiles, 0, 0), and from 16 on how much work there is (groups, 1, 1)
         private const float High = 0.22f;           // metres: the height over which it thins to about a third
         private const float Deep = 0.0135f;         // how much of what is under it it hides from straight above, in the hardest rain
+        private const float Fills = 0.7f;           // a taller layer has more in it, by this power of its height: with as much in it at any height it was only the thinner for being tall, and hardly to be seen higher up
         private const float FadesFrom = 130f, GoneBy = 240f;    // metres: from there on the sheets of rain in the air hide the ground's own haze
         private const float InGusts = 0.75f;        // how much more there is of it in a full gust, times how gusty it is, beside what the rain map has of the gusts already
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Frame
         {
-            public Vector4 Size, Look, Reach, Foot, More, Dials;
+            public Vector4 Size, Look, Reach, Foot, More, Dials, Grades;
         }
 
         private static Device _device;
@@ -188,16 +189,18 @@ namespace WeatherSurfaces
             if (_fromPicture == null || _wide != want.Wide || _tall != want.Tall)
                 Make(_device, want.Wide, want.Tall);
             int w = (_wide + Cell - 1) / Cell, h = (_tall + Cell - 1) / Cell;
-            float gusts = MathHelper.Clamp(WeatherState.SplashHazeGusts, 0f, 4f);
+            float gusts = MathHelper.Clamp(WeatherState.SplashHazeGusts, 0f, 4f), tall = MathHelper.Clamp(WeatherState.SplashHazeHeight, 0.05f, 10f), bright = MathHelper.Clamp(WeatherState.SplashHazeBright, 0f, 5f);
             var frame = new Frame
             {
                 Size = new Vector4(_wide, _tall, w, h),
-                Look = new Vector4(High * MathHelper.Clamp(WeatherState.SplashHazeHeight, 0.05f, 10f), Deep * want.Many, FadesFrom, GoneBy),
+                Look = new Vector4(High * tall, Deep * want.Many * (float)Math.Pow(tall, Fills), FadesFrom, GoneBy),
                 Reach = want.Reach,
                 Foot = new Vector4(want.Foot, InGusts * Math.Max(want.Gusty, 0f) * gusts),
                 More = new Vector4(want.Lies != null ? 1f : 0f, want.Moving ? 1f : 0f, Splashes.SeaRadius, 1f),
                 // (Under 1 the sheets that the gusts make in the rain itself are taken out of it too, by so much; over 1 less and less is left in the lulls, until the ground between the gusts is clear.)
-                Dials = new Vector4(MathHelper.Clamp(WeatherState.SplashHazeBright, 0f, 5f), Needs, want.Gusty > 0.001f ? Math.Max(1f - gusts, 0f) : 0f, 0.1f * MathHelper.Clamp(2f - gusts, 0f, 1f)),
+                Dials = new Vector4(bright, Needs, want.Gusty > 0.001f ? Math.Max(1f - gusts, 0f) : 0f, 0.1f * MathHelper.Clamp(2f - gusts, 0f, 1f)),
+                // (Made much thicker it would begin at a line across the ground a few steps off: so there it comes in the more slowly. And made brighter it does not glow the more towards a low sun.)
+                Grades = new Vector4(1f + 0.6f * (float)Math.Log(MathHelper.Clamp(WeatherState.SplashHaze * 0.5f, 1f, 5f), 2.0), 1f / Math.Max(bright, 1f), 0f, 0f),
             };
             context.UpdateSubresource(ref frame, _frame);
             _deepest = frame.Look.Y * (1f + frame.Foot.W);

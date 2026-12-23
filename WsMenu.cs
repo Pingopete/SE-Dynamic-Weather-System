@@ -1316,7 +1316,7 @@ namespace WeatherSurfaces
                 "How high the pale mist stands that hard rain throws up from ground, decks and roofs. Low: a thin skin along the ground. 1: gone at about knee height. High: it stands over people's heads and hides the feet of things far off.");
             AddSlider(ref y, "Splash haze opacity (x)", 0f, 8f, 2, () => WeatherState.SplashHaze, v => WeatherState.SplashHaze = v, 1f, null,
                 "How much the mist hides of what is behind it. 0: no mist, and it costs nothing. 1: a thin veil over the ground further off. High: thick and white, and in the heaviest rain the ground beyond some tens of metres is gone.");
-            AddSlider(ref y, "Splash haze brightness (x)", 0.3f, 3f, 2, () => WeatherState.SplashHazeBright, v => WeatherState.SplashHazeBright = v, 1f, null,
+            AddSlider(ref y, "Splash haze brightness (x)", 0.3f, 2f, 2, () => WeatherState.SplashHazeBright, v => WeatherState.SplashHazeBright = v, 1f, null,
                 "How light the mist itself is; it hides as much as before. Low: dull and grey. High: pale and bright by day and in lamplight. It stays dark at night away from lamps.");
             AddSlider(ref y, "Splash haze needs rain (x)", 0.25f, 3f, 2, () => WeatherState.SplashHazeRain, v => WeatherState.SplashHazeRain = v, 1f, null,
                 "How hard it must rain for the mist. Low: light rain makes it too. 1: it comes with hard rain. High: only the hardest downpour makes it. The heaviest rain makes the same amount at any setting; no rain, no mist.");

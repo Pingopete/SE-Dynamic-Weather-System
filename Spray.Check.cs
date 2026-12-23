@@ -157,6 +157,7 @@ namespace WeatherSurfaces
                             case "edges": SprayEdges(device, context, use, stage); break;
                             case "still": SprayStill(device, context, use, stage); break;
                             case "ship": SprayShip(device, context, use, stage); break;
+                            case "same": SpraySame(device, context, use, stage); break;
                             case "leaves": SprayLeaves(device, context, use, stage); break;
                         }
                 }
@@ -177,6 +178,26 @@ namespace WeatherSurfaces
                 context.UpdateSubresource(ref _testData, _constants);
                 TestSpraySaid += _spraySays.ToString();
             }
+        }
+
+        // For comparing two builds, or two sets of controls: a number for the picture of the haze alone, over grey, from each place, to the last bit. (A whole picture of the sky has a few dozen pixels a step off from run to run by itself.)
+        private static void SpraySame(Device device, DeviceContext context, Resolved use, SprayStage stage)
+        {
+            for (int view = 1; view <= 8; view++)
+                foreach (float hard in new[] { 1f, 0.6f, -1f })
+                {
+                    SprayStand(device, context, stage, view);
+                    SprayGo(device, context, use, stage, hard);
+                    ulong sum = 14695981039346656037UL;
+                    byte[] seen = SprayBytes(device, context, stage.Picture);
+                    long haze = 0;
+                    for (int n = 0; n < seen.Length; n++)
+                    {
+                        sum = unchecked((sum ^ seen[n]) * 1099511628211UL);
+                        haze += seen[n];
+                    }
+                    SpraySay("  picture \"{0}\", rain {1}: {2:X16} ({3})", SprayViews[view - 1].Name, hard < 0f ? "by the map" : hard.ToString(CultureInfo.InvariantCulture), sum, haze);
+                }
         }
 
         // At nought, without rain and in snow nothing is run and not one value of the picture is another.
@@ -385,9 +406,9 @@ namespace WeatherSurfaces
                     if ((SprayKind)_spraySeen.Kinds[n] == SprayKind.Ground) { uint v = BitConverter.ToUInt32(seen, n * 4); int e = (int)(v >> 6 & 31), m = (int)(v & 63); sum += e == 0 ? m / 64.0 / 16384.0 : (1.0 + m / 64.0) * Math.Pow(2, e - 15); }
                 return new Vector2(hid, (float)sum);
             };
-            Vector2 lit1 = lit(1f), dull = lit(0.3f), pale = lit(3f);
+            Vector2 lit1 = lit(1f), dull = lit(0.3f), pale = lit(2f);
             WeatherState.SplashHazeBright = 1f;
-            SprayJudge(dull.X == lit1.X && pale.X == lit1.X && dull.Y < lit1.Y && pale.Y > lit1.Y, "Splash haze brightness at 0.3 and 3: it hides {0:0.000} and {1:0.000} times as much; the ground seen through it is {2:0.00} and {3:0.00} times as light", dull.X / lit1.X, pale.X / lit1.X, dull.Y / lit1.Y, pale.Y / lit1.Y);
+            SprayJudge(dull.X == lit1.X && pale.X == lit1.X && dull.Y < lit1.Y && pale.Y > lit1.Y, "Splash haze brightness at 0.3 and 2: it hides {0:0.000} and {1:0.000} times as much; the ground seen through it is {2:0.00} and {3:0.00} times as light", dull.X / lit1.X, pale.X / lit1.X, dull.Y / lit1.Y, pale.Y / lit1.Y);
 
             stage.Want.Flakes = 0.5f;
             Vector2 wet = mean(1f);
