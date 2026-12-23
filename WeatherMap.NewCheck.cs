@@ -384,8 +384,12 @@ namespace WeatherSurfaces
                     Line(now.Weather, "(" + Conditions.Keeps() + ")");
 
                 // A hot reload: the newest step is told again. The high sheet in it is still on its way to where the model has it, and goes on from there.
-                Vector3[] high = back._high.Ice;
                 Monitor.Enter(back.Stepping);
+                Conditions told = Conditions.Blank();
+                back.FillNew(told);
+                for (int at = 0; at < FN; at++)
+                    told.Cells[at].High = back._high.Ice[at].X;
+                told.InOrder();     // (the poles are evened, as in every step given out)
                 byte[] state = back.Pack();
                 back.LeaveHigh();
                 Monitor.Exit(back.Stepping);
@@ -400,7 +404,7 @@ namespace WeatherSurfaces
                 int third = _generation;
                 Task.Factory.StartNew(() => next.Run(third, next._seed, true), TaskCreationOptions.LongRunning);
                 there = Until(() => Told(next), 30.0);
-                double Way(Condition[] one) => Enumerable.Range(0, FN).Max(at => Math.Abs((double)one[at].High - high[at].X));
+                double Way(Condition[] one) => Enumerable.Range(0, FN).Max(at => Math.Abs((double)one[at].High - told.Cells[at].High));
                 var had = Conditions.Blank();
                 bare.FillNew(had);
                 had.InOrder();
