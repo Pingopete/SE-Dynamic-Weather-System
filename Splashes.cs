@@ -14,6 +14,11 @@ namespace WeatherSurfaces
         // The small splashes where rain lands on ground, blocks and windows (Splashes.cs): how many for the same rain, 1: every drop close by makes one; 0: none. And how large.
         public static float Splashes = 1f;
         public static float SplashSize = 1f;
+
+        // How bright they are, times what their light comes to; how much of them is there, 0 to 1; and how much they fade the squarer the surface they are on is looked at, 0: not at all.
+        public static float SplashBright = 1f;
+        public static float SplashOpacity = 1f;
+        public static float SplashFacing = 1f;
     }
 
     /// <summary>
@@ -47,6 +52,7 @@ namespace WeatherSurfaces
             public Vector4 From0, From1, Flow, Reach, Look, Clock;
             public uint Looks, Room, Chance, Mark;
             public fixed uint Grids[8];
+            public Vector4 Shows;
         }
 
         /// <summary>What the splashes of a frame go by.</summary>
@@ -228,6 +234,7 @@ namespace WeatherSurfaces
                 Room = (uint)_room,
                 Chance = unchecked(++_chance * 2654435769u),
                 Mark = (uint)_mark,
+                Shows = new Vector4(MathHelper.Clamp(WeatherState.SplashFacing, 0f, 10f), MathHelper.Clamp(WeatherState.SplashOpacity, 0f, 1f), MathHelper.Clamp(WeatherState.SplashBright, 0f, 20f), 0f),
             };
             for (int n = 0; n < 6 && state != null && n < state.Count; n++)
             {
