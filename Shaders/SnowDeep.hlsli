@@ -43,8 +43,8 @@ Texture2DArray<float> SnowTopAt : register(t6);         // drawing: how high the
 #define SNOW_LIES_CELL(k) (0.25 * exp2(2.0 * (k)))          // 25 cm for 64 m, 1 m for 256 m, 4 m for 1024 m
 #define SNOW_DRIFT_CELLS 512
 #define SNOW_DRIFT_CELL 0.125                               // 64 m
-#define SNOW_BINS 128
-#define SNOW_BIN 0.5                                        // 64 m
+#define SNOW_BINS 256
+#define SNOW_BIN 0.5                                        // 128 m
 #define SNOW_FINEST 0.005
 #define SNOW_TOP_CELLS 1024
 #define SNOW_TOP_SLICES 8                                   // 5 mm for 5 m ... 64 cm for 655 m
@@ -146,10 +146,16 @@ float2 SnowDrift(float2 p)
     if (s_have.z < 0.5) return float2(0.0, 1.0);
     float out_ = SnowOut(p, SNOW_DRIFT_CELLS, SNOW_DRIFT_CELL);
     if (out_ >= 1.0) return float2(0.0, 1.0);
-    return lerp(float2(0.0, 1.0), SnowDriftAt.SampleLevel(SnowRound, p / (SNOW_DRIFT_CELLS * SNOW_DRIFT_CELL), 0), saturate((1.0 - out_) / 0.1));
+    // (A curve through sixteen cells by four looks between them: its cells are far wider than the sheet's, and straight lines between them would be seen as facets.)
+    float2 at = p / SNOW_DRIFT_CELL, i = floor(at - 0.5) + 0.5, f = at - i, g = 1.0 - f;
+    float2 w0 = g * g * g / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, a = w0 + w1, b = 1.0 - a;
+    float2 lo = (i - 1.0 + w1 / a) / SNOW_DRIFT_CELLS, hi = (i + 1.0 + w3 / b) / SNOW_DRIFT_CELLS;
+    float2 laid = (SnowDriftAt.SampleLevel(SnowRound, lo, 0) * a.x + SnowDriftAt.SampleLevel(SnowRound, float2(hi.x, lo.y), 0) * b.x) * a.y
+        + (SnowDriftAt.SampleLevel(SnowRound, float2(lo.x, hi.y), 0) * a.x + SnowDriftAt.SampleLevel(SnowRound, hi, 0) * b.x) * b.y;
+    return lerp(float2(0.0, 1.0), laid, saturate((1.0 - out_) / 0.1));
 }
 
-// The finished height of the snow, in the slice asked for (a fraction: between two).
+// The finished height of the snow, in the slice asked for (a whole number: with a fraction it looks in the wrong place).
 float SnowTopIn(float2 p, float slice)
 {
     return SnowTopAt.SampleLevel(SnowRound, float3(p / (SNOW_TOP_CELLS * SNOW_FINEST * exp2(slice)), slice), 0);

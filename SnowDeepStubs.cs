@@ -14,7 +14,7 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class SnowDeepStubs
     {
-        internal const int GroundCells = 512, GroundSlices = 5, LiesCells = 256, LiesSlices = 3, DriftCells = 512, Bins = 128, TopCells = 1024, TopSlices = 8;
+        internal const int GroundCells = 512, GroundSlices = 5, LiesCells = 256, LiesSlices = 3, DriftCells = 512, Bins = 256, TopCells = 1024, TopSlices = 8;
         internal static float GroundCell(int slice) => 0.05f * (1 << slice);
         internal static float LiesCell(int slice) => 0.25f * (1 << (2 * slice));
         internal const float DriftCell = 0.125f, Bin = 0.5f, Finest = 0.005f;
@@ -27,6 +27,9 @@ namespace WeatherSurfaces
         private static readonly Vector4[] Squares = new Vector4[GroundSlices];
         internal static float Depth = 0.2f;     // metres of snow
         internal static float Wind = 0.8f;      // 0 to 1
+
+        internal static readonly List<Vector4[]> Roofs = new List<Vector4[]>();     // more places that lie dry: middle and way of one side, half of each side (at most 6)
+        internal static bool Squares_;                                              // a check has put the made-up ground in the place of the real one: who makes numbers of his own puts Drive over them
 
         private static T Keep<T>(T one) where T : IDisposable
         {
@@ -64,7 +67,7 @@ namespace WeatherSurfaces
                 _mark = Made("CSStubMark");
                 _lies = Made("CSStubLies");
                 _drift = Made("CSStubDrift");
-                _part = Keep(new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)));
+                _part = Keep(new Buffer(device, new BufferDescription(16 + 12 * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)));
                 if (parts.Contains("g"))
                 {
                     SnowDeepGround.View = Map(device, GroundCells, GroundSlices, Format.R32_Float, true, out _groundInto);
@@ -109,7 +112,15 @@ namespace WeatherSurfaces
                     float t = cell(k);
                     var at = with == _ground || with == _mark ? new Vector4I((int)Squares[k].X, (int)Squares[k].Y, k, 0)
                         : new Vector4I((int)Math.Floor(frame.Eye.X / t) - cells / 2, (int)Math.Floor(frame.Eye.Y / t) - cells / 2, k, 0);
-                    context.UpdateSubresource(ref at, _part);
+                    var told = new Vector4I[13];
+                    told[0] = at;
+                    for (int r = 0; r < Roofs.Count && r < 6; r++)
+                        for (int row = 0; row < 2; row++)
+                        {
+                            Vector4 v = Roofs[r][row];
+                            told[1 + 2 * r + row] = new Vector4I(BitConverter.ToInt32(BitConverter.GetBytes(v.X), 0), BitConverter.ToInt32(BitConverter.GetBytes(v.Y), 0), BitConverter.ToInt32(BitConverter.GetBytes(v.Z), 0), BitConverter.ToInt32(BitConverter.GetBytes(v.W), 0));
+                        }
+                    context.UpdateSubresource(told, _part);
                     context.Dispatch(cells / 8, cells / 8, 1);
                 }
 

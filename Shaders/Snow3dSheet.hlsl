@@ -37,17 +37,10 @@ float LiesEven(float2 p)
     return (SnowLiesAt.SampleLevel(SnowRound, float3(lo.x, lo.y, 0), 0).x * w.x + SnowLiesAt.SampleLevel(SnowRound, float3(hi.x, lo.y, 0), 0).x * w.z) * w.y
         + (SnowLiesAt.SampleLevel(SnowRound, float3(lo.x, hi.y, 0), 0).x * w.x + SnowLiesAt.SampleLevel(SnowRound, float3(hi.x, hi.y, 0), 0).x * w.z) * w.w;
 }
-float2 DriftEven(float2 p)
-{
-    float2 lo, hi;
-    float4 w = Even(p / SNOW_DRIFT_CELL, lo, hi);
-    lo *= SNOW_DRIFT_CELL; hi *= SNOW_DRIFT_CELL;
-    return (SnowDrift(float2(lo.x, lo.y)) * w.x + SnowDrift(float2(hi.x, lo.y)) * w.z) * w.y + (SnowDrift(float2(lo.x, hi.y)) * w.x + SnowDrift(float2(hi.x, hi.y)) * w.z) * w.w;
-}
 
 float Snow(float2 p, float t)
 {
-    float2 drift = DriftEven(p);
+    float2 drift = SnowDrift(p);      // (a cubic by itself)
     float deep = LiesEven(p);
     if (deep + drift.x < 0.0005) return 0.0;
     float2 wind = dot(s_wind.xy, s_wind.xy) > 0.5 ? s_wind.xy : float2(1, 0), q = p + s_spare[1].yz, w = float2(dot(q, wind), dot(q, float2(-wind.y, wind.x)));

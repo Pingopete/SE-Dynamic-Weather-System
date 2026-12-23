@@ -362,8 +362,8 @@ namespace WeatherSurfaces
             frame.North = Vector3.Cross(up, frame.East);
         }
 
-        // (All that the sheet cannot be without. Prints and drifts it can.)
-        private static bool Ready => SnowDeepGround.Ready && SnowDeepLies.Ready && SnowDeepDraw.Ready;
+        // (All that the sheet cannot be without. Prints and drifts it can: it only waits a little for the first ones, so that none grow before one's eyes.)
+        private static bool Ready => SnowDeepGround.Ready && SnowDeepLies.Ready && SnowDeepDraw.Ready && (SnowDeepPrints.Ready || Faults.Holds(Faults.SnowPrints));
 
         private static bool Paused()
         {
@@ -563,6 +563,8 @@ namespace WeatherSurfaces
             SnowFrame frame = Now;
             if (frame == null || !(low.X <= high.X) || !(low.Y <= high.Y))
                 return;
+            if (last == 7)
+                SnowDeepPrints.Under(low, high, frame.Laid);        // (drifts go by the ground and by what lies on it)
             lock (Touches)
             {
                 // (Far too many: all of it, once.)
