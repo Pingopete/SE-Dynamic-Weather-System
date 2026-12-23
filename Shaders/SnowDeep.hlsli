@@ -146,7 +146,13 @@ float2 SnowDrift(float2 p)
     if (s_have.z < 0.5) return float2(0.0, 1.0);
     float out_ = SnowOut(p, SNOW_DRIFT_CELLS, SNOW_DRIFT_CELL);
     if (out_ >= 1.0) return float2(0.0, 1.0);
-    return lerp(float2(0.0, 1.0), SnowDriftAt.SampleLevel(SnowRound, p / (SNOW_DRIFT_CELLS * SNOW_DRIFT_CELL), 0), saturate((1.0 - out_) / 0.1));
+    // (A curve through sixteen cells by four looks between them: its cells are far wider than the sheet's, and straight lines between them would be seen as facets.)
+    float2 at = p / SNOW_DRIFT_CELL, i = floor(at - 0.5) + 0.5, f = at - i, g = 1.0 - f;
+    float2 w0 = g * g * g / 6.0, w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0, w3 = f * f * f / 6.0, a = w0 + w1, b = 1.0 - a;
+    float2 lo = (i - 1.0 + w1 / a) / SNOW_DRIFT_CELLS, hi = (i + 1.0 + w3 / b) / SNOW_DRIFT_CELLS;
+    float2 laid = (SnowDriftAt.SampleLevel(SnowRound, lo, 0) * a.x + SnowDriftAt.SampleLevel(SnowRound, float2(hi.x, lo.y), 0) * b.x) * a.y
+        + (SnowDriftAt.SampleLevel(SnowRound, float2(lo.x, hi.y), 0) * a.x + SnowDriftAt.SampleLevel(SnowRound, hi, 0) * b.x) * b.y;
+    return lerp(float2(0.0, 1.0), laid, saturate((1.0 - out_) / 0.1));
 }
 
 // The finished height of the snow, in the slice asked for (a fraction: between two).

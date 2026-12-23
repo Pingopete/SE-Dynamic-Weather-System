@@ -44,6 +44,7 @@ float4 PSLook(float4 at : SV_Position) : SV_Target
         way = float3(0, 0, -1);
         pixel = v_what.y * s_screen.w / 40.0;
     }
+    if (v_what.x > 0.5) pixel = 0.09 / 40.0;
     float s = v_what.x > 0.5 ? 25.0 : 0.05, was = s;
     int hit = 0;
     [loop] for (int k = 0; k < 900 && s < 90.0; k++)
