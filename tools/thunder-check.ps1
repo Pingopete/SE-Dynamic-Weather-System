@@ -5,7 +5,7 @@
 #   tools\thunder-check.ps1 -Seed 7          the same places, other bolts
 #   tools\thunder-check.ps1 -Crack 2 -Peals 2 -Width 0.5 -OutDir docs-thunder\try    with other settings
 param(
-    [string]$PluginDll = "$env:APPDATA\SpaceEngineers\WeatherSurfaces\bin\WeatherSurfaces.Logic.dll",
+    [string]$PluginDll = (Join-Path (Split-Path $PSScriptRoot -Parent) "bin\Debug\net48\Weather Surfaces.dll"),
     [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) "docs-thunder"),
     [int]$Seed = 1,
     [double]$Crack = 1,
