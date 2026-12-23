@@ -263,7 +263,7 @@ namespace WeatherSurfaces
         }
 
         // The game's numbers for a frame (Frame.hlsli), those of them this shader goes by.
-        private static float[] Frame(in MatrixD look, double tanX, double tanY, double near, int wide, int high)
+        internal static float[] Frame(in MatrixD look, double tanX, double tanY, double near, int wide, int high)
         {
             var f = new float[512];
             void Lay(int at, MatrixD m)
@@ -306,7 +306,7 @@ namespace WeatherSurfaces
         }
 
         // A stand-in for the game's table of how much a surface mirrors, by its gloss and the angle it is seen at (after Lazarov's fit, Karis 2014).
-        private static float[] Lut()
+        internal static float[] Lut()
         {
             var lut = new float[64 * 64 * 2];
             for (int y = 0; y < 64; y++)
@@ -352,7 +352,7 @@ namespace WeatherSurfaces
             return cells;
         }
 
-        private static Vector3[] Read(Device device, Texture2D from, int wide, int high)
+        internal static Vector3[] Read(Device device, Texture2D from, int wide, int high)
         {
             DeviceContext c = device.ImmediateContext;
             Texture2DDescription d = from.Description;

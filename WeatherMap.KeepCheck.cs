@@ -147,20 +147,56 @@ namespace WeatherSurfaces
         {
             string Of(Conditions step)
             {
-                // (Without the high sheet: what is shown of it follows the model's own by some minutes (AdvanceCirrus), and by what is kept nowhere, since it would make each save larger by a seventh.
-                // After a load it begins at what the model has at that moment, which is where it was going.)
-                var cells = (Condition[])step.Cells.Clone();
-                for (int at = 0; at < cells.Length; at++)
-                    cells[at].High = cells[at].HighBase = cells[at].HighDeep = 0f;
-                var bytes = new byte[cells.Length * sizeof(Condition)];
-                fixed (Condition* from = cells)
+                int cells = step.Cells.Length * sizeof(Condition), frost = step.Frost.Length * sizeof(float);
+                var bytes = new byte[cells + frost];
+                fixed (Condition* from = step.Cells)
                 fixed (byte* to = bytes)
-                    Buffer.MemoryCopy(from, to, bytes.Length, bytes.Length);
+                    Buffer.MemoryCopy(from, to, bytes.Length, cells);
+                Buffer.BlockCopy(step.Frost, 0, bytes, cells, frost);       // (the height of freezing over each cell, which stands beside them)
                 return step.Clock.ToString("R", CultureInfo.InvariantCulture) + " " + Mark(bytes);
             }
 
             using (ConditionsView view = TestView())
                 return !view.Weather ? "nothing" : "clock " + view.Clock.ToString("R", CultureInfo.InvariantCulture) + " between " + Of(view.Old) + " and " + Of(view.New);
+        }
+
+        /// <summary>The cells of the two steps that what is shown stands between, copied: for TestApart.</summary>
+        internal static Condition[][] TestShownCells()
+        {
+            using (ConditionsView view = TestView())
+                return view.Weather ? new[] { (Condition[])view.Old.Cells.Clone(), (Condition[])view.New.Cells.Clone() } : null;
+        }
+
+        /// <summary>Which numbers of what is shown are others than they were, in how many cells, and how far at the most and on the mean of those: so that a fault says where it lies.</summary>
+        internal static unsafe string TestApart(Condition[][] were)
+        {
+            Condition[][] are = TestShownCells();
+            if (were == null || are == null)
+                return "there is nothing to lay beside each other";
+            CultureInfo c = CultureInfo.InvariantCulture;
+            var said = new List<string>();
+            for (int step = 0; step < 2; step++)
+                fixed (Condition* before = were[step], after = are[step])
+                    for (int field = 0; field < Condition.Numbers; field++)
+                    {
+                        float* a = (float*)before + field, b = (float*)after + field;
+                        int cells = 0;
+                        double most = 0.0, all = 0.0;
+                        for (int at = 0; at < FN; at++, a += Condition.Numbers, b += Condition.Numbers)
+                        {
+                            if (*(int*)a == *(int*)b)
+                                continue;
+                            double apart = Math.Abs((double)*a - *b);
+                            cells++;
+                            all += apart;
+                            most = Math.Max(most, apart);
+                        }
+
+                        if (cells > 0)
+                            said.Add((step == 0 ? "older" : "newer") + " step, " + ConditionField.All[field].Name + ": " + (100.0 * cells / FN).ToString("0.0", c) + "% of the cells, by up to " + most.ToString("0.0000", c) + ", " + (all / cells).ToString("0.0000", c) + " on their mean");
+                    }
+
+            return said.Count == 0 ? "every number is the same" : string.Join("; ", said);
         }
 
         /// <summary>The place where air rises hardest and gets highest, as it is shown now: there are storms round it.</summary>

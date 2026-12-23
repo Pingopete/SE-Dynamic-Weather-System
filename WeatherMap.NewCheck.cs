@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -70,31 +71,6 @@ namespace WeatherSurfaces
                 Line(!ReferenceEquals(back._air, begun._air) && !ReferenceEquals(back._air.Warm, begun._air.Warm) && !ReferenceEquals(back._land, begun._land) && !ReferenceEquals(back._sky, begun._sky),
                     "it is a new object, sharing no field with the one it was copied from");
                 Equal(middle, back.Pack(), "copied out again at once");
-
-                // A state as the weather before 22 December 2026 left it, without the three fields that came then: out of a hot reload, and out of a save.
-                var plainly = new MemoryStream();
-                begun._air.StateIsOlder = true;
-                byte[] older = begun.Pack();
-                var shelved = new AirState();
-                shelved.Take(begun._air);
-                begun._air.StateIsOlder = false;
-                shelved.Write(new BinaryWriter(plainly));
-                plainly.Position = 0;
-                AirState again = AirState.Read(new BinaryReader(plainly));
-                WeatherMap over = Unpack(older, out why);
-                bool brought = over != null && over._air.StateIsOlder;
-                if (brought)
-                {
-                    over._air.Threads = QuickThreads;
-                    for (int n = 0; n < 40; n++)
-                        over.Step();
-                }
-
-                var on40 = new AirState();
-                if (brought)
-                    on40.Take(over._air);
-                Line(brought && !over._air.StateIsOlder && !on40.Astray() && over._air.LowCount > 0, "a state of the weather before this one is taken up, brought over at its first step, and goes on" + (over == null ? " (" + why + ")" : string.Empty));
-                Line(again.Older && again.Fits() && !again.Astray(), "and what a world saved of that one is known by its fields and fits");
 
                 // (What was found at the last step is not kept, and is found out again from the state, as it stands at the end of the step and not
                 // in the middle of it. So the map given out before the next step is not quite the last one: how far off it is, against what a step moves it.)
@@ -392,6 +368,7 @@ namespace WeatherSurfaces
                     Thread.Sleep(700);
                     return (later = TestShown()) == stands;
                 }, 20.0);
+                Condition[][] cells = TestShownCells();
                 var kept = (SeenWeather)CopySeen(here._key, here._seed);
                 var bytes = new MemoryStream();
                 kept.Write(new BinaryWriter(bytes));
@@ -406,9 +383,40 @@ namespace WeatherSurfaces
                 Task.Factory.StartNew(() => back.Run(again, back._seed, true), TaskCreationOptions.LongRunning);
                 there = Until(() => Told(back), 30.0);
                 took = (Stopwatch.GetTimestamp() - began) / (double)Stopwatch.Frequency;
-                Line(there && TestShown() == stands, "a planet left and come back to is seen as it was, to the bit but for the high sheet (" + (bytes.Length / 1048576.0).ToString("0.0", c) + " MB, " + kept.Steps.Length + " steps), after " + took.ToString("0.00", c) + " s" + (TestShown() == stands ? string.Empty : ": it was " + stands + ", and is " + TestShown()));
+                bool same = there && TestShown() == stands;
+                if (!same)
+                    said.Append("         what is apart: " + TestApart(cells) + "\n");
+                Line(same, "a planet left and come back to is seen as it was, to the bit (" + (bytes.Length / 1048576.0).ToString("0.0", c) + " MB, " + kept.Steps.Length + " steps), after " + took.ToString("0.00", c) + " s");
                 using (ConditionsView now = Conditions.Take())
                     Line(now.Weather, "(" + Conditions.Keeps() + ")");
+
+                // A hot reload: the newest step is told again. The high sheet in it is still on its way to where the model has it, and goes on from there.
+                Monitor.Enter(back.Stepping);
+                Conditions told = Conditions.Blank();
+                back.FillNew(told);
+                for (int at = 0; at < FN; at++)
+                    told.Cells[at].High = back._high.Ice[at].X;
+                told.InOrder();     // (the poles are evened, as in every step given out)
+                byte[] state = back.Pack();
+                back.LeaveHigh();
+                Monitor.Exit(back.Stepping);
+                _generation++;
+                ReloadRecord.Send();
+                ReloadRecord.Arrive();
+                WeatherMap next = Unpack(state, out string whyNot), bare = Unpack(state, out whyNot);
+                next._name = back._name;
+                next.TakeHighBack();
+                _now = next;
+                Conditions.Clear();
+                int third = _generation;
+                Task.Factory.StartNew(() => next.Run(third, next._seed, true), TaskCreationOptions.LongRunning);
+                there = Until(() => Told(next), 30.0);
+                double Way(Condition[] one) => Enumerable.Range(0, FN).Max(at => Math.Abs((double)one[at].High - told.Cells[at].High));
+                var had = Conditions.Blank();
+                bare.FillNew(had);
+                had.InOrder();
+                double gone = there ? Way(TestShownCells()[1]) : double.NaN, without = Way(had.Cells);
+                Line(gone == 0.0 && without > 0.0, "after a hot reload the high cloud of the newest step is as it was told, to the bit (" + gone.ToString("0.0000", c) + " apart at the most; without what was handed on for it, it would be " + without.ToString("0.0000", c) + " off)");
             }
             finally
             {

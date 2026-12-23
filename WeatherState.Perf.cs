@@ -38,6 +38,9 @@ namespace WeatherSurfaces
         /// <summary>How much less of the card the game may fill with its textures: 0 is the game's own value, untouched (GameTextures.cs). Not one of the rows above: the slider over them leaves it alone.</summary>
         public static int GameTextureMemory;
 
+        /// <summary>How large the maps are that the drops on windows and visor are drawn into. (Not one of those the slider over the page moves.)</summary>
+        public static int PerfDropMaps;
+
         /// <summary>Where "Quality against speed" stands: 0 is the top, where the rows are the owner's own.</summary>
         public static int PerfQuality;
 

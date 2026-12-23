@@ -19,7 +19,7 @@ namespace WeatherSurfaces
     // costs, how many pixels had to ask for themselves after all, and how many differ from the full picture by more than 1, 4 and 16 of the screen's 255 steps.
     internal static partial class LightCheck
     {
-        private const int FewWide = 3840, FewHigh = 2160;
+        private static readonly int FewWide = Environment.GetEnvironmentVariable("WS_LIGHT_SMALL") == "1" ? 1920 : 3840, FewHigh = FewWide * 9 / 16;       // (the owner's size; a quarter of it for the processor, which takes ten minutes over the whole)
 
         // Thin things that stand in the picture and not in the lattices (which know nothing finer than a quarter of a block): bars, laid in one thing's axes, metres.
         private sealed class Bars
@@ -288,6 +288,8 @@ namespace WeatherSurfaces
                         into.Normal[k] = (uint)Math.Min(Math.Max((v.X / p + 0.5) * 1023.0 + 0.5, 0), 1023) | (uint)Math.Min(Math.Max((v.Y / p + 0.5) * 1023.0 + 0.5, 0), 1023) << 10 | 1023u << 20;
                     }
 
+                    if (SnowAsked != null)
+                        SnowOn(into, k, at, n, kind);
                     if (Meadow)
                         into.Normal[k] |= kind == 3 ? 1u << 30 : kind == 0 ? 3u << 30 : 0u;
                     double lit = Vector3D.Dot(n, (Vector3D)Sun);
@@ -519,7 +521,7 @@ namespace WeatherSurfaces
         private static void FewOne(Device device, byte[] code, byte[] fetching, byte[] asking, View view, Pictured p, string folder, int times, int sway)
         {
             const double near = 0.05;
-            const int wide = FewWide, high = FewHigh;
+            int wide = FewWide, high = FewHigh;
             double tanX = Math.Tan(view.Wide * Math.PI / 360.0), tanY = tanX * high / wide;
             DeviceContext c = device.ImmediateContext;
             var owned = new List<IDisposable>();
@@ -574,12 +576,12 @@ namespace WeatherSurfaces
 
                 bool noLattice = false, noDraw = false, noWork = false, asGame = false;
                 Buffer world = null;
-                void Light(DeviceContext to, int step, PixelShader with)
+                void Light(DeviceContext to, int step, PixelShader with, bool given = false)
                 {
                     to.Rasterizer.SetViewport(0, 0, wide, high);
                     to.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                     to.VertexShader.Set(whole);
-                    to.PixelShader.Set(step > 0 ? fetches : with);
+                    to.PixelShader.Set(step > 0 && !given ? fetches : with);
                     to.PixelShader.SetConstantBuffer(0, frame);
                     for (int s = 0; s < 4; s++)
                         to.PixelShader.SetSampler(s, smooth);
@@ -617,10 +619,46 @@ namespace WeatherSurfaces
 
                 LightLattice.Release();
                 _ground = null;
-                Settle(device, view.At);
+                Settle(device, view.At, SnowAsked != null ? 300 : 4000);
                 Look(0.0);
                 int lit = p.Depth.Count(d => d > 0f);
                 string title = SkyNames[view.Weather] + ", " + view.Name;
+                if (SnowAsked != null)
+                {
+                    SnowSteps(device, p, title, lean, fetches, (step, with, numbers, planet) =>
+                    {
+                        ShaderResourceView table = null;
+                        world = planet ? World(device, out table) : null;
+                        if (planet)
+                            pictures[120] = table;
+                        WeatherState.PerfLightPixels = step;
+                        // (The first of each kind: the others are held against it, on the same lattices.)
+                        if (with == lean || with == fetches)
+                            LightLattice.Run(device, Tell(view.At));
+                        void Drawn()
+                        {
+                            c.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, numbers);
+                            Light(c, step, with, true);
+                        }
+
+                        double ms = times > 2 ? Timed(device, times, Drawn, () => c.ClearState()) : 0.0;
+                        Drawn();
+                        c.ClearState();
+                        if (planet)
+                        {
+                            pictures.Remove(120);
+                            table.Resource.Dispose();
+                            table.Dispose();
+                            world.Dispose();
+                            world = null;
+                        }
+
+                        return (Read(device, target, wide, high), ms);
+                    }, folder, "snow-" + (SkyNames[view.Weather] + "-" + view.Name).Replace(" ", "-"));
+                    frame?.Dispose();
+                    return;
+                }
+
                 string dump = Environment.GetEnvironmentVariable("WS_LIGHT_DUMP");
                 if (!string.IsNullOrEmpty(dump))
                 {

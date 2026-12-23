@@ -23,6 +23,7 @@ namespace WeatherSurfaces
             internal string[] Names;        // what the row shows at each step, from today's on
             internal float[] Values;        // and what each step means to the code that reads it
             internal int[] Quality;         // the row's step at each step of "Quality against speed"
+            internal Func<int, string> Says;        // only for a row that is not for time (Apart): what stands beside it at a step, in place of what the test measured
             internal int Card, CatchUpMs;   // for the test: the parts of the frame on the card its work is done in (FrameTest: Setup, Older ...), and how much longer the picture needs to settle after it
 
             internal Control(string key, string field, Func<int> get, Action<int> set)
@@ -48,33 +49,44 @@ namespace WeatherSurfaces
         internal static int At(Control control)
         {
             int[] frame = _frame;
-            int n = Array.IndexOf(All, control);
+            int n = Array.IndexOf(Every, control);
             return frame != null ? frame[n] : Work(n);
         }
 
-        private static volatile int[] _frame;       // the steps of this frame, in the order of All. Never written to: a frame with other steps has another one
+        // The page's rows, all of them, in the order they stand: those the slider moves, then those it leaves alone.
+        internal static readonly Control[] Every = Both(All, Apart);
+
+        private static Control[] Both(Control[] first, Control[] then)
+        {
+            var both = new Control[first.Length + then.Length];
+            first.CopyTo(both, 0);
+            then.CopyTo(both, first.Length);
+            return both;
+        }
+
+        private static volatile int[] _frame;       // the steps of this frame, in the order of Every. Never written to: a frame with other steps has another one
 
         /// <summary>Drawing thread, as a frame begins and before anything of it is drawn (PerfTrace.BeginFrame).</summary>
         internal static void NextFrame()
         {
             int[] frame = _frame;
             bool same = frame != null;
-            for (int n = 0; n < All.Length && same; n++)
+            for (int n = 0; n < Every.Length && same; n++)
                 same = frame[n] == Work(n);
             if (same)
                 return;
-            frame = new int[All.Length];
-            for (int n = 0; n < All.Length; n++)
+            frame = new int[Every.Length];
+            for (int n = 0; n < Every.Length; n++)
                 frame[n] = Work(n);
             _frame = frame;
         }
 
         private static int Work(int n)
         {
-            Control control = All[n];
+            Control control = Every[n];
             if (!control.On)
                 return 0;
-            int held = Volatile.Read(ref _held);
+            int held = n < All.Length ? Volatile.Read(ref _held) : 0;
             return held != 0 && (held == AllHeld ? control.Shown : held == n + 1) ? control.Last : AsSet(control);
         }
 
@@ -230,6 +242,8 @@ namespace WeatherSurfaces
         internal static string Stamp()
         {
             var text = new StringBuilder(Noted());
+            foreach (Control control in Apart)
+                text.Append(' ').Append(control.Key).Append(':').Append(AsSet(control));
             return text.Append(WeatherState.CloudDrawNew ? " near and far" : " classic").ToString();
         }
 
@@ -237,7 +251,7 @@ namespace WeatherSurfaces
         internal static string Stands()
         {
             var rows = new List<string>();
-            foreach (Control control in All)
+            foreach (Control control in Every)
                 if (control.Shown && AsSet(control) > 0)
                     rows.Add(control.Label + " " + control.Names[AsSet(control)]);
             if (GameTextures.Stands() is string textures)
@@ -320,6 +334,8 @@ namespace WeatherSurfaces
         /// <summary>What stands at the right end of a row: what its lowest step saved when it was last measured. Empty if it never was.</summary>
         internal static string Beside(Control control)
         {
+            if (control.Says != null)
+                return control.Says(AsSet(control));
             if (!Figures().TryGetValue(control.Key, out Figure figure))
                 return string.Empty;
             return figure.Says == nameof(FrameSums.Verdict.Saves) ? "saves " + Ms(figure.Saved) : figure.Says == nameof(FrameSums.Verdict.Slower) ? "adds " + Ms(-figure.Saved) : "no clear gain";
@@ -328,11 +344,15 @@ namespace WeatherSurfaces
         /// <summary>The same in full, for the row's hint.</summary>
         internal static string Measured(Control control)
         {
+            if (control.Says != null)
+                return "Not moved by \"" + QualityLabel + "\".";
             if (!Figures().TryGetValue(control.Key, out Figure figure))
                 return "Not measured yet: /ws perf levels does it.";
             return "Last measured " + figure.When + ", at " + figure.Whole.ToString("0.0", CultureInfo.InvariantCulture) + " ms a frame: fully left saved " + figure.Saved.ToString("0.00", CultureInfo.InvariantCulture)
                 + " +/- " + figure.Noise.ToString("0.00", CultureInfo.InvariantCulture) + " ms against what was set then.";
         }
+
+        private static string Megabytes(long bytes) => (bytes / 1048576.0).ToString("0", CultureInfo.InvariantCulture) + " MB";
 
         private static string Ms(double value) => value.ToString("0.0", CultureInfo.InvariantCulture) + " ms";
 
@@ -341,6 +361,10 @@ namespace WeatherSurfaces
         internal static List<string> Faults()
         {
             var faults = new List<string>();
+            foreach (Control control in Apart)
+                if (control.Names == null || control.Names.Length < 2 || control.Values == null || control.Values.Length != control.Names.Length || control.Says == null
+                    || string.IsNullOrEmpty(control.Hint) || string.IsNullOrEmpty(control.Label) || string.IsNullOrEmpty(control.Section))
+                    faults.Add(control.Key + ": a row apart needs at least two steps, a value for each name, a label, a hint, a section and something to say beside it");
             string section = null;
             var sections = new HashSet<string>(StringComparer.Ordinal);
             foreach (Control control in All)

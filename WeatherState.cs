@@ -295,6 +295,7 @@ namespace WeatherSurfaces
         public static float SnowDrift = 0f;         // snow blown along the ground: how much of it (0 = none)
         public static float SnowDriftHeight = 5f;   // how deep the layer of it is, metres, in a middling gust
         public static float SnowBright = 8f;      // how bright snow on the ground is: the game's own and what is laid over it (1 = the game's own colour for it)
+        public static float SnowLightOurs = 0f, SnowLightPlanet = 0f, SnowLightSparkle = 0f;     // light in lying snow (SnowLight.hlsli): how much of it in the snow we lay and in the planet's own, and how strongly crystals on both glint (0 = none)
         public static float SnowDriftBright = 1f;   // how bright blown snow is, as a scale
         public static float SnowDriftWhite = 0.6f;  // how much of the diffuse sky colour to neutralise
         public static float SnowDriftLikely = 1f;   // how readily a given wind near the ground lifts snow: a scale on that wind as it is counted for this (1 = as it is)

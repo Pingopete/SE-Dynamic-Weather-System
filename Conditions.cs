@@ -744,6 +744,13 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>The clocks of the steps at hand, the oldest first. (One given out may not be among them though its time is still to come: see Publish, where too many come at once.)</summary>
+        internal static double[] Clocks()
+        {
+            lock (Gate)
+                return Line.ConvertAll(one => one.Clock).ToArray();
+        }
+
         // (For the checks: how many steps are kept, how many objects stand by, and how many of the steps somebody holds.)
         internal static string Keeps()
         {

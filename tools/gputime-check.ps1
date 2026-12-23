@@ -2,7 +2,7 @@
 # each, and how many of them could be read back. The processor stands in for a card, or with -Hardware it is the card itself.
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
-    [string]$PluginDll = "$env:APPDATA\SpaceEngineers\WeatherSurfaces\bin\WeatherSurfaces.Logic.dll",
+    [string]$PluginDll = (Join-Path (Split-Path $PSScriptRoot -Parent) "bin\Debug\net48\Weather Surfaces.dll"),
     [switch]$Hardware
 )
 

@@ -82,7 +82,7 @@ namespace WeatherSurfaces
         internal const int Land2Index = WetIndex + 8;        // the far square, after the two vectors of wet settings: its place, east, north, then its cells
         private const int LandVectors = 3 + SquareSide * SquareSide / 4 + 2 + 3 + SquareSide * SquareSide / 4;     // (and two more after the cells of the first: how far off wet ground shines, and how much of it stands in puddles)
         internal const int WetIndex = LandIndex + 12 + SquareSide * SquareSide;
-        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors + 1 + GroundRecord.FillVectors;
+        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors + 1 + GroundRecord.FillVectors + 1;
         private const int AirIndex = RainIndex + 4;
         private const int MotionIndex = AirIndex + 4;
         private const int MotionMIndex = MotionIndex + MotionVectors * 4;
@@ -101,6 +101,7 @@ namespace WeatherSurfaces
         internal const int LiesIndex = LookIndex + 16;
         internal const int NearIndex = LiesIndex + 4;
         internal const int HighIndex = NearIndex + (GroundRecord.FillVectors - 3) * 4, FlatIndex = HighIndex + 4, SlopesIndex = FlatIndex + 4;      // (written by GroundRecord.Fill with the rest)
+        internal const int SnowLightIndex = SlopesIndex + 4;         // light in lying snow: SnowGround.Fill
         private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
         internal const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
@@ -120,7 +121,7 @@ namespace WeatherSurfaces
             At("ws_landAt", LandIndex), At("ws_landEast", LandIndex + 4), At("ws_landNorth", LandIndex + 8), At("ws_land", LandIndex + 12), At("ws_wet", WetIndex), At("ws_wet2", WetIndex + 4),
             At("ws_landAt2", Land2Index), At("ws_landEast2", Land2Index + 4), At("ws_landNorth2", Land2Index + 8), At("ws_land2", Land2Index + 12),
             At("ws_wetOn", WetOnIndex), At("ws_snowOn", SnowOnIndex), At("ws_dustOn", DustOnIndex), At("ws_loose", LooseIndex), At("ws_look", LookIndex), At("ws_lies", LiesIndex),
-            At("ws_near", NearIndex), At("ws_nearWay", NearIndex + 4), At("ws_nearAt", NearIndex + 8), At("ws_high", HighIndex), At("ws_flat", FlatIndex), At("ws_slopes", SlopesIndex),
+            At("ws_near", NearIndex), At("ws_nearWay", NearIndex + 4), At("ws_nearAt", NearIndex + 8), At("ws_high", HighIndex), At("ws_flat", FlatIndex), At("ws_slopes", SlopesIndex), At("ws_snowLight", SnowLightIndex),
         };
 
         private static KeyValuePair<string, int> At(string name, int index)
@@ -317,6 +318,7 @@ namespace WeatherSurfaces
                     tDrops = Perf.Now();
                     Visor.Step(device, _dropSeconds, _visorLevel, _frostBuilt * AirHaze);
                     Perf.Took("draw: visor drops", tDrops, 3.0);
+                    DropSim.Fit(device);        // (the maps at the size that is set: before the numbers below, which say how large they are)
                 }
                 long tGround = Perf.Now();
                 GroundRecord.Send(device);
@@ -426,6 +428,13 @@ namespace WeatherSurfaces
         internal static Device CurrentDevice()
         {
             return _device != null ? _device() : null;
+        }
+
+        /// <summary>For drawing the visor outside the game (Visor.Test.cs): a card and a picture in place of the game's. Nulls: neither.</summary>
+        internal static void PretendScene(Device device, ShaderResourceView world)
+        {
+            _device = device == null ? (Func<Device>)null : () => device;
+            _sceneColor = world == null ? (Func<ShaderResourceView>)null : () => world;
         }
 
         /// <summary>The game's depth of everything solid in the finished picture.</summary>
@@ -748,7 +757,7 @@ namespace WeatherSurfaces
                 // the square that holds drops goes with it, also while the game is paused and no time passes.)
                 _simWait += seconds;
                 bool same = entry.Id == _simStepped;
-                if (same && _simWait < 0.0133f && DropSim.View != null && Vector3.DistanceSquared((Vector3)local, _simAt) < 0.01f)
+                if (same && _simWait < 0.0133f && DropSim.View != null && !DropSim.Sharpening && Vector3.DistanceSquared((Vector3)local, _simAt) < 0.01f)
                 {
                     _simEntry = i;
                     _simCentre = (Vector3)local;
@@ -918,7 +927,7 @@ namespace WeatherSurfaces
             Put(f + SimIndex + 4, _simOrigin, _dropLevel);
             f[SimIndex + 8] = DropSim.Period;
             f[SimIndex + 9] = DropSim.Reach;
-            f[SimIndex + 10] = DropSim.Period / DropSim.Resolution;
+            f[SimIndex + 10] = DropSim.PixelNow;
             f[SimIndex + 11] = grain;
             f[MoreIndex] = WeatherState.RainFrostHold;
 
@@ -977,6 +986,7 @@ namespace WeatherSurfaces
             f[LiesIndex + 3] = 0f;      // (a shader built from a text before the record had heights would take them for dust: to it there is no record)
             GroundRecord.Fill(f + NearIndex, camera - planetCentre);
             f[FlatIndex + 3] = lies ? 1f : 0f;
+            SnowGround.Fill(f + SnowLightIndex, use);
 
             for (int i = 0; i < lamps; i++)
             {
@@ -1205,6 +1215,15 @@ namespace WeatherSurfaces
             {
                 Perf.RenderSpent(bindStarted);
             }
+        }
+
+        /// <summary>The plugin's numbers for the game's lighting, which reads a few of them for lying snow (SnowLight.hlsli).</summary>
+        internal static bool BindNumbers(DeviceContext context)
+        {
+            Buffer constants = _constants;
+            if (constants != null)
+                context.PixelShader.SetConstantBuffer(ConstantSlot, constants);
+            return constants != null;
         }
 
         private static void BindNow(DeviceContext context)

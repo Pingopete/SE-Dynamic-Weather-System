@@ -448,9 +448,7 @@ namespace WeatherSurfaces
         // Only the visible high sheet has inertia. Keep this per planet and out of
         // AirModel, so heating, rainfall, saved state and the owner's look controls
         // all retain their own timing. Existing interpolation runs between updates.
-        private Vector3[] _cirrus;
-        private double _cirrusTime = double.NaN;
-
+        // (What it goes by is kept with the world all the same: WeatherMap.KeepHigh.cs.)
         internal static void AdvanceCirrus(Condition[] cells, Vector3[] history, double elapsed)
         {
             // At the ordinary rate a sustained change reaches 63% in two and a
@@ -490,9 +488,7 @@ namespace WeatherSurfaces
                 return;
             _handedUse = Resolved.Now;
             FillNew(into);
-            if (_cirrus == null) _cirrus = new Vector3[FN];
-            AdvanceCirrus(into.Cells, _cirrus, _set || !double.IsNaN(_shownFrom) ? double.NaN : _clock - _cirrusTime);
-            _cirrusTime = _clock;
+            EaseHigh(into.Cells, _set);
             OldFields(into.Cells);
             _toldClock = _clock;
             into.InOrder();
