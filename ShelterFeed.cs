@@ -317,6 +317,7 @@ namespace WeatherSurfaces
                     tDrops = Perf.Now();
                     Visor.Step(device, _dropSeconds, _visorLevel, _frostBuilt * AirHaze);
                     Perf.Took("draw: visor drops", tDrops, 3.0);
+                    DropSim.Fit(device);        // (the maps at the size that is set: before the numbers below, which say how large they are)
                 }
                 long tGround = Perf.Now();
                 GroundRecord.Send(device);
@@ -426,6 +427,13 @@ namespace WeatherSurfaces
         internal static Device CurrentDevice()
         {
             return _device != null ? _device() : null;
+        }
+
+        /// <summary>For drawing the visor outside the game (Visor.Test.cs): a card and a picture in place of the game's. Nulls: neither.</summary>
+        internal static void PretendScene(Device device, ShaderResourceView world)
+        {
+            _device = device == null ? (Func<Device>)null : () => device;
+            _sceneColor = world == null ? (Func<ShaderResourceView>)null : () => world;
         }
 
         /// <summary>The game's depth of everything solid in the finished picture.</summary>
@@ -748,7 +756,7 @@ namespace WeatherSurfaces
                 // the square that holds drops goes with it, also while the game is paused and no time passes.)
                 _simWait += seconds;
                 bool same = entry.Id == _simStepped;
-                if (same && _simWait < 0.0133f && DropSim.View != null && Vector3.DistanceSquared((Vector3)local, _simAt) < 0.01f)
+                if (same && _simWait < 0.0133f && DropSim.View != null && !DropSim.Sharpening && Vector3.DistanceSquared((Vector3)local, _simAt) < 0.01f)
                 {
                     _simEntry = i;
                     _simCentre = (Vector3)local;
@@ -918,7 +926,7 @@ namespace WeatherSurfaces
             Put(f + SimIndex + 4, _simOrigin, _dropLevel);
             f[SimIndex + 8] = DropSim.Period;
             f[SimIndex + 9] = DropSim.Reach;
-            f[SimIndex + 10] = DropSim.Period / DropSim.Resolution;
+            f[SimIndex + 10] = DropSim.PixelNow;
             f[SimIndex + 11] = grain;
             f[MoreIndex] = WeatherState.RainFrostHold;
 

@@ -35,7 +35,7 @@ namespace WeatherSurfaces
     ///
     /// Nothing of the game's is changed: no model, no material, no texture.
     /// </summary>
-    internal static unsafe class Visor
+    internal static unsafe partial class Visor
     {
         /// <summary>The dome's radius, in the simulation's metres. Sets how large drops are seen and how many are in view: at 0.3 a 3 mm drop is a little over half a degree across.</summary>
         public static float Radius => 0.3f / MathHelper.Clamp(WeatherState.RainVisorScale, 0.55f, 3f);
