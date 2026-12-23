@@ -417,7 +417,7 @@ float3 PlaceAt(float2 at, float depth)
     return d_eye.xyz + (d_ahead.xyz + d_right.xyz * ((uv.x * 2.0 - 1.0) * d_eye.w) + d_above.xyz * ((1.0 - uv.y * 2.0) * d_right.w)) * (d_above.w / depth);
 }
 #ifndef STEPS
-#define STEPS 26
+#define STEPS 15
 #endif
 float4 PSShade(float4 at : SV_Position) : SV_Target
 {
@@ -437,6 +437,8 @@ float4 PSShade(float4 at : SV_Position) : SV_Target
 #endif
     // Along to the sun over the squares of heights: what stands over the line shades it, and how much snow lies on the line.
     float lit = 1.0, inside = 0.0, s = 0.008 + 0.0012 * far, was = 0.0, base = LevelAt(far);
+    // (Where the sheet is on its way down into the painted snow, the light is that of the snow as it would lie there.)
+    [branch] if (far > d_end.x) p.z = max(p.z, Top(p.xy, floor(base + 0.5)));
     [branch] if (far < d_end.y * 1.5 && clear > 0.0)
         [loop] for (int i = 0; i < STEPS; i++)
         {
@@ -446,7 +448,7 @@ float4 PSShade(float4 at : SV_Position) : SV_Target
             lit = min(lit, smoothstep(-0.5, 0.5, (over + 0.002 + 0.0006 * far) * d_sun.w * 0.6 / (s + 0.12)));
             inside += (s - was) * saturate(0.5 - over / 0.006);
             was = s;
-            s = s * 1.17 + 0.006;
+            s = s * 1.33 + 0.007;
             if (inside > 0.32) break;
         }
     // The light that comes through: where the sun itself falls it counts for little, and the less of the sun there is the more, up to somewhat over what level snow has of it. It goes by how
@@ -454,7 +456,7 @@ float4 PSShade(float4 at : SV_Position) : SV_Target
     float l0 = min(ceil(base) + 1.0, LEVELS - 1.0), t = FINEST * exp2(l0);
     float3 n = normalize(float3(Top(p.xy - float2(t, 0), l0) - Top(p.xy + float2(t, 0), l0), Top(p.xy - float2(0, t), l0) - Top(p.xy + float2(0, t), l0), 2.0 * t));
     float faced = dot(n, d_sun.xyz), level = max(d_sun.z, 0.12);
-    float much = max(1.0 + 0.45 * smoothstep(0.0, 0.5, -faced) - saturate(faced) * lit / level, 0.0) * lerp(0.4, 1.0, 1.0 - lit);
+    float much = max(1.0 + 0.45 * smoothstep(0.0, 0.5, -faced) - saturate(faced) * lit / level, 0.0) * lerp(0.65, 1.0, 1.0 - lit);
     return float4(lit * clear, exp(-inside / 0.08), much * clear / 1.5, 0.0);
 }
 // (Its colour: the red goes first. Kept as one number, how much is left if 8 cm took all but the e-th part.)
