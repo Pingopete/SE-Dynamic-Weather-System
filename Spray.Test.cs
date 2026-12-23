@@ -392,7 +392,8 @@ namespace WeatherSurfaces
         }
 
         private static SprayPicture _spraySeen;
-        private static float[] _spraySheets;
+        private static float[] _spraySheets, _sprayPainted;
+        private static Vector3 _sprayPaintedAt, _sprayPaintedOn;
         private static Vector3 _sprayEyeNow, _sprayStood, _sprayLooked;
         private static bool _sprayKeepsDue;
         private static float[] _sprayDepths;
@@ -656,7 +657,11 @@ namespace WeatherSurfaces
         // What the game would have drawn of it: four floats a pixel. `sheets`: the light on a white sheet by the way it faces (BenchLight).
         private static float[] SprayPaint(float[] sheets, float[] depths, int wide, int tall, float lensX, float lensY, Vector3 right, Vector3 up, Vector3 forward)
         {
-            var to = new float[wide * tall * 4];
+            if (_sprayPainted != null && _sprayPainted.Length == wide * tall * 4 && _sprayPaintedAt == _sprayStood && _sprayPaintedOn == _sprayLooked)
+                return _sprayPainted;
+            var to = _sprayPainted = new float[wide * tall * 4];
+            _sprayPaintedAt = _sprayStood;
+            _sprayPaintedOn = _sprayLooked;
             _spraySheets = sheets;
             SprayPicture seen = _spraySeen;
             Vector3 r = SprayOwn(right), u = SprayOwn(up), f = SprayOwn(forward), eye = _sprayEyeNow;
@@ -748,6 +753,46 @@ namespace WeatherSurfaces
             };
         }
 
+        // For a film: how deep the haze lies on open ground round about, seen from above, the way the camera looks upwards. 160 metres each way in 400 places, the camera an eighth of the way up; with 50 metres marked.
+        private static void SprayFromAbove(Device device, DeviceContext context, Vector3[] axes, string to)
+        {
+            const int wide = 400;
+            const float metres = 160f;
+            int side = _rainMap.Description.Width;
+            var rain = new float[side * side * 4];
+            System.Buffer.BlockCopy(SprayBytes(device, context, _rainMap), 0, rain, 0, rain.Length * 4);
+            float reach = Math.Max(_testData.FallsAt.W, 100f) * 2.5f, waves = 0.75f * _testData.Gusty.W;
+            Vector3 ahead = SprayOwn(-new Vector3(_testData.Back.X, _testData.Back.Y, _testData.Back.Z)), here = new Vector3(_testData.HerePos.X, _testData.HerePos.Y, _testData.HerePos.Z) - new Vector3(_testData.Gusty.X, _testData.Gusty.Y, _testData.Gusty.Z);
+            ahead = Vector3.Normalize(new Vector3(ahead.X, 0f, ahead.Z));
+            Vector3 right = SprayOwn(new Vector3(_testData.Right.X, _testData.Right.Y, _testData.Right.Z));
+            right = Vector3.Normalize(new Vector3(right.X, 0f, right.Z));
+            var all = new byte[wide * wide * 3];
+            Parallel.For(0, wide * wide, n =>
+            {
+                float x = ((n % wide + 0.5f) / wide - 0.5f) * metres, y = (0.875f - (n / wide + 0.5f) / wide) * metres;
+                Vector3 p = right * x + ahead * y;
+                float u = MathHelper.Clamp((0.5f + p.X / (2f * reach)) * side - 0.5f, 0f, side - 1.001f), v = MathHelper.Clamp((0.5f + p.Z / (2f * reach)) * side - 0.5f, 0f, side - 1.001f);
+                int i = (int)u, j = (int)v;
+                Func<int, int, float> at = (a, b) => rain[(a + b * side) * 4];
+                float falls = MathHelper.Lerp(MathHelper.Lerp(at(i, j), at(i + 1, j), u - i), MathHelper.Lerp(at(i, j + 1), at(i + 1, j + 1), u - i), v - j) / Math.Max(_testData.Tall.Y, 0.01f);
+                float over = MathHelper.Clamp((MathHelper.Clamp(falls, 0f, 1f) - 0.12f) / 0.88f, 0f, 1f), many = (float)Math.Pow(over, 2.25);
+                float deep = many * Math.Max(1f + waves * Gusts.Signal(Gusts.Wrapped((Vector3D)(SprayWorld(p) + here), Gusts.Wrap)), 0.1f) / (1f + waves);
+                float light = 25f + 215f * (float)Math.Sqrt(MathHelper.Clamp(deep, 0f, 1f));
+                Vector3 c = new Vector3(light);
+                float dot = (float)Math.Sqrt(x * x + y * y), lens = _testData.Lens.X;
+                if (dot < 2.2f) c = new Vector3(255f, 90f, 40f);
+                else if (y > 0f && Math.Abs(Math.Abs(x) - y * lens) < 0.45f * (1f + lens)) c = Vector3.Lerp(c, new Vector3(255f, 150f, 60f), 0.6f);
+                if (x > -74f && x < -24f && y > -13.5f && y < -12f) c = new Vector3(255f);
+                all[n * 3] = (byte)c.X; all[n * 3 + 1] = (byte)c.Y; all[n * 3 + 2] = (byte)c.Z;
+            });
+            using (var file = System.IO.File.Create(to))
+            {
+                byte[] head = Encoding.ASCII.GetBytes("P6\n" + wide + " " + wide + "\n255\n");
+                file.Write(head, 0, head.Length);
+                file.Write(all, 0, all.Length);
+            }
+        }
+
         private static void SprayHarder(Device device, DeviceContext context, int side)
         {
             context.OutputMerger.SetRenderTargets((RenderTargetView)null);
@@ -812,6 +857,9 @@ namespace WeatherSurfaces
                 SprayChecks(device, context, use, want);
             context.OutputMerger.SetRenderTargets(target);
             SprayRun(device, context, target, want, _testData, solid, _spraySeen.LiesView, null, null, _testState);
+            string maps = Environment.GetEnvironmentVariable("WS_SPRAY_MAPS");
+            if (!string.IsNullOrEmpty(maps))
+                SprayFromAbove(device, context, axes, System.IO.Path.Combine(maps, shot.ToString("000", CultureInfo.InvariantCulture) + ".ppm"));
             if (shot == 0 && TestSprayWhat.Length == 0)
             {
                 // (What the rain and the light are there, for whoever looks at the picture.)
