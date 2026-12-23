@@ -50,6 +50,9 @@ void WS_RainFrame(float3 camRel, bool terrain, out float3 pos, out float3 ax, ou
     index = terrain ? -1 : 0;
 }
 //WS_HASH
+#ifndef TREAD
+#define TREAD false    // the ground is the floor with a tread, of which only a corner without the mark of WS_DECK_TREAD is drawn
+#endif
 #ifndef METAL
 #define METAL 0.3      // how much of its metalness the ground is drawn with
 #endif
@@ -289,6 +292,9 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
             {
 #ifdef WS_DECK_ASKS
                 WS_ownGloss = GroundNormal.SampleLevel(Tiled, across, 15.0).w;
+#ifdef WS_DECK_TREAD
+                WS_ownTread = TREAD || WS_DECK_TREAD(GroundNormal, Tiled, WS_DECK_MARK);
+#endif
                 [branch] if (WS_ownGloss <= WS_DECK_GLOSS) WS_ownMetal = GroundColour.SampleLevel(Tiled, across, 15.0).w;
 #endif
                 WS_Shore(camRel, up, n, level, LAND, saturate((dot(up, level) - 0.9945) / 0.004), wet, water.y * lets, dryGloss, dryAo, false, held, made);
@@ -398,6 +404,9 @@ float4 PSCost(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target0
             float held = 0;
 #ifdef WS_DECK_ASKS
             WS_ownGloss = GroundNormal.SampleLevel(Tiled, camRel.xz, 15.0).w;
+#ifdef WS_DECK_TREAD
+            WS_ownTread = TREAD || WS_DECK_TREAD(GroundNormal, Tiled, WS_DECK_MARK);
+#endif
             [branch] if (WS_ownGloss <= WS_DECK_GLOSS) WS_ownMetal = GroundColour.SampleLevel(Tiled, camRel.xz, 15.0).w;
 #endif
             WS_Shore(camRel, up, n, up, LAND, 1.0, water.x, water.y, LAND ? 0.4 : 0.47, 1, false, held, made);

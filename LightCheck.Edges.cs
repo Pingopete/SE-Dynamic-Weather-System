@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     // (tools\puddle-grounds.py makes them ready) is laid into pictures as the game lays its own and lit by the plugin's own lighting shader (LightFew.LightingText, 1).
     // "edges": pictures by a list, a line each ($env:WS_EDGE_SHOTS = that file; what a line can say: EdgeShot). "edgesteady": how much what one sees flickers from frame to frame, standing and walking.
     // $env:WS_EDGE_SHORE = another Shaders\PuddleShore.hlsli than the built one, for trying.
-    // $env:WS_EDGE_DECK = the same for Shaders\PuddleDeck.hlsli, how water lies on metal. In a line of the list, look=0 to 4 says which of its looks (0: metal as if it were earth), metal= how much of its
+    // $env:WS_EDGE_DECK = the same for Shaders\PuddleDeck.hlsli, how water lies on metal. In a line of the list, look=0 to 5 says which of its looks (0: metal as if it were earth), metal= how much of its
     // metalness the ground is drawn with (0.3); block= how wide its blocks are (2.5), yaw= how the ship is turned and lean= how it leans against what is level, degrees.
     internal static partial class LightCheck
     {
@@ -219,12 +219,12 @@ namespace WeatherSurfaces
             }
 
             // What lays the ground: `look` is WS_DECK_LOOK of PuddleDeck.hlsli (nothing: as the file has it; 0: metal as if it were earth), `metal` how much of its metalness the ground is drawn with.
-            private PixelShader Lays(string look, string metal, string entry = "PSPlace")
+            private PixelShader Lays(string look, string metal, bool tread, string entry = "PSPlace")
             {
-                string key = entry + look + "/" + metal;
+                string key = entry + look + "/" + metal + tread;
                 if (_looks.TryGetValue(key, out PixelShader had))
                     return had;
-                string first = (look == "" ? "" : "#define WS_DECK_LOOK " + look + "\n") + (metal == "" ? "" : "#define METAL " + metal + "\n");
+                string first = (look == "" ? "" : "#define WS_DECK_LOOK " + look + "\n") + (metal == "" ? "" : "#define METAL " + metal + "\n") + (tread ? "#define TREAD true\n" : "");
                 using (CompilationResult made = ShaderBytecode.Compile(first + _text, entry, "ps_5_0", ShaderFlags.OptimizationLevel3))
                     return _looks[key] = Own(new PixelShader(_on, made.Bytecode?.Data ?? throw new InvalidOperationException(entry + ": " + made.Message)));
             }
@@ -236,9 +236,9 @@ namespace WeatherSurfaces
                 bool land = shot.Of("land", ground == "plate" || ground == "heavy" || ground == "concrete" || ground == "paint" ? 0f : 1f) > 0.5f;
                 _under = Ground(ground);
                 if (costs)
-                    _cost = Lays(shot.Word("look", ""), "", "PSCost");
+                    _cost = Lays(shot.Word("look", ""), "", ground == "tread", "PSCost");
                 else
-                    _lays = Lays(shot.Word("look", ""), shot.Word("metal", ""));
+                    _lays = Lays(shot.Word("look", ""), shot.Word("metal", ""), ground == "tread");
                 bool today = shot.Of("today", 0f) > 0.5f;
                 WeatherState.PuddleEdge = today ? 0f : shot.Of("edge", 1f);
                 WeatherState.PuddleMargin = today ? 0f : shot.Of("margin", 1f);
