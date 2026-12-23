@@ -3,23 +3,25 @@
 #   -Night "x0,y0,x1,y1;..."   the same world by night, with what shines inside these boxes (in the picture's pixels) lit as lamps
 #   -Jobs "name:film:blur[:shown],..."   what is on the visor, and "Visor blur". Each writes <name>.png; "-" for a name writes none.
 #       films: owner (rain as it falls, mist, grain, breath, by the settings), clean, wet, mist, grain, dim, drop, frosted, snowy, misted
+#   -Rain <0..1> -Seconds <n> -Built <0..1>   how hard it has rained, how long, and how far mist and grain have gathered
 #   -Edges             instead: how far the edges of things overshoot, for each job, on a made-up chart (no pictures)
 #   -Same <file>       writes (if it is not there) or compares the bits of each job's picture: <file>.<name>.bin
+#   -Hlsl <file>      the soft passes from this text and not from the build (to try a change without building)
 #   -Times <n>         how long the card and the drawing thread take, middle of n frames (needs -Hardware)
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$World = "", [string]$Night = "", [int]$Width = 3840, [int]$Height = 2160,
     [string]$Settings = "", [string]$Set = "",
-    [string]$Jobs = "owner:owner:0.58", [string]$Out = "docs-visor",
+    [string]$Jobs = "owner:owner:0.58", [string]$Folder = "docs-visor",
     [float]$Seconds = 20, [float]$Exposure = 1,
-    [switch]$Edges, [string]$Same = "", [int]$Times = 0, [switch]$Hardware
+    [string]$Hlsl = "", [float]$Rain = 1, [float]$Built = 0.6, [switch]$Edges, [string]$Same = "", [int]$Times = 0, [switch]$Hardware
 )
 $ErrorActionPreference = "Stop"
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
 [WsCheck.Quiet]::SetErrorMode(0x8003) | Out-Null
 foreach ($l in [Diagnostics.Trace]::Listeners) { if ($l -is [Diagnostics.DefaultTraceListener]) { $l.AssertUiEnabled = $false } }
-$libs = @("SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "VRage.Math") | ForEach-Object { $f = Join-Path $GameBin "$_.dll"; [Reflection.Assembly]::LoadFrom($f) | Out-Null; $f }
+$libs = @("SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "VRage.Math", "0Harmony") | ForEach-Object { $f = Join-Path $GameBin "$_.dll"; [Reflection.Assembly]::LoadFrom($f) | Out-Null; $f }
 Add-Type -AssemblyName System.Drawing
 $more = @("System.IO", "System.Runtime") | ForEach-Object { [Reflection.Assembly]::Load("$_, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a").Location }
 $more += [Reflection.Assembly]::Load("netstandard, Version=2.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51").Location
@@ -49,6 +51,16 @@ public static class VisorCheck
     static object Get(Type t, string n) { FieldInfo f = t.GetField(n, Any); if (f == null) throw new Exception("no field " + n); return f.GetValue(null); }
     static void Put(Type t, string n, object v) { FieldInfo f = t.GetField(n, Any); if (f == null) throw new Exception("no field " + n); f.SetValue(null, v); }
     static object Call(Type t, string n, params object[] a) { return t.GetMethods(Any).First(m => m.Name == n && m.GetParameters().Length == a.Length).Invoke(null, a); }
+
+    // The breath drifts by the clock, so no two pictures of it are the same. For comparisons the clock that the visor's own
+    // drawing reads stands still (only in this test's copy of the plugin in memory).
+    public static long Held() { return 1000 * Stopwatch.Frequency; }
+    public static IEnumerable<HarmonyLib.CodeInstruction> Hold(IEnumerable<HarmonyLib.CodeInstruction> code)
+    {
+        MethodInfo clock = typeof(Stopwatch).GetMethod("GetTimestamp"), held = typeof(VisorCheck).GetMethod("Held"); int n = 0;
+        foreach (var c in code) { if (c.operand is MethodInfo && (MethodInfo)c.operand == clock) { c.operand = held; n++; } yield return c; }
+        _said.Add("clock held in " + n + " place(s)");
+    }
 
     static uint Small(float v, int bits)        // to an 11 or 10 bit float, rounded
     {
@@ -193,7 +205,7 @@ public static class VisorCheck
         }
     }
 
-    public static string[] Run(Assembly plugin, float[] world, int w, int h, string jobs, string folder, float seconds, float exposure, bool edges, string same, int times, bool hardware)
+    public static string[] Run(Assembly plugin, float[] world, int w, int h, string jobs, string folder, float seconds, float exposure, float rain, float built, string hlsl, bool edges, string same, int times, bool hardware)
     {
         _plugin = plugin; _w = w; _h = h;
         _visor = plugin.GetType("WeatherSurfaces.Visor"); _state = plugin.GetType("WeatherSurfaces.WeatherState"); _feed = plugin.GetType("WeatherSurfaces.ShelterFeed");
@@ -210,17 +222,25 @@ public static class VisorCheck
         // Rain for a while, a little wind towards the face.
         Put(_visor, "_wanted", true); Put(_visor, "_shown", true); Put(_visor, "_open", 1f);
         Put(_state, "WindDirection", new Vector3(0.25f, 0f, 0.97f));
-        Put(_state, "RainDropAmountNow", (float)Call(_state, "AutoDropAmount", 0.6f));
-        Call(_feed, "Pretend", 0, Vector3.Zero, Vector3.Zero, 0.6f, 1f, 1f, Vector3.Zero);
-        for (int n = 0; n < (int)(seconds * 60); n++) { Call(_visor, "Step", _device, 1f / 60f, 0.6f, 1f); if (n % 60 == 59) _device.ImmediateContext.Flush(); }
+        Put(_state, "RainDropAmountNow", (float)Call(_state, "AutoDropAmount", rain));
+        Call(_feed, "Pretend", 0, Vector3.Zero, Vector3.Zero, rain, built, built, Vector3.Zero);
+        for (int n = 0; n < (int)(seconds * 60); n++) { Call(_visor, "Step", _device, 1f / 60f, rain, built); if (n % 60 == 59) _device.ImmediateContext.Flush(); }
         object set = plugin.GetType("WeatherSurfaces.DropSim").GetProperty("Visor", Any) != null ? plugin.GetType("WeatherSurfaces.DropSim").GetProperty("Visor", Any).GetValue(null) : Get(plugin.GetType("WeatherSurfaces.DropSim"), "Visor");
         _said.Add("drops on the visor: " + set.GetType().GetProperty("DropCount").GetValue(set) + ", mist " + Get(_visor, "_mist") + ", grain " + Get(_visor, "_frost") + ", breath " + Get(_state, "VisorBreath"));
         foreach (string k in Kept) _asSet[k] = Get(_state, k);
         _asSet["_mist"] = Get(_visor, "_mist"); _asSet["_frost"] = Get(_visor, "_frost");
         _fogs = 0.12f * (float)Get(_state, "VisorBreath");       // (a quiet breath out)
-        if (same.Length > 0) _fogs = 0f;                    // (its slow drift goes by the clock)
+        if (same.Length > 0 || edges) new HarmonyLib.Harmony("visor-check").Patch(_visor.GetMethod("WorldFinished", Any), null, null, new HarmonyLib.HarmonyMethod(typeof(VisorCheck).GetMethod("Hold")));
 
-        float bright = 0.5f, dark = 0.35f;
+        if (hlsl.Length > 0)
+        {
+            Film("clean", 1f); Draw(new uint[w * h], 0);
+            string text = File.ReadAllText(hlsl);
+            foreach (string[] one in new[] { new[] { "PSLayers", "_psLayers" }, new[] { "PSSoften", "_psSoften" }, new[] { "PSLay", "_psLay" } })
+                using (var made = SharpDX.D3DCompiler.ShaderBytecode.Compile(text, one[0], "ps_5_0")) Put(_visor, one[1], new PixelShader(_device, made.Bytecode));
+        }
+
+        float bright = 0.45f, dark = 0.1f;
         uint[] flatA = null, flatB = null, step = null, plain = world != null ? Pack(world) : null;
         if (edges)
         {
@@ -237,18 +257,33 @@ public static class VisorCheck
             {
                 uint[][] got = new uint[3][];
                 for (int k = 0; k < 3; k++) { Film(of[1], blur); got[k] = Draw(k == 0 ? flatA : k == 1 ? flatB : step, 0); }
-                // The same visor over an even bright world, over an even dark one, and over the edges. Wherever the world is only
-                // weighed, the third lies between the first two at every pixel. How far it lies outside, in hundredths of the step.
-                var over = new List<float>(); double worst = 0; var mean = new double[w];
-                for (int y = h / 4; y < h * 3 / 4; y++) for (int x = 0; x < w; x++)
+                // The same visor over an even bright world, over an even dark one, and over the edges. How far each pixel of the
+                // third stands between the first two, 1 the bright one and 0 the dark one; and of each column the middle one of
+                // these (so that a single run of water, which shows another part of the world, does not count). Out of focus it
+                // must go from 1 to 0 across an edge and never turn back. How far it turns back is the rim that the eye sees
+                // beside the edge; how far it goes over 1 or under 0, the overshoot. In hundredths of the edge's height.
+                var share = new double[w];
+                System.Threading.Tasks.Parallel.For(0, w, x =>
                 {
-                    float a = Green(got[0][x + y * w]), b = Green(got[1][x + y * w]), s = Green(got[2][x + y * w]), tall = Math.Max(a - b, 0.02f);
-                    float o = Math.Max(s - a, b - s) / tall * 100f;
-                    if (o > 0f) mean[x] += o / (h / 2);
-                    if (x % 3 == 0) over.Add(Math.Max(o, 0f));
+                    var here = new List<double>();
+                    for (int y = h / 4; y < h * 3 / 4; y++) { double a = Green(got[0][x + y * w]), b = Green(got[1][x + y * w]); here.Add((Green(got[2][x + y * w]) - b) / Math.Max(a - b, 0.01)); }
+                    here.Sort();
+                    // (The mean of the middle tenth: the levels of the picture are coarse.)
+                    int n = here.Count / 20; double sum = 0; for (int k = here.Count / 2 - n; k <= here.Count / 2 + n; k++) sum += here[k];
+                    share[x] = sum / (2 * n + 1);
+                });
+                double rim = 0, over = 0; int field = w / 6;
+                for (int e = 1; e < 6; e++)
+                {
+                    // (From the bright side to the dark one.)
+                    int way = e % 2 == 1 ? 1 : -1; double least = 9;
+                    for (int n = -140; n < 140; n++)
+                    {
+                        double v = share[e * field + n * way];
+                        least = Math.Min(least, v); rim = Math.Max(rim, v - least); over = Math.Max(over, Math.Max(v - 1.0, -v));
+                    }
                 }
-                over.Sort(); worst = mean.Max();
-                _said.Add(string.Format("   overshoot, % of the step: one pixel in a hundred over {0:0.0}, in a thousand over {1:0.0}; worst column on average {2:0.00}", over[(int)(over.Count * 0.99)], over[(int)(over.Count * 0.999)], worst));
+                _said.Add(string.Format("   rim {0:0.0} %, overshoot {1:0.0} %", rim * 100, over * 100));
                 continue;
             }
 
@@ -285,7 +320,7 @@ if ($Settings) {
     foreach ($line in Get-Content $Settings) { $at = $line.IndexOf("="); if ($at -gt 0) { $apply.Invoke($null, @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())) | Out-Null } }
 }
 foreach ($pair in ($Set -split "," | Where-Object { $_ })) { $name, $value = $pair.Split("="); $plugin.GetType("WeatherSurfaces.WeatherState").GetField($name, $all).SetValue($null, [float]$value) }
-New-Item -ItemType Directory -Force $Out | Out-Null
+New-Item -ItemType Directory -Force $Folder | Out-Null
 $light = $null
 if ($World) { $light = [VisorCheck]::World((Resolve-Path $World).Path, $Width, $Height, $Night) }
-[VisorCheck]::Run($plugin, $light, $Width, $Height, $Jobs, (Resolve-Path $Out).Path, $Seconds, $Exposure, $Edges, $Same, $Times, $Hardware)
+[VisorCheck]::Run($plugin, $light, $Width, $Height, $Jobs, (Resolve-Path $Folder).Path, $Seconds, $Exposure, $Rain, $Built, $Hlsl, $Edges, $Same, $Times, $Hardware)

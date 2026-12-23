@@ -831,7 +831,7 @@ cbuffer Visor : register(b0)
     float4 more;    // x = frost, y = which slice of the maps, z = 1 when the picture of the world has coarser copies to read, w = 1 when a picture of lens dirt is in use
     float4 head;    // xyz = where the eye is inside the dome, in the view's frame, metres (the head shifting in the helmet), w = how far ice has grown over the visor (0 none, 1 nearly all of it)
     float4 dirt;    // x = grime, y = scratches, z = breath fog now, w = how strongly the visor's own frame and tint show
-    float4 focus;   // x = how much of the picture is the visor out of focus (PSLay: 1 all of it; below that it is laid over the sharp one); y, z = how far frost and mist have built up in full rain w = how much of the visor breath mists: 0 only in front of the mouth, 1 all of it
+    float4 focus;   // x = always 0 (see PSGlass); y, z = how far frost and mist have built up in full rain w = how much of the visor breath mists: 0 only in front of the mouth, 1 all of it
     float4 misc;    // x = seconds, for slow drift; y = which coarser copy of the wear suits this screen; z = metres one copy of the wear covers; w = colour fringing
     float4 fall;    // xyz = which way the rain is travelling past the visor, in the view's frame (zero: evenly), w = the share that gets round as spray
     float4 iceA;    // ice on the visor: x = which growth this is (a number it is all made from), y = metres from one crystal to the next, z = how much it clouds and whitens the view, w = how far it bends it
@@ -856,7 +856,7 @@ Texture2D<float4> Own : register(t12);
 
 cbuffer Blur : register(b1)
 {
-    float4 blurStep;    // xy = from one look to the next, z = which coarser copy to read; for PSSoften z = the blur's width in looks, w = pairs of looks
+    float4 blurStep;    // xy = from one look to the next, z = which coarser copy to read; for PSSoften z = the blur's width in looks, w = pairs of looks; for PSLay z = how much of the picture is the visor out of focus (1 all of it; below that it is laid over the sharp one)
 };
 
 // A Gaussian, nine looks along one direction. Done across and then down, it is a true blur.
@@ -1139,33 +1139,47 @@ float3 SnowOn(float2 p, float water)
     return o;
 }
 
+// Ice and snow are written out here, and the bloom of the grime in PSGlass, though IceOn, SnowOn and GrimeBloom say the same
+// for the visor out of focus: with these three called instead, the compiler puts the sums in another order and the last bit
+// of a few pixels changes. The picture in focus is to be the one it always was, to the bit.
 float4 PS(VOut i) : SV_Target
 {
+    // Where this pixel's line of sight passes through the dome, on the dome's map.
     float3 dir;
     float2 p = OnDome(i.uv, dir);
     Film film = FilmAt(dir, p);
-    float water = film.water, mist = film.mist, frost = film.frost;
+    float water = film.water, mist = film.mist, frost = film.frost, share = film.share;
+    float2 rise = film.rise;
     float cover = saturate(max(water, max(mist, frost * 0.7)));
 
     // (The slight bending of the whole view towards the visor's edge, and the colour fringing, are
-    // not done here. They move the whole picture, with the visor's own glass on it. They go on last.)
+    // not done here. They move the whole picture, so as part of what the visor added they put a
+    // blurred light or dark edge round everything near the rim of the view. They go on last.)
     float2 at = i.uv;
 
-    // Frost breaks the view up finely.
-    float2 bend = BentByWater(film);
+    // A drop is a small lens: the world is seen through it from a little to one side, further the
+    // steeper its surface. Frost breaks the view up finely.
+    float2 bend = float2(rise.x * lens.y / lens.x, -rise.y) * (0.00006 * look.z * water);
     bend += (float2(Noise(p * 2600.0), Noise(p * 2600.0 + 37.0)) - 0.5) * (0.006 * frost * look.z);
     bend = HeldBend(bend);
 
-    // The further a drop reaches for its view, the more of the world is squeezed into it, so it is
-    // read from a coarser copy of the picture: otherwise a thin bright thing (a welder's flame, a
-    // lamp) falls between the pixels read and never shows.
     float reach = length(bend);
     // Colour fringing: the visor bends red, green and blue by slightly different amounts, more
     // towards its edge, so edges of things split into colours there.
     float soften = min(reach * 60.0, 3.0);
     float3 color = Scene.SampleLevel(Clamped, at + bend, soften).rgb;
-    color *= WaterDims(film);
+    color *= lerp(1.0, 0.82, saturate(length(rise) * 0.0012) * water);
 
+    // Glints. A real drop holds a tiny picture of everything in front of it, and a bright light in
+    // that picture is a spark far brighter than the drop. So: how much brighter is the world
+    // around the spot this drop looks at than the world at large there? That much is added.
+    //
+    // The more a drop bends the view, the more of the world it squeezes into itself: at a bend of
+    // `look.z` roughly (1 + 2 * look.z) times as much each way. A lamp or a flame in that picture
+    // is then that much smaller, and read from a copy coarse enough not to miss it, it is that
+    // much fainter, where in a real drop it stays as bright and only shrinks. So the excess is
+    // read at the matching coarseness and given back the brightness the squeezing took. (Without
+    // this, a thin flame faded out of the drops as the bend was turned up.)
     [branch]
     if (water > 0.01 && reach > 0.002)
         color += SparkIn(at + bend, reach, water);
@@ -1183,41 +1197,97 @@ float4 PS(VOut i) : SV_Target
         color = lerp(color, soft, saturate(mist * 1.25 * (1.0 - water)));
     }
 
-    Frozen frozen = IceOn(i.uv, p, film);
+    // Ice. In the cold, with water in the air to make it of, ice grows over the visor: from its rim, where the glass is
+    // coldest and the frame gives it somewhere to start, in towards the middle, the last part to go. What grows is worked
+    // out (Ice.cs): crystals with arms and branches, flat plates, and patches of fine rime, as a relief. The view is
+    // seen through that relief as it is through water on the glass: bent by its slopes, so every crystal is a small odd
+    // lens and its edges catch the light; and clouded where the rime lies. Water running on the visor clears it.
+    float icy = head.w;
     [branch]
-    if (frozen.iced > 0.0)
+    if (icy > 0.004)
     {
-        float2 turned = frozen.turned;
-        float3 sharp = Scene.SampleLevel(Clamped, at + turned, min(length(turned) * 40.0, 2.5)).rgb;
-        float3 soft = lerp(Light.SampleLevel(Clamped, at + turned, 0).rgb, Wide.SampleLevel(Clamped, at + turned, 0).rgb, 0.65);
-        float3 whole = VisorFinite(Scene.SampleLevel(Clamped, at, 8.5).rgb, soft);
-        float all = dot(whole, float3(0.3, 0.5, 0.2)), near = dot(soft, float3(0.3, 0.5, 0.2));
-        float3 pale = (all * 0.5 + near * 0.5) * float3(0.86, 0.93, 1.0);
+        float2 fromMiddle = (i.uv - 0.5) * 2.0;
+        float2 inFrame = fromMiddle - head.xy / max(lens.z, 1e-3) * 0.6;
+        float rim = pow(pow(abs(inFrame.x), 4.0) + pow(abs(inFrame.y) * 1.04, 4.0), 0.25);
+        float inward = saturate(1.08 - rim);
+        // (More on the side of the visor that the wind and what it carries come at, less on the side turned from it: by the
+        // same share as rain reaches each part of the visor.)
+        icy *= lerp(0.5, 1.12, saturate(share));
+        float size = max(iceA.y, 0.005), nudge = size * 0.012;
+        float3 ice = IceAt(p, icy, inward, iceWind.xy, iceB.xyz, size, iceA.x);
 
-        // The patches of rime: the view behind clouded, as through frosted glass. Then the crystals themselves, and their
-        // faces and edges catching the light.
-        float3 seen = lerp(sharp, soft * 0.80 + pale * 0.20, frozen.clouds);
-        seen = lerp(seen, (soft * 0.35 + pale * 0.95 + 0.0008) * (1.0 + frozen.lit), frozen.thick);
-        seen += frozen.glint * (all * 0.9 + near * 0.6 + 0.001) * float3(0.92, 0.97, 1.0) * (0.35 + 0.65 * saturate(iceA.z)) * (1.0 - 0.75 * frozen.rime);
+        [branch]
+        if (ice.y > 0.003)
+        {
+            float2 slope = float2(IceAt(p + float2(nudge, 0.0), icy, inward, iceWind.xy, iceB.xyz, size, iceA.x).x - ice.x,
+                                  IceAt(p + float2(0.0, nudge), icy, inward, iceWind.xy, iceB.xyz, size, iceA.x).x - ice.x) / 0.012;
+            float iced = ice.y * (1.0 - water);
+            float2 turned = float2(slope.x * lens.y / lens.x, -slope.y) * (0.0045 * iceA.w * iced);
+            turned *= min(1.0, 0.07 / max(length(turned), 1e-5));
 
-        color = lerp(color, seen, frozen.iced);
-        cover = max(cover, frozen.iced);
+            float3 sharp = Scene.SampleLevel(Clamped, at + turned, min(length(turned) * 40.0, 2.5)).rgb;
+            float3 soft = lerp(Light.SampleLevel(Clamped, at + turned, 0).rgb, Wide.SampleLevel(Clamped, at + turned, 0).rgb, 0.65);
+            float3 whole = VisorFinite(Scene.SampleLevel(Clamped, at, 8.5).rgb, soft);
+            float all = dot(whole, float3(0.3, 0.5, 0.2)), near = dot(soft, float3(0.3, 0.5, 0.2));
+            float3 pale = (all * 0.5 + near * 0.5) * float3(0.86, 0.93, 1.0);
+
+            // The patches of rime: the view behind clouded, as through frosted glass.
+            float3 seen = lerp(sharp, soft * 0.80 + pale * 0.20, saturate(ice.z * iceA.z * 1.15));
+            // The crystals themselves: ice is white where it is thick, and a relief shows as one: each arm and face is
+            // brighter on the side turned to the light and darker on the side turned from it (the light taken as coming
+            // from up and to the left, as the sky mostly does), which is what lets a crystal be seen as a solid thing and
+            // not a pale mark.
+            float lit = clamp(dot(slope, float2(0.55, -0.83)) * 0.55, -0.5, 0.9);
+            float thick = saturate(ice.x * 1.7) * saturate(iceA.z * 1.25);
+            seen = lerp(seen, (soft * 0.35 + pale * 0.95 + 0.0008) * (1.0 + lit), thick * (1.0 - 0.5 * ice.z));
+            // And their faces and edges catching the light.
+            float3 facing = normalize(float3(-slope * 0.55, 1.0));
+            float glint = pow(saturate(dot(facing, float3(-0.37, 0.52, 0.77))), 22.0) * saturate(length(slope) * 1.6);
+            seen += glint * (all * 0.9 + near * 0.6 + 0.001) * float3(0.92, 0.97, 1.0) * (0.35 + 0.65 * saturate(iceA.z)) * (1.0 - 0.75 * ice.z);
+
+            color = lerp(color, seen, iced);
+            cover = max(cover, iced);
+        }
     }
 
+    // Snow landed on the visor. Every flake that has hit it and stuck is there, as a lump of snow where it landed (the
+    // plugin keeps them: see GrowSnow), and they lie on one another: where many have landed the lumps have run together
+    // into a clump, thicker the more of them there are. It melts from its thin edges inwards.
+    //
+    // Seen as wet snow on glass is. Thin, at the edge of a lump, it only smears the view behind. Thicker, it is white,
+    // and is seen by the light that comes THROUGH it from the far side: bright against the sky, dull against dark ground
+    // or in shadow. Thicker still it stops that light: the heart of a clump goes grey and then dark, and a visor
+    // plastered with it is a visor that cannot be seen out of. (snowA.w: how much of it is the solid white. At nothing it
+    // is all soft blur; high, white right up to a thin rim.)
     [branch]
     if (snowA.x > 0.5)
     {
-        float3 snow = SnowOn(p, water);
+        float2 on = p / max(snowA.z, 0.01) + 0.5;
+        const float one = 1.0 / 384.0;
+        float lies = Snowed.SampleLevel(Clamped, on, 0) * 3.0;
         [branch]
-        if (snow.x > 0.0)
+        if (lies > 0.004)
         {
+            float2 slope = float2(Snowed.SampleLevel(Clamped, on + float2(one, 0.0), 0) - Snowed.SampleLevel(Clamped, on - float2(one, 0.0), 0),
+                                  Snowed.SampleLevel(Clamped, on + float2(0.0, one), 0) - Snowed.SampleLevel(Clamped, on - float2(0.0, one), 0)) * 3.0;
+            // (Its own fine grain, so a lump has a crisp uneven edge and a rough face, not the smooth round of how it is kept.)
+            float rough = lies * (0.8 + 0.4 * IceNoise(p * 2600.0)) + (IceNoise(p * 900.0) - 0.5) * 0.10 * saturate(lies * 5.0);
+            float smear = smoothstep(0.02, 0.20, rough) * (1.0 - water);
+            float edge = lerp(0.07, 0.24, saturate(snowA.w)), soften = lerp(0.30, 0.07, saturate(snowA.w));
+            float middle = smoothstep(edge, edge + soften, rough) * lerp(0.6, 1.0, saturate(snowA.w)) * (1.0 - water);
+
             float3 soft = lerp(Light.SampleLevel(Clamped, at, 0).rgb, Wide.SampleLevel(Clamped, at, 0).rgb, 0.7);
             float all = dot(VisorFinite(Scene.SampleLevel(Clamped, at, 8.5).rgb, soft), float3(0.3, 0.5, 0.2)), near = dot(soft, float3(0.3, 0.5, 0.2));
-            color = lerp(color, soft * 0.94 + all * 0.05, snow.x * 0.85);
-            // (A single flake glows with the brightest light there is behind it, white.)
-            float3 through = ((soft * 0.35 + max(near, all) * 0.95 * float3(0.95, 0.97, 1.0)) * 1.15 + 0.0006) * snow.z;
-            color = lerp(color, through, snow.y);
-            cover = max(cover, max(snow.x * 0.85, snow.y));
+            color = lerp(color, soft * 0.94 + all * 0.05, smear * 0.85);
+            // (How much light gets through: nearly all of it through a single flake, a sixth through a deep clump. And a
+            // little relief, from which way its face slopes.)
+            // (A single flake is thin: it glows with the brightest light there is behind it, white. Only where several
+            // lie on one another does it begin to stop the light.)
+            float lets = 0.16 + 0.84 * exp(-1.1 * max(rough - 0.75, 0.0));
+            float relief = 1.0 + clamp(dot(slope, float2(0.5, -0.8)) * 0.8, -0.18, 0.28);
+            float3 through = ((soft * 0.35 + max(near, all) * 0.95 * float3(0.95, 0.97, 1.0)) * 1.15 + 0.0006) * lets * relief;
+            color = lerp(color, through, middle);
+            cover = max(cover, max(smear * 0.85, middle));
         }
     }
 
@@ -1307,27 +1377,58 @@ float4 PSGlass(VOut i) : SV_Target
     float2 p = OnDome(i.uv, dir);
     float2 fromMiddle = (i.uv - 0.5) * 2.0;
 
-    // The bending of the view towards the edge and the colour fringing are done here, as this is the last pass.
-    float2 at = Bent(i.uv);
-    float2 fringe = Fringe(i.uv);
+    // In focus, this is the last pass, so the bending of the view towards the edge and the colour
+    // fringing are done here. (focus.x is always 0 now; the choice stays, as without it the compiler rounds otherwise.)
+    bool last = focus.x <= 0.001;
+    float2 at = last ? Bent(i.uv) : i.uv;
+    float2 fringe = last ? Fringe(i.uv) : float2(0, 0);
 
     float coarse = more.z;
     float3 color = float3(Scene.SampleLevel(Clamped, at + fringe, 0).r, Scene.SampleLevel(Clamped, at, 0).g, Scene.SampleLevel(Clamped, at - fringe, 0).b);
 
     float3 original = color;
     float3 whole = VisorFinite(Scene.SampleLevel(Clamped, at, 8.5).rgb, original);
+    float2 round = float2(lens.y / lens.x, 1.0);                // a circle in the picture's coordinates
+
+    // ---- grime: dust on the outside. How much is left at this spot comes from the plugin
+    // (settling, washed by rain, wiped by running drops). What it looks like comes from a picture
+    // of lens dirt chosen in the menu, laid over the dome (half a metre of it wide, mirrored beyond
+    // that), its brightness taken as how thick the dirt is and its colour kept; or, with none
+    // chosen, from the built-in pattern.
     float3 tint;
     float grime = GrimeOn(p, tint);
     [branch]
     if (grime > 0.01 && coarse > 0.5)
-        color = color * (1.0 - 0.08 * grime) + (GrimeBloom(at, whole) * (0.37 * grime) + whole * (0.03 * grime)) * tint;
+    {
+        float3 bloom = float3(0, 0, 0);
+        for (int g = 0; g < 6; g++)
+        {
+            float a = g * 1.0472 + 0.3;
+            float2 way = float2(cos(a), sin(a)) * round;
+            bloom += max(Scene.SampleLevel(Clamped, at + way * 0.0035, 1.5).rgb - whole * 1.6, 0.0) * 0.45
+                   + max(Scene.SampleLevel(Clamped, at + way * 0.0090, 2.5).rgb - whole * 1.6, 0.0) * 0.33
+                   + max(Scene.SampleLevel(Clamped, at + way * 0.0200, 3.5).rgb - whole * 1.6, 0.0) * 0.22;
+        }
 
+        color = color * (1.0 - 0.08 * grime) + (bloom * (0.37 * grime) + whole * (0.03 * grime)) * tint;
+    }
+
+    // ---- scratches: fine lines in the visor, running every way. A scratch throws light sideways,
+    // across itself, so each is lit by whatever bright lies across it: around a lamp, or a drop
+    // with a lamp in it, the scratches that run round it light up, as arcs.
     [branch]
     if (dirt.y > 0.001 && coarse > 0.5)
-        color += ScratchLight(at, p, whole);
+    {
+        // The scratches are read at their finest: a coarser copy would average their directions away.
+        float3 caught = ScratchLight(at, p, whole);
+        color += caught;
+    }
 
     // The frame goes on last of all.
-    return VisorOutput(Framed(color, fromMiddle), original);
+    if (focus.x <= 0.001)
+        color = Framed(color, fromMiddle);
+
+    return VisorOutput(color, original);
 }
 
 // ---- the visor out of focus ----
@@ -1393,15 +1494,16 @@ Layers PSLayers(VOut i)
         if (film.water > 0.01 && reach > 0.002)
             light = SparkIn(uv + bend, reach, film.water) * film.water;
 
-        // Mist, breath and grain. In focus they show the view mixed from sharp, blurred and broken up by the grain. How
-        // wide that mixture is, taken together, is how wide the view is scattered here: one soft picture, not two laid
-        // over one another. (12 and 196: the squares of the widths, in pixels, of the light and the heavy blur that the
-        // mist in focus is made of. 0.21: how far the grain's noise strays, for a noise that runs from 0 to 1.)
+        // Mist, breath and grain. In focus they show the view mixed from sharp, blurred and broken up by the grain. Here it
+        // is one soft picture, not two laid over one another, and how soft goes with the mist: seven tenths as wide as the blur
+        // and the grain together where it is all mist, and quickly less where it is thinner: in the mixture the sharp part
+        // carries what is seen, and even thick mist leaves the view clearer than its width says. (12 and 196: the squares of
+        // the widths, in pixels, of the light and the heavy blur that the mist in focus is made of. 0.21: how far the grain's noise strays, for a noise that runs from 0 to 1.)
         float straight = 1.0 - film.water;
         float veil = saturate(film.mist * 1.25);
         float grain = 0.21 * 0.006 * film.frost * look.z;
         float shown = saturate(max(film.mist, film.frost * 0.7));
-        float scatter = shown * (grain * grain * 0.5 * dot(1.0 / (pixel * pixel), 1.0)
+        float scatter = 0.5 * pow(shown, 4.0) * (grain * grain * 0.5 * dot(1.0 / (pixel * pixel), 1.0)
                       + veil * lerp(12.0, 196.0, saturate(film.mist * 1.6 - 0.3)));
         float iced = frozen.iced * straight, milk = 0.07 * veil * shown * straight;
         straight -= milk;
@@ -1496,17 +1598,31 @@ Layers PSSoften(VOut i)
     return o;
 }
 
-// The world blurred by `wide` pixels, evenly for any width from nothing up: four looks round the place, from the coarser
-// copy that goes with that width.
+// A coarser copy of the world read smoothly (a cubic spline, in four looks), so that its own pixels do not show.
+float3 Smoothly(float2 at, float level)
+{
+    float wide, tall, levels;
+    Scene.GetDimensions((uint)level, wide, tall, levels);
+    float2 size = float2(wide, tall), place = at * size - 0.5, f = frac(place), base = place - f + 0.5;
+    float2 g = 1.0 - f, w0 = g * g * g / 6.0, w3 = f * f * f / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+    float2 low = w0 + w1, high = 1.0 - low;
+    float2 a = (base - 1.0 + w1 / low) / size, b = (base + 1.0 + w3 / high) / size;
+    return (Scene.SampleLevel(Clamped, a, level).rgb * low.x + Scene.SampleLevel(Clamped, float2(b.x, a.y), level).rgb * high.x) * low.y
+         + (Scene.SampleLevel(Clamped, float2(a.x, b.y), level).rgb * low.x + Scene.SampleLevel(Clamped, b, level).rgb * high.x) * high.y;
+}
+
+// The world blurred by `wide` pixels, evenly for any width from nothing up. (A copy at level n read smoothly is blurred by
+// 0.645 * 2^n; between two of them, and below the first, mixed so that the width comes out right.)
 float3 Scattered(float2 at, float wide, float3 sharp)
 {
-    float level = log2(max(wide, 0.01) * 1.16);
-    float2 one = blurStep.xy * exp2(level), other = float2(one.x, -one.y);
-    float2 a = one * float2(0.92, 0.38), b = other.xy * float2(0.38, 0.92);
-    level = max(level, 0.0);
-    float3 sum = Scene.SampleLevel(Clamped, at + a, level).rgb + Scene.SampleLevel(Clamped, at - a, level).rgb
-               + Scene.SampleLevel(Clamped, at + b, level).rgb + Scene.SampleLevel(Clamped, at - b, level).rgb;
-    return VisorFinite(sum * 0.25, sharp);
+    float level = log2(max(wide, 0.01) / 0.645);
+    float3 seen;
+    [branch]
+    if (level <= 0.0)
+        seen = lerp(sharp, Smoothly(at, 0.0), exp2(2.0 * level));
+    else
+        seen = lerp(Smoothly(at, floor(level)), Smoothly(at, floor(level) + 1.0), (exp2(2.0 * frac(level)) - 1.0) / 3.0);
+    return VisorFinite(seen, sharp);
 }
 
 float3 SeenAt(float2 at, float3 sharp)
@@ -1541,7 +1657,7 @@ float4 PSLay(VOut i) : SV_Target
     float2 fringe = Fringe(i.uv);
     float3 original = float3(Scene.SampleLevel(Clamped, at + fringe, 0).r, Scene.SampleLevel(Clamped, at, 0).g, Scene.SampleLevel(Clamped, at - fringe, 0).b);
     float3 color = float3(SeenAt(at + fringe, original).r, SeenAt(at, original).g, SeenAt(at - fringe, original).b);
-    return float4(VisorOutput(Framed(color, (i.uv - 0.5) * 2.0), original).rgb, focus.x);
+    return float4(VisorOutput(Framed(color, (i.uv - 0.5) * 2.0), original).rgb, blurStep.z);
 }";
 
         /// <summary>One copy of the visor's wear covers this many metres of the dome's map, then repeats.</summary>
@@ -1858,7 +1974,7 @@ float4 PSBake(VOut i) : SV_Target
             Soft(_psSoften, 1, new Vector4(1f / wide, 0f, width, pairs));
             Soft(_psSoften, 0, new Vector4(0f, 1f / tall, width, pairs));
 
-            var one = new Vector4(1f / _width, 1f / _height, 0f, 0f);
+            var one = new Vector4(1f / _width, 1f / _height, SoftShare(focus), 0f);
             _context.UpdateSubresource(ref one, _blurConstants);
             _context.PixelShader.Set(_psLay);
             _context.PixelShader.SetShaderResources(10, _bends[0].View, _lets[0].View, _far[0].View);
@@ -2233,7 +2349,7 @@ float4 PSBake(VOut i) : SV_Target
                         ? new Vector4(-_easedAir.X, -_easedAir.Y, 0f, 0f) * (MathHelper.Clamp(_easedAir.Length() / 14f, 0f, 1f) / _easedAir.Length())
                         : Vector4.Zero,
                     Dirt = new Vector4(MathHelper.Clamp(WeatherState.VisorGrime, 0f, 2f), MathHelper.Clamp(WeatherState.VisorGlare, 0f, 3f), _fog, MathHelper.Clamp(WeatherState.VisorFrame, 0f, 1.5f)),
-                    Focus = new Vector4(soft, ShelterFeed.FrostBuiltRaw, ShelterFeed.MistBuiltRaw, MathHelper.Clamp(WeatherState.VisorBreathSpread, 0f, 1f)),
+                    Focus = new Vector4(0f, ShelterFeed.FrostBuiltRaw, ShelterFeed.MistBuiltRaw, MathHelper.Clamp(WeatherState.VisorBreathSpread, 0f, 1f)),
                     Misc = new Vector4((float)((System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency) % 4096.0),
                         // Which coarser copy of the wear matches one screen pixel: metres of dome a pixel covers, against metres a texel covers.
                         (float)Math.Max(0.0, Math.Log(Math.Max(2.0 / Math.Abs(projection.M22) * Radius / Math.Max(_height, 1) / (WearSpan / WearSide), 1.0), 2.0)),
