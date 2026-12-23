@@ -22,6 +22,7 @@ namespace WeatherSurfaces
         // How much harder it has to press than it did in the last seconds, within 0.6 s, to shake off all that hangs there, as the square of metres a second: from 6 to 8 m/s, or from 10 to 11.3.
         private const float ShakesAll = 28f;
 
+        private const float GoesAlong = 0.2f;               // metres a second: what goes along faster has none shaken off (its edges go from box to box, and drops on their way would come and go with that)
         private const float StaysFor = 2f;                  // seconds a drop that was shaken off is followed at the most
 
         private struct Blew
@@ -46,19 +47,22 @@ namespace WeatherSurfaces
         private static long _beat = long.MinValue;
         private static bool _shakes;                        // whether the gusts are strong enough just now to shake anything off
         private static float _shakePace = 1f;
+        private static int _shakenMost;                     // so many there is room for beside those that fall by themselves
         private static readonly Dictionary<Vector3I, int> AirOf = new Dictionary<Vector3I, int>(AirsMost, Vector3I.Comparer);
         private static Air[] _airs;
         private static int _airsNow;
         private static int _airWasAt = -1;
-        internal static int ShakenNow, AirAsked;            // (for the checks)
+        internal static int ShakenNow, SpentNow;            // of this frame: how many were shaken off, and how many are not there for having been shaken off before
+        internal static int AirAsked;                       // (for the checks)
 
         /// <summary>After Weather, each frame. `gone`: how far the gusts have been carried; `wind`: the wind without them, metres a second along the world's axes; `pace`: the setting for how fast drops go; `strength`: of the gusts.</summary>
         internal static void Blow(Vector3D gone, Vector3 wind, float pace, float strength)
         {
             float speed = wind.Length();
 
-            // (Too weak for a drop to be shaken off by it, wherever: then all is as if there were no gusts, and costs nothing.)
-            _shakes = WeatherState.DripsInGusts > 0f && speed * speed * strength > 1f && speed < 200f;
+            // (Too weak for a drop to be shaken off by it, wherever: then all is as if there were no gusts, and costs nothing. Once it is strong enough it has to become a good deal weaker again:
+            // with one limit, a wind that wavers about it had all of it worked out anew each time, and drops come and go on their way.)
+            _shakes = WeatherState.DripsInGusts > 0f && speed * speed * strength > (_shakes ? 0.6f : 1f) && speed < 200f;
             if (!_shakes)
             {
                 if (_beat != long.MinValue)
@@ -68,9 +72,12 @@ namespace WeatherSurfaces
 
             _shakePace = pace;
 
-            // (Were all shaken off at once, there would be some five more to a place, or twice as many as fall by themselves, whichever is less; and fewer of these.)
-            int own = LivesNow - ShakenNow;      // (the frame before)
-            float room = (LiveMost * 0.95f - 0.75f * own) / Math.Max(Math.Min(2.2f * own, 5f * PointsNow), 1f);
+            // (Were all shaken off at once, there would be some five more to a place, or half as many again as fall by themselves, whichever is less. Those that fall by themselves are counted as if none were missing.
+            // And whatever the camera is turned to, none of these is pushed out by those.)
+            int own = Math.Max(LivesNow - ShakenNow, 0);      // (the frame before)
+            _shakenMost = (int)(LiveMost * 0.97f) - own;
+            own += SpentNow;
+            float room = (LiveMost * 0.95f - own) / Math.Max(Math.Min(1.5f * own, 5f * PointsNow), 1f);
             float much = MathHelper.Clamp(room, 0f, WeatherState.DripsInGusts);
             long now = (long)Math.Floor(_clock / Beat);
             if (now == _beat)
@@ -161,7 +168,7 @@ namespace WeatherSurfaces
                     shakes = 0f;
                 air.Shakes[n] = shakes * _blew[n].Much;
                 air.Spent[n] = Math.Min(0.75f * _blew[n].Much, 0.95f) * spent;
-                if (shakes > 0f)
+                if (air.Shakes[n] > 0f)
                     air.ShookLast = beat;
                 air.Shook[n] = air.ShookLast;
             }
@@ -187,7 +194,10 @@ namespace WeatherSurfaces
             if (beat < air.First || beat > air.Last)
                 return false;
             float spent = air.Spent[beat & (Beats - 1)];
-            return (its & 0xFF) * (1f / 256f) < spent;      // (the part of it that Share leaves out)
+            if ((its & 0xFF) * (1f / 256f) >= spent)        // (the part of it that Share leaves out)
+                return false;
+            SpentNow++;
+            return true;
         }
 
         // The drops that the gusts have shaken off one point and that are on their way: up to four a second while a hard gust comes on.
@@ -201,7 +211,7 @@ namespace WeatherSurfaces
                 return;
             uint its0 = Chance(seed, 18u, 0u, 0u);
             float every = 0.2f + 0.12f * Share(its0), phase = Share(Chance(its0, 19u, 0u, 0u));
-            for (long k = (long)Math.Floor(_clock / every + phase); LivesNow < LiveMost;)
+            for (long k = (long)Math.Floor(_clock / every + phase); LivesNow < LiveMost && ShakenNow < _shakenMost;)
             {
                 // Only the beats are gone through in which something was shaken off: most of the time that is none.
                 double from = (k - (double)phase) * every;

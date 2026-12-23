@@ -375,7 +375,7 @@ namespace WeatherSurfaces
         /// </summary>
         internal static int Drop(FallShadow.State state, Vector3 east, Vector3 north, Vector3 up, Vector3 right, Vector3 over, Vector3 ahead, Vector2 lens)
         {
-            LivesNow = PointsNow = ShakenNow = 0;
+            LivesNow = PointsNow = ShakenNow = SpentNow = 0;
             Found found = Volatile.Read(ref _found);
             Edge[] edges = found.Edges;
             if (edges.Length == 0 || Wet <= 0f)
@@ -411,7 +411,7 @@ namespace WeatherSurfaces
 
                 PointsNow++;
                 float fades = MathHelper.Clamp((1f - away / Reach) * 4f, 0f, 1f);
-                int air = _shakes ? AirAt(state.CameraThen + at, lands) : -1;
+                int air = _shakes && along.LengthSquared() < GoesAlong * GoesAlong ? AirAt(state.CameraThen + at, lands) : -1;
                 float every = 0.4f + 1f * Share(Chance(edge.Seed, 12u, 0u, 0u));
                 float phase = Share(Chance(edge.Seed, 13u, 0u, 0u));
                 double turns = _clock / every + phase;

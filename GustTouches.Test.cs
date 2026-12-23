@@ -160,7 +160,7 @@ namespace WeatherSurfaces
                     YardSee(context, into, view.At, want.Lens, false);
                     double start = AirFront(new Vector3(-7.5f, 3f, 4f), 1.5);
 
-                        AirTable(view.Name, view.At, want.Lens, pace, start - 8.0, set);
+                    AirTable(view.Name, view.At, want.Lens, pace, start - 8.0, set);
                     foreach (int way in new[] { 0, 1 })
                     {
                         WeatherState.DripsInGusts = way == 0 ? 0f : set;

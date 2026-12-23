@@ -106,6 +106,27 @@ namespace WeatherSurfaces
                 Judge(shaken > 5000 && lost + late + jumped <= wasLate + wasLost + 5, "while the wind goes round and changes its strength every few seconds, of " + seen + " drops looked at (" + shaken + " shaken off) " + lost + " are gone before they land, " + late + " come in on their way and " + jumped + " jump (with the setting at 0, " + wasLost + " and " + wasLate + ")");
                 }
 
+                // An edge that goes along would go from box to box of the pattern with its drops on their way: there none is shaken off. And a wind that wavers about the least that shakes anything off
+                // does not have all of it worked out anew each time.
+                WeatherState.DripsInGusts = 1f;
+                FallShadow.State goes = state.Copy();
+                goes.Grids[0].Velocity = new Vector3(1f, 0f, 0f);
+                EdgeDrips.Put(found, 1f, new Vector3(3f, 0f, -8f), 3000.0);
+                int stands = 0, along = 0, asked = 0;
+                for (int n = 0; n < 7200; n++)
+                {
+                    float hard = n < 3600 ? 9f : (float)Math.Sqrt(1.0 + 0.02 * (n % 7 - 3));
+                    EdgeDrips.Weather(1f, 0f, true, new Vector3(3f, 0f, -8f), 1f / 60f);
+                    EdgeDrips.Blow(new Vector3D(9.0 * n / 60.0, 0, 0), new Vector3(hard, 0f, 0f), 1f, 1f);
+                    asked = n == 3600 ? EdgeDrips.AirAsked : asked;
+                    if (n < 3600) { All(goes); along += EdgeDrips.ShakenNow; }
+                    All(state);
+                    stands += n < 3600 ? EdgeDrips.ShakenNow : 0;
+                }
+
+                asked = EdgeDrips.AirAsked - asked;
+                Judge(stands > 5000 && along == 0 && asked < 15000, "off edges that go along at 1 m/s none is shaken off (" + along + "; off the same ones at rest " + stands + " in a minute's frames); in a wind that wavers for a minute about the least that shakes anything off the pattern is asked " + asked + " times, not all of it anew each time");
+
                 // What it costs, the one and the other in turn, the quickest of many rounds.
                 var quick = new[] { double.MaxValue, double.MaxValue };
                 for (int round = 0; round < 16; round++)
