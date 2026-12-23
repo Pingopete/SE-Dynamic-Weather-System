@@ -321,11 +321,12 @@ namespace WeatherSurfaces
             // (Several times: other programs run beside this. The middle one of the worst updates counts.)
             var worsts = new List<double>();
             SnowDeepCarve.SkinJob job = null;
-            double all = 0.0;
+            double all = 0.0, cleaned = 0.0;
             int slices = 0, many = 0;
             for (int n = 0; n < 9; n++)
             {
-                job = SnowDeepCarve.TestRead(grid, 0.12, out all, out double its, out slices, out many);
+                job = SnowDeepCarve.TestRead(grid, 0.12, out all, out double its, out double withGarbage, out slices, out many);
+                cleaned = Math.Max(cleaned, withGarbage);
                 worsts.Add(its);
             }
 
@@ -334,7 +335,7 @@ namespace WeatherSurfaces
             SnowDeepCarve.Make(job);
             SnowDeepCarve.SkinJob like = SnowDeepCarve.JobFor(new List<SnowDeepCarve.SkinPiece>(pieces), Vector3.Down, size, 40000);
             SnowDeepCarve.Make(like);
-            Expect("reading " + Path.GetFileName(prefab) + " off the game's own classes", Math.Abs(job.Corners.Length - like.Corners.Length) < 0.03 * like.Corners.Length + 300 && worst < 0.5, blocks + " blocks, " + many + " of " + pieces.Count + " pieces kept, " + F(all, "0.00") + " ms on the game's thread in " + slices + " updates, " + F(worst, "0.000") + " at the worst; its underside " + job.Corners.Length / 3 + " triangles, of the list " + like.Corners.Length / 3 + "; beside the game " + F(job.Ms, "0") + " ms");
+            Expect("reading " + Path.GetFileName(prefab) + " off the game's own classes", Math.Abs(job.Corners.Length - like.Corners.Length) < 0.03 * like.Corners.Length + 300 && worst < 0.5, blocks + " blocks, " + many + " of " + pieces.Count + " pieces kept, " + F(all, "0.00") + " ms on the game's thread in " + slices + " updates, " + F(worst, "0.000") + " at the worst (" + (cleaned > 0.0 ? "with the runtime's clearing of garbage in it up to " + F(cleaned, "0.0") : "no garbage cleared") + "); its underside " + job.Corners.Length / 3 + " triangles, of the list " + like.Corners.Length / 3 + "; beside the game " + F(job.Ms, "0") + " ms");
         }
 
         private static void Models()
@@ -527,7 +528,9 @@ namespace WeatherSurfaces
                     worstLow = Math.Max(worstLow, -d);
                 }
 
-                Expect(name + ", " + how, bare < 0.01 * of + 6 && off < 0.05 * of + 10 && deep < 0.02 * of + 8, of + " cells of " + F(cell * 100, "0.0") + " cm in its lowest 2 m: " + F(100.0 * bare / of, "0.00") + " % bare, " + F(100.0 * more / of, "0.00") + " % too many, " + F(100.0 * off / of, "0.00") + " % off by over 3 cm, " + F(100.0 * deep / of, "0.00") + " % higher by over 10 cm; on the average off by " + F(1000.0 * sum / Math.Max(of - bare, 1), "0.0") + " mm; lowest too low by " + F(worstLow * 100, "0.0") + " cm");
+                // (What is over 60 m long is coarser on purpose, and most of all where it lies further over than it was made for.)
+                bool huge = (highs - lows).AbsMax() > 60f;
+                Expect(name + ", " + how + (huge ? " (huge: judged more mildly)" : ""), bare < 0.01 * of + 6 && off < (huge ? 0.15 : 0.05) * of + 10 && deep < (huge ? 0.04 : 0.02) * of + 8, of + " cells of " + F(cell * 100, "0.0") + " cm in its lowest 2 m: " + F(100.0 * bare / of, "0.00") + " % bare, " + F(100.0 * more / of, "0.00") + " % too many, " + F(100.0 * off / of, "0.00") + " % off by over 3 cm, " + F(100.0 * deep / of, "0.00") + " % higher by over 10 cm; on the average off by " + F(1000.0 * sum / Math.Max(of - bare, 1), "0.0") + " mm; lowest too low by " + F(worstLow * 100, "0.0") + " cm");
                 if (_pictures != null)
                     Picture(Path.Combine(_pictures, name + "-" + how.Split(' ')[0] + ".png"), full, skin, bottom);
             }

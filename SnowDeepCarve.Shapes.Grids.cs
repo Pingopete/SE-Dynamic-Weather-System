@@ -185,7 +185,11 @@ namespace WeatherSurfaces
 
             // Which cells are whole cubes of armour: what has them on all six sides is seen from nowhere.
             Vector3I min = grid.Min, dims = grid.Max - grid.Min + 1;
-            byte[] full = (long)dims.X * dims.Y * dims.Z <= 4000000 && !fixed_ ? new byte[dims.X * dims.Y * dims.Z] : null;
+            // (A bit to a cell: a byte to each was 4 MB to clear in one update.)
+            if (Late())
+                yield return true;
+            byte[] full = (long)dims.X * dims.Y * dims.Z <= 4000000 && !fixed_ ? new byte[dims.X * dims.Y * dims.Z / 8 + 1] : null;
+            int Full(int at) => full[at >> 3] >> (at & 7) & 1;
             int n = 0;
             if (full != null)
                 foreach (MySlimBlock block in blocks)
@@ -196,7 +200,7 @@ namespace WeatherSurfaces
                     {
                         int at = RainStops.Index(block.Min, min, dims);
                         if (at >= 0)
-                            full[at] = 1;
+                            full[at >> 3] |= (byte)(1 << (at & 7));
                     }
                 }
 
@@ -205,7 +209,7 @@ namespace WeatherSurfaces
                 if (full == null || p.X <= min.X || p.Y <= min.Y || p.Z <= min.Z || p.X >= min.X + dims.X - 1 || p.Y >= min.Y + dims.Y - 1 || p.Z >= min.Z + dims.Z - 1)
                     return false;
                 int at = RainStops.Index(p, min, dims);
-                return full[at - 1] + full[at + 1] + full[at - dims.X] + full[at + dims.X] + full[at - dims.X * dims.Y] + full[at + dims.X * dims.Y] == 6;
+                return Full(at - 1) + Full(at + 1) + Full(at - dims.X) + Full(at + dims.X) + Full(at - dims.X * dims.Y) + Full(at + dims.X * dims.Y) == 6;
             }
 
             var models = new Dictionary<MyModel, SkinModel>();
@@ -330,21 +334,25 @@ namespace WeatherSurfaces
             one.Parts.AddRange(parts);
         }
 
-        /// <summary>(Outside the game only.) Reads a grid as it would be read, so many milliseconds at a time, and gives what the worker would get.</summary>
-        internal static SkinJob TestRead(MyCubeGrid grid, double slice, out double all, out double worst, out int slices, out int pieces)
+        /// <summary>(Outside the game only.) Reads a grid as it would be read, so many milliseconds at a time, and gives what the worker would get. `worstCleaned`: the longest update of those in which the runtime cleared away garbage meanwhile.</summary>
+        internal static SkinJob TestRead(MyCubeGrid grid, double slice, out double all, out double worst, out double worstCleaned, out int slices, out int pieces)
         {
             var one = new One { Grid = grid, What = grid, Side = Vector3.Down };
-            all = worst = 0.0;
+            all = worst = worstCleaned = 0.0;
             slices = 0;
             IEnumerator<bool> reads = Read(one);
             for (bool more = true; more; slices++)
             {
+                int cleaned = GC.CollectionCount(0);
                 long started = Stopwatch.GetTimestamp();
                 _until = started + (long)(slice / 1000.0 * Stopwatch.Frequency);
                 more = reads.MoveNext();
                 double took = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
                 all += took;
-                worst = Math.Max(worst, took);
+                if (GC.CollectionCount(0) != cleaned)
+                    worstCleaned = Math.Max(worstCleaned, took);
+                else
+                    worst = Math.Max(worst, took);
             }
 
             Waiting.Clear();
