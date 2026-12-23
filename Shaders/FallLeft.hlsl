@@ -500,7 +500,7 @@ float FallLeft(float3 place, float3 normal, bool lands, out bool knows)
 #ifdef FALL_BY_MAPS
 // How much of the rain of the last minutes landed at each place of the air about a grid's blocks (WetField.cs, WetField.hlsl): what a surface of that grid asks before anything of
 // the above. The number is a byte: nought, a block; one and up to 254 more, the share.
-Buffer<float> FallKeptShares : register(t99);
+Buffer<float> FallKeptShares : register(t127);
 
 // `e`: the grid the place is part of; one for which this is kept (fallKept[e].y over nought). Of the eight places of air round about, each by how near it is, those that are not taken
 // up by a block. So nothing of the far side of a wall comes through it, nor of what is over a roof. `own`: the place in the grid's own metres, for a pattern that goes with it.

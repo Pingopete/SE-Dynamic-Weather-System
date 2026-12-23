@@ -19,9 +19,10 @@ namespace WeatherSurfaces
     ///
     /// The weather where the player is. The game has a setting of its own for how strongly the
     /// current weather applies (MySectorWeatherComponent.WeatherIntensityOverride, which the game's
-    /// own admin tools use); it is held at nothing. The weather the game has running carries on
-    /// in the game's records, but its fog, particles, sound and lightning fade out, and so do the
-    /// changes it makes to sunlight and wind for solar panels and turbines.
+    /// own admin tools use); it is held at nothing, set anew every update. Only its strength is
+    /// taken: what the game does each frame for the weather it has running still goes on, and costs
+    /// what it costs. At a strength of nothing its fog, particles, sound and lightning fade out, and so
+    /// do the changes it makes to sunlight and wind for solar panels and turbines.
     /// </summary>
     internal static class StockWeather
     {

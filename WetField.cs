@@ -26,7 +26,7 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class WetField
     {
-        internal const int Slot = 99;                   // (FallLeft.hlsl, FallKeptShares)
+        internal const int Slot = 127;                  // (FallLeft.hlsl, FallKeptShares)
         private const int Table = 122, Depth = 123, Pages = 124;
 
         private const float WetsIn = 45f, DriesIn = 135f;       // seconds in which a place goes two thirds of the way to being wetter, and drier
