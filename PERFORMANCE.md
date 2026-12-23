@@ -378,7 +378,8 @@ for a quarter of the pixels from "medium" on, most rows at or near their
 lowest at "low", cloud coarseness and grids with own light at their
 lowest only at "fastest". Far cloud refresh stays at full at every step: until
 23 December 2026 it cut far clouds off in steps by day. That is mended, so half
-rate can be set by hand. The savings do not
+rate can be set by hand; the quarter, still cut in straight lines close
+overhead, is no longer offered (a setting saved there counts as half). The savings do not
 quite add up: where fewer pixels read the light, fewer grids in it save less.
 
 At full quality the same picture has become cheaper as well. All pixels now
