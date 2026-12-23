@@ -167,6 +167,7 @@ namespace WeatherSurfaces
         private sealed class Asking { public SnowFrame Frame; public Vector2[] At = new Vector2[Asks]; public long Ticks; }
 
         private static readonly Texture2D[] Backs = new Texture2D[Turns];
+        private static readonly Query[] Done = new Query[Turns];
         private static readonly Asking[] Waiting = new Asking[Turns];
         private static readonly Known[] Said = new Known[Asks];
         private static int _turn;
@@ -178,6 +179,8 @@ namespace WeatherSurfaces
         {
             if (Waiting[_turn] != null)
                 return;             // (the card is so far behind: another frame)
+            if (Done[_turn] == null)
+                Done[_turn] = new Query(device, new QueryDescription { Type = QueryType.Event });
             if (Backs[_turn] == null)
                 Backs[_turn] = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
                 {
@@ -199,6 +202,7 @@ namespace WeatherSurfaces
                 context.CopySubresourceRegion(_picture, close ? 0 : 1, new ResourceRegion(x, y, 0, x + 1, y + 1, 1), Backs[_turn], 0, n);
             }
 
+            context.End(Done[_turn]);
             Waiting[_turn] = asking;
             _turn = (_turn + 1) % Turns;
         }
@@ -212,7 +216,9 @@ namespace WeatherSurfaces
                 Asking of = Waiting[turn];
                 if (of == null)
                     continue;
-                SharpDX.DataBox box = immediate.MapSubresource(Backs[turn], 0, MapMode.Read, MapFlags.DoNotWait);
+                if (!immediate.GetData(Done[turn], AsynchronousFlags.DoNotFlush, out int ready) || ready == 0)
+                    return;
+                SharpDX.DataBox box = immediate.MapSubresource(Backs[turn], 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);       // (the card has been past it: nothing waits)
                 if (box.DataPointer == IntPtr.Zero)
                     return;
                 try
@@ -220,7 +226,7 @@ namespace WeatherSurfaces
                     var from = (ushort*)box.DataPointer;
                     for (int k = 0; k < Asks; k++)
                     {
-                        float High(int at) => new SharpDX.Half { RawValue = from[4 * k + at] };
+                        float High(int at) => VRageMath.PackedVector.HalfUtils.Unpack(from[4 * k + at]);
                         float share = High(1), per = share > 0.004f ? 1f / share : 0f;
                         Said[k] = new Known { Frame = of.Frame, At = of.At[k], High = of.Frame.Eye.Z + High(0) * per, Share = per > 0f ? Math.Min(share, 1f) : 0f, Wake = High(2) * per, Gain = High(3) * per, Ticks = of.Ticks };
                     }
@@ -321,6 +327,7 @@ namespace WeatherSurfaces
             for (int n = 0; n < Turns; n++)
             {
                 SharpDX.Utilities.Dispose(ref Backs[n]);
+                SharpDX.Utilities.Dispose(ref Done[n]);
                 Waiting[n] = null;
             }
 

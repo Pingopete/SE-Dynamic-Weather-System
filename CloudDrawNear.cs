@@ -75,6 +75,12 @@ namespace WeatherSurfaces
         // but at 64 and fewer some rays far off ran out all the same, and left holes and dark dots at the rims of cloud.
         private static readonly float[] LooksAt = { 160f, 120f };
 
+        internal static void NearStandsShaders(List<string[]> into)
+        {
+            foreach (string one in RainEntries)
+                into.Add(new[] { RainText(2), one, "ps_5_0" });
+        }
+
         // For the list of those to be built ahead (Shaders).
         internal static void NearShaders(List<string[]> into)
         {
@@ -858,7 +864,7 @@ namespace WeatherSurfaces
                     c.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainTo[go * 3], _rainTo[go * 3 + 1], _rainTo[go * 3 + 2]);
                     c.Rasterizer.SetViewport(0, 0, _rainWide, _rainTall);
                     for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, go == 1 ? _rainSee[n] : null);
-                    c.PixelShader.Set(go == 0 ? RainShader(0) : RainWide ? _rainSoftWide : _rainSoft);
+                    c.PixelShader.Set(go == 0 ? RainShader(c, 0) : RainWide ? _rainSoftWide : _rainSoft);
                     c.Draw(3, 0);
                 }
 
@@ -867,13 +873,13 @@ namespace WeatherSurfaces
             }
 
             // Which shader the rain is drawn by. (The three that go by the height of the 3D snow are made the first time there is snow blown over any.)
-            private PixelShader RainShader(int which)
+            private PixelShader RainShader(DeviceContext c, int which)
             {
                 if (!_rainDrifts)
                     return _rainBy[which];
                 if (!SnowDeepStands.Made)
                     return _rainBy[3 + which];
-                return _rainBy[6 + which] ?? (_rainBy[6 + which] = Pixel(_deviceOf, RainEntries[which], RainText(2)));
+                return _rainBy[6 + which] ?? (_rainBy[6 + which] = Pixel(c.Device, RainEntries[which], RainText(2)));
             }
 
             // The gusts' two noises and the grid. (Not in the places from 113 on: those are the game's surfaces', and what they hold must stay.)
@@ -921,13 +927,13 @@ namespace WeatherSurfaces
                 Put(c);
                 c.OutputMerger.SetRenderTargets((DepthStencilView)null, _partTo[0], _partTo[1], _partTo[2]);
                 c.Rasterizer.SetViewport(0, 0, (_rainWide + every - 1) / every, _rainTall);
-                c.PixelShader.Set(RainShader(1));
+                c.PixelShader.Set(RainShader(c, 1));
                 c.Draw(3, 0);
                 c.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainTo[0], _rainTo[1], _rainTo[2]);
                 c.Rasterizer.SetViewport(0, 0, _rainWide, _rainTall);
                 for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, _partSee[n]);
                 for (int n = 0; n < 2; n++) c.PixelShader.SetShaderResource(104 + n, _oldSee[n]);
-                c.PixelShader.Set(RainShader(2));
+                c.PixelShader.Set(RainShader(c, 2));
                 c.Draw(3, 0);
                 for (int n = 0; n < 2; n++) c.PixelShader.SetShaderResource(104 + n, null);
             }

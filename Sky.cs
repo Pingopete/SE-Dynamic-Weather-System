@@ -5555,6 +5555,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 _context.Rasterizer.State = _raster;
                 _context.OutputMerger.SetDepthStencilState(_noDepth);
 
+                // How high the 3D snow stands, for the snow blown over it (Sky.Stands.cs).
+                if (data.Drifty.X > 0f)
+                    StandsRun(device);
+
                 // The record of light: a piece more of its table if one is being made, and the table in use handed to everything below.
                 LightRun(device, _context, ref data, false);
                 GpuTime.Close(_context, "the table of light (only when the planet's air or the dusk's settings have changed)");
@@ -5724,7 +5728,10 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _context.OutputMerger.SetBlendState(null);
                     _context.OutputMerger.SetRenderTargets(_rainMapTarget);
                     _context.Rasterizer.SetViewport(0, 0, 384, 384);
-                    _context.PixelShader.Set(_rainMapShader);
+                    bool stands = data.Drifty.X > 0f && SnowDeepStands.Made && _rainMapStands != null;
+                    _context.PixelShader.Set(stands ? _rainMapStands : _rainMapShader);
+                    if (stands)
+                        SnowDeepStands.Bind(_context.PixelShader, true);
                     _context.PixelShader.SetShaderResource(0, _mapView);
                     _context.PixelShader.SetShaderResource(9, _liftView);
                     _context.PixelShader.SetShaderResource(26, _keptView);
@@ -5732,6 +5739,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     _context.PixelShader.SetShaderResource(2, _puffView);
                     _context.PixelShader.SetShaderResource(10, _blueView);
                     _context.Draw(3, 0);
+                    if (stands)
+                        SnowDeepStands.Bind(_context.PixelShader, false);
                     _context.OutputMerger.SetRenderTargets((RenderTargetView)null);
 
                     // And the most rain near each place of it, for the bricks of the field of drops (PSRainMost).
@@ -6614,16 +6623,25 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 return 0f;
             Vector3D radial = feet - Planets.Now.Sky.Centre;
             double height = radial.Length() - level - cell.X;
+            float thin = 1f;
+            if (WeatherState.Snow3D)
+            {
+                SnowDeepStands.Feet(feet);
+                height = StandsAbove(feet, (float)height, 0f, ref cell.Z, out thin);
+            }
+
             if (height < DriftBottom(Resolved.Now) || height > 1.55 * Resolved.Now.SnowDriftHeight * (1.0 + 0.01 * Resolved.Now.SnowDriftGrowth))
                 return 0f;
-            return Airborne(feet - Vector3D.Normalize(radial) * height, cell.Y, (float)height, cell.Z, cell.W);
+            return Airborne(feet - Vector3D.Normalize(radial) * height, cell.Y, (float)height, cell.Z, cell.W) * thin;
         }
 
         private static void NoteDrift(float seconds, float lying, float above, float gain, float ageMass)
         {
-            float now = 0f;
+            float now = 0f, thin = 1f;
+            if (WeatherState.Snow3D && lying > 0f)
+                above = StandsAbove(ShelterFeed.CameraNow, above, 0f, ref gain, out thin);
             if (above >= DriftBottom(Resolved.Now) && !WeatherState.IndoorsHere && WeatherState.WeatherAir > 0.05f)
-                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, above, gain, ageMass);
+                now = Airborne(ShelterFeed.CameraNow - (Vector3D)WeatherState.Up * above, lying, above, gain, ageMass) * thin;
             _driftHere += (now - _driftHere) * Math.Min(1f, seconds * 4f);
         }
 

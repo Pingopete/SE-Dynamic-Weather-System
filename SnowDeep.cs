@@ -598,6 +598,9 @@ namespace WeatherSurfaces
 
         // ---- shaders, letting go -----------------------------------------------------------------------------------
 
+        /// <summary>The picture of the snow's height for the effects over it (Sky.Stands.cs) failed: that stops the snow as any other part of it does.</summary>
+        internal static void StandsStopped(Exception ex) => Stopped(ex, "its height for the effects over it");
+
         /// <summary>Adds the shaders of all parts to the list of those that are built with the plugin (Sky.Shaders).</summary>
         internal static void Shaders(List<string[]> into)
         {
