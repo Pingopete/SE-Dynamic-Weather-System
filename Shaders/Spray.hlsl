@@ -28,6 +28,7 @@ cbuffer SprayFrame : register(b2)
 #define SPRAY_CELL 4                // pixels to a place of the small pictures, each way
 #define SPRAY_TILE 8                // and places of those to a tile
 static const float SprayLeast = 0.015;       // what hides less than this of what is behind it is left out: nobody sees it, and from above it would be all over the picture
+static const float SprayBacks = 0.22;        // metres: a layer higher than this is looked for no further back along the look than one so high (SprayBack goes by a level surface, and over tens of metres no country is level)
 static const float SprayLongest = 60.0;     // so many times the layer's height a look goes through it at the most
 
 Texture2D<float4> SprayLies : register(t78);        // the game's GBuffer1. a: what the surface is, as this plugin marks it (SplashLies in Splashes.hlsl): a third for all that grows
@@ -471,7 +472,7 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
     // Over its own surface.
     float through = SprayLong(own.sine, own.sine * slant * solid);
     [branch] if (own.near > 0.0 && (own.deep > 0.0 ? 2.0 * own.deep : own.sine < 0.7 ? sprayLook.y * (1.0 + sprayFoot.w) : 0.0) * through > SprayLeast)       // (or too little to be seen, even with more of it further back)
-        most = SprayBack(here, v * solid, v / slant, upIs, own.deep, min(1.0 / own.sine, SprayLongest) * sprayLook.x) * through;
+        most = SprayBack(here, v * solid, v / slant, upIs, own.deep, min(1.0 / own.sine, SprayLongest) * min(sprayLook.x, SprayBacks)) * through;
 
     // Over one further down the picture that the line has passed: of all of them the one there is most of.
     [branch] if (any(down != 0.0))
@@ -528,7 +529,7 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
             float rises = dot(upIs, SprayWay(lerp((float2)from, (float2)to, upper) + 0.5) - q);
             float ends = min(drop > rises * 1.0001 ? off * drop / (drop - rises) : 1e6, min(solid, 2.0 * off + 2.0));
             float high = dot(upIs, v - q) * ends - drop * (ends - off);
-            float deep = SprayBack(there, q * off, q / length(q), upIs, a.deep, max(min(1.0 / a.sine, SprayLongest) * sprayLook.x, 4.0));
+            float deep = SprayBack(there, q * off, q / length(q), upIs, a.deep, max(min(1.0 / a.sine, SprayLongest) * min(sprayLook.x, SprayBacks), 4.0));
             deep *= saturate((deep / max(a.deep, 1e-6) - 0.26) / 0.74);      // (the wind takes it off a small thing, a crate, a man's head, before there is a layer of it to stand over that: it takes some two metres of the way the look goes)
             float over = deep * SprayLong(a.sine, a.sine * length(q) * off) * exp(-max(high, 0.0) / sprayLook.x) * saturate((46.0 - best) / 12.0);
             if (over > most)
