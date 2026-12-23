@@ -23,6 +23,8 @@ cbuffer SplashFrame : register(b2)
     uint4 splashNow;        // x: how many places are looked at on this frame; y: how many splashes there is room for; z: another number every frame; w: which of the two marks is in use
     uint4 splashGrids[2];   // for each grid that keeps the rain off: a number that stays its own while it is about, and 0 in the lowest bit unless it is under way
     float4 splashShows;     // x: how much a splash fades the squarer its surface is looked at (0: not at all); y: how much of it is there, 0 to 1; z: how many times as bright; w: nothing
+    float4 splashGust;      // the gusts. xyz: from a place at the camera's height to the foot of the sheet of falling rain it is in, metres along the world's axes; w: how much their number goes up in a full gust and down in a full lull, as a share (0: there are none, or it is not asked for)
+    float4 splashVary;      // x: how much the opacity differs from splash to splash by chance (0: not at all); y: the size, 1 as it was made; z: what makes as many land with the gusts as without, on the whole; w: how much more plainly they show in a full gust
 };
 
 struct Splash
@@ -98,9 +100,23 @@ float SplashFaced(float3 at, float3 normal)
     return all > 0.0 ? front / all : 1.0;
 }
 
+// The gust where a splash lands: -1 in a full lull, 1 in a full gust. It is that of the sheet of falling rain the drop came down in: the same pattern, at the same place and moment, as thickens that sheet in the air
+// (RainIn in Sky.cs), which is the pattern at the foot of the sheet. A place is taken along its fall to the camera's height first, as DropRain has it, and its foot is found from there.
+float SplashGust(float3 p)
+{
+    float2 q = p.xy - falls.xy * (p.z * 0.9 * rooms.z);
+    return WsGustSignal(fallsSide.xyz * q.x + fallsNorth.xyz * q.y + splashGust.xyz + herePos.xyz - gusty.xyz);
+}
+
+// The most a gust can make of their number.
+float SplashMost()
+{
+    return (1.0 + splashGust.w) * splashVary.z;
+}
+
 // One written down, with its light: white water, thrown up in small drops. It scatters what comes to it, sun, sky, lamps and lightning, as a flake of snow does, though not all of it.
-// `at`: from the camera, along the world's axes; `p`: the same, metres east, north and up; `rides`: which grid it is on, under 0 none.
-void SplashBorn(float3 at, float3 normal, float3 p, float rains, uint4 chance, int rides, bool pane)
+// `at`: from the camera, along the world's axes; `p`: the same, metres east, north and up; `rides`: which grid it is on, under 0 none; `gust`: SplashGust, 0 where it is not asked.
+void SplashBorn(float3 at, float3 normal, float3 p, float rains, float gust, uint4 chance, int rides, bool pane)
 {
     float away = length(at);
     float3 v = DropInView(at);
@@ -110,7 +126,7 @@ void SplashBorn(float3 at, float3 normal, float3 p, float rains, uint4 chance, i
     float shade = recOn.w > 0.5 ? 1.0 : 1.0 - 0.85 * trust2.y * (1.0 - on.passes);
     float3 light = (on.sunlight * (0.9 * on.sunOn) + (on.fromSky + DropSky.Load(int3(2, 16, 0)).rgb) * (1.3 * shade)) * sunGives.rgb * (tuneG.x * 0.25 / 1.1)
         + on.lamps * (0.9 * rainWay.w) + Flashes(at) * (0.5 * ground.y);
-    float shows = splashLook.y * DropLeft(at / away, saturate(0.5 + float2(0.5, -0.5) * v.xy / (max(v.z, 0.05) * lens.xy)), away, rains);
+    float shows = splashLook.y * DropLeft(at / away, saturate(0.5 + float2(0.5, -0.5) * v.xy / (max(v.z, 0.05) * lens.xy)), away, rains) * (1.0 + splashVary.w * max(gust, 0.0));
     if (BadWeatherPixel(float4(light, shows)) || shows <= 0.003)
         return;
 
@@ -150,7 +166,7 @@ void CSSplash(uint3 id : SV_DispatchThreadID)
     // Most places are let go by their chance alone, before anything is asked of them: no surface there would get so many. (`fast`: rain is taken to land no faster than
     // twice as fast as it falls, however fast a ship goes through it: or in fast flight there would be nothing but splashes, each gone before it is seen.)
     float fast = 2.0 * length(splashFlow.xyz), tried = splashFlow.w * splashClock.y * SplashThins(away) / splashNow.x, spread = 4.0 * lens.x * lens.y * ahead * ahead;
-    [branch] if (own.z >= tried * fast * spread * 33.0)
+    [branch] if (own.z >= tried * fast * spread * 33.0 * SplashMost())
         return;
 
     // Which way does it face? One over how far ahead goes evenly across a flat surface: how fast it does each way is the surface. Of the two sides, the one that differs less: at the
@@ -198,8 +214,17 @@ void CSSplash(uint3 id : SV_DispatchThreadID)
         many *= 1.0 - drift;
     }
     float lands = tried * many * meets * spread / max(abs(dot(faces, v)), 0.03);
-    if (own.z >= lands)
+    if (own.z >= lands * SplashMost())
         return;
+
+    // More of them in a gust, fewer in a lull. (Asked once in the life of a splash, and of those alone that a full gust would have here.)
+    float gust = 0.0;
+    [branch] if (splashGust.w > 0.0)
+    {
+        gust = SplashGust(p);
+        if (own.z >= lands * ((1.0 + splashGust.w * gust) * splashVary.z))
+            return;
+    }
 
     // Under water? (What is solid there is the floor of the sea.)
     if (splashClock.w > 0.0 && length(at - planet.xyz) < splashClock.w)
@@ -219,7 +244,7 @@ void CSSplash(uint3 id : SV_DispatchThreadID)
             return;
     }
 
-    SplashBorn(at, normal, p, rains, chance.wzyx, rides, false);
+    SplashBorn(at, normal, p, rains, gust, chance.wzyx, rides, false);
 }
 
 // Those that land on windows. Whether the rain reaches the pane has been asked already, of the net that the drops on it go by; how hard it rains there is asked here.
@@ -239,9 +264,16 @@ void CSSplashPanes(uint3 id : SV_DispatchThreadID)
         rains = DropRain(p, drift, many);
         many *= 1.0 - drift;
     }
+    // (The processor has laid down as many as a full gust would bring: Splashes.Lay.)
+    float gust = 0.0;
+    [branch] if (splashGust.w > 0.0)
+    {
+        gust = SplashGust(p);
+        many *= (1.0 + splashGust.w * gust) / (1.0 + splashGust.w);
+    }
     if (lands.chance >= many)
         return;
-    SplashBorn(at, normal, p, rains, DropChance(uint4(id.x, splashNow.z, 0x9A2Eu, asuint(lands.chance))), (int)lands.grid, true);
+    SplashBorn(at, normal, p, rains, gust, DropChance(uint4(id.x, splashNow.z, 0x9A2Eu, asuint(lands.chance))), (int)lands.grid, true);
 }
 
 // ---- the drawing -------------------------------------------------------------------------------------------------------
@@ -290,6 +322,20 @@ float SplashFacing(float flat, float level)
     return splashShows.x > 0.0 ? pow(lerp(lerp(0.04, 0.5, level), 1.0, pow(max(1.0 - square * square, 1e-4), lerp(4.0, 1.5, level))), splashShows.x) : 1.0;
 }
 
+// Two numbers by chance that are a splash's own for as long as it lives, 0 to 1: from its place in the ring and all that is written there of its birth and its kind. They have nothing to do with the one in `kind`,
+// that its shape and the length of its life go by: the faint ones are not the small ones, nor those that are soon over.
+float2 SplashOwn(uint place, Splash s)
+{
+    return (DropChance(uint4(place, asuint(s.born), s.kind, 0x6D2B79F5u)).xy >> 8) * (1.0 / 16777216.0);
+}
+
+// Its size against the others, 0.55 to 1.45 as it was made. The control draws them all towards their mean, or further from it (never to nothing: at 2 the least is a quarter).
+float SplashLarge(float chance)
+{
+    float made = 0.55 + 0.9 * chance * chance;
+    return max(made + (made - 0.846493) * (splashVary.y - 1.0), 0.1);
+}
+
 SplashSeen VSSplash(uint id : SV_VertexID)
 {
     SplashSeen o = (SplashSeen)0;
@@ -320,11 +366,12 @@ SplashSeen VSSplash(uint id : SV_VertexID)
 
     // How much of it is to be seen? (Under this the picture drops it pixel by pixel.)
     float flat = saturate(abs(square) / max(length(v), 1e-3)), left = SplashFacing(flat, saturate(dot(faces, fallsUp.xyz))) * splashShows.y;
+    left *= 1.0 + splashVary.x * (2.0 * SplashOwn(id / 6, s).x - 1.0);
     if (left <= 0.004)
         return o;
 
     // Its shape on the picture: `rise` is the way its surface faces there. Not smaller than can be seen: a far one is a speck, the fainter for being drawn larger than it is.
-    float size = splashLook.x * (0.55 + 0.9 * chance * chance) * (pane ? 0.75 : 1.0);
+    float size = splashLook.x * SplashLarge(chance) * (pane ? 0.75 : 1.0);
     float2 rise = out3.xy - here * out3.z;
     float tall = min(length(rise), 1.0);
     rise = tall > 1e-3 ? normalize(rise) : float2(0.0, 1.0);
@@ -376,6 +423,6 @@ float4 PSSplash(SplashSeen i) : SV_Target
 
     float shows = saturate(lerp(speck, shape, i.how.w) * i.light.w) * i.own.w;
     clip(shows - 0.004);
-    float4 result = float4(i.light.rgb * shows, shows * 0.6);       // (some of what is behind it is seen through it: it adds more light than it hides)
+    float4 result = float4(i.light.rgb * shows, min(shows * 0.6, 1.0));       // (some of what is behind it is seen through it: it adds more light than it hides)
     return BadWeatherPixel(result) ? 0.0 : result;
 }

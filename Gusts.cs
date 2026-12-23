@@ -66,6 +66,16 @@ namespace WeatherSurfaces
                 + 0.5f * MathHelper.Clamp(rain * 3f, 0f, 1f) + 0.6f * (here?.Outflow ?? 0f), 0f, 1f);
         }
 
+        /// <summary>For the checks: the pattern has been carried so far, and the gusts are so strong.</summary>
+        internal static void Put(Vector3D drift, float strength)
+        {
+            lock (Gate)
+            {
+                _drift = drift;
+                Strength = strength;
+            }
+        }
+
         // Rain also samples this on the game thread. Copy the three doubles together.
         public static float At(Vector3D place)
         {

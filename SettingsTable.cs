@@ -652,6 +652,9 @@ namespace WeatherSurfaces
             Number("splashBright", nameof(WeatherState.SplashBright), () => WeatherState.SplashBright, v => WeatherState.SplashBright = v, 1f, 0.2f, 4f).Slider(MenuPage.Precipitation, "Splash brightness (x)", 0.2f, 4f, 2).In("x");
             Number("splashOpacity", nameof(WeatherState.SplashOpacity), () => WeatherState.SplashOpacity, v => WeatherState.SplashOpacity = v, 1f, 0f, 1f).Slider(MenuPage.Precipitation, "Splash opacity", 0f, 1f, 2);
             Number("splashFacing", nameof(WeatherState.SplashFacing), () => WeatherState.SplashFacing, v => WeatherState.SplashFacing = v, 1f, 0f, 3f).Slider(MenuPage.Precipitation, "Splash angle fade", 0f, 3f, 2);
+            Number("splashOpacityVary", nameof(WeatherState.SplashOpacityVary), () => WeatherState.SplashOpacityVary, v => WeatherState.SplashOpacityVary = v, 0f, 0f, 1f).Slider(MenuPage.Precipitation, "Splash opacity variation", 0f, 1f, 2);
+            Number("splashSizeVary", nameof(WeatherState.SplashSizeVary), () => WeatherState.SplashSizeVary, v => WeatherState.SplashSizeVary = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Splash size variation", 0f, 2f, 2);
+            Number("splashGusts", nameof(WeatherState.SplashGusts), () => WeatherState.SplashGusts, v => WeatherState.SplashGusts = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Splash gust waves", 0f, 2f, 2);
             Number("rainFill", nameof(WeatherState.RainFill), () => WeatherState.RainFill, v => WeatherState.RainFill = v, 1.3f, 0f, 5f).Slider(MenuPage.Precipitation, "Far rain veil (x)", 0f, 5f, 2).In("x");
             Switch("flakesAuto", nameof(WeatherState.FlakesAuto), () => WeatherState.FlakesAuto, v => WeatherState.FlakesAuto = v, true);
             Number("flakesHand", nameof(WeatherState.FlakesHand), () => WeatherState.FlakesHand, v => WeatherState.FlakesHand = v, 1f, 0f, 1f).Slider(MenuPage.Precipitation, "Snowfall intensity", 0f, 1f, 2).AutoBy(nameof(WeatherState.FlakesAuto));

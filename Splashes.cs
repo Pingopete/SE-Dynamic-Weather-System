@@ -19,6 +19,12 @@ namespace WeatherSurfaces
         public static float SplashBright = 1f;
         public static float SplashOpacity = 1f;
         public static float SplashFacing = 1f;
+
+        // How unlike each other they are by chance, in opacity (0: all alike; 1: from hardly there to twice as plain) and in size (0: all alike; 1: as they were made; 2: twice as far from the mean); the mean stays.
+        // And how much their number and how plainly they show go with the gusts that pass over the ground (Gusts.cs).
+        public static float SplashOpacityVary = 0f;
+        public static float SplashSizeVary = 1f;
+        public static float SplashGusts = 1f;
     }
 
     /// <summary>
@@ -43,6 +49,8 @@ namespace WeatherSurfaces
         // So many live at once at the most: as asked for up to the first figure, and from there on ever fewer of what is asked for.
         private const double PlentyAt = 7000.0, PlentyMost = 12000.0;
 
+        private const float GustWave = 0.45f, GustPlain = 0.25f;    // how much a full gust adds to their number and to how plainly they show, with "Splash gust waves" at 1
+
         private const double Round = 4096.0, Begins = 16.0;     // (the shader's clock goes from the second to so much later, and round again: SPLASH_ROUND)
         private const double MarkEvery = 400.0;                 // metres the camera goes before places are kept from a new mark
 
@@ -52,7 +60,7 @@ namespace WeatherSurfaces
             public Vector4 From0, From1, Flow, Reach, Look, Clock;
             public uint Looks, Room, Chance, Mark;
             public fixed uint Grids[8];
-            public Vector4 Shows;
+            public Vector4 Shows, Gust, Vary;
         }
 
         /// <summary>What the splashes of a frame go by.</summary>
@@ -62,6 +70,29 @@ namespace WeatherSurfaces
             public Vector3 Flow;            // how the rain goes through the world, metres a second along its axes
             public float Seconds;           // since the last frame
             public PaneShadow Panes;        // the windows near by and what of the rain reaches them; null: there are none, or it is not known
+            public Vector3 Foot;            // from the camera to the foot of the sheet of falling rain that it is in, metres along the world's axes (Sky.HereNew.Foot)
+            public float Rain, Sheets;      // how hard it rains here but for the gusts, 0 to 1, and how much the gusts make of that rain already on the map that the drops go by (0: that map is not used)
+        }
+
+        // The gusts' pattern, -1 to 1, cut into sixteen equal shares of all places: the middle of each on the upper side (the lower is the same below nought). Measured over 400,000 places.
+        private static readonly float[] GustShares = { 0.033f, 0.100f, 0.168f, 0.241f, 0.322f, 0.416f, 0.539f, 0.765f };
+
+        // How many more fall on the whole for going with the gusts by `wave`. The pattern itself is as often above nought as below it: but the rain is thicker in the gusts already, and where there is more of
+        // it to begin with, a share more is more than a share less in the lull. That is taken off again: these waves change where the splashes fall, not how many.
+        internal static float GustsBring(float wave, float rain, float sheets)
+        {
+            if (sheets <= 0f)
+                return 1f;
+            double all = 0.0, along = 0.0;
+            for (int n = 0; n < 2 * GustShares.Length; n++)
+            {
+                float gust = n < GustShares.Length ? GustShares[n] : -GustShares[n - GustShares.Length];
+                double there = MathHelper.Clamp((MathHelper.Clamp(rain * Math.Max(1f + sheets * gust, 0f), 0f, 1f) - 0.12f) / 0.88f, 0f, 1f), many = there * Math.Sqrt(there);      // (DropsFor in the shader)
+                all += many;
+                along += many * gust;
+            }
+
+            return all > 1e-6 ? 1f + wave * (float)(along / all) : 1f;
         }
 
         /// <summary>How far the sea's surface is from the middle of the planet the camera is at, metres: what is solid under it is not splashed upon. 0: no sea is known of.</summary>
@@ -212,6 +243,11 @@ namespace WeatherSurfaces
                 live = held;
             }
 
+            // The gusts: at 1 half as many again in a full gust, and half as many in a full lull; and as they show, a quarter more. In weather with no full gusts, by as much less.
+            float gusts = MathHelper.Clamp(WeatherState.SplashGusts, 0f, 2f) * MathHelper.Clamp(Gusts.Strength, 0f, 1f), wave = GustWave * gusts;
+            float evens = wave > 0f ? 1f / GustsBring(wave, now.Rain, now.Sheets) : 1f;
+            live *= (1f + wave) * evens;        // (room for a gust over all there is in view)
+
             // (Not made smaller again until it is far too large: whatever lies past the end of it is gone at once.)
             int room = 2048;
             while (room < RoomMost && room < live * 1.8)
@@ -235,6 +271,8 @@ namespace WeatherSurfaces
                 Chance = unchecked(++_chance * 2654435769u),
                 Mark = (uint)_mark,
                 Shows = new Vector4(MathHelper.Clamp(WeatherState.SplashFacing, 0f, 10f), MathHelper.Clamp(WeatherState.SplashOpacity, 0f, 1f), MathHelper.Clamp(WeatherState.SplashBright, 0f, 20f), 0f),
+                Gust = new Vector4(now.Foot, wave),
+                Vary = new Vector4(MathHelper.Clamp(WeatherState.SplashOpacityVary, 0f, 1f), MathHelper.Clamp(WeatherState.SplashSizeVary, 0f, 2f), evens, GustPlain * gusts),
             };
             for (int n = 0; n < 6 && state != null && n < state.Count; n++)
             {
@@ -384,7 +422,11 @@ namespace WeatherSurfaces
             double passed = Math.Max(RainDrops.Passed - _splashedAt, 0.0);      // (by the drops' own clock: they stand still when it does)
             _splashedAt = RainDrops.Passed;
             Vector3 flow = RainDrops.Flow;
-            return new Splashes.Wanted { Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 1.0), Panes = PaneShadow.Main };
+            HereNew here = NewHere;
+            return new Splashes.Wanted {
+                Foot = here == null ? Vector3.Zero : here.Foot - want.Up * (float)Vector3D.Dot(ShelterFeed.CameraNow - here.At, want.Up),
+                Rain = here == null ? 1f : here.GroundRain, Sheets = _fallsFollow ? Gusts.Strength * Resolved.Now.PrecipRipple * 1.6f : 0f,
+                Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 1.0), Panes = PaneShadow.Main };
         }
     }
 }

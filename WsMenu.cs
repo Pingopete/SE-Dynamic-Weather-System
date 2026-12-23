@@ -1252,6 +1252,12 @@ namespace WeatherSurfaces
                 "How solid splashes are. Lower: more see-through.");
             AddSlider(ref y, "Splash angle fade", 0f, 3f, 2, () => WeatherState.SplashFacing, v => WeatherState.SplashFacing = v, 1f, null,
                 "Fades splashes on surfaces you look straight at. Walls fade almost fully, the ground at your feet by half. 0: no fade. Higher: more, and at more angles.");
+            AddSlider(ref y, "Splash opacity variation", 0f, 1f, 2, () => WeatherState.SplashOpacityVary, v => WeatherState.SplashOpacityVary = v, 0f, null,
+                "How much opacity differs from splash to splash. 0: all alike. 1: some hardly show and some stand out. The average stays the same.");
+            AddSlider(ref y, "Splash size variation", 0f, 2f, 2, () => WeatherState.SplashSizeVary, v => WeatherState.SplashSizeVary = v, 1f, null,
+                "How much size differs from splash to splash. 0: all alike. 2: twice the usual spread. The average stays the same.");
+            AddSlider(ref y, "Splash gust waves", 0f, 2f, 2, () => WeatherState.SplashGusts, v => WeatherState.SplashGusts = v, 1f, null,
+                "Where a gust passes, more splashes land and they show more; in the lulls fewer land. Waves of rain run over the ground with the wind. Needs Gusts above 0.");
 
             AddSection(ref y, "Rain curtains");
             AddSlider(ref y, "Shower edge", 0.25f, 20f, 2, () => WeatherState.PrecipSharp, v => WeatherState.PrecipSharp = v, 15.4933f, null,

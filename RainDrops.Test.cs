@@ -418,6 +418,8 @@ namespace WeatherSurfaces
             DropsRun(device, context, null, ref want, solid, _testBehindView, null, null, lines);
         }
 
+        private static float[] _testShowerGusts;        // (what the gusts make of a made-up shower at each place of the map)
+
         // The card's map of the rain round the camera: the real one, or a made-up round shower.
         private static void TestRainMap(Device device, DeviceContext context, Resolved use)
         {
@@ -442,7 +444,7 @@ namespace WeatherSurfaces
                     for (int x = 0; x < side; x++)
                     {
                         float east = ((x + 0.5f) / side * 2f - 1f) * reach, north = ((y + 0.5f) / side * 2f - 1f) * reach - TestShower;
-                        map[(x + y * side) * 4] = MathHelper.Clamp((TestShowerWide - (float)Math.Sqrt(east * east + north * north)) / 3f, 0f, 1f) * use.PrecipDensity * _testShowerRain;
+                        map[(x + y * side) * 4] = MathHelper.Clamp((TestShowerWide - (float)Math.Sqrt(east * east + north * north)) / 3f, 0f, 1f) * use.PrecipDensity * _testShowerRain * (_testShowerGusts == null ? 1f : _testShowerGusts[x + y * side]);
                         map[(x + y * side) * 4 + 2] = 2f;
                     }
                 }

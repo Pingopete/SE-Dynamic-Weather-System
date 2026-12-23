@@ -240,14 +240,19 @@ namespace WeatherSurfaces
             float ripples = Gusts.Strength * Materials.Seen(use, air.Snow, m => m.CurtainRipple);
             if (ripples > 0.001f && rate > 0f)
             {
-                float depth = air.Base - falls.Ground;
-                Vector3 landing = falls.Blown - falls.Wind * (Trails(use, Math.Max(depth, 0f), depth) * Slower(air.Snow))
-                    + falls.Way * (falls.Fallen - falls.Over - depth);
-                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)landing), 0f));
+                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)Foot(use, ref falls)), 0f));
             }
 
             rate = Sat(rate * use.PrecipDensity);
             return true;
+        }
+
+        // From a place to where the curtain of rain it is in meets the ground, metres: there the gusts are asked for all of the curtain (RainSetsOut in CloudRain.hlsl, `landing`).
+        private static Vector3 Foot(Resolved use, ref Falling falls)
+        {
+            float depth = falls.Air.Base - falls.Ground;
+            return falls.Blown - falls.Wind * (Trails(use, Math.Max(depth, 0f), depth) * Slower(falls.Air.Snow))
+                + falls.Way * (falls.Fallen - falls.Over - depth);
         }
 
         private static float SurvivingRain(Resolved use, ref Falling falls) =>
@@ -311,6 +316,8 @@ namespace WeatherSurfaces
             public float Drops;                         // how large its drops are against the owner's setting; 0: nothing comes down
             public float Outflow;                       // 0 to 1: the edge of a storm's cold air is going over
             public Vector3 OutflowWay;                  // which way it blows
+            public Vector3 Foot;                        // from the camera, as it was then (`At`), to where the curtain of rain it is in meets the ground, metres
+            public Vector3D At;
         }
 
         private static HereNew _newHere;
@@ -346,6 +353,7 @@ namespace WeatherSurfaces
                         {
                             Rising = over.Air.Rising, Cover = over.Cover, Outflow = over.Outflow, OutflowWay = over.OutflowWay,
                             GroundRain = comes.Rain * ramp * SurvivingRain(use, ref falls),
+                            Foot = Foot(use, ref falls), At = camera,
                             Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle,
                             Drops = comes.Rain > 0.002f && ramp > 0f ? comes.Drops : 0f,
                         };

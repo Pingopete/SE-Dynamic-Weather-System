@@ -390,11 +390,12 @@ namespace WeatherSurfaces
             data.Lens = new Vector4(want.Lens.X, want.Lens.Y, 0f, 1f);
             data.Falls.Z = _yardMap ? 1f : 0f;
             YardLamp(ref data, now);
+            YardBlows(ref data, now);
             context.UpdateSubresource(ref data, _constants);
             _testState = YardState(now, falls, blocks);
             FallShadow.Send(device, context, _testState);
             YardDrawMaps(device);
-            _splashTest = new Splashes.Wanted { Camera = now.Camera, Flow = YardWorld(falls), Seconds = seconds, Panes = YardNet(now, blocks, seconds) };
+            _splashTest = new Splashes.Wanted { Camera = now.Camera, Flow = YardWorld(falls), Seconds = seconds, Panes = YardNet(now, blocks, seconds), Foot = _yardFoot, Rain = _yardHard, Sheets = _yardMap ? _yardSheets : 0f };
             want.Wide = into.Wide;
             want.Tall = into.Tall;
             RainDrops.Move((Vector3)(now.Camera - _yardWas), new Vector3(falls.X, falls.Z, falls.Y), Math.Max(seconds, 1e-4f), 1f, 1f, -falls.Y);
@@ -542,6 +543,13 @@ namespace WeatherSurfaces
                         case "leaves": YardLeaves(device, context, want, falls); break;
                         case "angles": YardAngles(device, context, want, falls); break;
                         case "facing": YardFacing(device, context, use, want, falls * pace); break;
+                        case "gusts": YardGusts(device, context, use, want, falls); break;
+                        case "vary": YardVary(device, context, want, falls); break;
+                        case "same": YardSame(device, context, use, want, falls); break;
+                        case "spread": YardSpread(device, context, use, want, falls * pace); break;
+                        case "waves": YardWaves(device, context, use, want, falls * pace); break;
+                        case "cost": YardCost(device, context, use, want, falls * pace); break;
+                        case "field": YardField(device, context, use, want, falls); break;
                         case "look": YardLooks(device, context, use, want, falls * pace); break;
                         case "pictures": YardPictures(device, context, use, want, falls * pace); break;
                     }
@@ -552,6 +560,7 @@ namespace WeatherSurfaces
                 _splashTest = null;
                 _yardMaps = 0;
                 _yardRails = _yardFacade = _yardNight = false;
+                YardCalm();
                 _yardLampAt = null;
                 RainDirections.Release();
                 _testData = had;
