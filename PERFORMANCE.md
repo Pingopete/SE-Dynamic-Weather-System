@@ -318,6 +318,14 @@ half a millisecond.) The card's share a frame is 0.27 ms at full, 0.20,
 rounds, with other jobs on the card; reading the maps in the picture is
 not in it.)
 
+Reading them in the picture, 3840 x 2160, alone on the card, two runs: with
+panes filling the whole view the glass takes 0.93 ms at full and the same
+at half, but 1.07 at a third and below, for the softer reading; with a row
+of windows in part of it 0.50 and 0.57. So with glass all round, the steps
+below half take the card a little MORE time than half does. They are there
+for the memory. (Three sets of maps that can each be of another size cost
+0.09 ms at the defaults as well, with panes filling the view: 0.84 before.)
+
 The drops themselves stay the same ones at every size; what changes is how
 they are drawn. Down to half each is drawn to suit coarser pixels. Below
 that nearly every drop is smaller than a pixel, and no height helps: drawn
@@ -325,7 +333,9 @@ small it blinks as it slides, drawn large enough to be seen it covers many
 times the glass it should. So there every drop is given a round of two
 pixels at least, and only so many are drawn as leave about as much of the
 glass under water: the larger ones first, and each from first to last or
-not at all. The overlay reads such a map more softly (nine pixels for
+not at all. In light rain that leaves 1.0 to 1.7 times the glass under water
+that full has, in flight at 60 m/s 2.3 to 3.2 times, but lying so flat that
+only a few wide streaks are seen of it. The overlay reads such a map more softly (nine pixels for
 four), so that a drop is round and slides without a step. (The fits:
 `tools/drop-size-fit.js`, `tools/drop-soft-fit.js`.) What is lost is
 detail: a pixel of the near set is 4 mm at a third and 8 at a sixth, and
@@ -344,7 +354,10 @@ is for.
 
 A set wholly beyond the end of the fade is let go of. A set that comes in
 is made and filled before anything of it is seen, then grows out from the
-one inside it within 0.6 s; one that goes shrinks away first.
+one inside it within 0.6 s; one that goes shrinks away first. Between two
+others it begins a fifth of its scale further out than the inner one ends:
+the overlay blends two sets at a place, not three, and without that there
+was a dry ring at 1.85 m for a tenth of a second.
 
 Going over to another size costs about a millisecond once on the drawing
 thread (4 the first time) and 0.3 to 1.5 on the card, one set a frame. The
