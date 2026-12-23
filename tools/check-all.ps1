@@ -179,6 +179,8 @@ else {
         while ($workers.Count) {
             Start-Sleep -Milliseconds 700
             Tell-New
+            # (All done: one that still waits for a turn on the card is not needed; whoever is just giving a turn back has five seconds for it.)
+            if ($told.Count -ge $wanted.Count) { $until = (Get-Date).AddSeconds(5); foreach ($w in $workers) { [void]$w.Process.WaitForExit([Math]::Max(0, [int]($until - (Get-Date)).TotalMilliseconds)) }; break }
             $workers = @(foreach ($w in $workers) {
                 if (-not $w.Process.HasExited) { $w; continue }
                 if ($w.What -eq 'cpu' -or -not (& $left 'draw')) { continue }
