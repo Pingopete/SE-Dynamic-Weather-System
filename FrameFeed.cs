@@ -32,7 +32,7 @@ namespace WeatherSurfaces
         private static int _fogPad;                               // amount
         private static int _postRes0;                             // layer type
         private static int _skyDiffuse = -1, _skySpecular = -1;
-        private static int _windVec = -1, _gustDrift = -1, _gustStrength = -1;     // the game's own wind for grass and trees; and, in two places the game's shaders leave unused, how far the gusty air has gone and how gusty it is
+        private static int _windVec = -1, _gustDrift = -1, _gustStrength = -1, _gustSmall = -1;     // the game's own wind for grass and trees; and, in two places the game's shaders leave unused, how far the gusty air has gone and how gusty it is
         private static int _sunColour = -1, _sunFactor = -1;      // the game's sun: its colour times its strength, and how much of it lights a matt surface
         private static bool _sunTold;   // the game's own two settings for the light of the sky, dimmed under thick cloud
 
@@ -86,10 +86,13 @@ namespace WeatherSurfaces
                     int drift = lightAt + Offset(lightKind, "PointShadowResolutionPadding", out _);
                     int strength = post + Offset(postType, "Res1", out _);
                     int vec = foliage + Offset(foliageType, "WindVector", out _);
-                    if (drift + 12 == lightAt + Marshal.SizeOf(lightKind) && strength + 4 <= _size && vec + 12 <= _size)
+                    // (The smallest gusts have the second sun disc's colour and the padding after it, SunDiscColor2 and _pad1: the game fills them, and none of its shaders reads them.)
+                    int small = lightAt + Offset(lightKind, "SunDiscColor2", out _);
+                    if (small + 12 == lightAt + Offset(lightKind, "AmbientLightsGatherRadius", out _) && drift + 12 == lightAt + Marshal.SizeOf(lightKind) && strength + 4 <= _size && vec + 12 <= _size)
                     {
                         _gustDrift = drift;
                         _gustStrength = strength;
+                        _gustSmall = small;
                         _windVec = vec;
                     }
                     else
@@ -99,7 +102,7 @@ namespace WeatherSurfaces
                 }
                 catch (Exception ex)
                 {
-                    _windVec = _gustDrift = _gustStrength = -1;
+                    _windVec = _gustDrift = _gustStrength = _gustSmall = -1;
                     Plugin.Log("The game's wind settings were not found (" + ex.Message + "); grass keeps the game's own wind.");
                 }
 
@@ -294,6 +297,12 @@ namespace WeatherSurfaces
                     g[1] = gone.Y;
                     g[2] = gone.Z;
                     *(float*)(b + _gustStrength) = Gusts.Strength;
+                    Vector4 pocket = Gusts.SmallHere;
+                    float* s = (float*)(b + _gustSmall);
+                    s[0] = pocket.X;
+                    s[1] = pocket.Y;
+                    s[2] = pocket.Z;
+                    s[3] = pocket.W * Gusts.Bends(WeatherState.WindSpeedSteady);
                 }
 
                 float* w = (float*)(b + _voxelPad);

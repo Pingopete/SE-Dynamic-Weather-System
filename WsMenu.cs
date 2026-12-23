@@ -1169,6 +1169,8 @@ namespace WeatherSurfaces
             AddSection(ref y, "Local wind");
             AddSlider(ref y, "Gusts (x)", 0f, 2f, 2, () => WeatherState.Gustiness, v => WeatherState.Gustiness = v, 1.5559f, null,
                 "How gusty the wind is.");
+            AddSlider(ref y, "Small gusts", 0f, 2f, 2, () => WeatherState.SmallGusts, v => WeatherState.SmallGusts = v, 1f, null,
+                "Pockets of wind about 10 m wide inside the larger gusts. Rain, snow, splashes, grass and window drops all follow them. 0: none.");
             AddSlider(ref y, "Grass bend (x)", 0f, 3f, 2, () => WeatherState.GrassBend, v => WeatherState.GrassBend = v, 1.0164f, null,
                 "How far wind lays the grass.");
             AddSection(ref y, "Rain and snow");

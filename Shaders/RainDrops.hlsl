@@ -43,6 +43,11 @@ cbuffer DropFrame : register(b1)
     int4 dropBrick[12];     // for each level: the brick of the field the camera is in
     float4 dropHere[12];    // xyz: where in that brick the camera is, metres east, north and up; w: the side of a brick, metres
     float4 dropReach[12];   // x: the nearest distance at which a drop of this level is given up, metres (the furthest is twice that); y: as far as any of it is looked for; z: how many places a brick has in the heaviest rain; w: how steeply they are given up with the distance (1: by its square. More in the first level, where every drop is there further out than that comes to)
+    // Each drop goes with the gust where it is itself (DropCarried). All 0 with the setting for the smallest gusts at 0: then the whole field goes with the gust at the camera, and that is in its own motion.
+    float4 dropGust;        // x: the wind they are carried by, m/s (0: as above); y: how far a drop well over the ground is set back for each m/s of its gust, metres; z: how high the camera is over the ground, metres; w: the furthest any is moved, metres
+    float4 dropWind;        // xy: which way the wind blows, east and north; z: how long a flake goes before it is let begin again, seconds; w: how far through that time they are
+    float4 dropPast;        // how a drop goes past the camera, m/s: x, y, z east, north and up; w: up, for blown powder
+    float4 dropGust2;       // x: how much stronger the short gusts are where the camera is (as for the wind there); y: how much of its gust a drop close to the ground has taken on
 };
 
 // A drop to be drawn.
@@ -53,6 +58,7 @@ struct Drop
     uint light;             // the light it sends to the eye itself: red and green
     uint more;              // blue; and how much of what is straight behind it is seen through it
     uint kind;              // how long it is against the others, a half; then a bit, 1 for a flake; 7 bits for which way a flake slides while it falls; and 8 for how big it is against the others
+    uint goes;              // how much faster than the mean wind it goes, m/s along the wind, a half
 };
 
 // How big a drop or a flake is against the others, from a number of its own (0 to 1). Most flakes are small, and a few are big soft ones.
@@ -246,6 +252,56 @@ float DropFallen(float3 p)
     return saturate(RainMap.SampleLevel(Smooth, saturate(0.5 + (p.xy - falls.xy * (p.z * 0.9 * rooms.z)) / (2.0 * RainReach())), 0).r / max(tall.y, 0.01));
 }
 
+// ---- the gust where a drop is --------------------------------------------------------------------------------------------
+//
+// The field goes with the steady wind, and the gusts, which that same wind carries along, stand still in it. So a drop stays in the gust it is in, and goes faster or slower than the field by one speed all its way down.
+// Nothing need be kept for that: where it is, is where it would be without, and what that speed has made of it.
+//   Rain comes down in a second or so from as high as it matters. It is set back upwind by as much as its gust will have carried it by the time it lands: it lands where it would have, and leans.
+//   A flake is in the air far longer, and two in neighbouring gusts would drift apart without end. It goes at its own speed for a second or so, fades out, and begins again where it should be, each at another time.
+// Rain takes on about half of the smallest gusts (it is heavy, and is through one in a second), snow most of them.
+static const float DropTall = 6.0;      // the height a drop is set back over, metres (RainDrops.cs has it too)
+
+float DropGust(float2 at, bool flake)
+{
+    float signal = WsGustSignal(fallsSide.xyz * at.x + fallsNorth.xyz * at.y + herePos.xyz - gusty.xyz, dropGust2.x, flake ? 0.8 : 0.5);
+    return dropGust.x * (max(1.0 + gusty.w * signal, 0.1) - 1.0);
+}
+
+// `p`: moved to where it is. `faster`: how much faster than the steady wind it goes, m/s. Gives back how plainly it shows.
+float DropCarried(inout float3 p, bool flake, float own, out float faster)
+{
+    float gust = DropGust(p.xy, flake), shows = 1.0, back;
+    if (flake)
+    {
+        float through = frac(dropWind.w + own);
+        faster = gust;
+        back = gust * dropWind.z * (through - 0.5);
+        // (Where the gust is the same as the steady wind it begins again at the very place it is, and there is nothing to hide.)
+        shows = lerp(1.0, 1.18 * smoothstep(0.0, 0.18, min(through, 1.0 - through)), saturate(abs(gust) * dropWind.z * 3.0));
+    }
+    else
+    {
+        float high = tanh((p.z + dropGust.z) / DropTall);
+        faster = gust * dropGust2.y * (1.0 - high * high);
+        back = -gust * dropGust.y * high;
+    }
+    p.xy += dropWind.xy * back;
+    return shows;
+}
+
+// Which way and how far a drop so much faster than the field goes past the camera in one look, along the world's axes. Without a gust of its own, as all the others.
+float3 DropGoes(bool powder, bool flake, float faster)
+{
+    float3 go = (powder ? dropPowderGo.xyz : dropGo.xyz) * (powder ? dropPowderGo.w : (flake ? dropLong.y : dropLong.x));
+    [branch] if (dropGust.x > 0.0)
+    {
+        float3 past = float3(dropPast.xy, powder ? dropPast.w : dropPast.z), now = past + float3(dropWind.xy * faster, 0.0);
+        go = (fallsSide.xyz * now.x + fallsNorth.xyz * now.y + fallsUp.xyz * now.z)
+            * ((powder ? dropPowderGo.w : (flake ? dropLong.y : dropLong.x)) / max(length(past), 0.5 * length(now) + 0.02));
+    }
+    return go;
+}
+
 // One brick of one level, a thread each.
 void DropBricks(uint3 id, bool powder)
 {
@@ -261,6 +317,9 @@ void DropBricks(uint3 id, bool powder)
 
     // Near enough? (A drop is taken to stand where its middle is, so a brick is given the length of one and its sway besides.)
     float round = side * 0.8661 + max(max(dropLong.x, dropLight.z), powder ? dropPowderGo.w : dropLong.y) * 0.7 + 0.1;
+    // (Its drops are moved by the gust they are in: first as far as any can be, and for those bricks that might be seen then, as far as these are.)
+    float moved = dropGust.x > 0.0 ? dropGust.w : 0.0;
+    round += moved;
     if (length(middle) - round > dropReach[level].y)
         return;
 
@@ -269,6 +328,23 @@ void DropBricks(uint3 id, bool powder)
     float2 over = abs(v.xy) - lens.xy * v.z;
     if (v.z < -round || any(over > round * sqrt(1.0 + lens.xy * lens.xy)))
         return;
+
+    [branch] if (moved > 0.0)
+    {
+        bool flakes = powder || trust.z > 0.0, drops = !powder && trust.z < 1.0;
+        float gust = DropGust(middle.xy, flakes), back = drops ? -gust * dropGust.y * tanh((middle.z + dropGust.z) / DropTall) : 0.0;
+        float apart = (flakes ? abs(gust) * dropWind.z * 0.5 + (drops ? abs(back) : 0.0) : 0.0) + min(0.8 * side, 2.0 * moved);
+        if (!flakes || !drops)
+        {
+            middle.xy += dropWind.xy * back;
+            moved = min(apart, moved + abs(back));
+            round += moved - dropGust.w;
+            v = DropInView(fallsSide.xyz * middle.x + fallsNorth.xyz * middle.y + fallsUp.xyz * middle.z);
+            over = abs(v.xy) - lens.xy * v.z;
+            if (length(middle) - round > dropReach[level].y || v.z < -round || any(over > round * sqrt(1.0 + lens.xy * lens.xy)))
+                return;
+        }
+    }
 
     // And does it rain in it? By the map of the most rain anywhere near each place, asked over the whole of the brick: no
     // two of the looks are further apart than that map's own places reach (see PSRainMost).
@@ -480,6 +556,21 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     float2 own = float2(chance.w & 0xFFFF, chance.w >> 16) * (1.0 / 65536.0);
 
     // Near enough: by this drop's own distance, and by how far off drops are drawn at all.
+    float faster = 0.0, carried = 1.0;
+    [branch] if (dropGust.x > 0.0)
+    {
+        float far = length(p), most = dropReach[level].x * pow(1.0 - (1.0 - exp2(-2.0 * dropReach[level].w)) * own.x, -0.5 / dropReach[level].w);
+        if (far - dropGust.w > min(most, fallsAt.w))
+            return false;
+        float3 seen = DropInView(fallsSide.xyz * p.x + fallsNorth.xyz * p.y + fallsUp.xyz * p.z);
+        float2 past = abs(seen.xy) - lens.xy * seen.z;
+        if (any(past > (dropGust.w + dropLight.z + 0.3) * sqrt(1.0 + lens.xy * lens.xy)))
+            return false;
+        float4 first = (DropChance(chance.wxyz) >> 8) * (1.0 / 16777216.0);        // (`vary` below)
+        carried = DropCarried(p, powder || first.x < trust.z, first.y, faster);
+        if (carried <= 0.0)
+            return false;
+    }
     float away = length(p), steep = dropReach[level].w, gone = dropReach[level].x * pow(1.0 - (1.0 - exp2(-2.0 * steep)) * own.x, -0.5 / steep);
     float fades = saturate((1.0 - away / gone) / 0.15) * saturate((1.0 - away / fallsAt.w) / 0.22);
     if (fades <= 0.0 || away < 0.15)
@@ -507,8 +598,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
         stretched = DropFar(away, own1, least);
     longer *= stretched;
     float wide = max(own1, least * away);
-    float3 v = DropInView(at), go = DropInView(powder ? dropPowderGo.xyz : dropGo.xyz)
-        * ((powder ? dropPowderGo.w : (flake ? dropLong.y : dropLong.x)) * longer * 0.5);
+    float3 v = DropInView(at), go = DropInView(DropGoes(powder, flake, faster)) * (longer * 0.5);
     float3 a = v - go, b = v + go;
     float2 spare = (wide * 1.5) * sqrt(1.0 + lens.xy * lens.xy);
     if (max(a.z, b.z) < 0.2 || any(min(abs(a.xy) * sign(a.xy * b.xy) - lens.xy * a.z, abs(b.xy) - lens.xy * b.z) > spare))
@@ -517,7 +607,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     // How strongly it shows: less where it is drawn wider than it is, more for each that it stands for.
     // (That goes by how many there are without the dense rain close by: what that puts on top shows as plainly as the rest. It is asked for to see more rain.)
     float stands = max(away / dropGo.w, 1.0);
-    float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) / sqrt(stretched) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w : 1.0);
+    float shows = min(own1 / wide * stands * stands * dropFewer.z, 1.0) / sqrt(stretched) * (0.4 + 0.6 * vary.w) * dropWide.w * (flake ? dropLong.w * carried : 1.0);
 
     // Whether it rains hard enough there for this one to be there.
     float places = dropReach[level].z * (flake ? dropFewer.y : dropFewer.x);
@@ -646,6 +736,7 @@ bool DropThere(uint2 lot, uint number, out Drop drop)
     drop.more = f32tof16(light.b) | (f32tof16(gathers) << 16);
     // Length is positive, leaving the half's sign bit free for the source.
     drop.kind = f32tof16(longer) | (powder ? 0x8000 : 0) | (flake ? 0x10000 : 0) | ((more.y & 127) << 17) | (sized << 24);
+    drop.goes = f32tof16(faster);
     return true;
 }
 
@@ -714,8 +805,7 @@ DropSeen VSDrop(uint id : SV_VertexID)
     float longer = f16tof32(drop.kind & 0x7FFF), away = length(drop.at), own = (flake ? dropWide.y : dropWide.x) * DropSize((drop.kind >> 24) / 255.0, flake);
 
     // Its two ends: where it is at the beginning and at the end of one look. (What of it is behind the eye is cut off.)
-    float3 v = DropInView(drop.at), go = DropInView(powder ? dropPowderGo.xyz : dropGo.xyz)
-        * ((powder ? dropPowderGo.w : (flake ? dropLong.y : dropLong.x)) * longer * 0.5);
+    float3 v = DropInView(drop.at), go = DropInView(DropGoes(powder, flake, f16tof32(drop.goes))) * (longer * 0.5);
     if (flake)
     {
         // (Each flake slides a way of its own as it comes down: no two go quite alike, unless they go past so fast that it does not show.)

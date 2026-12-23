@@ -49,11 +49,16 @@ namespace WeatherSurfaces
         // (What belongs to the near rays stands between #ifdef NEAR_RAYS and #endif in the sky's text: every other shader gets the text without it, WithoutNear.)
         internal static string NearText => _nearText ?? (_nearText = "#define NEAR_RAYS 1\n" + WithoutStruck(WholeText));
 
+        // (And with the smallest gusts, for those of them that ask for the wind at a place: GustText.)
+        private static string _nearGustText;
+        private static string NearGustText => _nearGustText ?? (_nearGustText = "#define SMALL_GUSTS 1\n#define NEAR_RAYS 1\n" + WithoutStruck(AllText));
+        internal static string NearTextFor(string entry) => entry == "PSOneRain" || entry == "PSDraw" ? NearGustText : NearText;
+
         private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "CSNearPattern:cs_5_0", "CSNearWish:cs_5_0", "CSNearEnough:cs_5_0", "PSOneRain:ps_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
 
         // (The two passes of the rain for some of its cells a frame, RainShare: what only they read stands behind the text, or a word changed in it had the near rays' walk built again, a quarter of an hour's work.)
         private static string _rainPartText;
-        private static string RainPartText => _rainPartText ?? (_rainPartText = NearText + "\n" + ShaderText.Get("CloudDrawRainPart.hlsl"));
+        private static string RainPartText => _rainPartText ?? (_rainPartText = NearGustText + "\n" + ShaderText.Get("CloudDrawRainPart.hlsl"));
 
         // The most looks a near ray may have, and a place of the map's, at each step of "Cloud coarseness" (PerfPage.CloudCoarse). A lot of rays takes the card as long as its longest line, however many or
         // few there are of the rest: letting four times as much pass before a square is cut left a third of the near rays out and saved nothing that could be measured, and "Cloud detail" hardly moves the
@@ -67,7 +72,7 @@ namespace WeatherSurfaces
             foreach (string one in NearEntries)
             {
                 string[] named = one.Split(':');
-                into.Add(new[] { NearText, named[0], named[1] });
+                into.Add(new[] { NearTextFor(named[0]), named[0], named[1] });
             }
 
             into.Add(new[] { RainPartText, "PSOneRainPart", "ps_5_0" });
@@ -379,7 +384,7 @@ namespace WeatherSurfaces
 
             private PixelShader Pixel(Device device, string entry, string text = null)
             {
-                using (ShaderBin.Built built = ShaderBin.Compile(text ?? _text, entry, "ps_5_0"))
+                using (ShaderBin.Built built = ShaderBin.Compile(text ?? NearTextFor(entry), entry, "ps_5_0"))
                     return new PixelShader(device, built.Bytecode);
             }
 

@@ -395,7 +395,7 @@ namespace WeatherSurfaces
             {
                 Faults.Trip(Faults.Splashes);
                 if (!Splashes.MadeFor(device))
-                    Splashes.Create(device, Text);
+                    Splashes.Create(device, GustText);
                 Splashes.Wanted now = _splashTest ?? SplashesNow(want);
                 _splashRuns++;
                 if (!Splashes.Find(context, want, now, _splashTest != null ? _testState : FallShadow.Said) || _splashesAlone == 1)
@@ -421,10 +421,10 @@ namespace WeatherSurfaces
         {
             double passed = Math.Max(RainDrops.Passed - _splashedAt, 0.0);      // (by the drops' own clock: they stand still when it does)
             _splashedAt = RainDrops.Passed;
-            Vector3 flow = RainDrops.Flow;
+            Vector3 flow = RainDrops.Leans;
             HereNew here = NewHere;
             return new Splashes.Wanted {
-                Foot = here == null ? Vector3.Zero : here.Foot - want.Up * (float)Vector3D.Dot(ShelterFeed.CameraNow - here.At, want.Up),
+                Foot = here == null || Gusts.SmallOn ? Vector3.Zero : here.Foot - want.Up * (float)Vector3D.Dot(ShelterFeed.CameraNow - here.At, want.Up),
                 Rain = here == null ? 1f : here.GroundRain, Sheets = _fallsFollow ? Gusts.Strength * Resolved.Now.PrecipRipple * 1.6f : 0f,
                 Camera = ShelterFeed.CameraNow, Flow = want.East * flow.X + want.North * flow.Y + want.Up * flow.Z, Seconds = (float)Math.Min(passed, 1.0), Panes = PaneShadow.Main };
         }

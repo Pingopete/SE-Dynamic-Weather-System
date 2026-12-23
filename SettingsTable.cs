@@ -459,6 +459,7 @@ namespace WeatherSurfaces
             Number("interiorRainVolume", nameof(WeatherState.InteriorRainVolume), () => WeatherState.InteriorRainVolume, v => WeatherState.InteriorRainVolume = v, 1f, 0f, 2f).Slider(MenuPage.Player, "Interior rain (x)", 0f, 2f, 2);
             Number("windVolume", nameof(WeatherState.WindVolume), () => WeatherState.WindVolume, v => WeatherState.WindVolume = v, 0.6f, 0f, 2f).Slider(MenuPage.Player, "Wind volume", 0f, 2f, 2);
             Number("gustiness", nameof(WeatherState.Gustiness), () => WeatherState.Gustiness, v => WeatherState.Gustiness = v, 1.5559f, 0f, 2f).Slider(MenuPage.Precipitation, "Gusts (x)", 0f, 2f, 2);
+            Number("smallGusts", nameof(WeatherState.SmallGusts), () => WeatherState.SmallGusts, v => WeatherState.SmallGusts = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Small gusts", 0f, 2f, 2);
             Number("grassBend", nameof(WeatherState.GrassBend), () => WeatherState.GrassBend, v => WeatherState.GrassBend = v, 1.0164f, 0f, 3f).Slider(MenuPage.Precipitation, "Grass bend (x)", 0f, 3f, 2);
             Number("skySpeed", nameof(WeatherState.SkySpeed), () => WeatherState.SkySpeed, v => WeatherState.SkySpeed = v, 1f, 0f, 5000f).RatioSlider(MenuPage.Global, "Time speed (x)", 2000f).In("x").ByPlanet(PlanetRule.Same);
             // (How many times as deep as suits the planet the weather is: the factors below are worked out with it, so it has none itself. 2026-12-14.)

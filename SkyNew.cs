@@ -35,8 +35,24 @@ namespace WeatherSurfaces
 
         internal static string NewText => _newText ?? (_newText = WithoutNear(WithoutStruck(WholeText)));
 
+        /// <summary>The same with the smallest gusts in it (between #ifdef SMALL_GUSTS and #endif): for those that ask what the wind does at a place. Apart from the rest for the same reason as the near rays:
+        /// the walk through the cloud asks for no gust, and need not be built again for them.</summary>
+        internal static string GustText => _gustText ?? (_gustText = "#define SMALL_GUSTS 1\n" + WithoutNear(WithoutStruck(AllText)));
+        private static string _gustText, _allText;
+        private static string AllText => _allText ?? (_allText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
+
         /// <summary>The whole text, with what only the near rays' shaders read in it (between #ifdef NEAR_RAYS and its #else or #endif).</summary>
-        internal static string WholeText => _wholeText ?? (_wholeText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
+        internal static string WholeText => _wholeText ?? (_wholeText = WithoutSmall(AllText));
+
+        private static string WithoutSmall(string text)
+        {
+            string left = WithoutNear(text, "SMALL_GUSTS");
+            return left.Substring(0, left.Length - 1);      // (as WithoutStruck: to the letter what it was)
+        }
+
+        // Which of the sky's own shaders ask for the gust at a place. (The check of the texts looks that none is left out: SmallGustCheck.)
+        internal static string TextFor(string entry) => entry == "PSRainMap" || entry == "PSHere" || entry == "PSRain" || entry == "PSRainDust" || entry == "PSDraw" ? GustText : NewText;
+
         private static string _wholeText;
 
         // Every other shader gets the text without the near rays' parts. It would leave them out by itself; but a shader is kept under a name made from its whole text (ShaderBin),
@@ -71,7 +87,7 @@ namespace WeatherSurfaces
         private static void ShadersOf(string one, List<string[]> into)
         {
             string[] named = one.Split(':');
-            into.Add(new[] { NewText, named[0], named[1] });
+            into.Add(new[] { TextFor(named[0]), named[0], named[1] });
         }
 
         // Each line //@Name.hlsl gives way to that file.
@@ -240,11 +256,19 @@ namespace WeatherSurfaces
             float ripples = Gusts.Strength * Ripple(use, air.Snow);
             if (ripples > 0.001f && rate > 0f)
             {
-                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)Foot(use, ref falls)), 0f));
+                rate = Sat(rate * Math.Max(1f + ripples * 1.6f * Gusts.At(Gusts.SmallOn ? place : place + (Vector3D)Foot(use, ref falls)), 0f));
             }
 
             rate = Sat(rate * use.PrecipDensity);
             return true;
+        }
+
+        // From the camera as it is now to where the shader has its curtain of rain meet the ground, for `gustFoot`: the ground of the weather's map can lie some tens of metres over or under the real one,
+        // and the wind carries the curtain on in that fall. Pockets of ten metres would stand elsewhere in the rain than in the grass under it.
+        private static Vector3 SheetFoot()
+        {
+            HereNew here = NewHere;
+            return here == null ? Vector3.Zero : here.Sheet - WeatherState.Up * (float)Vector3D.Dot(ShelterFeed.CameraNow - here.At, WeatherState.Up);
         }
 
         // How strong the gusts' sheets in the rain are, before how gusty it is.
@@ -319,7 +343,8 @@ namespace WeatherSurfaces
             public float Drops;                         // how large its drops are against the owner's setting; 0: nothing comes down
             public float Outflow;                       // 0 to 1: the edge of a storm's cold air is going over
             public Vector3 OutflowWay;                  // which way it blows
-            public Vector3 Foot;                        // from the camera, as it was then (`At`), to where the curtain of rain it is in meets the ground, metres
+            public Vector3 Foot => Gusts.SmallOn ? Vector3.Zero : Sheet;       // where the gust of its curtain of rain is asked for, from the camera: with the smallest gusts on, where the curtain passes it (RainIn)
+            public Vector3 Sheet;                       // from the camera, as it was then (`At`), to where the curtain of rain it is in meets the ground, metres
             public Vector3D At;
             public float Ripple;                        // how strong the gusts' sheets in what falls here are, before how gusty it is
         }
@@ -357,7 +382,7 @@ namespace WeatherSurfaces
                         {
                             Rising = over.Air.Rising, Cover = over.Cover, Outflow = over.Outflow, OutflowWay = over.OutflowWay,
                             GroundRain = comes.Rain * ramp * SurvivingRain(use, ref falls),
-                            Foot = Foot(use, ref falls), At = camera,
+                            Sheet = Foot(use, ref falls), At = camera,
                             Steady = comes.Steady, Shower = comes.Shower, Drizzle = comes.Drizzle,
                             Drops = comes.Rain > 0.002f && ramp > 0f ? comes.Drops : 0f,
                             Ripple = Ripple(use, falls.Air.Snow),

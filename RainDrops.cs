@@ -34,7 +34,7 @@ namespace WeatherSurfaces
     internal static unsafe class RainDrops
     {
         // (DROP_SIDE, DROP_HALF and DROP_LOT in the shader, and the struct Drop there.)
-        private const int Levels = 12, Side = 33, Half = 16, DropBytes = 28;
+        private const int Levels = 12, Side = 33, Half = 16, DropBytes = 32;
 
         // The picture behind the drops made small, for what each drop shows of the world round it (PSDropWide), pixels.
         private const int WideX = 64, WideY = 36;
@@ -75,7 +75,26 @@ namespace WeatherSurfaces
             public fixed int Brick[Levels * 4];
             public fixed float Here[Levels * 4];
             public fixed float Reach[Levels * 4];
+            public Vector4 Gust, Wind, Past, Gust2;
         }
+
+        /// <summary>The gust where each drop is (DropCarried in the shader): what is handed on for it.</summary>
+        internal struct Carried
+        {
+            public float Wind;              // the steady wind they are carried by, m/s, as fast as they are drawn going (0: the gust at the camera is in `flow`, for all of them alike)
+            public float Strength, Gain;    // how gusty it is, and how much stronger the short gusts are here (Gusts.Strength, WeatherState.WindGain)
+            public Vector2 Way;             // which way it blows, east and north
+            public float Over;              // how high the camera is over the ground, metres
+        }
+
+        private const float Tall = 6f;          // (DropTall in the shader)
+        private const float Lives = 1.2f;       // how long a flake goes at the speed of its gust before it begins again, seconds
+        private const float Furthest = 6f;      // how far a full gust sets a drop back, or a flake forward and back, at the most, metres. (The gusts are ten metres across: further, and drops from both sides of one would pile up in it.)
+        private static Carried _carried;
+        private static double _livesNow, _datum;
+        private static bool _datumKnown;
+
+        private static float LivesFor(in Carried by) => Math.Min(Lives, 2f * Furthest / Math.Max(by.Wind * by.Strength, 0.01f));
 
         /// <summary>What the drops are to look like and how many there are, for one frame: from the settings and the game, or made up for a picture outside it.</summary>
         internal struct Wanted
@@ -113,10 +132,16 @@ namespace WeatherSurfaces
 
         /// <summary>One frame on. `moved`: how far the camera has gone since the last, metres east, north and up; `flow`: how fast what falls goes, likewise, metres a second;
         /// `pace`: the setting for how fast the drops go, which `flow` has in it; `slides`: how much they slide as one moves, 1 as they should.</summary>
-        internal static void Move(Vector3 moved, Vector3 flow, float seconds, float pace, float slides, float powderDown)
+        internal static void Move(Vector3 moved, Vector3 flow, float seconds, float pace, float slides, float powderDown, in Carried by = default)
         {
             if (seconds <= 0f)
                 return;
+            // (How high the camera is over the ground jumps with every stone; the drops are set back by it, so it is taken over a second or two, but for the camera's own step.)
+            _carried = by;
+            _datum += moved.Z;
+            _datum = _datumKnown && Math.Abs(by.Over - _datum) < 30.0 ? _datum + (by.Over - _datum) * (1.0 - Math.Exp(-seconds / 1.5)) : by.Over;
+            _datumKnown = true;
+            _livesNow = (_livesNow + seconds / LivesFor(by)) % 1.0;
             Passed += seconds;
             // (A gust leans the rain over in a second or so, not at once. The camera's own speed is taken over a twentieth of one: the game moves it sixty times a second,
             // and drawn more often than that it stands still on some frames and goes two steps' worth on others. It was a tenth: on a short step to the side the drops were off sideways while they were
@@ -156,6 +181,9 @@ namespace WeatherSurfaces
         /// <summary>How fast the drops go through the world just now, metres a second east, north and up: what the blocks that keep them off are walked through by (Sky.NoteFalls).</summary>
         internal static Vector3 Flow => _flow;
 
+        /// <summary>The same with the gust at the camera in it, which with the smallest gusts on is not in Flow (Carried): what the shelter, the drips and the splashes go by.</summary>
+        internal static Vector3 Leans;
+
         /// <summary>How long the drops have been falling, seconds: it stands still when they do (the game paused).</summary>
         internal static double Passed { get; private set; }
 
@@ -171,7 +199,61 @@ namespace WeatherSurfaces
             _flow = flow;
             _speed = _felt = speed;
             _going = true;
+            _carried = default;
         }
+
+        /// <summary>And besides: the gusts, for how far through its time a flake is (0 to 1).</summary>
+        internal static void PutGusts(in Carried by, double lives)
+        {
+            _carried = by;
+            _datum = by.Over;
+            _livesNow = lives - Math.Floor(lives);
+        }
+
+        /// <summary>One drop as the card has it, for the checks (Drop in the shader).</summary>
+        internal struct One
+        {
+            public Vector3 At;
+            public int Kind;                // the bits that stay with it: how big it is, which way it slides, whether it is a flake
+            public float Faster;            // how much faster than the steady wind it goes
+        }
+
+        /// <summary>For the checks: all that were found on the last frame. (Waits for the card.)</summary>
+        internal static One[] Told(Device device, DeviceContext context)
+        {
+            if (_counts == null)
+                return new One[0];
+            using (var count = new Buffer(device, new BufferDescription(16, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
+            {
+                context.CopyResource(_counts, count);
+                SharpDX.DataBox box = context.MapSubresource(count, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                int far = Math.Min(((int*)box.DataPointer)[1], DropsMost), near = Math.Min(((int*)box.DataPointer)[2], NearMost);
+                context.UnmapSubresource(count, 0);
+                var all = new One[far + near];
+                for (int part = 0; part < 2; part++)
+                {
+                    int many = part == 0 ? far : near;
+                    if (many == 0)
+                        continue;
+                    using (var read = new Buffer(device, new BufferDescription(many * DropBytes, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
+                    {
+                        context.CopySubresourceRegion(part == 0 ? _drops : _dropsNear, 0, new ResourceRegion(0, 0, 0, many * DropBytes, 1, 1), read, 0);
+                        box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                        for (int n = 0; n < many; n++)
+                        {
+                            byte* one = (byte*)box.DataPointer + n * DropBytes;
+                            all[(part == 0 ? 0 : far) + n] = new One { At = *(Vector3*)one, Kind = (int)(*(uint*)(one + 24) >> 16), Faster = Sky.HalfOf((ushort)*(uint*)(one + 28)) };
+                        }
+
+                        context.UnmapSubresource(read, 0);
+                    }
+                }
+
+                return all;
+            }
+        }
+
+        internal static void Carrying(out Vector4 gust, out Vector4 gust2) { gust = _last.Gust; gust2 = _last.Gust2; }
 
         // How far a drop, and a flake, going past at such a speed is seen drawn out in one look, metres. (A drop never less than a few centimetres, unless it hardly goes past at all.)
         internal static float DrawnOut(float speed, float setting)
@@ -330,6 +412,14 @@ namespace WeatherSurfaces
             // (The least half width: a whole pixel, so that the parts of a drop that fall in neighbouring pixels always come to as much, and it neither crawls nor sparkles as it goes by.)
             frame.Wide = new Vector4(dropWide, flakeWide, LeastWide(want), want.Shown);
             frame.Sway = new Vector4((float)_swayOne, (float)_swayTwo, 1f / Math.Max(want.Wide, 1), 1f / Math.Max(want.Tall, 1));
+            if (_carried.Wind > 0.05f && _carried.Strength > 0.001f)
+            {
+                float down = Math.Max(-_flow.Z, 0.5f), blows = _carried.Wind * _carried.Strength, back = Math.Min(Tall / down, Furthest / blows), lives = LivesFor(_carried);
+                frame.Gust = new Vector4(_carried.Wind, back, (float)_datum, blows * (flakes >= 1f ? 0.5f * lives : flakes <= 0f && Resolved.Now.SnowDrift <= 0f ? back : Math.Max(back, 0.5f * lives)));
+                frame.Wind = new Vector4(_carried.Way.X, _carried.Way.Y, lives, (float)_livesNow);
+                frame.Past = new Vector4(past, -(_powderDown + _felt.Z));
+                frame.Gust2 = new Vector4(_carried.Gain, back * down / Tall, 0f, 0f);
+            }
             frame.Most = DropsMost;
             frame.Lots = LotsMost;
             frame.Pictures = (want.Pictures ? 1 : 0) | (want.ShelterView ? 2 : 0);
@@ -863,7 +953,7 @@ namespace WeatherSurfaces
                 return;
             try
             {
-                RainDrops.Create(device, Text);
+                RainDrops.Create(device, GustText);
             }
             catch (Exception ex)
             {

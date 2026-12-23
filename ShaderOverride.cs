@@ -129,24 +129,35 @@ namespace WeatherSurfaces
 #ifndef WS_GUSTS_H
 #define WS_GUSTS_H
 
-" + ShaderText.Get("Gusts.hlsli") + @"
+" + ShaderText.Get("Gusts.hlsli") + ShaderText.Get("GustsSmall.hlsli") + @"
 // What the grass multiplies the wind by at one blade (as four numbers, of which it takes the mean).
 // `local` is where the blade is in its patch of ground, `rows` that patch's place in the world from
 // the camera, `camera` the camera's own place (brought into 256 m) and `gone` what to take off the sum
-// of those to get the blade's place in the gusty air (Gusts.DriftFor; the pattern repeats over 4096 m), `strength` how gusty it is, `ripple` what the game's own ripple was fed.
-float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 camera, float3 gone, float strength, float4 ripple)
+// of those to get the blade's place in the gusty air (Gusts.DriftFor; the pattern repeats over 4096 m), `strength` how gusty it is, `ripple` what the game's own ripple was fed;
+// `small`, `wind` and `up` are for the smallest gusts (GustsSmall.hlsli): small.w is nought where there are none.
+float4 WsGrassWaves(float3 local, float4 row0, float4 row1, float4 row2, float3 camera, float3 gone, float strength, float4 small, float3 wind, float3 up, float4 ripple)
 {
     // (If the patch's place is not to be had at this stage of drawing, the blade's place in its patch has to do.)
     float3 world = any(row0.xyz) ? float3(dot(row0, float4(local, 1)), dot(row1, float4(local, 1)), dot(row2, float4(local, 1))) : local;
     float3 at = world + camera - gone;
-    float blows = WsWindScale(at, strength);
+    float blows;
+    [branch] if (small.w > 0.0)
+    {
+        // (A blade that is told its place only in its patch has the larger gusts alone: where the camera is from it is not known.)
+        float broad = WsGustFast(at / 128.0, 32u), middling = WsGustFast(at / 32.0, 128u), signal = clamp((0.6 * broad + 0.4 * middling - 0.5) * 3.0, -1.0, 1.0);
+        if (any(row0.xyz))
+            signal = WsGustRide(signal, WsGustPocket(world, small.xyz, wind, up), small.w);
+        blows = max(1.0 + strength * signal, 0.1);
+    }
+    else
+        blows = WsWindScale(at, strength);
     float4 flutter = abs(frac(ripple + 0.5) * 2.0 - 1.0);
     flutter = flutter * flutter * (3.0 - 2.0 * flutter);
     return blows * (0.7 + 0.3 * flutter);
 }
 
 #ifndef ROCK_FOLIAGE
-#define smooth_triangle_wave(ripple) WsGrassWaves(position, object_.matrix_row0, object_.matrix_row1, object_.matrix_row2, float3(frame_.Screen.__pad0, frame_.Screen.__pad1, frame_.Screen.__pad2), frame_.Light.__pad0, frame_.Post.Res1, ripple)
+#define smooth_triangle_wave(ripple) WsGrassWaves(position, object_.matrix_row0, object_.matrix_row1, object_.matrix_row2, float3(frame_.Screen.__pad0, frame_.Screen.__pad1, frame_.Screen.__pad2), frame_.Light.__pad0, frame_.Post.Res1, float4(frame_.Light.SunDiscColor2, frame_.Light._pad1), float3(frame_.Voxels.__pad1, frame_.Voxels.__pad2, frame_.Voxels.__pad3), float3(frame_.Environment.__pad0, frame_.Environment.__pad1, frame_.Foliage.__pad), ripple)
 #endif
 
 #endif

@@ -25,6 +25,9 @@ namespace WeatherSurfaces
             _yardHard = 1f;
             _yardSheets = 0f;
             _testShowerGusts = null;
+            _yardSmall = 0f;
+            _yardCarried = default;
+            Gusts.PutSmall(Vector3D.Zero, Vector3.Zero, Vector3.Up, 0.0, 0f);
         }
 
         private static void YardBlows(ref Constants data, YardMoment now)
@@ -33,6 +36,13 @@ namespace WeatherSurfaces
                 return;
             data.Gusty = new Vector4(Gusts.DriftWrapped(Gusts.Wrap), Gusts.Strength);
             data.HerePos = new Vector4(Gusts.Wrapped(now.Camera, Gusts.Wrap), 0f);
+            if (_yardSmall <= 0f)
+                return;
+            // (The smallest gusts, as they are for this camera: SmallGusts.Test.cs.)
+            YardPockets(now);
+            data.GustSmall = Gusts.SmallHere;
+            data.GustAlong = Gusts.SmallAlong;
+            data.GustUp = Gusts.SmallUp;
         }
 
         // Where the gusts are asked for a place, `at` from the camera along the world's axes, as the sheets of rain have it: along its fall to the camera's height, and from there to the foot of the sheet.
@@ -234,7 +244,7 @@ void CSSplashTold(uint3 id : SV_DispatchThreadID)
     }
     SplashTold[id.x] = float4(p, gust);
 }";
-            using (ShaderBin.Built built = ShaderBin.Compile(Splashes.TextFor(Text) + more, "CSSplashTold", "cs_5_0"))
+            using (ShaderBin.Built built = ShaderBin.Compile(Splashes.TextFor(GustText) + more, "CSSplashTold", "cs_5_0"))
             using (var shader = new ComputeShader(device, built.Bytecode))
             using (var told = new Buffer(device, new BufferDescription(most * 16, ResourceUsage.Default, BindFlags.UnorderedAccess, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16)))
             using (var into = new UnorderedAccessView(device, told))
