@@ -574,8 +574,7 @@ namespace WeatherSurfaces
             data.FlashHue0.W = use.ShadeColour - 1f;
             data.FlashHue1.W = use.CornerShade - 1f;
             if (_surfaceLight == null)
-                _surfaceLight = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLight)), ResourceUsage.Default,
-                    BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight");
+                _surfaceLight = MakeSurfaceLight(device);
             context.UpdateSubresource(ref data, _surfaceLight);
             context.PixelShader.SetShaderResource(120, _recView);
             context.PixelShader.SetShaderResource(121, cover ? _letsView : null);
@@ -584,12 +583,35 @@ namespace WeatherSurfaces
             context.PixelShader.SetConstantBuffer(13, _surfaceLight);
         }
 
+        // "Shade colour" and "Corner shade" where no light by place is handed over: at a moon without air, in space, with the sky left to the game. All else is nought, by which the
+        // shaders know that there is nothing more in it. Nothing at all is handed over while both are 1.
+        private static void BindDials(Device device, DeviceContext context)
+        {
+            Resolved use = Resolved.Now;
+            if (device == null || !Alive || use.ShadeColour == 1f && use.CornerShade == 1f)
+                return;
+            lock (Gate)
+            {
+                if (_recDevice != null && !ReferenceEquals(device, _recDevice))
+                    return;
+                if (_surfaceLight == null)
+                    _surfaceLight = MakeSurfaceLight(device);
+                var data = new SurfaceLight { FlashHue0 = new Vector4(0f, 0f, 0f, use.ShadeColour - 1f), FlashHue1 = new Vector4(0f, 0f, 0f, use.CornerShade - 1f) };
+                context.UpdateSubresource(ref data, _surfaceLight);
+                context.PixelShader.SetConstantBuffer(SurfaceLightSlot, _surfaceLight);
+            }
+        }
+
+        private static Buffer MakeSurfaceLight(Device device) => GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(SurfaceLight)), ResourceUsage.Default,
+            BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "LightRecord.surfaceLight");
+
         internal static void BindWorldSun(Device device, DeviceContext context)
         {
             context.PixelShader.SetConstantBuffer(13, null);
             context.PixelShader.SetShaderResource(120, null);
             context.PixelShader.SetShaderResource(121, null);
             context.PixelShader.SetSampler(13, null);
+            BindDials(device, context);
             if (device == null || !Alive || !FrameFeed.Ready || !WeatherState.TintGameSun || !WeatherState.OwnAir ||
                 !WeatherState.SkyModel || !WeatherState.LightRecord || WeatherState.SkyShow != 0 ||
                 Planets.Now.Bare != null || FarPlanets.Ours <= 0f)

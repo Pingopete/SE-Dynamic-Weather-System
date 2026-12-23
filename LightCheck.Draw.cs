@@ -121,7 +121,7 @@ namespace WeatherSurfaces
                 var pictures = new Dictionary<int, ShaderResourceView>
                 {
                     [0] = Sent(depth, wide, high, Format.R32_Float, 4), [1] = Sent(colour, wide, high, Format.R8G8B8A8_UNorm_SRgb, 4), [2] = Sent(normal, wide, high, Format.R10G10B10A2_UNorm, 4),
-                    [3] = Sent(more, wide, high, Format.R8G8B8A8_UNorm, 4), [4] = Sent(new ushort[wide * high], wide, high, Format.R8G8_UInt, 2), [12] = Sent(new byte[] { (byte)(shade.Length > 2 ? 255f * shade[2] : 255f) }, 1, 1, Format.R8_UNorm, 1),
+                    [3] = Sent(more, wide, high, Format.R8G8B8A8_UNorm, 4), [4] = Sent(new ushort[wide * high], wide, high, Format.R8G8_UInt, 2), [12] = Sent(new byte[] { Open }, 1, 1, Format.R8_UNorm, 1),
                     [19] = Sent(sunlit, wide, high, Format.R8_UNorm, 1), [15] = Sent(Lut(), 64, 64, Format.R32G32_Float, 8),
                     [ShaderOverride.SkyLightSlot] = Sent(SkyCells(), 8, 7, Format.R32G32B32A32_Float, 16), [ShaderOverride.SkySeenSlot] = Weather == 3 ? null : _skyView,
                 };

@@ -6240,6 +6240,9 @@ float4 PSVolumeCopy(VOut i) : SV_Target
         //   TestWallBars  over 0: the wall (TestWall) is a railing of bars so many metres apart, each a tenth of that thick, and open between them.
         public static float TestFlash = 0f, TestFlashAt = 8f, TestWallBars = 0f;
 
+        //   TestScatterAt  over 0: from that measured picture on "Light scattered in cloud" is TestScatterTo, as if its slider had been moved then (how soon the photographs of far cloud follow).
+        public static float TestScatterAt = 0f, TestScatterTo = 1f;
+
         private static void TestFlashNow(int shot, ref Constants data)
         {
             if (TestFlash <= 0f) return;
@@ -7111,6 +7114,12 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                         for (int shot = 0; shot < shots; shot++)
                         {
                         TestPerfNow(shot);
+                        if (TestScatterAt > 0f && shot == (int)TestScatterAt)
+                        {
+                            WeatherState.CloudScatter = TestScatterTo;
+                            use = Resolved.Fresh();
+                        }
+
                         // Where the camera has got to by this measured frame, and which way it has turned (it stands still while the picture is first built up).
                         Vector3 gone = startForward * (TestMove * (shot + TestStart)) + startRight * (TestSide * (shot + TestStart));
                         float turned = MathHelper.ToRadians(TestPan) * (TestPanEvery > 1.5f ? (float)Math.Floor((shot + TestStart) / TestPanEvery) : shot + TestStart);

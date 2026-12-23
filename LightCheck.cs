@@ -449,6 +449,16 @@ namespace WeatherSurfaces
             return told;
         }
 
+        // How much the game's corner darkening finds open, the third number of WS_LIGHT_SHADE (left out: all of it).
+        private static byte Open
+        {
+            get
+            {
+                float[] shade = Set("WS_LIGHT_SHADE");
+                return (byte)(shade.Length > 2 ? 255f * shade[2] : 255f);
+            }
+        }
+
         private static float[] Set(string name)
         {
             string said = Environment.GetEnvironmentVariable(name);

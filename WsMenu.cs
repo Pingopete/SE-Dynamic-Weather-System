@@ -863,7 +863,7 @@ namespace WeatherSurfaces
 
             AddSection(ref y, "Light in cloud");
             AddSlider(ref y, "Light scattered in cloud (x)", 0f, 3f, 2, () => WeatherState.CloudScatter, v => WeatherState.CloudScatter = v, 1f, null,
-                "How much light bounces about inside cloud. 0: only direct light, with near-black shaded sides. 1: as built in. More: cloud glows from within. Works on every cloud, day and night. Cloud brightness changes all of a cloud, this only its shade: sunlit faces keep theirs.");
+                "How much light bounces about inside cloud. 0: only direct light, so shaded sides turn dark. 1: as built in. More: cloud glows from within. Works on every cloud, day and night. Cloud brightness changes all of a cloud, this only its shade: sunlit faces keep theirs.");
             AddSlider(ref y, "Scattering depth (x)", 0.25f, 4f, 2, () => WeatherState.CloudScatterDepth, v => WeatherState.CloudScatterDepth = v, 1f, null,
                 "How far that light gets into thick cloud. Low: thick cloud soon turns dark inside and beneath. High: light comes through, as in thin mist. The cloud stays as solid as it was.");
             AddSlider(ref y, "Cloud glow towards sun (x)", 0f, 3f, 2, () => WeatherState.CloudGlow, v => WeatherState.CloudGlow = v, 1f, null,

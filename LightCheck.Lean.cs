@@ -163,7 +163,7 @@ namespace WeatherSurfaces
                     v[3] = new Vector4(0f, 12f, 1f, -60000f);
                     v[4] = new Vector4(3f, 2.9f, 2.7f, 1f);
                     v[5] = new Vector4(1f, 1f, 1f, 1f);
-                    v[10] = new Vector4(0f, 1f, 1f, 0.1f);
+                    Dials(v);
                     worldPlain = Own(Buffer.Create(device, v, new BufferDescription(17 * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)));
                 }
 

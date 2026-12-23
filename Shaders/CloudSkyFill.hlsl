@@ -49,8 +49,10 @@ float ScatterSun(float between, float phase, float soft, float rim)
 {
     float in1 = ScatterIn(between), much = ScatterMany(), straight = 0.5 * phase, full = 1.162 * soft;
     float thrown = (0.5 * exp(-0.35 * in1) + 0.25 * exp(-0.12 * in1) + 0.08 * exp(-0.04 * in1)) * 1.4 * soft;
-    float keeps = lerp(1.0, (straight + full) / (straight + much * full), exp(-0.5 * in1));
-    return ((exp(-between) * straight + much * thrown) * keeps + exp(-between) * 0.5 * rim) / 1.66;
+    float all = exp(-between) * straight + much * thrown, most = straight + much * full;
+    // (With more of it a place is brought towards the brightness of a sunlit face and never past it, and one with more cloud before the sun is never the brighter of two.)
+    all = much > 1.0 ? all / (1.0 + all * (1.0 / (straight + full) - 1.0 / most)) : all * lerp(1.0, (straight + full) / most, exp(-0.5 * in1));
+    return (all + exp(-between) * 0.5 * rim) / 1.66;
 }
 
 float FillThrough(float tau)
