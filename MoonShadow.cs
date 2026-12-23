@@ -456,9 +456,23 @@ namespace WeatherSurfaces
                     Plugin.Log("Shadows by moonlight stopped: moonlight goes without shadow. " + then + " " + ex);
                 }
 
+                _shows = shown != null;
                 game.PixelShader.SetShaderResource(Slot, shown);
             }
         }
+
+        /// <summary>The picture of where the moon's light reaches, as handed over for the frame that is being set down, for lying snow's own shadow (SnowDeepDraw.cs), on the thread that called Draw. False: there is none now.</summary>
+        internal static bool Shown(out RenderTargetView into, out ShaderResourceView from)
+        {
+            lock (Gate)
+            {
+                into = _moonTarget;
+                from = _moonView;
+                return _shows && into != null;
+            }
+        }
+
+        private static bool _shows;
 
         // (The checks call this too, with pictures of their own.)
         internal static ShaderResourceView Worked(Device device, DeviceContext game, RenderTargetView mask, ShaderResourceView depth, ShaderResourceView maps, Buffer settings, Matrix view, Matrix projection)

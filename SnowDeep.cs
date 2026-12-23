@@ -293,19 +293,19 @@ namespace WeatherSurfaces
             return planet;
         }
 
-        // This frame's place in the frame of measure. That stands still in the world: it is laid anew only once the camera is so far from its origin that its up is two degrees off, and then only when the
-        // sheet has gone down into the painted snow; after it the sheet comes up again.
+        // This frame's place in the frame of measure. That stands still in the world: it is laid anew only once the camera is so far from its origin that its up is two degrees off. The drawing goes
+        // on with what it has by the old one until all is made for the new (SnowDeepDraw.Keep); after a jump there is nothing to go on with, and the sheet comes up out of the painted snow.
         private static SnowFrame Placed(PlanetFacts planet, Vector3D camera, Matrix view, Matrix projection, float seconds, bool paused)
         {
             SnowFrame had = _now;
-            bool anew = had == null, leaves = planet == null;
+            bool anew = had == null, jumped = anew;
             if (had != null && planet != null)
             {
                 Vector3 eye = had.In(camera);
                 double across = Math.Sqrt((double)eye.X * eye.X + (double)eye.Y * eye.Y), may = Math.Min(FarMost, planet.Radius * (double)TiltMost);
-                bool other = had.Planet != planet.Key;
-                leaves = other || across > may;
-                anew = leaves && (_fade <= 0f || other || across > may * 1.15);
+                // (Laid anew at once: what was laid before goes on being drawn until the new is ready, SnowDeepDraw.Keep.)
+                anew = had.Planet != planet.Key || across > may;
+                jumped = had.Planet != planet.Key || across > may + 300.0;
             }
 
             var frame = new SnowFrame
@@ -317,7 +317,11 @@ namespace WeatherSurfaces
             if (anew && planet != null)
             {
                 Lay(frame, planet.Key, planet.Centre, camera);
-                _fade = 0f;
+                if (jumped || _fade <= 0f || !SnowDeepDraw.Keep(_device, _device.ImmediateContext, had))
+                {
+                    SnowDeepDraw.Drop();
+                    _fade = 0f;
+                }
             }
             else
             {
@@ -325,7 +329,7 @@ namespace WeatherSurfaces
             }
 
             frame.Eye = frame.In(camera);
-            bool up = planet != null && !(leaves && !anew) && Ready;
+            bool up = planet != null && (Ready || SnowDeepDraw.Holds);
             _fade = MathHelper.Clamp(_fade + (up ? seconds : -seconds) / FadeSeconds, 0f, 1f);
             frame.Fade = _fade * _fade * (3f - 2f * _fade);
             _runs = (_runs + frame.Seconds) % 1000f;
@@ -416,7 +420,21 @@ namespace WeatherSurfaces
             SnowDeepLies.Fill(ref numbers, frame);
             SnowDeepPrints.Fill(ref numbers, frame);
             SnowDeepDraw.Fill(ref numbers, frame);
-            return numbers;
+            return TestNumbers == null ? numbers : TestNumbers(numbers);
+        }
+
+        /// <summary>For the checks outside the game: puts right what parts that are not there would have said.</summary>
+        internal static Func<SnowNumbers, SnowNumbers> TestNumbers;
+
+        /// <summary>For the check of the drawing (SnowDeepDrawCheck.cs): a frame of it alone, over whatever maps the other parts are said to have.</summary>
+        internal static void StepDrawing(Device device, DeviceContext context, SnowFrame frame)
+        {
+            if (_numbers == null)
+                _numbers = new Buffer(device, new BufferDescription(Marshal.SizeOf(typeof(SnowNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            Volatile.Write(ref _now, frame);
+            SnowNumbers numbers = Told(frame);
+            context.UpdateSubresource(ref numbers, _numbers);
+            SnowDeepDraw.Step(device, context, frame);
         }
 
         /// <summary>The numbers and every map there is, on one stage: b0, s0, s1, t0 to t5. (The finished heights, t6, are the drawing's: it binds them itself, since it also writes them.)</summary>
