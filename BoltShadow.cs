@@ -94,8 +94,7 @@ namespace WeatherSurfaces
             public float Seed;                          // tells one bolt from another
             public long LitAt;                          // when it was last lit
             public bool Asked;                          // its skyline is being worked out, or has been (BoltShadow.Hills.cs)
-            public Task<Skyline> Job;
-            public Skyline Sky;
+            public volatile Skyline Sky;
             public float Peak;                          // the most light it has given at the camera
             public float Strength;                      // of its shadow, 0 to 1
             public Vector3D From, To, Light;            // its channel, and the place that the light is taken to come from
@@ -245,7 +244,8 @@ namespace WeatherSurfaces
         private static Matrix _ofView;
         private static Vector4 _ofLens;
         private static long _ofTime;
-        private static bool _ofBox, _ofSky;
+        private static bool _ofBox;
+        private static Skyline _ofSky;
         private static readonly Vector4[] _ofGrids = new Vector4[RainStops.Most * 3];      // where the grids near by were: beside one under way a picture of a tenth of a second ago is ten metres off
 
         // (For the check: how often it was worked out; and the box of cloud, which the drawing of the cloud has in the game.)
@@ -335,7 +335,7 @@ namespace WeatherSurfaces
             bool sky = SkylineReady(device);
             long now = Stopwatch.GetTimestamp();
             // (Read from a camera that has turned or gone a little it is still right: it knows the camera it was drawn from. Only what has come into view since is missing.)
-            if (!made && _ofSeed == _bolt.Seed && _ofBox == (cloud != null) && _ofSky == sky && _ofLens == lens && (now - _ofTime) / (double)Stopwatch.Frequency < KeptFor && Vector3D.DistanceSquared(camera, _ofCamera) < 0.02 * 0.02 && FallShadow.Unmoved(_ofGrids)
+            if (!made && _ofSeed == _bolt.Seed && _ofBox == (cloud != null) && _ofSky == (sky ? _sky : null) && _ofLens == lens && (now - _ofTime) / (double)Stopwatch.Frequency < KeptFor && Vector3D.DistanceSquared(camera, _ofCamera) < 0.02 * 0.02 && FallShadow.Unmoved(_ofGrids)
                 && Vector3.DistanceSquared(new Vector3(view.M13, view.M23, view.M33), new Vector3(_ofView.M13, _ofView.M23, _ofView.M33)) < 1e-6f
                 && Vector3.DistanceSquared(new Vector3(view.M12, view.M22, view.M32), new Vector3(_ofView.M12, _ofView.M22, _ofView.M32)) < 1e-6f)
                 return;
@@ -385,7 +385,7 @@ namespace WeatherSurfaces
             _ofTime = now;
             _ofBox = cloud != null;
             FallShadow.NoteWhere(_ofGrids);
-            _ofSky = sky;
+            _ofSky = sky ? _sky : null;
         }
 
         // ---- what the lighting is told --------------------------------------------------------------------------------------

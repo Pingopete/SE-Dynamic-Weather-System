@@ -32,52 +32,61 @@ namespace WeatherSurfaces
             public Vector3D Light;
             public Vector3 Up, Toward, Aside;           // at the light: up, level towards the camera, and level across that
             public float Tall;                          // how far the bright part goes up and down from the light
+            public bool Rough;                          // the first quick one: an eighth of the questions
             public Vector4[] High;                      // the slope of the skyline as seen from four heights on it, the lowest first
         }
 
-        private static float _skyFor;                   // the bolt whose skyline is in the texture
         private static Skyline _sky;
         private static Texture2D _skyPicture;
         private static ShaderResourceView _skyView;
 
         /// <summary>For the check: the ground under a place, in the planet's stead.</summary>
         internal static Func<Vector3D, Vector3D> TestGround;
-        internal static bool TestSkyReady => _skyFor != 0f && _skyFor == _bolt.Seed;
+        internal static bool TestSkyReady => _sky != null && _sky.Seed == _bolt.Seed;
+        internal static bool TestSkyWhole => TestSkyReady && !_sky.Rough;
         internal static double TestSkyTook;
 
         // Has it worked out for a bolt as soon as that begins, the one that throws no shadow as well: it may have it the next instant.
         private static void Hills(Chosen bolt, Vector3D camera)
         {
-            if (bolt.Asked)
-            {
-                if (bolt.Job != null && bolt.Job.IsCompleted)
-                {
-                    bolt.Sky = bolt.Job.Status == TaskStatus.RanToCompletion ? bolt.Job.Result : null;
-                    bolt.Job = null;
-                }
+            // (Not for one that is too far off to throw a shadow.)
+            if (!bolt.Asked && (bolt.Light - camera).LengthSquared() < 9000.0 * 9000.0)
+                Begin(bolt, camera);
+        }
 
-                return;
-            }
-
+        private static void Begin(Chosen bolt, Vector3D camera)
+        {
             Func<Vector3D, Vector3D> ground = TestGround;
             Sandbox.Game.Entities.MyPlanet planet = Planets.Now?.Sky?.Planet;
             Vector3D centre = Planets.Now?.Sky?.Centre ?? Vector3D.Zero;
             if (ground == null && planet != null)
                 ground = at => planet.GetClosestSurfacePointGlobal(ref at);
-            // (Not for one that is too far off to throw a shadow.)
-            if (ground == null || (bolt.Light - camera).Length() > 9000.0)
+            if (ground == null)
                 return;
             bolt.Asked = true;
-            bolt.Job = Task.Run(() => Work(bolt, centre, camera, ground));
+            // (A thread of its own: with the pool's all busy the bolt could blaze before the hills were there, and shine through them. And a rough one first, for the same reason.)
+            Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    bolt.Sky = Work(bolt, centre, camera, ground, 4, 2);
+                    bolt.Sky = Work(bolt, centre, camera, ground, 1, 1);
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log("Shadows of lightning: the hills round a bolt could not be found out, it shines without them. " + ex.Message);
+                }
+            }, TaskCreationOptions.LongRunning);
         }
 
         // True: that of the bolt that throws the shadow is in the texture.
         private static bool SkylineReady(Device device)
         {
-            if (_skyFor == _bolt.Seed)
-                return true;
-            if (_bolt.Sky == null)
+            Skyline its = _bolt.Sky;
+            if (its == null)
                 return false;
+            if (its == _sky)
+                return true;
             if (_skyPicture == null)
             {
                 _skyPicture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
@@ -88,13 +97,12 @@ namespace WeatherSurfaces
                 _skyView = new ShaderResourceView(device, _skyPicture);
             }
 
-            _context.UpdateSubresource(_bolt.Sky.High, _skyPicture, 0, SkyRings * sizeof(Vector4));
-            _sky = _bolt.Sky;
-            _skyFor = _bolt.Seed;
+            _context.UpdateSubresource(its.High, _skyPicture, 0, SkyRings * sizeof(Vector4));
+            _sky = its;
             return true;
         }
 
-        private static Skyline Work(Chosen bolt, Vector3D centre, Vector3D camera, Func<Vector3D, Vector3D> ground)
+        private static Skyline Work(Chosen bolt, Vector3D centre, Vector3D camera, Func<Vector3D, Vector3D> ground, int ways, int rings)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             Vector3D up = Vector3D.Normalize(bolt.Light - centre), to = camera - bolt.Light;
@@ -104,20 +112,22 @@ namespace WeatherSurfaces
             to.Normalize();
             Vector3D aside = Vector3D.Cross(up, to), foot = ground(bolt.Light);
             double tall = Math.Max(Vector3D.Dot((Vector3D)bolt.Tall, up), 1.0);
-            var line = new Skyline { Seed = bolt.Seed, Light = bolt.Light, Up = (Vector3)up, Toward = (Vector3)to, Aside = (Vector3)aside, Tall = (float)tall, High = new Vector4[SkyWays * SkyRings] };
-            for (int w = 0; w < SkyWays; w++)
+            var line = new Skyline { Seed = bolt.Seed, Rough = ways > 1, Light = bolt.Light, Up = (Vector3)up, Toward = (Vector3)to, Aside = (Vector3)aside, Tall = (float)tall, High = new Vector4[SkyWays * SkyRings] };
+            for (int w = 0; w < SkyWays; w += ways)
             {
                 // (By the middle of each place of the texture, so that it is read right between two.)
-                double turn = Math.PI * Math.Sinh(SkyBend * (2.0 * (w + 0.5) / SkyWays - 1.0)) / Math.Sinh(SkyBend);
+                double turn = Math.PI * Math.Sinh(SkyBend * (2.0 * (w + 0.5 * ways) / SkyWays - 1.0)) / Math.Sinh(SkyBend);
                 Vector3D way = to * Math.Cos(turn) + aside * Math.Sin(turn);
                 var high = new Vector4(-1e4f);
-                for (int r = 0; r < SkyRings; r++)
+                for (int r = 0; r < SkyRings; r += rings)
                 {
-                    Vector3D q = ground(foot + way * (SkyFrom * Math.Pow(SkyTo / SkyFrom, (r + 0.5) / SkyRings))) - bolt.Light;
+                    Vector3D q = ground(foot + way * (SkyFrom * Math.Pow(SkyTo / SkyFrom, (r + 0.5 * rings) / SkyRings))) - bolt.Light;
                     double over = Vector3D.Dot(q, up), off = Math.Max((q - up * over).Length(), 1.0);
                     double one = 1.0 / off, third = tall / 3.0;
                     high = Vector4.Max(high, new Vector4((float)((over + tall) * one), (float)((over + third) * one), (float)((over - third) * one), (float)((over - tall) * one)));
-                    line.High[r + SkyRings * w] = high;
+                    for (int a = w; a < w + ways; a++)
+                        for (int b = r; b < r + rings; b++)
+                            line.High[b + SkyRings * a] = high;
                 }
             }
 
@@ -129,7 +139,6 @@ namespace WeatherSurfaces
         {
             SharpDX.Utilities.Dispose(ref _skyView);
             SharpDX.Utilities.Dispose(ref _skyPicture);
-            _skyFor = 0f;
             _sky = null;
         }
     }

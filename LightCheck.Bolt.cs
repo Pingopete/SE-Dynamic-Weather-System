@@ -186,6 +186,7 @@ namespace WeatherSurfaces
             _say("== lightning on the world (" + FewWide + " x " + FewHigh + ")");
             Directory.CreateDirectory(folder);
             BoltFar();
+            BoltBalls();
             Build();
             Base.Place(Laid(Base.World.Translation, 20.0, -3.75));     // (down on the ground: elsewhere it stands three cells over it)
             Light(1);
@@ -613,7 +614,7 @@ namespace WeatherSurfaces
                         if (!_boltGoesOn)
                             BoltShadow.TestForget();
                         BoltShadow.Cast(device, c, pictures[0], camera, view, projection, at0, to0, hue0, Vector4.Zero, new Vector4(0, 0, 0, -1), Vector4.One);
-                        for (int n = 0; strike.Bolt && n < 200 && !BoltShadow.TestSkyReady; n++)
+                        for (int n = 0; strike.Bolt && n < 1000 && !BoltShadow.TestSkyWhole; n++)
                         {
                             Thread.Sleep(10);
                             BoltShadow.Cast(device, c, pictures[0], camera, view, projection, at0, to0, hue0, Vector4.Zero, new Vector4(0, 0, 0, -1), Vector4.One);
@@ -943,6 +944,42 @@ namespace WeatherSurfaces
             owned.Add(texture);
             owned.Add(seen);
             return seen;
+        }
+
+        // On planets of every size, places and flashes at random: all the light where the straight line clears the ground by more than the glow is wide there, none where it goes as deep under it; and never more than there was.
+        private static void BoltBalls()
+        {
+            var any = new Random(17);
+            foreach (double r in new[] { 9500.0, 30000.0, 60000.0, 120000.0, 6371000.0 })
+            {
+                double small = Math.Min(r / 60000.0, 1.0);
+                int wrong = 0, open = 0, shut = 0, unasked = 0;
+                for (int n = 0; n < 200000; n++)
+                {
+                    // (From the ground to orbit, half of them near the ground; the flash one to nine kilometres up, less on a small one.)
+                    double high = any.Next(2) == 0 ? 2.0 + 30.0 * any.NextDouble() : 0.8 * r * Math.Pow(any.NextDouble(), 4.0) + 2.0, turn = Math.PI * Math.Pow(any.NextDouble(), 3.0), up = small * (1000.0 + 8000.0 * any.NextDouble());
+                    var rel = new Vector3D(0, r + high, 0);
+                    Vector3D to = new Vector3D(Math.Sin(turn) * (r + up), Math.Cos(turn) * (r + up), 0) - rel;
+                    double t = MathHelper.Clamp(-Vector3D.Dot(rel, to) / to.LengthSquared(), 0.0, 1.0), over = (rel + to * t).Length() - r;
+                    BoltShadow.Behind it = BoltShadow.Planet(rel, to, r, small);
+                    if (t <= 0.0 || over > 800.0 * small * t + 3.0)
+                    {
+                        open++;
+                        wrong += it.Straight < 0.999f ? 1 : 0;
+                    }
+                    else if (over < -2500.0 * small * t - 3.0)
+                    {
+                        shut++;
+                        wrong += it.Straight > 0f || it.Round > 0f ? 1 : 0;
+                    }
+
+                    // (What is not asked place by place must have all of it at the camera, and on level ground as far again as half the way to the horizon of the flash.)
+                    unasked += !it.Asks && it.Both < 0.9999f ? 1 : 0;
+                }
+
+                _say("   the planet in the way, " + F(r / 1000.0, "0.0") + " km to its ground: " + open + " places in the open and " + shut + " behind it, " + wrong + " wrong, " + unasked + " made darker without being asked place by place");
+                _failed |= wrong > 0 || unasked > 0;
+            }
         }
 
         // What is left of a storm's flash on the ground, by how far off it is, from the ground, a hilltop and a ship; and how bright it was before.
