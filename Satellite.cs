@@ -1201,7 +1201,7 @@ namespace WeatherSurfaces
             string said;
             try
             {
-                said = Sky.Picture(new byte[W * H * 2], path, 1);
+                said = Sky.Picture(new byte[W * H * 2], path, Sky.TestFlicker > 1.5f ? 5 : 1);       // (5: a view that moves and is measured, with the same camera, sun and weather)
             }
             finally
             {
