@@ -1,19 +1,41 @@
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.Text;
+using System.Threading;
+using SharpDX;
 using SharpDX.Direct3D11;
+using SharpDX.DXGI;
 using VRageMath;
+using Buffer = SharpDX.Direct3D11.Buffer;
+using Device = SharpDX.Direct3D11.Device;
+using MathHelper = VRageMath.MathHelper;
+using Vector2 = VRageMath.Vector2;
+using Vector3 = VRageMath.Vector3;
+using Vector4 = VRageMath.Vector4;
 
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// 3D snow, depth: how many metres of snow lie where (Shaders\Snow3dLies.hlsl), from the ground record. Owner: the depth part. A stand-in so far: nothing lies, so nothing runs.
+    /// 3D snow, depth: how many metres of snow lie where. The depth itself belongs to the world and is kept with the ground record (GroundRecord.Deep.cs); here it is told round the camera.
+    ///
+    ///   Told    on the record's own thread, after a pass: how much there is about, and every couple of seconds a small table of it round the camera, by place and by height. A new one that says nothing
+    ///           else to be seen (under two millimetres, or a fiftieth) only takes the old one's place when the camera has moved on: a slow snowfall comes in steps of that size.
+    ///   Step    on the drawing thread: the map the others read (SnowLiesAt), in pieces of 16 by 16 cells, by Shaders\Snow3dLies.hlsl, which puts to it how high and how steep the ground is and what stands
+    ///           over it. A piece is made when it comes into reach, when the table says something else, when the ground there is another, when a grid has come down there or gone; and all of them again now and then.
     /// </summary>
     internal static partial class SnowDeepLies
     {
+        private const int Cells = SnowDeepStubs.LiesCells, Slices = SnowDeepStubs.LiesSlices, Piece = 16, Pieces = Cells / Piece;
+        private const int AtOnce = 32;                  // pieces in a frame at the most (of 768): 8192 cells
+        private const int EachRest = 4, RestEvery = 4;  // and with nothing to do so many every so many frames, all of them in some twelve seconds
+        internal const float OnOwn = 0.06f;             // metres of snow on the planet's own snow
+
         /// <summary>SnowLiesAt (Shaders\SnowDeep.hlsli has its shape), or null.</summary>
         internal static ShaderResourceView View;
 
-        internal static bool Ready => View != null;
+        internal static bool Ready => View != null && (_picture == null || _whole);
 
         /// <summary>The most snow there is on the ground within some 400 m of the camera, metres, the depth dial in it. Written by Update; under 4 mm nothing of the 3D snow runs.</summary>
         internal static volatile float Most;
@@ -24,20 +46,177 @@ namespace WeatherSurfaces
         /// <summary>Once an update, game thread, only while it is switched on.</summary>
         internal static void Update()
         {
+            PlanetFrame planets = Planets.Now;
+            bool here = planets != null && planets.OnSkyPlanet;
+            EyeHigh = here && ReferenceEquals(Planets.Under(planets), planets.Sky) ? WeatherState.OverGround : 1e6f;
+            Most = here && !Faults.GroundRecord.Stopped && _mostOf == planets.Sky.Key ? _most * MathHelper.Clamp(WeatherState.Snow3DDepth, 0f, 4f) : 0f;
         }
 
         /// <summary>At unload.</summary>
         internal static void Reset()
         {
-            Most = 0f;
+            Most = _most = 0f;
+            _mostOf = 0L;
             EyeHigh = 1e6f;
+            Volatile.Write(ref _table, null);
+            _said = null;
         }
 
         /// <summary>For the status line, a few words.</summary>
-        internal static string Status = "not made yet";
+        internal static string Status
+        {
+            get
+            {
+                CultureInfo c = CultureInfo.InvariantCulture;
+                return "up to " + (100f * Most).ToString("0", c) + " cm about" + (_picture == null ? "" : _whole ? _waiting > 0 ? ", " + _waiting + " pieces to do" : "" : ", being made");
+            }
+        }
+
+        // ---- on the ground record's thread ---------------------------------------------------------------------------
+
+        private static volatile float _most;
+        private static long _mostOf;
+        private static GroundRecord.DeepTable _table;           // the newest, for the drawing thread
+        private static GroundRecord.DeepTable _said;            // the last one that said something new (the record's thread only)
+        private static int _changes, _passes;
+
+        /// <summary>How long the last table took, and what a pass has spent on all this on the average, milliseconds.</summary>
+        internal static double TableTook, PassTook;
+
+        /// <summary>After a pass, on its thread, with the store in its hands.</summary>
+        internal static void Told(GroundRecord.Store store, GroundRecord.Looks looks, GroundRecord.Ask ask)
+        {
+            if (store.Deep == null)
+            {
+                _most = 0f;
+                return;
+            }
+
+            long began = Stopwatch.GetTimestamp();
+            var reader = new GroundRecord.DeepReader(store, looks);
+            float under = float.IsNaN(ask.Under) ? (float)(ask.Far - ask.LowRadius) : ask.Under, most = 0f;
+            Vector3 up = ask.Camera, east = Vector3.Normalize(Vector3.Cross(Math.Abs(up.Y) > 0.999f ? Vector3.Right : Vector3.Up, up)), north = Vector3.Cross(up, east);
+            for (int y = -2; y <= 2; y++)
+                for (int x = -2; x <= 2; x++)
+                    if (reader.Read(Vector3.Normalize(up + (east * x + north * y) * (200f / Math.Max(ask.LowRadius, 1f))), under - 120f, 120f, 3, Few, 0))
+                        most = Math.Max(most, Math.Max(Few[0].W, Math.Max(Few[1].W, Few[2].W)));
+            if (reader.OwnSnow(up))
+                most = Math.Max(most, OnOwn);
+            _most = most;
+            _mostOf = store.Key;
+
+            SnowFrame frame = SnowDeep.Now;
+            if (frame != null && frame.Planet == store.Key)
+                Table(reader, ask, frame, under);
+            PassTook += ((Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency - PassTook) * 0.05;
+        }
+
+        private static readonly Vector4[] Few = new Vector4[3];
+
+        private static void Table(GroundRecord.DeepReader reader, GroundRecord.Ask ask, SnowFrame frame, float under)
+        {
+            const int Across = GroundRecord.DeepTable.Across, Up = GroundRecord.DeepTable.Up;
+            const float Step = GroundRecord.DeepTable.Step;
+            GroundRecord.DeepTable had = Volatile.Read(ref _table);
+            float stepUp = Math.Max(0.4f * reader.Degree, 1f);
+            Vector3 eye = frame.In((Vector3D)ask.Camera * ask.Far + frame.Middle);
+            int x0 = (int)Math.Round(eye.X / Step) - Across / 2, y0 = (int)Math.Round(eye.Y / Step) - Across / 2, z0 = (int)Math.Round(under / stepUp) - Up / 2;
+            bool same = had != null && had.Laid == frame.Laid && had.StepUp == stepUp && had.LowRadius == ask.LowRadius, moved = !same || Math.Abs(x0 - had.FirstX) >= 2 || Math.Abs(y0 - had.FirstY) >= 2 || Math.Abs(z0 - had.FirstZ) >= 3;
+            if (!moved && ++_passes < 4)
+                return;
+            _passes = 0;
+            if (!moved)
+            {
+                x0 = had.FirstX;
+                y0 = had.FirstY;
+                z0 = had.FirstZ;
+            }
+
+            long began = Stopwatch.GetTimestamp();
+            var made = new GroundRecord.DeepTable { Laid = frame.Laid, FirstX = x0, FirstY = y0, FirstZ = z0, StepUp = stepUp, LowRadius = ask.LowRadius };
+            for (int y = 0; y < Across; y++)
+                for (int x = 0; x < Across; x++)
+                {
+                    Vector3D way = frame.Out(new Vector3((x0 + x) * Step, (y0 + y) * Step, 0f)) - frame.Middle;
+                    reader.Read((Vector3)Vector3D.Normalize(way), z0 * stepUp, stepUp, Up, made.Lies, (x + y * Across) * Up);
+                }
+
+            // Does it say anything that is to be seen, against what the map was last made by?
+            GroundRecord.DeepTable said = _said;
+            bool news = said == null || said.Laid != made.Laid || said.StepUp != made.StepUp || said.LowRadius != made.LowRadius;
+            int both = 0;
+            for (int y = 0; y < Across && !news; y++)
+                for (int x = 0; x < Across && !news; x++)
+                {
+                    int sx = x + x0 - said.FirstX, sy = y + y0 - said.FirstY, rise = z0 - said.FirstZ;
+                    if (sx < 0 || sy < 0 || sx >= Across || sy >= Across)
+                        continue;
+                    both++;
+                    for (int k = Math.Max(0, -rise); k < Math.Min(Up, Up - rise); k++)
+                    {
+                        float was = said.Lies[(sx + sy * Across) * Up + k + rise].W, now = made.Lies[(x + y * Across) * Up + k].W;
+                        news |= Math.Abs(now - was) > Math.Max(0.002f, 0.02f * was);
+                    }
+                }
+
+            news |= both < Across * Across / 4;
+            if (news)
+            {
+                _said = made;
+                _changes++;
+            }
+
+            made.Changed = _changes;
+            if (news || moved)
+                Volatile.Write(ref _table, made);
+            TableTook = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
+        }
+
+        /// <summary>What the newest table has at a place of the frame of measure, the ground there so high over the low ground: depth (no dial, no slope, no roof), cover, freshness, depth to be seen.</summary>
+        internal static Vector4 At(Vector2 place, float height)
+        {
+            GroundRecord.DeepTable from = Volatile.Read(ref _table);
+            if (from == null)
+                return Vector4.Zero;
+            const int Across = GroundRecord.DeepTable.Across, Up = GroundRecord.DeepTable.Up;
+            float x = MathHelper.Clamp(place.X / GroundRecord.DeepTable.Step - from.FirstX, 0f, Across - 1.001f), y = MathHelper.Clamp(place.Y / GroundRecord.DeepTable.Step - from.FirstY, 0f, Across - 1.001f);
+            float z = MathHelper.Clamp(height / from.StepUp - from.FirstZ, 0f, Up - 1.001f);
+            int i = (int)x, j = (int)y, k = (int)z;
+            Vector4 sum = Vector4.Zero;
+            for (int c = 0; c < 8; c++)
+                sum += from.Lies[(i + (c & 1) + (j + (c >> 1 & 1)) * Across) * Up + k + (c >> 2)] * (((c & 1) == 0 ? 1f - (x - i) : x - i) * ((c >> 1 & 1) == 0 ? 1f - (y - j) : y - j) * (c < 4 ? 1f - (z - k) : z - k));
+            return sum;
+        }
+
+        // ---- on the drawing thread -----------------------------------------------------------------------------------
+
+        private const int JobRows = 3;
+        private static Texture2D _picture;
+        private static UnorderedAccessView _into;
+        private static ComputeShader _shader;
+        private static Texture3D _tablePicture;
+        private static ShaderResourceView _tableView;
+        private static Buffer _numbers, _job;
+        private static SamplerState _round, _clamped;
+        private static GroundRecord.DeepTable _sent;
+        private static readonly Vector4[] Job = new Vector4[JobRows + 64];
+
+        private const byte Good = 0, Stale = 1, Other = 2;                      // Stale: made anew without a word; Other: and the drawing is told
+        private static readonly long[] Held = new long[Slices * Pieces * Pieces];       // which piece of the ground lies there (Key)
+        private static readonly byte[] State = new byte[Slices * Pieces * Pieces];
+        private static readonly bool[] Grounded = new bool[Slices * Pieces * Pieces];   // whether the ground was there when it was made
+        private static readonly List<KeyValuePair<float, int>> Due = new List<KeyValuePair<float, int>>();
+        private static readonly List<SnowDeep.Touch> Touches = new List<SnowDeep.Touch>();
+        private static bool _whole;
+        private static int _laid, _made, _rest, _waiting;
+        private static float _dial;
+        private static Vector4 _groundLast;
+
+        private static long Key(int x, int y) => ((long)(x + 0x40000000) << 32) | (uint)(y + 0x40000000);
 
         internal static void Shaders(List<string[]> into)
         {
+            into.Add(new[] { ShaderText.Get("Snow3dLies.hlsl"), "CSSnowLies", "cs_5_0" });
         }
 
         /// <summary>This part's own rows of the numbers.</summary>
@@ -45,20 +224,334 @@ namespace WeatherSurfaces
         {
         }
 
-        /// <summary>Once a frame, drawing thread, immediate context, before the game draws: the map is brought up to date with the camera and with what has changed, no more of it than fits its share of the frame. (The numbers on the card are still those of the frame before here, but for the drawing's Step.)</summary>
+        private static void Make(Device device)
+        {
+            using (ShaderBin.Built built = ShaderBin.Compile(ShaderText.Get("Snow3dLies.hlsl"), "CSSnowLies", "cs_5_0"))
+                _shader = new ComputeShader(device, built.Bytecode);
+            _picture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
+            {
+                Width = Cells, Height = Cells, ArraySize = Slices, MipLevels = 1, Format = Format.R16G16_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess,
+            }), "SnowDeepLies.map");
+            _into = new UnorderedAccessView(device, _picture);
+            View = new ShaderResourceView(device, _picture);
+            _tablePicture = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
+            {
+                Width = GroundRecord.DeepTable.Across, Height = GroundRecord.DeepTable.Across, Depth = GroundRecord.DeepTable.Up, MipLevels = 1, Format = Format.R32G32B32A32_Float, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+            }), "SnowDeepLies.table");
+            _tableView = new ShaderResourceView(device, _tablePicture);
+            _numbers = new Buffer(device, new BufferDescription(System.Runtime.InteropServices.Marshal.SizeOf(typeof(SnowNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            _job = new Buffer(device, new BufferDescription(Job.Length * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            SamplerStateDescription how = SamplerStateDescription.Default();
+            how.Filter = Filter.MinMagMipLinear;
+            how.AddressU = how.AddressV = how.AddressW = TextureAddressMode.Wrap;
+            _round = new SamplerState(device, how);
+            how.AddressU = how.AddressV = how.AddressW = TextureAddressMode.Clamp;
+            _clamped = new SamplerState(device, how);
+            Array.Clear(Held, 0, Held.Length);
+            _whole = false;
+            _laid = 0;
+            _sent = null;
+        }
+
+        /// <summary>Once a frame, drawing thread, immediate context, before the game draws: the map is brought up to date with the camera and with what has changed, no more of it than fits its share of the frame.</summary>
         internal static void Step(Device device, DeviceContext context, SnowFrame frame)
         {
+            FallShadow.Keep(FallShadow.Straight);       // (which grids stand here is then found out in fair weather too)
+            if (_picture == null)
+            {
+                if (View != null)
+                    return;     // (made up: SnowDeepStubs.cs)
+                Make(device);
+            }
+
+            if (_laid != frame.Laid)
+            {
+                _laid = frame.Laid;
+                _whole = false;
+                Array.Clear(Held, 0, Held.Length);
+                Grids.Clear();
+            }
+
+            GroundRecord.DeepTable table = Volatile.Read(ref _table);
+            if (table == null || table.Laid != frame.Laid || !_whole && !SnowDeepGround.Ready)
+                return;
+            SnowNumbers numbers = SnowDeep.Told(frame);
+            Find(table, frame, numbers);
+            if (Due.Count == 0)
+                return;
+
+            if (!ReferenceEquals(_sent, table))
+            {
+                Send(context, table);
+                _sent = table;
+            }
+
+            float radius = (float)(frame.Origin - frame.Middle).Length();
+            Job[0] = new Vector4(table.FirstX, table.FirstY, table.FirstZ, 1f / table.StepUp);
+            Vector3D from = frame.Origin - frame.Middle;
+            Job[1] = new Vector4((float)((frame.Origin - frame.Middle).Length() - table.LowRadius), 1f / radius, Along(Math.Atan2(from.Z, from.X) * -Math.Sqrt(from.X * from.X + from.Z * from.Z)), Along(Math.Asin(MathHelper.Clamp((float)(from.Y / from.Length()), -1f, 1f)) * radius));
+            Job[2] = new Vector4(frame.Depth, OnOwn * frame.Depth, Materials.Snow.SlopeNone, 1f / Math.Max(Materials.Snow.SlopeFull - Materials.Snow.SlopeNone, 0.01f));
+            context.UpdateSubresource(ref numbers, _numbers);
+            context.UpdateSubresource(Job, _job);
+            ComputeShaderStage card = context.ComputeShader;
+            SnowDeep.Unbind(card);
+            card.Set(_shader);
+            card.SetConstantBuffer(0, _numbers);
+            card.SetConstantBuffer(1, _job);
+            card.SetSampler(0, _round);
+            card.SetSampler(1, _clamped);
+            card.SetShaderResource(0, SnowDeepGround.View);
+            card.SetShaderResource(1, SnowDeepGround.MarkView);
+            card.SetShaderResource(7, _tableView);
+            FallShadow.Bind(card);
+            card.SetUnorderedAccessView(0, _into);
+            context.Dispatch(Piece / 8, Piece / 8, Due.Count);
+            SnowDeep.Unbind(card);
+            FallShadow.Unbind(card);
+            _made += Due.Count;
         }
+
+        private static float Along(double metres) => (float)(metres - Math.Floor(metres / 8192.0) * 8192.0);
+
+        private static unsafe void Send(DeviceContext context, GroundRecord.DeepTable table)
+        {
+            const int Across = GroundRecord.DeepTable.Across, Up = GroundRecord.DeepTable.Up;
+            var cells = new Vector4[Across * Across * Up];
+            for (int k = 0, to = 0; k < Up; k++)
+                for (int at = 0; at < Across * Across; at++, to++)
+                    cells[to] = table.Lies[at * Up + k];
+            fixed (Vector4* first = cells)
+                context.UpdateSubresource(new DataBox((IntPtr)first, Across * 16, Across * Across * 16), _tablePicture, 0);
+        }
+
+        // What is to be made in this frame, the nearest first, into Due and into the job's rows; what of it others have to know is told.
+        private static void Find(GroundRecord.DeepTable table, SnowFrame frame, in SnowNumbers numbers)
+        {
+            if (_whole)
+            {
+                if (_sent == null || _sent.Changed != table.Changed || _dial != frame.Depth)
+                    if (_waiting == 0)      // (one time through after another: what is under way is not begun again in the middle)
+                    {
+                        MarkAll(Other);
+                        _dial = frame.Depth;
+                    }
+                    else if (_sent != null)
+                        table = _sent;
+                SnowDeep.SeeTouched(Touches);
+                foreach (SnowDeep.Touch one in Touches)
+                    if (one.Last == 7 && one.Laid == frame.Laid)
+                        Mark(one.Low - 1f, one.High + 1f, Other);
+                if ((frame.Number & 7) == 0)
+                    SeeGrids(frame);
+            }
+            else
+                _dial = frame.Depth;
+
+            bool ground = numbers.Ground4 != _groundLast;
+            _groundLast = numbers.Ground4;
+            Due.Clear();
+            int waiting = 0;
+            for (int k = 0; k < Slices; k++)
+            {
+                float t = SnowDeepStubs.LiesCell(k), wide = t * Piece;
+                int x0 = (int)Math.Round(frame.Eye.X / wide) - Pieces / 2, y0 = (int)Math.Round(frame.Eye.Y / wide) - Pieces / 2;
+                for (int j = 0; j < Pieces; j++)
+                    for (int i = 0; i < Pieces; i++)
+                    {
+                        int x = x0 + i, y = y0 + j, at = k * Pieces * Pieces + (x & (Pieces - 1)) + (y & (Pieces - 1)) * Pieces;
+                        bool comes = Held[at] != Key(x, y);
+                        if (!comes && ground && !Grounded[at] && OnGround(numbers, x * wide, y * wide, wide))
+                            State[at] = Math.Max(State[at], Other);
+                        if (!comes && State[at] == Good)
+                            continue;
+                        waiting++;
+                        // (What comes into reach before what is there already, finer before coarser.)
+                        float dx = (x + 0.5f) * wide - frame.Eye.X, dy = (y + 0.5f) * wide - frame.Eye.Y;
+                        Due.Add(new KeyValuePair<float, int>(Math.Max(Math.Abs(dx), Math.Abs(dy)) + (comes ? 0f : 1e5f), i + j * Pieces + k * Pieces * Pieces));
+                    }
+            }
+
+            if (Due.Count > AtOnce)
+            {
+                Due.Sort((a, b) => a.Key.CompareTo(b.Key));
+                Due.RemoveRange(AtOnce, Due.Count - AtOnce);
+            }
+            else if (_whole && Due.Count == 0 && frame.Number % RestEvery == 0)
+                for (int n = 0; n < EachRest; n++, _rest = (_rest + 1) % Held.Length)
+                    Due.Add(new KeyValuePair<float, int>(0f, _rest));
+
+            _waiting = Math.Max(waiting - Due.Count, 0);
+            for (int n = 0; n < Due.Count; n++)
+            {
+                int k = Due[n].Value / (Pieces * Pieces), i = Due[n].Value % Pieces, j = Due[n].Value / Pieces % Pieces;
+                float t = SnowDeepStubs.LiesCell(k), wide = t * Piece;
+                int x = (int)Math.Round(frame.Eye.X / wide) - Pieces / 2 + i, y = (int)Math.Round(frame.Eye.Y / wide) - Pieces / 2 + j, at = k * Pieces * Pieces + (x & (Pieces - 1)) + (y & (Pieces - 1)) * Pieces;
+                bool tell = _whole && Held[at] == Key(x, y) && State[at] == Other;
+                Held[at] = Key(x, y);
+                State[at] = Good;
+                Grounded[at] = OnGround(numbers, x * wide, y * wide, wide);
+                Job[JobRows + n] = new Vector4(x * Piece, y * Piece, k, 0f);
+                // (Not of a piece that is read from the finer slice, all of it.)
+                if (tell && (k == 0 || Math.Max(Math.Abs((x + 0.5f) * wide - frame.Eye.X), Math.Abs((y + 0.5f) * wide - frame.Eye.Y)) + 0.5f * wide > 0.9f * 0.46f * Cells * SnowDeepStubs.LiesCell(k - 1)))
+                    SnowDeep.Touched(new Vector2(x * wide - t, y * wide - t), new Vector2((x + 1) * wide + t, (y + 1) * wide + t), 0, 7, true);
+            }
+
+            if (!_whole && _waiting == 0)
+            {
+                _whole = true;
+                SnowDeep.Touched(new Vector2(-1e5f), new Vector2(1e5f), 0, 7, true);
+            }
+        }
+
+        // Whether all of a piece lies in one of the ground's squares.
+        private static bool OnGround(in SnowNumbers numbers, float x, float y, float wide)
+        {
+            return In(numbers.Ground4, x, y, wide) || In(numbers.Ground3, x, y, wide) || In(numbers.Ground2, x, y, wide);
+        }
+
+        private static bool In(in Vector4 square, float x, float y, float wide)
+        {
+            const float Rim = 3f;
+            return square.W > 0.5f && x - Rim > square.X * square.Z && y - Rim > square.Y * square.Z && x + wide + Rim < (square.X + SnowDeepStubs.GroundCells) * square.Z && y + wide + Rim < (square.Y + SnowDeepStubs.GroundCells) * square.Z;
+        }
+
+        private static void MarkAll(byte what)
+        {
+            for (int n = 0; n < State.Length; n++)
+                State[n] = Math.Max(State[n], what);
+        }
+
+        private static void Mark(Vector2 low, Vector2 high, byte what)
+        {
+            for (int k = 0; k < Slices; k++)
+            {
+                float wide = SnowDeepStubs.LiesCell(k) * Piece;
+                if (high.X - low.X > Pieces * wide || high.Y - low.Y > Pieces * wide)
+                {
+                    for (int n = 0; n < Pieces * Pieces; n++)
+                        State[k * Pieces * Pieces + n] = Math.Max(State[k * Pieces * Pieces + n], what);
+                    continue;
+                }
+
+                for (int y = (int)Math.Floor(low.Y / wide); y <= (int)Math.Floor(high.Y / wide); y++)
+                    for (int x = (int)Math.Floor(low.X / wide); x <= (int)Math.Floor(high.X / wide); x++)
+                    {
+                        int at = k * Pieces * Pieces + (x & (Pieces - 1)) + (y & (Pieces - 1)) * Pieces;
+                        if (Held[at] == Key(x, y))
+                            State[at] = Math.Max(State[at], what);
+                    }
+            }
+        }
+
+        // ---- what stands over it --------------------------------------------------------------------------------------
+
+        private struct Stood
+        {
+            public Vector2 Low, High;       // its shadow straight down, frame metres
+            public Vector3 At, Way;         // where it stands and how it lies
+            public int Level;               // for how long it has stood, in eighths
+            public object Blocks;
+            public long Seen;
+        }
+
+        private static readonly Dictionary<long, Stood> Grids = new Dictionary<long, Stood>();
+        private static readonly List<long> Gone = new List<long>();
+
+        // Grids that have come down, taken off, turned, been built on: the ground under them is asked again. (One that flies over throws no snow shadow, and is left out.)
+        private static void SeeGrids(SnowFrame frame)
+        {
+            FallShadow.State state = FallShadow.Said;
+            for (int n = 0; state != null && n < state.Count; n++)
+            {
+                ref FallShadow.Grid grid = ref state.Grids[n];
+                int level = (int)(grid.Stands * 8f + 0.5f);
+                if (level == 0)
+                    continue;
+                MatrixD world = MatrixD.Invert(grid.WorldInv);
+                var now = new Stood { Low = new Vector2(1e6f), High = new Vector2(-1e6f), Level = level, Blocks = (object)grid.Paths ?? grid.Occupied, Seen = frame.Number, Way = (Vector3)world.Forward };
+                for (int c = 0; c < 8; c++)
+                {
+                    Vector3D corner = new Vector3D(grid.Min.X + ((c & 1) != 0 ? grid.Dims.X : -1), grid.Min.Y + ((c & 2) != 0 ? grid.Dims.Y : -1), grid.Min.Z + ((c & 4) != 0 ? grid.Dims.Z : -1)) * grid.Size;
+                    Vector3 at = frame.In(Vector3D.Transform(corner, world));
+                    now.Low = Vector2.Min(now.Low, new Vector2(at.X, at.Y));
+                    now.High = Vector2.Max(now.High, new Vector2(at.X, at.Y));
+                    if (c == 0)
+                        now.At = at;
+                }
+
+                bool had = Grids.TryGetValue(grid.Id, out Stood was);
+                if (had && was.Level == level && ReferenceEquals(was.Blocks, now.Blocks) && (was.At - now.At).LengthSquared() < 0.01f && Vector3.Dot(was.Way, now.Way) > 0.9999f)
+                    now = was;
+                else
+                {
+                    if (had)
+                        Mark(was.Low, was.High, Other);
+                    Mark(now.Low, now.High, Other);
+                }
+
+                now.Seen = frame.Number;
+                Grids[grid.Id] = now;
+            }
+
+            Gone.Clear();
+            foreach (KeyValuePair<long, Stood> one in Grids)
+                if (one.Value.Seen != frame.Number)
+                    Gone.Add(one.Key);
+            foreach (long id in Gone)
+            {
+                Mark(Grids[id].Low, Grids[id].High, Other);
+                Grids.Remove(id);
+            }
+        }
+
+        // ---- the test in the game, letting go ------------------------------------------------------------------------
 
         /// <summary>For `/ws snow test` (game thread): lines of its own.</summary>
         internal static void Test(StringBuilder into)
         {
-            into.AppendLine("nothing to measure yet");
+            CultureInfo c = CultureInfo.InvariantCulture;
+            into.AppendLine("the most within 400 m: " + (100f * _most).ToString("0.0", c) + " cm, with the dial " + (100f * Most).ToString("0.0", c) + " cm; the eye " + EyeHigh.ToString("0.0", c) + " m over the ground");
+            SnowFrame frame = SnowDeep.Now;
+            GroundRecord.DeepTable table = Volatile.Read(ref _table);
+            if (frame != null && table != null)
+            {
+                for (int n = 0; n < 5; n++)
+                {
+                    var off = new Vector2(n == 1 ? 100f : n == 2 ? -100f : 0f, n == 3 ? 100f : n == 4 ? -100f : 0f);
+                    Vector4 at = At(new Vector2(frame.Eye.X, frame.Eye.Y) + off, WeatherState.GroundHigh + (Planets.Now.Sky?.MinRadius ?? table.LowRadius) - table.LowRadius);
+                    into.AppendLine((n == 0 ? "here" : n == 1 ? "100 m east" : n == 2 ? "100 m west" : n == 3 ? "100 m north" : "100 m south") + ", on ground as high as here: " + (100f * at.X).ToString("0.0", c) + " cm, cover " + at.Y.ToString("0.00", c)
+                        + ", fresh " + at.Z.ToString("0.00", c) + ", to be seen " + (100f * at.W).ToString("0.0", c) + " cm");
+                }
+
+                into.AppendLine("the table: " + table.Changed + " times something new, laid at " + table.FirstX + " " + table.FirstY + " " + table.FirstZ + ", " + table.StepUp.ToString("0.0", c) + " m a step up; its frame " + table.Laid + " (now " + frame.Laid + ")");
+            }
+
+            into.AppendLine("pieces of the map made so far: " + _made + ", waiting " + _waiting + (_whole ? "" : ", the map is not whole yet") + "; grids that stand here: " + Grids.Count);
+            into.AppendLine("on the ground record's thread: the table " + TableTook.ToString("0.00", c) + " ms, every two seconds or as one moves; all of this in a pass " + PassTook.ToString("0.00", c) + " ms, moving the depths on "
+                + GroundRecord.DeepTook.ToString("0.00", c) + " ms every eighth pass (a pass of the record is " + GroundRecord.Milliseconds.ToString("0.0", c) + " ms, twice a second)");
         }
 
         /// <summary>All of it on the card is let go of. May be called when there is nothing.</summary>
         internal static void Release()
         {
+            if (_picture == null)
+                return;
+            foreach (IDisposable one in new IDisposable[] { View, _into, _picture, _tableView, _tablePicture, _numbers, _job, _round, _clamped, _shader })
+                one?.Dispose();
+            View = null;
+            _into = null;
+            _picture = null;
+            _tableView = null;
+            _tablePicture = null;
+            _numbers = _job = null;
+            _round = _clamped = null;
+            _shader = null;
+            _sent = null;
+            _whole = false;
+            _laid = _waiting = 0;
+            Volatile.Write(ref _table, null);
+            Grids.Clear();
         }
     }
 }
