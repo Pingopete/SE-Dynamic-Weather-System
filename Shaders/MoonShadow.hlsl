@@ -188,11 +188,23 @@ float MoonByMaps(float3 p, float3 n, float turned, uint first, uint looks, float
         uint many = found < 0.5 || found > first - 0.5 ? min(looks, 8) : looks;
         [loop] for (uint j = 0; j < many; j++)
         {
-            float2 at = MoonSpot(j, many, turned) * r;
+            uint which = j;
+            if (soft)
+            {
+                // (24 looks, dealt out so that the first eight are spread over the disc by themselves: if those are all of one mind, they will do.)
+                which = many > 8 ? (j & 7) * 3 + (j >> 3) : j;
+                if (j == 8 && (here < 0.01 || here > 7.99))
+                {
+                    many = 8;
+                    break;
+                }
+            }
+
+            float2 at = MoonSpot(which, many, turned) * r;
             float3 q = place + mx * at.x + my * at.y + ml * clamp(dot(leans, at), -3.0 * r, 3.0 * r);
             if (soft)
             {
-                float2 on = frac(float2(0.7549, 0.5698) * (j + 8.0 * turned) + 0.5) - 0.5;
+                float2 on = frac(float2(0.7549, 0.5698) * (which + 8.0 * turned) + 0.5) - 0.5;
                 q += onX * on.x + onY * on.y;
             }
 
@@ -285,7 +297,8 @@ float MoonLooked(int2 at, float deep, float turned, bool flat, float3 p, float3 
     // (Not so far round a single pixel: beside a blade of grass its plane goes into the ground.)
     float wide = flat ? 2.5 : 1.0;
     float3 goesX = (MoonOnPlane(mid + float2(2, 0), p, n, deep) - p) * wide, goesY = (MoonOnPlane(mid + float2(0, 2), p, n, deep) - p) * wide;
-    return MoonReachesPlace(p, n, stands, turned, 4, 8, 8, 2.4 - 0.8 * moonDial.w, true, goesX, goesY);
+    // (Many looks where part of the moon is hidden: with eight, the wide soft shadow of a far thing was blotchy, and the blotches changed as the camera turned.)
+    return MoonReachesPlace(p, n, stands, turned, 4, 8, 24, 2.4 - 0.8 * moonDial.w, true, goesX, goesY);
 }
 
 // ---- 1. a look into each square of four by four pixels ----------------------------------------------------------------------------------
