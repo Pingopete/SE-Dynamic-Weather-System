@@ -258,7 +258,7 @@ namespace WeatherSurfaces
         internal static float TestSeed => _bolt.Seed;
         internal static Vector3D TestLight => _bolt.Light;
         internal static Vector3 TestTall => _bolt.Tall;
-        internal static void TestForget() { lock (Gate) { Bolts.Clear(); _bolt = NoBolt; _on = _shows = false; _ofSeed = 0f; } }
+        internal static void TestForget(bool pictureAlone = false) { lock (Gate) { _ofSeed = 0f; if (pictureAlone) return; Bolts.ForEach(Over); Bolts.Clear(); _bolt = NoBolt; _on = _shows = false; _ofSeed = 0f; } }
 
         /// <summary>A bolt throws its shadow in this frame, and the picture of that is there.</summary>
         private static bool _shows;
@@ -514,6 +514,7 @@ namespace WeatherSurfaces
                 _on = _shows = _failed = false;
                 Bolts.Clear();
                 _bolt = NoBolt;
+                EndHills();
                 Let();
             }
         }

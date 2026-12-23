@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Threading.Tasks;
+using System.Threading;
 using SharpDX.Direct3D11;
 using SharpDX.DXGI;
 using Device = SharpDX.Direct3D11.Device;
@@ -70,23 +70,91 @@ namespace WeatherSurfaces
             bolt.Asked = true;
             Vector4[] high = Spare.Count > 0 ? Spare.Pop() : new Vector4[SkyWays * SkyRings];
             bolt.High = high;
-            // (A thread of its own: with the pool's all busy the bolt could blaze before the hills were there, and shine through them. And a rough one first, for the same reason.)
-            Task.Factory.StartNew(() =>
+            Later(() =>
             {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                bolt.Sky = Work(bolt, high, centre, camera, ground, 4, 2);
+                if (watch.Elapsed.TotalMilliseconds < SlowRough || TestGround != null)
+                    Later(() =>
+                    {
+                        bolt.Sky = Work(bolt, high, centre, camera, ground, 1, 1);
+                        bolt.Done = true;
+                    }, false);
+                else
+                    bolt.Done = true;
+            }, true);
+        }
+
+        // One thread of its own for all of this: with the pool's all busy the bolt could blaze before the hills were there, and shine through them; and to begin a thread for each bolt cost the
+        // drawing thread more than all the rest. The rough ones come first. After a while without a bolt it ends.
+        private static readonly Queue<Action> Rough = new Queue<Action>(), Fine = new Queue<Action>();
+        private static bool _alive, _hillsSaid;
+
+        private static void Later(Action what, bool rough)
+        {
+            lock (Rough)
+            {
+                (rough ? Rough : Fine).Enqueue(what);
+                if (_alive)
+                    Monitor.Pulse(Rough);
+                else
+                {
+                    _alive = true;
+                    new Thread(Go) { IsBackground = true, Name = "Weather Surfaces: hills round a bolt" }.Start();
+                }
+            }
+        }
+
+        private static void Go()
+        {
+            while (true)
+            {
+                Action what;
+                lock (Rough)
+                {
+                    while (Rough.Count + Fine.Count == 0)
+                        if (!Monitor.Wait(Rough, 20000) && Rough.Count + Fine.Count == 0)
+                        {
+                            _alive = false;
+                            return;
+                        }
+
+                    what = Rough.Count > 0 ? Rough.Dequeue() : Fine.Dequeue();
+                    if (what == null)
+                    {
+                        // (EndHills. Unless somebody has asked again since.)
+                        if (Rough.Count + Fine.Count > 0)
+                            continue;
+                        _alive = false;
+                        return;
+                    }
+                }
+
                 try
                 {
-                    var watch = System.Diagnostics.Stopwatch.StartNew();
-                    bolt.Sky = Work(bolt, high, centre, camera, ground, 4, 2);
-                    if (watch.Elapsed.TotalMilliseconds < SlowRough || TestGround != null)
-                        bolt.Sky = Work(bolt, high, centre, camera, ground, 1, 1);
+                    what();
                 }
                 catch (Exception ex)
                 {
-                    Plugin.Log("Shadows of lightning: the hills round a bolt could not be found out, it shines without them. " + ex.Message);
+                    if (!_hillsSaid)
+                        Plugin.Log("Shadows of lightning: the hills round a bolt could not be found out, it shines without them. " + ex.Message);
+                    _hillsSaid = true;
                 }
+            }
+        }
 
-                bolt.Done = true;
-            }, TaskCreationOptions.LongRunning);
+        // (On unload: what waits is let go, and the thread ends.)
+        private static void EndHills()
+        {
+            lock (Rough)
+            {
+                Rough.Clear();
+                Fine.Clear();
+                if (!_alive)
+                    return;
+                Rough.Enqueue(null);
+                Monitor.Pulse(Rough);
+            }
         }
 
         // True: that of the bolt that throws the shadow is in the texture.

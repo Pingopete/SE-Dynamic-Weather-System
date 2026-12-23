@@ -726,8 +726,16 @@ namespace WeatherSurfaces
                     for (int k = 0; k < 200; k++)
                         Again();
                     double hand = watch.Elapsed.TotalMilliseconds / 200.0;
+                    watch.Restart();
+                    for (int k = 0; k < 200; k++)
+                    {
+                        BoltShadow.TestForget(true);
+                        BoltShadow.Cast(device, c, pictures[0], camera, view, projection, at0, to0, hue0, Vector4.Zero, new Vector4(0, 0, 0, -1), Vector4.One);
+                    }
+
+                    double goesOn = watch.Elapsed.TotalMilliseconds / 200.0;
                     _say("      cost: the picture of the shadow " + F(pass, "0.000") + " ms (" + F(calm, "0.000") + " for nothing); the lighting " + F(was, "0.000") + " ms before, " + F(now, "0.000") + " now; with bounce light for half the pixels " + F(wasFew, "0.000") + " and " + F(nowFew, "0.000")
-                        + "; the processor " + F(hand, "0.000") + " ms to hand it over");
+                        + "; the drawing thread " + F(goesOn, "0.000") + " ms to hand it over, " + F(hand, "0.000") + " in the first frame of a bolt");
                 }
 
                 WeatherState.PerfLightPixels = hadStep;
