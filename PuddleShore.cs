@@ -15,7 +15,7 @@ namespace WeatherSurfaces
     /// </summary>
     internal static unsafe class PuddleShore
     {
-        internal const int Vectors = 19;            // ws_shore, ws_shoreAt[8], ws_shoreGone[8], ws_shoreWind[2]
+        internal const int Vectors = 23;            // ws_shore, ws_shoreAt[8], ws_shoreGone[8], ws_shoreWind[2], ws_shoreGust[4]
         internal const int Slot = 88;
         internal const int Side = 512;
         private const float WaveRange = 3.5f;       // WS_WAVE_RANGE
@@ -32,6 +32,11 @@ namespace WeatherSurfaces
             public float Wind;          // how rough, eased
             public long Seen;
         }
+
+        // Gusts: how much rougher or smoother than in the steady wind the water is at 4 by 4 places round the camera, so many metres apart (WS_SHORE_GUSTS).
+        private const double Apart = 20.0;
+        private static readonly float[] Gust = new float[16];
+        private static bool _gusty;
 
         private static readonly Dictionary<long, Gone> Things = new Dictionary<long, Gone>();
         private static readonly Vector3[] Ground = new Vector3[8];
@@ -90,8 +95,9 @@ namespace WeatherSurfaces
 
         private static float Part(double x) => (float)(x - Math.Floor(x));
 
+        // (`calm`: what makes the steady wind of the gusty one; how rough the gusts make it, place by place, is Blow's.)
         // The waves of one thing go on: `along` and `across` are the wind along the two directions its places are given in, m/s. (Waves this small go with the root of the wind and slower by far than it.)
-        private static void Goes(Gone one, double along, double across, float seconds)
+        private static void Goes(Gone one, double along, double across, float seconds, float calm)
         {
             double wind = Math.Sqrt(along * along + across * across), by = wind > 0.01 ? seconds / Math.Sqrt(wind) : 0.0;
             double a = along * by * Fast / Wide[2], b = across * by * Fast / Wide[2];
@@ -101,7 +107,7 @@ namespace WeatherSurfaces
             double c = (along * 0.94 - across * 0.34) * by * Slow / Wide[3], d = (across * 0.94 + along * 0.34) * by * Slow / Wide[3];
             one.Far.Z = Part(one.Far.Z + c * Turn[3].X + d * Turn[3].Y);
             one.Far.W = Part(one.Far.W - c * Turn[3].Y + d * Turn[3].X);
-            float want = Rough((float)wind);
+            float want = Rough((float)wind * calm);
             one.Wind += (want - one.Wind) * (one.Seen == 0 ? 1f : 1f - (float)Math.Exp(-seconds / 1.8f));
             one.Seen = _frames;
         }
@@ -121,10 +127,33 @@ namespace WeatherSurfaces
             _last = now;
             if (!On)
                 return;
-            Fill(f, frame, WeatherState.Held ? 0f : seconds, WeatherState.Up, WeatherState.Air);
+            Vector3D drift = Gusts.Travel(out _, out float strength);
+            Fill(f, frame, WeatherState.Held ? 0f : seconds, WeatherState.Up, WeatherState.Air, ShelterFeed.CameraNow - drift, strength, Gusts.Here);
         }
 
-        internal static void Fill(float* f, Scene.Frame frame, float seconds, Vector3 up, Vector3 air)
+        // `air` is the wind at the camera, the gust there in it; `set` where the camera is in the gusty air, `strength` how gusty that is, `here` the gust at the camera.
+        private static void Blow(float* f, Vector3 air, Vector3D set, float strength, float here, float seconds)
+        {
+            if (strength <= 0f)
+            {
+                _gusty = false;
+                for (int n = 0; n < 16; n++)
+                    f[n] = 1f;
+                return;
+            }
+
+            float steady = air.Length() / Gusts.Speed(1f, here, strength), plain = Math.Max(Rough(steady), 1e-4f), ease = _gusty ? 1f - (float)Math.Exp(-seconds / 0.25f) : 1f;
+            _gusty = true;
+            Level(_up, out Vector3 s, out Vector3 t);
+            for (int n = 0; n < 16; n++)
+            {
+                float signal = Gusts.Signal(Gusts.Wrapped(set + (Vector3D)s * ((n % 4 - 1.5) * Apart) + (Vector3D)t * ((n / 4 - 1.5) * Apart), Gusts.Wrap));
+                Gust[n] += (Rough(Gusts.Speed(steady, signal, strength)) / plain - Gust[n]) * ease;
+                f[n] = Gust[n];
+            }
+        }
+
+        internal static void Fill(float* f, Scene.Frame frame, float seconds, Vector3 up, Vector3 air, Vector3D set = default, float gusty = 0f, float here = 0f)
         {
             Resolved use = Resolved.Now;
             f[0] = use.PuddleEdge;
@@ -146,9 +175,10 @@ namespace WeatherSurfaces
             if (waves)
             {
                 Level(_up, out Vector3 s, out Vector3 t);
-                Goes(ground, Vector3.Dot(air, s), Vector3.Dot(air, t), seconds);
+                Goes(ground, Vector3.Dot(air, s), Vector3.Dot(air, t), seconds, 1f / Gusts.Speed(1f, here, gusty));
             }
 
+            Blow(f + 76, waves ? air : Vector3.Zero, set, waves ? gusty : 0f, here, seconds);
             for (int n = 0; n < 8; n++)
             {
                 f[4 + n * 4] = Ground[n].X;
@@ -161,15 +191,16 @@ namespace WeatherSurfaces
             f[4 + 5 * 4 + 3] = ground.Far.Y;
             f[4 + 6 * 4 + 3] = ground.Far.Z;
             f[4 + 7 * 4 + 3] = ground.Far.W;
+            float calm = 1f / Gusts.Speed(1f, here, gusty);
             for (int i = 0; waves && i < frame.Count && i < 8; i++)
             {
                 ref Scene.Entry entry = ref frame.Entries[i];
                 Vector3 high = Vector3.Abs(entry.UpLocal), wind = entry.AirLocal / WeatherState.AirScale;
                 Gone one = Of(entry.Id == 0 ? -1 - i : entry.Id);
                 // (The same two of the grid's axes as the shader takes, WS_ShoreLies.)
-                if (high.Y >= Math.Max(high.X, high.Z)) Goes(one, wind.X, wind.Z, seconds);
-                else if (high.X >= high.Z) Goes(one, wind.Y, wind.Z, seconds);
-                else Goes(one, wind.X, wind.Y, seconds);
+                if (high.Y >= Math.Max(high.X, high.Z)) Goes(one, wind.X, wind.Z, seconds, calm);
+                else if (high.X >= high.Z) Goes(one, wind.Y, wind.Z, seconds, calm);
+                else Goes(one, wind.X, wind.Y, seconds, calm);
                 float* g = f + 36 + i * 4;
                 g[0] = one.Far.X;
                 g[1] = one.Far.Y;

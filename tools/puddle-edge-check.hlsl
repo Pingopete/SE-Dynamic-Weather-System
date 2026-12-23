@@ -21,6 +21,7 @@ cbuffer Shore : register(b1)
     float4 ws_shoreAt[8];
     float4 ws_shoreGone[8];
     float4 ws_shoreWind[2];
+    float4 ws_shoreGust[4];
 };
 #define LAND (size.z > 0.5)
 SamplerState Smooth : register(s0);
@@ -260,7 +261,7 @@ Laid PSPlace(float4 pos : SV_Position, float2 uv : TEXCOORD0)
                 // (Only what the surface tells of its own height, light for high; or ours.)
                 float has;
                 float own = WS_OwnUneven(n, up, normalize(float3(0.8, 0, 0.6)), dryAo, LAND, 0.004, has);
-                made.base_color = own * 0.5 + 0.5;
+                made.base_color = (own * 0.5 + 0.5) * 0.3;
                 made.gloss = 0;
                 made.normal = up;
             }

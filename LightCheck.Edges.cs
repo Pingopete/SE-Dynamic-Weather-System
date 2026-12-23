@@ -243,11 +243,15 @@ namespace WeatherSurfaces
                     f[n] = 0f;
                 if (!today && WeatherState.PuddleEdge + WeatherState.PuddleMargin + WeatherState.WindRipples > 0f)
                 {
+                    // (Gusts: the pattern of the game's own, begun at a place where a gust comes over within a few seconds; the air at the camera has the gust there in it.)
+                    float gusty = shot.Of("gusts", 0f);
+                    Vector3D set = eye + new Vector3D(shot.Of("gustx", 0f), 0.0, shot.Of("gustz", 0f)) - (Vector3D)_air * after;
+                    float here = gusty > 0f ? Gusts.Signal(Gusts.Wrapped(set, Gusts.Wrap)) : 0f;
                     var frame = new Scene.Frame { Count = 1 };
                     frame.Entries[0].Id = 77;
                     frame.Entries[0].UpLocal = up;
-                    frame.Entries[0].AirLocal = _air * WeatherState.AirScale;
-                    PuddleShore.Fill(f + 8, frame, seconds, up, _air);
+                    frame.Entries[0].AirLocal = _air * (Gusts.Speed(1f, here, gusty) * WeatherState.AirScale);
+                    PuddleShore.Fill(f + 8, frame, seconds, up, _air * Gusts.Speed(1f, here, gusty), set, gusty, here);
                 }
 
                 _c.UpdateSubresource(new SharpDX.DataBox((IntPtr)f), _shore);

@@ -122,7 +122,7 @@ namespace WeatherSurfaces
             At("ws_landAt2", Land2Index), At("ws_landEast2", Land2Index + 4), At("ws_landNorth2", Land2Index + 8), At("ws_land2", Land2Index + 12),
             At("ws_wetOn", WetOnIndex), At("ws_snowOn", SnowOnIndex), At("ws_dustOn", DustOnIndex), At("ws_loose", LooseIndex), At("ws_look", LookIndex), At("ws_lies", LiesIndex),
             At("ws_near", NearIndex), At("ws_nearWay", NearIndex + 4), At("ws_nearAt", NearIndex + 8), At("ws_high", HighIndex), At("ws_flat", FlatIndex), At("ws_slopes", SlopesIndex),
-            At("ws_shore", ShoreIndex), At("ws_shoreAt", ShoreIndex + 4), At("ws_shoreGone", ShoreIndex + 36), At("ws_shoreWind", ShoreIndex + 68),
+            At("ws_shore", ShoreIndex), At("ws_shoreAt", ShoreIndex + 4), At("ws_shoreGone", ShoreIndex + 36), At("ws_shoreWind", ShoreIndex + 68), At("ws_shoreGust", ShoreIndex + 76),
         };
 
         private static KeyValuePair<string, int> At(string name, int index)

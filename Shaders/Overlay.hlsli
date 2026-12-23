@@ -118,6 +118,7 @@ cbuffer WS_Extra : register(b12)
     float4 ws_shoreAt[8];       // how its four pictures lie on the ground, two vectors each: what a metre is along them; w: of the first, how rough the wind makes water there; of the last four, how far the small waves have gone
     float4 ws_shoreGone[8];     // the last for each entry
     float4 ws_shoreWind[2];     // and how rough, the entries one after the other
+    float4 ws_shoreGust[4];     // how much of that there is with the gusts, at 4 by 4 places 20 m apart round the camera (1: no more and no less)
 };
 
 // Bit 4 enables projected shelter. The low bits select optional comparisons.

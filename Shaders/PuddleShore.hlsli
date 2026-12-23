@@ -14,6 +14,7 @@ Texture2D<float4> WS_ShorePicture : register(t88);      // R: how high uneven ea
 // How wide each picture is laid, metres, and how it is turned: two layers of uneven ground, two of small waves. (PuddleShore.cs has the same numbers, for the ground.)
 #define WS_SHORE_WIDE 1.65
 #define WS_SHORE_WIDE2 4.4
+#define WS_SHORE_GUSTS 20.0
 #define WS_WAVE_WIDE 0.9
 #define WS_WAVE_WIDE2 1.34
 static const float2 WS_SHORE_TURN = float2(0.9191, 0.3939), WS_SHORE_TURN2 = float2(-0.6374, 0.7705), WS_WAVE_TURN = float2(-0.4472, 0.8944);
@@ -53,11 +54,15 @@ float2 WS_ShoreUv(float3 at, float2 q, int which, uint layer, float2 turn, float
 // THE WATER'S FACE: which way it leans at a place, in the world, as the tangent of how steep it is (nothing: level). All that moves the water is added up here.
 // `open`: how much of the wind and rain gets here; `deep`: 0 at the shore, 1 where the ground no longer holds the water back; `along`: how much of the water a pixel covers the way one looks, metres.
 // `lost`: how much of it is too fine to be seen from here, 0 to 1.
-float3 WS_WaterLean(float3 at, float2 q, float3 s, float3 t, int which, float open, float deep, float along, out float lost)
+float3 WS_WaterLean(float3 camRel, float3 at, float2 q, float3 s, float3 t, int which, float open, float deep, float along, out float lost)
 {
     // Wind: two layers of the same small waves, turned against each other, that go along with it at different speeds. (How far each has come is added up in PuddleShore.cs.)
     uint entry = (uint)max(which, 0);
     float strong = ws_shore.z * (which < 0 ? ws_shoreAt[0].w : ws_shoreWind[entry >> 2][entry & 3]) * open * deep;
+    // (Patches of rougher water that run over a yard with the gusts: between 4 by 4 places round the camera.)
+    float2 set = clamp(float2(dot(camRel, ws_shoreAt[4].xyz), dot(camRel, ws_shoreAt[5].xyz)) * (WS_WAVE_WIDE / WS_SHORE_GUSTS) + 1.5, 0.0, 3.0);
+    float4 by = saturate(1.0 - abs(set.x - float4(0, 1, 2, 3))), down = saturate(1.0 - abs(set.y - float4(0, 1, 2, 3)));
+    strong *= dot(down, float4(dot(by, ws_shoreGust[0]), dot(by, ws_shoreGust[1]), dot(by, ws_shoreGust[2]), dot(by, ws_shoreGust[3])));
     lost = strong * 16.0 * saturate(along / 0.09 - 0.25);
     [branch]
     if (strong < 1e-4 || along > 0.5)
@@ -131,9 +136,10 @@ void WS_Shore(float3 camRel, float3 geomN, float3 detailN, float3 up, bool terra
     {
         float has;
         float own = WS_OwnUneven(detailN, geomN, toWater, ao, terrain, foot, has);
-        // (Ours: two sizes, turned against each other, so that it is not seen to come again.)
-        float2 one = WS_ShorePicture.SampleLevel(WS_WaterSampler, WS_ShoreUv(at, q, which, 0, WS_SHORE_TURN, terrain ? WS_SHORE_WIDE : WS_SHORE_WIDE * 0.6), log2(max(foot * 512.0 / WS_SHORE_WIDE, 1e-3))).rg;
-        float2 two = WS_ShorePicture.SampleLevel(WS_WaterSampler, WS_ShoreUv(at, q, which, 1, WS_SHORE_TURN2, terrain ? WS_SHORE_WIDE2 : WS_SHORE_WIDE2 * 0.6), log2(max(foot * 512.0 / WS_SHORE_WIDE2, 1e-3))).rg;
+        // (Ours: two sizes, turned against each other, so that it is not seen to come again. On a deck without its finest part: on smooth plate water draws itself together and its edge is round.)
+        float rounder = terrain ? 0.0 : 4.6 - 2.4 * matt;
+        float2 one = WS_ShorePicture.SampleLevel(WS_WaterSampler, WS_ShoreUv(at, q, which, 0, WS_SHORE_TURN, terrain ? WS_SHORE_WIDE : WS_SHORE_WIDE * 0.6), max(log2(max(foot * 512.0 / WS_SHORE_WIDE, 1e-3)), rounder)).rg;
+        float2 two = WS_ShorePicture.SampleLevel(WS_WaterSampler, WS_ShoreUv(at, q, which, 1, WS_SHORE_TURN2, terrain ? WS_SHORE_WIDE2 : WS_SHORE_WIDE2 * 0.6), max(log2(max(foot * 512.0 / WS_SHORE_WIDE2, 1e-3)), rounder - 1.4)).rg;
         float broadly = two.r * 2.0 - 1.0, finely = (terrain ? one.r : one.g) * 2.0 - 1.0;
         // (The surface's own has next to nothing that is wider than a hand or two, so of the broad part of ours some is always missing.)
         uneven = ws_shore.w < 1.5 ? own * 0.75 + broadly * 0.45 + finely * (0.62 * (1.0 - has)) : ws_shore.w < 2.5 ? own : broadly * 0.55 + finely * 0.62;
@@ -165,7 +171,7 @@ void WS_Shore(float3 camRel, float3 geomN, float3 detailN, float3 up, bool terra
     if (ws_shore.z > 0.0 && puddle > 0.02)
     {
         float lost;
-        float3 lean = WS_WaterLean(at, q, s, t, which, open, puddle * smoothstep(0.0, 0.6, deep), along, lost);
+        float3 lean = WS_WaterLean(camRel, at, q, s, t, which, open, puddle * smoothstep(0.0, 0.6, deep), along, lost);
         output.normal = normalize(output.normal - lean * puddle);
         output.gloss -= min(lost, 1.0) * 0.0076 * puddle;
     }
