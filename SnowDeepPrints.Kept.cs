@@ -260,6 +260,34 @@ namespace WeatherSurfaces
             return near;
         }
 
+        // ---- for the checks (SnowDeepPrintsCheck.cs) ---------------------------------------------------------------
+
+        internal static bool Peek(int back, out Kept one)
+        {
+            one = back < _many ? _kept[(_next - 1 - back) % KeptMost] : default;
+            return back < _many;
+        }
+
+        internal static void PutFilled(double more) => _filled += more;
+        internal static void PutListed(SnowFrame frame) => Listed(frame);
+        internal static void PutList(SnowFrame frame)
+        {
+            _changed = true;
+            _sinceListed = 99;
+            Listed(frame);
+        }
+
+        // Nothing of them in the next picture; PutList brings them back.
+        internal static void Hide(SnowFrame frame)
+        {
+            int many = _many;
+            _many = 0;
+            PutList(frame);
+            _many = many;
+        }
+
+        internal static void ReleaseForCheck() => Release();
+
         // ---- on the card -------------------------------------------------------------------------------------------
 
         private static Texture2D _bins;

@@ -111,14 +111,15 @@ float Of(float much, float most) { return most <= 0.0 ? 0.0 : most * (1.0 - exp(
             float s, c;
             sincos((j - 2) * 0.17, s, c);
             float2 way = float2(w.x * c - w.y * s, w.x * s + w.y * c);
-            float far = 0.12, behind = 0.0, before = 0.0, cut = 0.0;
-            [loop] for (int k = 0; k < 13; k++)
+            // (Each of the five begins a little further on, so that no step of theirs is seen as a rib in the snow.)
+            float far = 0.12 * (1.0 + 0.19 * ((j * 2) % 5) / 5.0), behind = 0.0, before = 0.0, cut = 0.0;
+            [loop] for (int k = 0; k < 20; k++)
             {
                 float high = Soft(p - way * far).x;             // (what stands up the wind: a tail in its lee, highest a little way behind it)
                 if (high > 0.04) { float x = far / high; behind = max(behind, high * 0.55 * lerp(0.62, 1.0, smoothstep(0.0, 0.7, x)) * exp(-pow(x / 2.7, 1.5))); }
                 high = Soft(p + way * far).x;                   // (and down the wind: the wind turns down before it and scoops a hollow at its foot; what it took lies in a low bank before that)
                 if (high > 0.04) { float x = far / high; before = max(before, high * 0.30 * exp(-(x - 1.15) * (x - 1.15) / 0.22)); cut = max(cut, saturate(high / 0.45) * smoothstep(0.85, 0.12, x)); }
-                far = far * 1.28 + 0.05;
+                far = far * 1.17 + 0.03;
             }
             lee += behind * 0.2; ridge += before * 0.2; hollow += cut * 0.2;
         }

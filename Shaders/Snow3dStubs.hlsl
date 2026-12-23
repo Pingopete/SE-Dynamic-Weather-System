@@ -4,7 +4,7 @@
 //   CSStubLies     so much snow (s_spare[2].x metres), less on steep ground, none under a roof of 5 by 4 m
 //   CSStubDrift    a wall 6 m long lying across the wind: more behind it, less before it
 #include "SnowDeep.hlsli"
-cbuffer Stub : register(b1) { int4 u_part; };       // xy = first cell, z = slice
+cbuffer Stub : register(b1) { int4 u_part; float4 u_roof[12]; };       // xy = first cell, z = slice; more dry places: middle and one side's way, half of each side
 RWTexture2DArray<float> StubGroundTo : register(u0);
 RWTexture2DArray<float2> StubMarkTo : register(u1);
 RWTexture2DArray<float2> StubLiesTo : register(u2);
@@ -43,6 +43,12 @@ float StubOff(float2 p) { return length(p - float2(-20.0, -20.0)) - 6.0; }      
     float t = SNOW_LIES_CELL(u_part.z);
     float2 p = ((float2)cell + 0.5) * t, slope = float2(StubGround(p + float2(0.5, 0)) - StubGround(p - float2(0.5, 0)), StubGround(p + float2(0, 0.5)) - StubGround(p - float2(0, 0.5)));
     float roof = max(abs(p.x + 7.0) - 2.5, abs(p.y - 9.0) - 2.0), flat_ = saturate((rsqrt(1.0 + dot(slope, slope)) - 0.70) / 0.12);
+    [loop] for (int k = 0; k < 6; k++)
+    {
+        float4 a = u_roof[k * 2], b = u_roof[k * 2 + 1];
+        float2 o = p - a.xy;
+        if (b.x > 0.0) roof = min(roof, max(abs(dot(o, a.zw)) - b.x, abs(dot(o, float2(-a.w, a.z))) - b.y));
+    }
     StubLiesTo[int3(cell & (SNOW_LIES_CELLS - 1), u_part.z)] = float2(s_spare[2].x * flat_ * smoothstep(-0.15, 0.25, roof), 0.8);
 }
 [numthreads(8, 8, 1)] void CSStubDrift(uint3 id : SV_DispatchThreadID)

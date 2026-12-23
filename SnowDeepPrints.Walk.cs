@@ -80,7 +80,8 @@ namespace WeatherSurfaces
             foot.Still = pace < Math.Max(0.35f, 0.3f * body) ? foot.Still + 1 : 0;
             if (foot.Still < 2)
                 return false;
-            bool new_ = New(ref foot, at, points);
+            // (Within one step only a foot that has been dragged along makes another.)
+            bool new_ = (!foot.Told || (foot.Last - at).LengthSquared() > 0.3 * 0.3) && New(ref foot, at, points);
             foot.Told = true;
             return new_;
         }

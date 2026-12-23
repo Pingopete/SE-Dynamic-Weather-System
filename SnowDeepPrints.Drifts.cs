@@ -356,6 +356,8 @@ namespace WeatherSurfaces
                     return;
                 given = true;
                 numbers = SnowDeep.Told(frame);
+                if (SnowDeepStubs.Squares_)
+                    SnowDeepStubs.Drive(ref numbers);       // (outside the game)
                 context.UpdateSubresource(ref numbers, _numbersNow);
                 SnowDeep.Bind(context.ComputeShader, _round, _clamped);
                 context.ComputeShader.SetConstantBuffer(0, _numbersNow);
