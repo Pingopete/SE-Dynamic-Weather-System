@@ -14,16 +14,17 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class SnowDeepStubs
     {
-        internal const int GroundCells = 1024, GroundSlices = 3, SureCells = GroundCells / 4, LiesCells = 256, LiesSlices = 3, DriftCells = 512, Bins = 128, TopCells = 1024, TopSlices = 8;
-        internal static float GroundCell(int slice) => 0.03125f * (1 << (2 * slice));
+        internal const int GroundCells = 512, GroundSlices = 5, LiesCells = 256, LiesSlices = 3, DriftCells = 512, Bins = 128, TopCells = 1024, TopSlices = 8;
+        internal static float GroundCell(int slice) => 0.05f * (1 << slice);
         internal static float LiesCell(int slice) => 0.25f * (1 << (2 * slice));
         internal const float DriftCell = 0.125f, Bin = 0.5f, Finest = 0.005f;
 
         private static readonly List<IDisposable> Held = new List<IDisposable>();
-        private static ComputeShader _ground, _sure, _lies, _drift;
+        private static ComputeShader _ground, _mark, _lies, _drift;
         private static Buffer _part;
-        private static UnorderedAccessView _groundInto, _sureInto, _liesInto, _driftInto;
+        private static UnorderedAccessView _groundInto, _markInto, _liesInto, _driftInto;
         private static SnowNumbers _numbers;
+        private static readonly Vector4[] Squares = new Vector4[GroundSlices];
         internal static float Depth = 0.2f;     // metres of snow
         internal static float Wind = 0.8f;      // 0 to 1
 
@@ -60,14 +61,14 @@ namespace WeatherSurfaces
                 }
 
                 _ground = Made("CSStubGround");
-                _sure = Made("CSStubSure");
+                _mark = Made("CSStubMark");
                 _lies = Made("CSStubLies");
                 _drift = Made("CSStubDrift");
                 _part = Keep(new Buffer(device, new BufferDescription(16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)));
                 if (parts.Contains("g"))
                 {
                     SnowDeepGround.View = Map(device, GroundCells, GroundSlices, Format.R32_Float, true, out _groundInto);
-                    SnowDeepGround.SureView = Map(device, SureCells, GroundSlices, Format.R8_UNorm, true, out _sureInto);
+                    SnowDeepGround.MarkView = Map(device, GroundCells, GroundSlices, Format.R8G8_UNorm, true, out _markInto);
                 }
 
                 if (parts.Contains("l"))
@@ -78,6 +79,10 @@ namespace WeatherSurfaces
                     Prints(device, context);
             }
 
+            // (Where the squares of the ground lie: as the real ones do it, by steps of 32 cells.)
+            if (parts.Contains("g"))
+                for (int k = 0; k < GroundSlices; k++)
+                    Squares[k] = new Vector4((float)Math.Round(frame.Eye.X / GroundCell(k) / 32f) * 32f - GroundCells / 2, (float)Math.Round(frame.Eye.Y / GroundCell(k) / 32f) * 32f - GroundCells / 2, GroundCell(k), 1f);
             if (parts.Contains("l"))
             {
                 SnowDeepLies.Most = Depth;
@@ -102,7 +107,8 @@ namespace WeatherSurfaces
                 for (int k = 0; k < slices; k++)
                 {
                     float t = cell(k);
-                    var at = new Vector4I((int)Math.Floor(frame.Eye.X / t) - cells / 2, (int)Math.Floor(frame.Eye.Y / t) - cells / 2, k, 0);
+                    var at = with == _ground || with == _mark ? new Vector4I((int)Squares[k].X, (int)Squares[k].Y, k, 0)
+                        : new Vector4I((int)Math.Floor(frame.Eye.X / t) - cells / 2, (int)Math.Floor(frame.Eye.Y / t) - cells / 2, k, 0);
                     context.UpdateSubresource(ref at, _part);
                     context.Dispatch(cells / 8, cells / 8, 1);
                 }
@@ -111,15 +117,20 @@ namespace WeatherSurfaces
             }
 
             Run(_ground, 0, _groundInto, GroundCells, GroundSlices, GroundCell);
-            Run(_sure, 1, _sureInto, SureCells, GroundSlices, k => GroundCell(k) * 4f);
+            Run(_mark, 1, _markInto, GroundCells, GroundSlices, GroundCell);
             Run(_lies, 2, _liesInto, LiesCells, LiesSlices, LiesCell);
             Run(_drift, 3, _driftInto, DriftCells, 1, k => DriftCell);
             own?.Dispose();
         }
 
-        /// <summary>The wind of the made-up drifts, and what the snow looks like and is lit by where no part says it: to be put over the numbers of a frame that has stubs in it.</summary>
+        /// <summary>The wind of the made-up drifts and where the made-up ground lies, where no part says it: to be put over the numbers of a frame that has stubs in it.</summary>
         internal static void Drive(ref SnowNumbers numbers)
         {
+            if (numbers.Ground0 == Vector4.Zero)
+            {
+                numbers.Ground0 = Squares[0]; numbers.Ground1 = Squares[1]; numbers.Ground2 = Squares[2]; numbers.Ground3 = Squares[3]; numbers.Ground4 = Squares[4];
+            }
+
             if (numbers.Wind == Vector4.Zero)
                 numbers.Wind = new Vector4((float)Math.Sin(55.2 * Math.PI / 180.0), (float)Math.Cos(55.2 * Math.PI / 180.0), Wind, 0f);
         }
@@ -171,8 +182,8 @@ namespace WeatherSurfaces
             foreach (IDisposable one in Held)
                 one.Dispose();
             Held.Clear();
-            SnowDeepGround.View = SnowDeepGround.SureView = SnowDeepLies.View = SnowDeepPrints.DriftView = SnowDeepPrints.BinsView = SnowDeepPrints.ListView = null;
-            _groundInto = _sureInto = _liesInto = _driftInto = null;
+            SnowDeepGround.View = SnowDeepGround.MarkView = SnowDeepLies.View = SnowDeepPrints.DriftView = SnowDeepPrints.BinsView = SnowDeepPrints.ListView = null;
+            _groundInto = _markInto = _liesInto = _driftInto = null;
         }
     }
 }

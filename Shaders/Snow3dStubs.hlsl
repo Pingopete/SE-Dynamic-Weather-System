@@ -1,12 +1,12 @@
 // 3D snow, outside the game only (SnowDeepStubs.cs): made-up maps in the shape the contract has them, so that each part can be built and looked at without the others.
 //   CSStubGround   rolling ground as a mesh of one metre has it, with a bank and a dug hole; not known beyond 6 m south-west of (-20, -20).
-//   CSStubSure     where that is known
+//   CSStubMark     where that is known, and that the planet's own snow lies north of 30 m
 //   CSStubLies     so much snow (s_spare[2].x metres), less on steep ground, none under a roof of 5 by 4 m
 //   CSStubDrift    a wall 6 m long lying across the wind: more behind it, less before it
 #include "SnowDeep.hlsli"
 cbuffer Stub : register(b1) { int4 u_part; };       // xy = first cell, z = slice
 RWTexture2DArray<float> StubGroundTo : register(u0);
-RWTexture2DArray<float> StubSureTo : register(u1);
+RWTexture2DArray<float2> StubMarkTo : register(u1);
 RWTexture2DArray<float2> StubLiesTo : register(u2);
 RWTexture2D<float2> StubDriftTo : register(u3);
 
@@ -28,13 +28,14 @@ float StubOff(float2 p) { return length(p - float2(-20.0, -20.0)) - 6.0; }      
 [numthreads(8, 8, 1)] void CSStubGround(uint3 id : SV_DispatchThreadID)
 {
     int2 cell = u_part.xy + (int2)id.xy;
-    float2 p = ((float2)cell + 0.5) * SNOW_GROUND_CELL(u_part.z);
-    StubGroundTo[int3(cell & (SNOW_GROUND_CELLS - 1), u_part.z)] = StubOff(p) < 0.0 ? SNOW_UNKNOWN : StubGround(p);
+    float2 p = ((float2)cell + 0.5) * s_ground[u_part.z].z;
+    StubGroundTo[int3(cell & 511, u_part.z)] = StubOff(p) < 0.0 ? 0.0 : StubGround(p);
 }
-[numthreads(8, 8, 1)] void CSStubSure(uint3 id : SV_DispatchThreadID)
+[numthreads(8, 8, 1)] void CSStubMark(uint3 id : SV_DispatchThreadID)
 {
     int2 cell = u_part.xy + (int2)id.xy;
-    StubSureTo[int3(cell & (SNOW_GROUND_CELLS / 4 - 1), u_part.z)] = saturate(StubOff(((float2)cell + 0.5) * SNOW_GROUND_CELL(u_part.z) * 4.0) / 1.5);
+    float2 p = ((float2)cell + 0.5) * s_ground[u_part.z].z;
+    StubMarkTo[int3(cell & 511, u_part.z)] = float2(StubOff(p) < 0.0 ? 0.0 : 1.0, p.y > 30.0 ? 1.0 : 0.0);
 }
 [numthreads(8, 8, 1)] void CSStubLies(uint3 id : SV_DispatchThreadID)
 {

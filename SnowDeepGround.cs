@@ -10,11 +10,11 @@ namespace WeatherSurfaces
     /// </summary>
     internal static partial class SnowDeepGround
     {
-        /// <summary>SnowGroundAt and SnowSureAt (Shaders\SnowDeep.hlsli has their shape), or null.</summary>
-        internal static ShaderResourceView View, SureView;
+        /// <summary>SnowGroundAt and SnowMarkAt (Shaders\SnowDeep.hlsli has their shape), or null.</summary>
+        internal static ShaderResourceView View, MarkView;
 
         /// <summary>The ground round the camera is known out to where the sheet ends, or as far as there is any.</summary>
-        internal static bool Ready => View != null && SureView != null;
+        internal static bool Ready => View != null && MarkView != null;
 
         /// <summary>For the status line, a few words.</summary>
         internal static string Status = "not made yet";

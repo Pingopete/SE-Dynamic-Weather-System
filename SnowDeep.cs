@@ -63,6 +63,7 @@ namespace WeatherSurfaces
         public Vector4 Eye, Right, Above, Ahead, East, North, Up, Screen, Have, Dials, Fade;
         public Vector4 Sun, SunLight, Look, Ends;       // drawing
         public Vector4 Wind;                            // prints and drifts
+        public Vector4 Ground0, Ground1, Ground2, Ground3, Ground4;     // ground
         public Vector4 SpareGround, SpareDraw, SpareLies, SparePrints;
     }
 
@@ -81,8 +82,8 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class SnowDeep
     {
-        private const float TiltMost = 0.035f;      // how far off upright the frame's up may come to be, radians: two degrees
-        private const float FarMost = 2000f;        // metres from its origin at the most (a float still has a fifth of a millimetre there)
+        private const float TiltMost = 0.03f;       // how far off upright the frame's up may come to be, radians: a little under two degrees
+        private const float FarMost = 1000f;        // metres from its origin at the most (a float still has a tenth of a millimetre there)
         private const float HighMost = 160f;        // metres over the ground from which on no shape is seen any more
         private const double KeepSeconds = 30.0;    // the maps are held so long after the last snow
         private const float FadeSeconds = 0.6f;
@@ -301,10 +302,10 @@ namespace WeatherSurfaces
             if (had != null && planet != null)
             {
                 Vector3 eye = had.In(camera);
-                double across = Math.Sqrt((double)eye.X * eye.X + (double)eye.Y * eye.Y), may = Math.Min(FarMost, planet.Radius * TiltMost);
+                double across = Math.Sqrt((double)eye.X * eye.X + (double)eye.Y * eye.Y), may = Math.Min(FarMost, planet.Radius * (double)TiltMost);
                 bool other = had.Planet != planet.Key;
                 leaves = other || across > may;
-                anew = leaves && (_fade <= 0f || other || across > may + 200f);
+                anew = leaves && (_fade <= 0f || other || across > may * 1.15);
             }
 
             var frame = new SnowFrame
@@ -406,7 +407,7 @@ namespace WeatherSurfaces
                 Right = new Vector4(right, 1f / Math.Abs(frame.Projection.M11)), Above = new Vector4(above, 1f / Math.Abs(frame.Projection.M22)), Ahead = new Vector4(-back, 1f),
                 East = new Vector4(frame.East, SnowDeepLies.EyeHigh), North = new Vector4(frame.North, 0f), Up = new Vector4(frame.Up, 0f),
                 Screen = new Vector4(frame.Wide, frame.Tall, 1f / Math.Max(frame.Wide, 1), 1f / Math.Max(frame.Tall, 1)),
-                Have = new Vector4(SnowDeepGround.View != null ? 1f : 0f, SnowDeepLies.View != null ? 1f : 0f, SnowDeepPrints.DriftView != null ? 1f : 0f, SnowDeepPrints.BinsView != null && SnowDeepPrints.ListView != null ? 1f : 0f),
+                Have = new Vector4(SnowDeepGround.Ready ? 1f : 0f, SnowDeepLies.View != null ? 1f : 0f, SnowDeepPrints.DriftView != null ? 1f : 0f, SnowDeepPrints.BinsView != null && SnowDeepPrints.ListView != null ? 1f : 0f),
                 Dials = new Vector4(frame.Prints, frame.Drifts, frame.Light, frame.Far),
                 Fade = new Vector4(frame.Fade, SnowDeepLies.Most, frame.Runs, 0f),
             };
@@ -425,7 +426,7 @@ namespace WeatherSurfaces
             stage.SetSampler(0, round);
             stage.SetSampler(1, clamped);
             stage.SetShaderResource(0, SnowDeepGround.View);
-            stage.SetShaderResource(1, SnowDeepGround.SureView);
+            stage.SetShaderResource(1, SnowDeepGround.MarkView);
             stage.SetShaderResource(2, SnowDeepLies.View);
             stage.SetShaderResource(3, SnowDeepPrints.DriftView);
             stage.SetShaderResource(4, SnowDeepPrints.BinsView);

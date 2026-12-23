@@ -77,11 +77,11 @@ namespace WeatherSurfaces
             using (var reader = new SharpDX.D3DCompiler.ShaderReflection(built.Bytecode))
             using (SharpDX.D3DCompiler.ConstantBuffer numbers = reader.GetConstantBuffer("Snow3d"))
             {
-                var names = new[] { "Clip", "Back", "Eye", "Right", "Above", "Ahead", "East", "North", "Up", "Screen", "Have", "Dials", "Fade", "Sun", "SunLight", "Look", "Ends", "Wind", "SpareGround" };
+                var names = new[] { "Clip", "Back", "Eye", "Right", "Above", "Ahead", "East", "North", "Up", "Screen", "Have", "Dials", "Fade", "Sun", "SunLight", "Look", "Ends", "Wind", "Ground0", "SpareGround" };
                 string wrong = "";
                 foreach (string name in names)
                 {
-                    string there = name == "SpareGround" ? "s_spare" : "s_" + char.ToLowerInvariant(name[0]) + name.Substring(1);
+                    string there = name == "SpareGround" ? "s_spare" : name == "Ground0" ? "s_ground" : "s_" + char.ToLowerInvariant(name[0]) + name.Substring(1);
                     int at = numbers.GetVariable(there).Description.StartOffset, here = (int)Marshal.OffsetOf(typeof(SnowNumbers), name);
                     if (at != here)
                         wrong += " " + name + " " + here + " / " + at;
@@ -115,6 +115,9 @@ namespace WeatherSurfaces
                 float[][] even = Tops(device, c, frame, told, sheet);
                 told.Have = new Vector4(1f, 0f, 0f, 0f);
                 float[][] bare = Tops(device, c, frame, told, sheet);
+                told.Have = Vector4.Zero;
+                float[][] none = Tops(device, c, frame, told, sheet);
+                Expect("without a ground nothing stands anywhere", Array.TrueForAll(none[2], v => v < -0.1f));
                 const int n = SnowDeepStubs.TopCells;
                 for (int slice = 0; slice < 8; slice += 3)
                 {
@@ -124,7 +127,7 @@ namespace WeatherSurfaces
                     {
                         if (float.IsNaN(with[slice][k]) || float.IsNaN(even[slice][k]))
                             wrong++;
-                        if (bare[slice][k] < -50000f)
+                        if (Unknown(frame, slice, k))
                         {
                             unknown++;
                             continue;
@@ -146,14 +149,24 @@ namespace WeatherSurfaces
                 int Cell(double x, double y) => ((int)Math.Floor(x / t1) & (n - 1)) + n * ((int)Math.Floor(y / t1) & (n - 1));
                 double foot = even[1][Cell(0.35 - 0.02 * 1.36 * 1.36 - 0.13, 2.36)] - with[1][Cell(0.35 - 0.02 * 1.36 * 1.36 - 0.13, 2.36)];
                 Expect("a foot has pressed it", foot > 0.05 && foot < 0.2, F(foot, "0.000") + " m deep");
-                Device1Debug(device);
+                Well(device);
                 SnowDeepStubs.LetGo();
             }
 
             return _right;
         }
 
-        private static void Device1Debug(Device device)
+        // Whether a texel of the heights lies where the made-up ground is not known, or nearly.
+        private static bool Unknown(SnowFrame frame, int slice, int texel)
+        {
+            const int n = SnowDeepStubs.TopCells;
+            float t = SnowDeepStubs.Finest * (1 << slice);
+            int x0 = (int)Math.Floor(frame.Eye.X / t) - n / 2, y0 = (int)Math.Floor(frame.Eye.Y / t) - n / 2, x = x0 + ((texel % n - x0) & (n - 1)), y = y0 + ((texel / n - y0) & (n - 1));
+            double px = (x + 0.5) * t, py = (y + 0.5) * t;
+            return Math.Sqrt((px + 20.0) * (px + 20.0) + (py + 20.0) * (py + 20.0)) < 9.0 || Math.Max(Math.Abs(px), Math.Abs(py)) > 180.0;
+        }
+
+        private static void Well(Device device)
         {
             _say("  card    " + (device.DeviceRemovedReason.Success ? "well" : device.DeviceRemovedReason.ToString()));
         }

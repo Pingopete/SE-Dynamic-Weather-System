@@ -62,9 +62,11 @@ RWTexture2DArray<float> TopTo : register(u0);
     float bed = mesh;
     [branch] if (lies > 0.002)
     {
-        float s0, s1, s2, s3, even = SnowGround(p + float2(0.4, 0.15), s0) + SnowGround(p + float2(-0.15, 0.4), s1) + SnowGround(p - float2(0.4, 0.15), s2) + SnowGround(p - float2(-0.15, 0.4), s3);
+        float s0, s1, s2, s3, even = SnowGroundHigh(p + float2(0.4, 0.15), s0) + SnowGroundHigh(p + float2(-0.15, 0.4), s1) + SnowGroundHigh(p - float2(0.4, 0.15), s2) + SnowGroundHigh(p - float2(-0.15, 0.4), s3);
         if (min(min(s0, s1), min(s2, s3)) > 0.0) bed = lerp(mesh, max(0.25 * even, mesh - 0.6 * lies), saturate(lies / 0.10));
     }
+    // (Where the ground is not known there is no telling: a place well under everything, which the sheet has gone down from long before.)
+    if (sure <= 0.0) mesh = bed = mesh - 0.2;
     TopTo[int3(cell & (SNOW_TOP_CELLS - 1), part.z)] = bed + lies - 0.03 * smoothstep(0.016, 0.0, lies);
 }
 
@@ -88,10 +90,10 @@ Drawn VSSheet(uint id : SV_VertexID, uint which : SV_InstanceID)
     float2 c = float2(id % many, id / many), p = patch_.xy + c * patch_.z;
     float reach = s_ends.w * exp2(patch_.w), a = saturate((Far(p) / reach - 0.74) / 0.24);
     p -= frac(c * 0.5) * 2.0 * patch_.z * a;
-    float high = lerp(Top(p, patch_.w), Top(p, min(patch_.w + 1.0, SNOW_TOP_SLICES - 1.0)), a), sure, ground = SnowGround(p, sure), far = Far(p);
+    float high = lerp(Top(p, patch_.w), Top(p, min(patch_.w + 1.0, SNOW_TOP_SLICES - 1.0)), a), sure, ground = SnowGroundHigh(p, sure), far = Far(p);
     // At its end it goes down through the painted snow; and so all of it does while it comes or goes (s_fade.x).
     float ends = max(smoothstep(s_ends.x, s_ends.y, far), 1.0 - s_fade.x);
-    high = lerp(high, sure > 0.0 ? ground : high, ends) - 0.06 * smoothstep(0.7, 1.0, ends);
+    high = lerp(high, ground, ends * sure) - 0.06 * smoothstep(0.7, 1.0, ends);
     Drawn o;
     o.p = float3(p, high);
     o.at = mul(float4(o.p - s_eye.xyz, 1.0), s_clip);

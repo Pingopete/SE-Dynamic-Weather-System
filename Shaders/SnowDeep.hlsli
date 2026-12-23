@@ -18,6 +18,7 @@ cbuffer Snow3d : register(b0)
     float4 s_look;                  // colour and gloss of lying snow, as the painted snow has them                                             (drawing)
     float4 s_ends;                  // from where to where the sheet goes down into the painted snow, metres; z = quads along a patch; w = how far the first size of patch reaches   (drawing)
     float4 s_wind;                  // xy = where the wind goes, z = how strongly it shapes the snow, 0 to 1; w = free                           (prints and drifts)
+    float4 s_ground[5];             // the squares of the ground, finest first: xy = first cell, z = metres to a cell, w = 1 if it is there                                (ground)
     float4 s_spare[4];              // one for each part: ground, drawing, depth, prints and drifts
 };
 
@@ -25,8 +26,8 @@ SamplerState SnowRound : register(s0);          // linear, wraps
 SamplerState SnowClamped : register(s1);        // linear, does not
 
 // ---- the maps, one maker each -----------------------------------------------------------------
-Texture2DArray<float> SnowGroundAt : register(t0);      // ground: how high the ground the game draws stands, metres; SNOW_UNKNOWN where nothing is known. R32_FLOAT
-Texture2DArray<float> SnowSureAt : register(t1);        // ground: 0 where it is not known, 1 from about a metre and a half inside of what is. A quarter as many cells of four times the size. R8_UNORM
+Texture2DArray<float> SnowGroundAt : register(t0);      // ground: how high the ground the game draws stands, metres. R32_FLOAT
+Texture2DArray<float2> SnowMarkAt : register(t1);       // ground: x = 1 where that is known, y = how much of it is the planet's own snow. R8G8_UNORM
 Texture2DArray<float2> SnowLiesAt : register(t2);       // depth: x = how much snow lies, metres, with shelter, slope, the planet's own snow and the depth dial in it; y = how fresh, 1 powder, 0 settled hard. R16G16_FLOAT
 Texture2D<float2> SnowDriftAt : register(t3);           // drifts: x = metres laid on top of that, y = times what lies there (drift dial in it; 0 and 1: nothing). R16G16_FLOAT
 Texture2D<uint> SnowBinsAt : register(t4);              // prints: for each half metre, first print << 8 | how many. R32_UINT
@@ -34,10 +35,9 @@ struct SnowPrint { float4 where_, how; };               // xy = its middle, zw =
 StructuredBuffer<SnowPrint> SnowPrintList : register(t5);
 Texture2DArray<float> SnowTopAt : register(t6);         // drawing: how high the snow stands, the finished thing. R32_FLOAT
 
-#define SNOW_UNKNOWN -100000.0
-#define SNOW_GROUND_CELLS 1024
-#define SNOW_GROUND_SLICES 3
-#define SNOW_GROUND_CELL(k) (0.03125 * exp2(2.0 * (k)))     // 3.1 cm for 32 m, 12.5 cm for 128 m, 50 cm for 512 m
+#define SNOW_GROUND_CELLS 512.0
+#define SNOW_GROUND_SLICES 5                                // 5 cm for 25.6 m, twice as much in each next one, the last 80 cm for 410 m; where each lies: s_ground
+#define SNOW_SURE_OVER 1.2                                  // metres over which the snow runs out before ground that is not known
 #define SNOW_LIES_CELLS 256
 #define SNOW_LIES_SLICES 3
 #define SNOW_LIES_CELL(k) (0.25 * exp2(2.0 * (k)))          // 25 cm for 64 m, 1 m for 256 m, 4 m for 1024 m
@@ -57,45 +57,69 @@ float SnowOut(float2 p, float cells, float t)
     return max(d.x, d.y);
 }
 
-// The ground in one slice, between its four cells. `known` = 0 where any of them is not known (the height is then that of the highest that is, or unknown).
-float SnowGroundIn(float2 p, int k, out float known)
+// Which slice of the ground has a place `rim` metres inside its edge, the finest first; -1: none. `next`: how far it is on its way into the next one, 0 to 1, over the last tenth.
+int SnowGroundSlice(float2 p, float rim, out float next)
 {
-    float t = SNOW_GROUND_CELL(k);
-    float2 at = p / t - 0.5, i = floor(at), f = at - i;
-    int2 c = (int2)i;
-    float4 h;
-    h.x = SnowGroundAt.Load(int4(c & (SNOW_GROUND_CELLS - 1), k, 0));
-    h.y = SnowGroundAt.Load(int4((c + int2(1, 0)) & (SNOW_GROUND_CELLS - 1), k, 0));
-    h.z = SnowGroundAt.Load(int4((c + int2(0, 1)) & (SNOW_GROUND_CELLS - 1), k, 0));
-    h.w = SnowGroundAt.Load(int4((c + int2(1, 1)) & (SNOW_GROUND_CELLS - 1), k, 0));
-    known = all(h > SNOW_UNKNOWN * 0.5) ? 1.0 : 0.0;
-    return known > 0.5 ? lerp(lerp(h.x, h.y, f.x), lerp(h.z, h.w, f.x), f.y) : max(max(h.x, h.y), max(h.z, h.w));
-}
-
-// How high the ground stands. `sure`: 0 to 1, what the snow is to be made less by near where nothing is known; 0 there itself.
-float SnowGround(float2 p, out float sure)
-{
-    sure = 0.0;
-    float high = SNOW_UNKNOWN;
-    if (s_have.x < 0.5) return high;
+    next = 0.0;
     [loop] for (int k = 0; k < SNOW_GROUND_SLICES; k++)
     {
-        float out_ = SnowOut(p, SNOW_GROUND_CELLS, SNOW_GROUND_CELL(k));
-        if (out_ >= 1.0) continue;
-        float known;
-        high = SnowGroundIn(p, k, known);
-        sure = known * SnowSureAt.SampleLevel(SnowRound, float3(p / (SNOW_GROUND_CELLS * SNOW_GROUND_CELL(k)), k), 0);
-        // (Into the next coarser one over the last tenth, or the sheet would have a step where the two begin and end.)
-        float next = saturate((out_ - 0.9) / 0.1);
-        [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && known > 0.5)
+        float4 square = s_ground[k];
+        if (square.w < 0.5) continue;
+        float2 in_ = min(p - square.xy * square.z, (square.xy + SNOW_GROUND_CELLS) * square.z - p);     // metres inside
+        float least = min(in_.x, in_.y) - rim - square.z;
+        if (least <= 0.0) continue;
+        next = 1.0 - saturate(least / (0.05 * SNOW_GROUND_CELLS * square.z));
+        return k;
+    }
+    return -1;
+}
+float SnowGroundIn(float2 p, int k) { return SnowGroundAt.SampleLevel(SnowRound, float3(p / (SNOW_GROUND_CELLS * s_ground[k].z), k), 0); }
+float2 SnowMarkIn(float2 p, int k) { return SnowMarkAt.SampleLevel(SnowRound, float3(p / (SNOW_GROUND_CELLS * s_ground[k].z), k), 0); }
+
+// How high the ground stands. `known`: 1 only where all four cells round the place are known; else do not go by it.
+float SnowGroundHigh(float2 p, out float known)
+{
+    known = 0.0;
+    float next;
+    int k = s_have.x < 0.5 ? -1 : SnowGroundSlice(p, 0.0, next);
+    if (k < 0) return 0.0;
+    float high = SnowGroundIn(p, k);
+    known = SnowMarkIn(p, k).x > 0.99 ? 1.0 : 0.0;
+    // (Into the next coarser one before it ends, or the sheet would have a step there.)
+    [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5 && SnowMarkIn(p, k + 1).x > 0.99)
+        high = lerp(high, SnowGroundIn(p, k + 1), next);
+    return high;
+}
+
+// The same with `sure`, 0 to 1: what the snow is to be made less by near ground that is not known, and near the end of the last square.
+float SnowGround(float2 p, out float sure)
+{
+    float high = SnowGroundHigh(p, sure), next;
+    [branch] if (sure > 0.5)
+    {
+        int k = SnowGroundSlice(p, SNOW_SURE_OVER, next);
+        if (k < 0) sure = 0.0;
+        else
         {
-            float known2, high2 = SnowGroundIn(p, k + 1, known2);
-            if (known2 > 0.5) high = lerp(high, high2, next);
+            float least = 1.0;
+            [unroll] for (int n = 1; n < 3; n++)
+            {
+                float away = SNOW_SURE_OVER * n * 0.5;
+                float4 there = float4(SnowMarkIn(p + float2(away, 0), k).x, SnowMarkIn(p - float2(away, 0), k).x, SnowMarkIn(p + float2(0, away), k).x, SnowMarkIn(p - float2(0, away), k).x);
+                least -= 0.125 * dot(1.0 - there, 1.0);
+            }
+            sure = saturate(least * 2.0 - 1.0) * (k + 1 == SNOW_GROUND_SLICES || s_ground[k + 1].w < 0.5 ? 1.0 - next : 1.0);
         }
-        if (k + 1 == SNOW_GROUND_SLICES) sure *= saturate((1.0 - out_) / 0.1);
-        break;
     }
     return high;
+}
+
+// How much of the ground there is the planet's own snow, 0 to 1.
+float SnowOwn(float2 p)
+{
+    float next;
+    int k = s_have.x < 0.5 ? -1 : SnowGroundSlice(p, 0.0, next);
+    return k < 0 ? 0.0 : SnowMarkIn(p, k).y;
 }
 
 // What lies there: x = metres of snow, y = how fresh it is.
