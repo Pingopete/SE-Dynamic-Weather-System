@@ -19,7 +19,7 @@ namespace WeatherSurfaces
         private static float _yardSmall;                    // how strong the smallest gusts are over the yard (0: none, and all as it was before there were any)
         private static double _yardBlown;                   // how long the wind has blown over it, seconds
         private static RainDrops.Carried _yardCarried;
-        public static float TestSmallWind = 8f, TestSmallSeconds = 10f, TestSmallFrames = 30f, TestSmallOnly = -1f;
+        public static float TestSmallWind = 8f, TestSmallSeconds = 10f, TestSmallFrames = 30f, TestSmallOnly = -1f, TestSmallDeck = 0f;
 
         private static void YardPockets(YardMoment now) => Gusts.PutSmall(now.Camera, _yardEast * TestSmallWind, _yardUp, _yardBlown, _yardSmall);
 
@@ -403,7 +403,7 @@ float4 PSLookPicture(VOut i) : SV_Target { float3 at = SmallPlace(i); return Lif
             want.Lens = new Vector2(1.245f, 0.7f);
             int wide = (int)Math.Max(TestSplashWide, 640f);
             // (Snow is seen against the deck and the walls of the yard, blown snow over the open ground beside it, rain on open ground.)
-            YardMoment stands = blown ? YardFrom(new Vector3(-62f, 0.55f, -30f), 25f, 4f) : snow ? YardFrom(new Vector3(-30f, 0.55f, -14f), 65f, 3f) : YardFrom(new Vector3(-80f, 0.6f, 0f), 0f, 7f);     // (in the middle of SmallField's 80 m, and at the same moment)
+            YardMoment stands = blown ? YardFrom(new Vector3(-62f, 0.55f, -30f), 25f, 4f) : snow ? YardFrom(new Vector3(-30f, 0.55f, -14f), 65f, 3f) : TestSmallDeck > 0f ? YardFrom(new Vector3(-4f, 1.75f, -14f), 8f, 12f) : YardFrom(new Vector3(-80f, 0.6f, 0f), 0f, 7f);     // (in the middle of SmallField's 80 m, and at the same moment)
             float white = TestSplashShown > 0f ? 1f / TestSplashShown : 0f;
             ShaderBin.Built built = blown ? ShaderBin.Compile(GustText + SmallText, "PSSmallDrift", "ps_5_0") : null;
             PixelShader drift = built != null ? new PixelShader(device, built.Bytecode) : null;
