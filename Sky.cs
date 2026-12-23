@@ -4961,6 +4961,7 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
             data.WeatherLook = new Vector4(WeatherState.WindMap, use.SunGlare, use.SnowSparkle, 0f);
             data.LocalWeather = new Vector4(use.LocalShadowRange, use.CloudInterior, use.CloudScatter - 1f, use.CloudScatterDepth - 1f);
+            Scattered = data.LocalWeather.Z != 0f || data.LocalWeather.W != 0f;
             data.SunHere = new Vector4(use.SunBrightness, use.SunSpread, use.SunRays, localAir);
             data.Trust = new Vector4(0f, 0f, frame.TrustSnow, 0f);
             // (Always: something solid has its own picture of the cloud only where it cuts the cloud short. It was a switch while
