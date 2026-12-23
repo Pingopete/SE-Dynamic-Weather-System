@@ -51,7 +51,7 @@ namespace WeatherSurfaces
         // K: how much colder than the air mass under it the air above would be by itself, over cold ground, and how much more over the hottest. Under 0 it lies warmer: that is the lid which most days
         // have in a temperate or cold country, so that low air wants more than its own warmth, a front or a wet hot day, to break through. (At 1.5 and 6 it thundered on 62 of 100 days there.)
         // (The number the count of storms hangs on most: at 9, 10, 11 over the hottest it thunders near the equator for 2.5, 4.9, 7.9 % of the time.)
-        public static float HighCools = -7f, HighCoolsWarm = 11.5f;
+        public static float HighCools = -7f, HighCoolsWarm = 10.5f;
         public static float HighSinks = 7f, HighLifts = 3f;         // K: how much warmer air that sinks broadly gets it, and how much colder air that is lifted
         public static float HighDries = 1f;                      // share a crossing in which it dries of itself
         // water
@@ -111,7 +111,7 @@ namespace WeatherSurfaces
         public static float TryRuns = 0.8f;                         // how fast air that runs together low down fills the air above it: as fast as air that sinks dries it (TryHighSink)
         public static float TryShare = 1f;                          // broad lift fills the air by a share of what it holds (dry air stays dry), and not by the same everywhere
         public static float TryPool = 9f, TryDries = 0.3f;          // K of the cold air under a storm at the most, and the share of the low air's water that its downdraughts take
-        public static float TryGust = 1.5f, TryGustEdge = 3f;         // rising air where that cold air pushes out under the warm, and how steeply it has to end for all of it (K a km, on planets up to the stock radius: Rims)
+        public static float TryGust = 1.5f, TryGustEdge = 3f;       // rising air where that cold air pushes out under the warm, and how steeply it has to end for all of it (K a km, on planets up to the stock radius: Rims)
         // lows that live on rain: broad slow waves of the trades
         public static float TryMoistBorn = 1.5f, TryMoistSize = 1.4f, TryMoistWind = 0.45f;     // how readily they are born, how large, how strong
         public static float TryLowSteer = 1f;                       // how far one goes with the low wind round it and not with the wind higher up
