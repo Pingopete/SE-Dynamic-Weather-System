@@ -49,7 +49,11 @@ namespace WeatherSurfaces
         // (What belongs to the near rays stands between #ifdef NEAR_RAYS and #endif in the sky's text: every other shader gets the text without it, WithoutNear.)
         internal static string NearText => _nearText ?? (_nearText = "#define NEAR_RAYS 1\n" + WithoutStruck(WholeText));
 
-        private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "CSNearPattern:cs_5_0", "CSNearWish:cs_5_0", "CSNearEnough:cs_5_0", "PSOneRainSoft:ps_5_0", "PSDraw:ps_5_0" };
+        private static readonly string[] NearEntries = { "PSOneTile:ps_5_0", "PSOneTiles:ps_5_0", "CSOneCut:cs_5_0", "CSOneSpread:cs_5_0", "CSNear:cs_5_0", "CSOneFar:cs_5_0", "CSNearDummy:cs_5_0", "CSNearPattern:cs_5_0", "CSNearWish:cs_5_0", "CSNearEnough:cs_5_0" };
+
+        // (What lays all of it over the world, and what makes the rain soft: with their part for cells of the rain wider than at full, RAIN_WIDE. By itself, or a word changed in that had the near rays' walk built again too.)
+        private static readonly string[] _drawText = new string[2];
+        private static string DrawText(int struck) => _drawText[struck] ?? (_drawText[struck] = struck > 0 ? "#define NEAR_RAYS 1\n#define NEAR_STRUCK 1\n#define RAIN_WIDE 1\n" + AllText : "#define NEAR_RAYS 1\n#define RAIN_WIDE 1\n" + WithoutStruck(AllText));
 
         // (The rain in the air, whole and for some of its cells a frame: what only it reads stands behind the text, or a word changed in it had the near rays' walk built again, a quarter of an hour's work.
         // Twice over: without the dust in the air and the snow blown over the ground, which are two thirds of it, and with them.)
@@ -78,7 +82,9 @@ namespace WeatherSurfaces
             for (int drifts = 0; drifts < 2; drifts++)
                 foreach (string one in RainEntries)
                     into.Add(new[] { RainText(drifts), one, "ps_5_0" });
-            into.Add(new[] { StruckText, "PSDraw", "ps_5_0" });
+            foreach (string soft in new[] { "PSOneRainSoft", "PSOneRainSoftWide", "PSDraw" })
+                into.Add(new[] { DrawText(0), soft, "ps_5_0" });
+            into.Add(new[] { DrawText(1), "PSDraw", "ps_5_0" });
             into.Add(new[] { StruckText, "CSStruck", "cs_5_0" });
             into.Add(new[] { StruckText, "CSStruckFind", "cs_5_0" });
             into.Add(new[] { FlashText, "CSFlash", "cs_5_0" });
@@ -209,7 +215,7 @@ namespace WeatherSurfaces
             private readonly Level[] _levels;
             private int _use;                                   // so many of them are in use, the widest first (Coarse)
             private readonly Tile[] _tiles = new Tile[4];       // 4, 8, 16 and 32 pixels wide
-            private readonly PixelShader _tile, _nextTile, _rainSoft;
+            private readonly PixelShader _tile, _nextTile, _rainSoft, _rainSoftWide;
             private readonly PixelShader _draw, _drawStruck;
             private readonly FlashBox _flash;
             private bool _struck;                               // the last frame drawn has a flash in it
@@ -355,9 +361,10 @@ namespace WeatherSurfaces
                 for (int n = 0; n < _rainBy.Length; n++)
                     _rainBy[n] = Pixel(device, RainEntries[n % 3], RainText(n / 3));
                 _rainPartNumbers = GpuMemory.Made(new Buffer(device, Marshal.SizeOf(typeof(RainPartNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0), "CloudDrawNear.rainPartNumbers");
-                _rainSoft = Pixel(device, "PSOneRainSoft");
-                _draw = Pixel(device, "PSDraw");
-                _drawStruck = Pixel(device, "PSDraw", StruckText);
+                _rainSoft = Pixel(device, "PSOneRainSoft", DrawText(0));
+                _rainSoftWide = Pixel(device, "PSOneRainSoftWide", DrawText(0));
+                _draw = Pixel(device, "PSDraw", DrawText(0));
+                _drawStruck = Pixel(device, "PSDraw", DrawText(1));
                 _flash = new FlashBox(device);
                 _cut = Compute(device, "CSOneCut");
                 _spread = Compute(device, "CSOneSpread");
@@ -396,6 +403,8 @@ namespace WeatherSurfaces
                     Target(device, _rainWide, _rainTall, n % 3 == 1 ? Format.R32G32B32A32_Float : Format.R16G16B16A16_Float, out _rainTex[n], out _rainTo[n], out _rainSee[n]);
                 _rainKept = false;
             }
+
+            private bool RainWide => _rainCell > Sky.WeatherPixelStep(Wide, Tall) * 2;     // (its cells are wider than at the top of that row)
 
             private void RainGone()
             {
@@ -450,7 +459,7 @@ namespace WeatherSurfaces
                 foreach (Level l in _levels) l.Dispose();
                 _told?.Dispose(); _wasFar?.Dispose(); _pattern?.Dispose(); _wish?.Dispose(); _enough?.Dispose();
                 foreach (Tile t in _tiles) t.Dispose();
-                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rainPartNumbers, _rainSoft, _draw, _drawStruck, _flash, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
+                foreach (IDisposable d in new IDisposable[] { _tile, _nextTile, _rainPartNumbers, _rainSoft, _rainSoftWide, _draw, _drawStruck, _flash, _cut, _spread, _walkList, _far, _numbers, _listSee, _listTo, _argsSee, _argsTo, _toldTo, _list, _args, _asked, _dummy, _sumsTo, _sums, _sumsRead, _shotsTo, _shots }) d?.Dispose();
                 foreach (Buffer b in _toldRead) b.Dispose();
                 foreach (Buffer b in _sumsLate) b.Dispose();
                 foreach (Query done in _copied) done?.Dispose();
@@ -573,7 +582,7 @@ namespace WeatherSurfaces
                     Rule = new Vector4(tolerance, grain, layerTop, pixel),
                     Light = new Vector4(0.8f / sunny, 0.5f, lightning ? 1f : 0f, solid != null ? 1f : 0f),       // (z: for the rain and the lay; the rays themselves walk as if there were no flash)
                     Last = new Vector4(last.Across, last.Down, last.Step, lots ? 1f : 0f),
-                    Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, _rainCell, 0f),
+                    Rain = new Vector4(rains ? _rainWide : 0f, _rainTall, _rainCell, RainWide ? 1f : 0f),
                     Look = new Vector4(Math.Max(Math.Min(TestNearLooks, LooksAt[PerfPage.At(PerfPage.CloudCoarse)]), 1f), Math.Max(Math.Min(TestNearDummy, 400000f), 0f), TestNearDummyLong, 0f),
                     WasRight = _wasRight,
                     WasUp = _wasUp,
@@ -778,7 +787,7 @@ namespace WeatherSurfaces
                 float begins = Math.Max(new Vector3(data.Planet.X, data.Planet.Y, data.Planet.Z).Length() - data.Planet.W - data.SunGives.W, 0f);
                 var numbers = new RainPartNumbers
                 {
-                    Share = new Vector4(every, _rainTurn % every, every >= 4 ? 2f : every == 3 ? 1f : 0f, 0f), Blown = new Vector4(Blown, 0f), Deep = new Vector4(PerfPage.Value(PerfPage.RainDeep), _rainCell > Sky.WeatherPixelStep(Wide, Tall) * 2 ? 1f : 0f, begins, 64f + 0.002f * begins),
+                    Share = new Vector4(every, _rainTurn % every, every >= 4 ? 2f : every == 3 ? 1f : 0f, 0f), Blown = new Vector4(Blown, 0f), Deep = new Vector4(PerfPage.Value(PerfPage.RainDeep), RainWide ? 1f : 0f, begins, 64f + 0.002f * begins),
                     Grid = new Vector4(_gridWide, _gridTall, GridDeep, _gridCell),
                 };
                 c.UpdateSubresource(ref numbers, _rainPartNumbers);
@@ -795,7 +804,7 @@ namespace WeatherSurfaces
                     c.OutputMerger.SetRenderTargets((DepthStencilView)null, _rainTo[go * 3], _rainTo[go * 3 + 1], _rainTo[go * 3 + 2]);
                     c.Rasterizer.SetViewport(0, 0, _rainWide, _rainTall);
                     for (int n = 0; n < 3; n++) c.PixelShader.SetShaderResource(80 + n, go == 1 ? _rainSee[n] : null);
-                    c.PixelShader.Set(go == 0 ? _rainBy[_rainDrifts ? 3 : 0] : _rainSoft);
+                    c.PixelShader.Set(go == 0 ? _rainBy[_rainDrifts ? 3 : 0] : RainWide ? _rainSoftWide : _rainSoft);
                     c.Draw(3, 0);
                 }
 

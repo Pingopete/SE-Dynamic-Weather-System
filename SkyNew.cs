@@ -36,7 +36,9 @@ namespace WeatherSurfaces
         internal static string NewText => _newText ?? (_newText = WithoutNear(WithoutStruck(WholeText)));
 
         /// <summary>The whole text, with what only the near rays' shaders read in it (between #ifdef NEAR_RAYS and its #else or #endif).</summary>
-        internal static string WholeText => _wholeText ?? (_wholeText = "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource));
+        internal static string WholeText => _wholeText ?? (_wholeText = WithoutPart(AllText, "RAIN_WIDE"));
+        // (With the part, too, that only the passes have which lay the rain by wide cells: CloudDrawNear.cs, DrawText.)
+        internal static string AllText => "#define CLOUD_IN_SKY 1\n" + Files(ShaderSource);
         private static string _wholeText;
 
         // Every other shader gets the text without the near rays' parts. It would leave them out by itself; but a shader is kept under a name made from its whole text (ShaderBin),

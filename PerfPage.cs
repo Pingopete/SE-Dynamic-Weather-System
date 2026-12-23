@@ -48,7 +48,7 @@ namespace WeatherSurfaces
             Label = "Rain volume detail",
             Names = new[] { "full", "three quarters", "half", "three eighths" },
             Values = new[] { 1f, 4f / 3f, 2f, 8f / 3f },
-            Hint = "How finely the picture of far rain, snow curtains and dust is drawn. The edges of ships and hills in front of it stay sharp. Lost at the left: small bright spots where a railing or a post stands before the horizon in rain, and a shower's edge a little softer.",
+            Hint = "How finely the picture of far rain, snow curtains and dust is drawn. The edges of ships and hills in front of it stay sharp. Lost at the left: small dark marks along the horizon and beside posts in rain, and a shower's edge a little softer.",
             Quality = new[] { 0, 0, 0, 2, 2, 3 },
             Card = FrameTest.OurSky,
             NearFarOnly = true,

@@ -539,11 +539,113 @@ OneRained PSOneRainSoft(VOut i)
     return o;
 }
 
+#ifdef RAIN_WIDE
+// The two of these for cells wider than at the top of "Rain volume detail" (oneRain.w 1). (In this part of the text, which only the shaders have that draw by it: CloudDrawNear.cs, DrawText.)
+//
+// Ground seen at a slant is further off by a tenth and more from one such row of cells to the next, long before the horizon. Taken for the break between one thing and another, no row was
+// softened with the next nor blended into it, and the ground there had steps across it as high as the cells. But one over the distance goes evenly across any flat face, and at a break it does not.
+OneRained PSOneRainSoftWide(VOut i)
+{
+    int2 cell = int2(i.pos.xy), most = int2(oneRain.xy) - 1;
+    float z = OneFallAt.Load(int3(cell, 0)).w, e = 1.0 / max(z, 1e-3);
+    float4 round4;
+    [unroll] for (int n = 0; n < 4; n++)
+        round4[n] = 1.0 / max(OneFallAt.Load(int3(clamp(cell + (n < 2 ? int2(2 * n - 1, 0) : int2(0, 2 * n - 5)), 0, most), 0)).w, 1e-3);
+    float2 goes = 0.5 * (round4.yw - round4.xz);
+    goes *= step(abs(round4.xz + round4.yw - 2.0 * e), 0.1 * e);
+    bool drift = drifty.x > 0.001 && nearAt.w > 1.0, flat1 = all(goes == 0.0);
+    OneRained o = (OneRained)0;
+    float sum = 0.0;
+    [loop] for (int y = -2; y <= 2; ++y)
+    [unroll] for (int x = -2; x <= 2; ++x)
+    {
+        int2 d = int2(x, y);
+        int3 p = int3(clamp(cell + d, 0, most), 0);
+        float4 a = OneFallAt.Load(p);
+        float2 k = drift ? 6.0 - 2.0 * abs(d) - step(1.5, abs(d)) : 2.0 - step(1.5, abs(d));
+        float w = k.x * k.y * FallMatch(flat1 ? z : 1.0 / max(e + dot(goes, d), 1e-9), a.w);
+        sum += w;
+        o.rain += OneFall.Load(p) * w;
+        o.at.xyz += a.xyz * w;
+        if (oneLight.z > 0.5) o.flash += OneFallLit.Load(p) * w;
+    }
+    float norm = rcp(max(sum, 1e-5));
+    o.rain *= norm;
+    o.at = float4(o.at.xyz * norm, z);
+    o.flash *= norm;
+    return o;
+}
+
+OneRained FallAtPixelWide(float2 pos, float z, bool struck)
+{
+    float2 grid = pos / oneRain.z - 0.5, part = frac(grid);
+    int2 base = int2(floor(grid)), most = int2(oneRain.xy) - 1;
+    float4 k4 = float4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
+    float4 ends;
+    [unroll] for (int n = 0; n < 4; n++)
+        ends[n] = OneFallAt.Load(int3(clamp(base + int2(n & 1, n >> 1), 0, most), 0)).w;
+    float e = 1.0 / max(z, 1e-3), across = dot(k4, 1.0 / max(ends, 1e-3));
+    OneRained o = (OneRained)0;
+    [branch] if (abs(across - e) <= 0.03 * max(e, across) || OneLeast(ends) > 1e6 && z > 1e6)
+    {
+        float2 uv = pos / oneRain.z / oneRain.xy;
+        o.rain = OneFall.SampleLevel(Smooth, uv, 0);
+        o.at = OneFallAt.SampleLevel(Smooth, uv, 0);
+        if (struck) o.flash = OneFallLit.SampleLevel(Smooth, uv, 0);
+        return o;
+    }
+
+    // At a break: the cells of the four, and then of the twelve round them, that end at the same thing.
+    float sum = 0.0;
+    [unroll] for (int m = 0; m < 4; m++)
+    {
+        float w = k4[m] * FallMatch(z, ends[m]);
+        int3 p = int3(clamp(base + int2(m & 1, m >> 1), 0, most), 0);
+        o.rain += OneFall.Load(p) * w;
+        o.at += OneFallAt.Load(p) * w;
+        if (struck) o.flash += OneFallLit.Load(p) * w;
+        sum += w;
+    }
+    int3 like = int3(clamp(base, 0, most), 0);
+    [branch] if (sum <= 1e-5)
+    {
+        // (And if none does, the one whose end is the least past it, which has all the rain before it and is cut to it as the rest is: one that ends short of it has too little, and left a bright spot.)
+        float worst = 1e9;
+        [loop] for (int j = 0; j < 16; j++)
+        {
+            int2 d = int2(j & 3, j >> 2) - 1;
+            int3 p = int3(clamp(base + d, 0, most), 0);
+            float4 a = OneFallAt.Load(p);
+            float w = FallMatch(z, a.w) / (1.0 + dot(part - d, part - d)), off = a.w >= z ? a.w / z : 8.0 * z / max(a.w, 0.1);
+            [flatten] if (off < worst) { worst = off; like = p; }
+            o.rain += OneFall.Load(p) * w;
+            o.at += a * w;
+            if (struck) o.flash += OneFallLit.Load(p) * w;
+            sum += w;
+        }
+    }
+    [branch] if (sum <= 1e-5)
+    {
+        o.rain = OneFall.Load(like);
+        o.at = OneFallAt.Load(like);
+        o.flash = struck ? OneFallLit.Load(like) : 0.0;
+        return o;
+    }
+    o.rain /= sum;
+    o.at /= sum;
+    o.flash /= sum;
+    return o;
+}
+#endif
 // Regular surfaces use hardware interpolation. At a break, use only walks
 // reaching this surface. If a branch falls between all four walks, retain
 // their moments for the per-pixel truncation below.
 OneRained FallAtPixel(float2 pos, float z, bool struck)
 {
+#ifdef RAIN_WIDE
+    [branch] if (oneRain.w > 0.5)
+        return FallAtPixelWide(pos, z, struck);
+#endif
     float2 grid = pos / oneRain.z;
     float2 uv = grid / oneRain.xy;
     float4 ends = OneFallAt.GatherAlpha(Smooth, uv);
