@@ -90,7 +90,7 @@ namespace WeatherSurfaces
                 Shared(Shares, to, dt / SwitchSeconds);
             }
 
-            float side = RainSides.Shift(RainSides.Under, SoundGuard.Together);
+            float side = RainNear.Sides(RainSides.Shift(RainSides.Under, SoundGuard.Together), SoundGuard.Together);
             for (int i = 0; i < Insides.Length; i++)
             {
                 Loop one = Insides[i];
@@ -105,6 +105,7 @@ namespace WeatherSurfaces
                 if (one.Place < 0 && plays >= 0)
                     one.Begins = Insides[plays].Place;
                 one.Side = side;
+                one.Cutoff = RainNear.Cutoff;
                 // (One that is chosen and has yet to come in is given a breath of a gain, so that it gets its voice.)
                 one.Update(audio, now, i == to && gain > 0f ? Math.Max(loud, 0.00002f) : loud, dt, false, true, sounding && i == to);
             }
