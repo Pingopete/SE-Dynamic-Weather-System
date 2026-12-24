@@ -247,6 +247,7 @@ namespace WeatherSurfaces
                     for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
                         Put(air, clock, ref cells[n]);
                 });
+                StormGrowth.Rides(this, air, into, previous, start, kind);
                 into.Of(kind).Fill(cells, count, Radius, Spacing[kind] * (kind == 1 ? 1.5f : 1.25f));
                 into.Asks?.Invoke(cells, count);
                 // (The large ones are done first: the rest ask how strong the large ones near them are.)
