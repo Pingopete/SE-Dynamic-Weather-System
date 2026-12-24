@@ -156,6 +156,7 @@ namespace WeatherSurfaces
 
         private static bool Whole(Device device, Vector3D foot, Vector3D middle, Func<double, double, double> ground)
         {
+            WeatherState.Snow3DOwn = 0f;        // (every height here is held against what fell)
             _device = device;
             _c = device.ImmediateContext;
             _middle = middle;

@@ -75,6 +75,7 @@ namespace WeatherSurfaces
 
         private static void Blocks(bool hardware)
         {
+            WeatherState.Snow3DOwn = 0f;        // (every height here is held against what fell)
             _at = SnowDeepCheck.Frame(new Vector3(0f, 0f, 1.7f), 20f, 25f, 1920, 1080);
             using (_device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             {

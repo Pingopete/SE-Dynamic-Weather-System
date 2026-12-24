@@ -43,6 +43,11 @@ namespace WeatherSurfaces
             new Stand { Name = "ship", Eye = new Vector3(-1.6f, 2.6f, 1.7f), At = new Vector3(-7.2f, 8.8f, 0.1f), Lens = 75f },
             new Stand { Name = "crate", Eye = new Vector3(-0.6f, 1.6f, 1.5f), At = new Vector3(-3.6f, 5.4f, 0.1f), Lens = 60f },
             new Stand { Name = "end", Eye = new Vector3(-20f, 42f, 3.0f), At = new Vector3(-10f, 82f, 0f), Lens = 70f },
+            // (The line where the planet's own snow begins, $env:WS_SNOW_OWN: from eye height, along it, from 10 m and 30 m off, and from above over 40 m of it.)
+            new Stand { Name = "own-along", Eye = new Vector3(-14f, 2.0f, 1.7f), At = new Vector3(6f, 6.5f, 0f), Lens = 70f },
+            new Stand { Name = "own-10", Eye = new Vector3(8f, -5f, 1.7f), At = new Vector3(12f, 6f, 0f), Lens = 70f },
+            new Stand { Name = "own-30", Eye = new Vector3(14f, -25f, 1.7f), At = new Vector3(12f, 6f, 0f), Lens = 50f },
+            new Stand { Name = "own-above", Eye = new Vector3(14f, -14f, 24f), At = new Vector3(14f, 6f, 0f), Lens = 80f },
             new Stand { Name = "far", Eye = new Vector3(10f, -45f, 14f), At = new Vector3(-6f, 40f, 0f), Lens = 65f },
         };
 

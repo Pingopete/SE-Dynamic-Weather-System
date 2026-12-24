@@ -348,6 +348,13 @@ float Shut(float3 p, float3 n)
 }
 
 struct Surfaces { float4 place : SV_Target0, fine : SV_Target1, look : SV_Target2, rest : SV_Target3; };
+// How much of the made-up ground is the planet's own snow, while that is asked for (d_up.w): beyond a winding line and in a strip three metres wide, by corners a metre apart, as the game's ground has it.
+float OwnCorner(float2 q) { return d_up.w > 0.5 && (q.y > 5.0 + 1.5 * sin(q.x / 7.0) + sin(q.x / 2.3) || abs(q.y + 12.0) < 1.5) ? 1.0 : 0.0; }
+float OwnThere(float2 p)
+{
+    float2 i = floor(p), f = p - i;
+    return lerp(lerp(OwnCorner(i), OwnCorner(i + float2(1, 0)), f.x), lerp(OwnCorner(i + float2(0, 1)), OwnCorner(i + 1.0), f.x), f.y);
+}
 Surfaces PSGround(Drawn i)
 {
     Surfaces o;
@@ -359,7 +366,7 @@ Surfaces PSGround(Drawn i)
     if (d_size.z > 0.5)
         n = normalize(lerp(n, SnowWay(i.p.xy, far, dx, dy), smoothstep(d_end.x * 0.8, d_end.x, far)));
     o.fine = float4(World(n), 3.0);
-    o.look = float4(SoilColour.Sample(Round, i.p.xy / 2.0).rgb, 0.0);
+    o.look = float4(lerp(SoilColour.Sample(Round, i.p.xy / 2.0).rgb, d_look.rgb, OwnThere(i.p.xy)), 0.0);
     o.rest = float4(0.16, max(1.0 - 0.95 * Shut(i.p, normalize(i.n)), 0.12), 0.0, 0.0);
     return o;
 }

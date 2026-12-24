@@ -34,6 +34,7 @@ namespace WeatherSurfaces
             {
                 if (one == "rule") Rule();
                 if (one == "card") Card(hardware);
+                if (one == "own") Own(hardware);
                 if (one == "blocks") Blocks(hardware);
                 if (one == "days") WeatherMap.SnowDays(more, say, Expect);
             }
@@ -127,6 +128,7 @@ namespace WeatherSurfaces
 
         private static void Card(bool hardware)
         {
+            WeatherState.Snow3DOwn = 0f;        // (every height here is held against what fell; the planet's own snow: Own)
             SnowFrame frame = SnowDeepCheck.Frame(new Vector3(0f, 0f, 1.7f), 20f, 25f, 1920, 1080);
             using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             {
@@ -229,6 +231,101 @@ namespace WeatherSurfaces
                 Expect("and the snow lies where it lay", off.Count > 30 && off[off.Count / 2] < 0.015f && off[off.Count * 9 / 10] < 0.05f, off.Count + " places: " + F(100f * off[off.Count / 2]) + " % other in the middle, one in ten over " + F(100f * off[off.Count * 9 / 10]) + " % (cells of 25 cm, turned)");
                 if (hardware)
                     Anew(device, c, next);
+                Expect("the card is well", device.DeviceRemovedReason.Success);
+                SnowDeepLies.Release();
+                SnowDeepStubs.LetGo();
+            }
+        }
+
+        // The layer on the planet's own snow, which the made-up ground has north of a dead straight line: how deep, how what falls adds to it, and what its border is like.
+        private static void Own(bool hardware)
+        {
+            const float Line = 30f;
+            SnowFrame frame = SnowDeepCheck.Frame(new Vector3(0f, Line, 1.7f), 20f, 25f, 1920, 1080);
+            using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
+            {
+                DeviceContext c = device.ImmediateContext;
+                SnowDeepLies.MadeUp = true;
+                SnowDeepLies.Release();
+                SnowDeepStubs.Fill(device, c, frame, "gdp");
+                float low = (float)(frame.Origin - frame.Middle).Length() - 500f;
+                int told = 0;
+                float[][] Lie(float own, float fallen, float cover)
+                {
+                    WeatherState.Snow3DOwn = own;
+                    var table = new GroundRecord.DeepTable { Frame = frame, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = low, Changed = ++told, Lies = new Vector4[41 * 41 * 16] };
+                    for (int n = 0; n < table.Lies.Length; n++) table.Lies[n] = new Vector4(fallen, cover, 0.9f, fallen);
+                    SnowDeepLies.TestHand(table);
+                    for (int n = 0; n < 40; n++) { frame.Number++; SnowDeepLies.Step(device, c, frame); }
+                    return Read(device, c, SnowDeepLies.View);
+                }
+
+                float Of(float[][] map, int k, float x, float y, int what = 0)
+                {
+                    float t = SnowDeepStubs.LiesCell(k);
+                    return map[k][(((int)Math.Floor(x / t) & 255) + ((int)Math.Floor(y / t) & 255) * 256) * 2 + what];
+                }
+
+                float[][] none = Lie(0f, 0f, 0f), thin = Lie(6f, 0f, 0f), bare = Lie(25f, 0f, 0f), fell = Lie(25f, 0.1f, 1f), alone = Lie(0f, 0.1f, 1f), deep = Lie(60f, 0f, 0f);
+                Expect("the map is whole", SnowDeepLies.Ready);
+                double most = 0.0, sum = 0.0, thinSum = 0.0, thinOut = 0.0, farOut = 0.0, adds = 0.0, within = 0.0, old = 0.0; int many = 0, places = 0;
+                for (float y = Line - 24f; y < Line + 24f; y += 0.25f)
+                    for (float x = -26f; x < 26f; x += 0.25f)
+                    {
+                        most = Math.Max(most, Of(none, 0, x, y));
+                        if (y < Line - 0.5f) thinOut = Math.Max(thinOut, Of(thin, 0, x, y));
+                        if (y < Line - 5f) farOut = Math.Max(farOut, Of(bare, 0, x, y));
+                        // (Only where the ground is even enough: there what fell lies whole.)
+                        if (Of(alone, 0, x, y) < 0.05f) continue;
+                        places++;
+                        adds = Math.Max(adds, Math.Abs(Of(fell, 0, x, y) - Of(bare, 0, x, y) - Of(alone, 0, x, y)));
+                        if (y < Line + 5f) continue;
+                        many++; sum += Of(bare, 0, x, y); thinSum += Of(thin, 0, x, y); old += Of(bare, 0, x, y, 1); within += Of(fell, 0, x, y, 1);
+                    }
+
+                Expect("at 0 there is none", most == 0.0);
+                Expect("at 6 with nothing fallen it is as it was", Math.Abs(thinSum / many - 0.06) < 0.012 && thinOut == 0.0, F(100 * thinSum / many) + " cm on the mean");
+                Expect("at 25 it is 25, and none well outside", many > 1000 && Math.Abs(sum / many - 0.25) < 0.05 && farOut == 0.0, F(100 * sum / many) + " cm on the mean of " + many + " places, " + F(100 * farOut) + " five metres outside");
+                Expect("what falls adds to it everywhere", adds < 0.002, F(100 * adds, "0.00") + " cm off at the most, of " + places + " places");
+                Expect("old snow under, new on top", Math.Abs(old / many - 0.3) < 0.01 && Math.Abs(within / many - 0.9) < 0.01, "freshness " + F(old / many, "0.00") + ", with 10 cm of new " + F(within / many, "0.00"));
+                Expect("deeper by the slider", Of(deep, 0, 3f, Line + 12f) > 2.2f * Of(bare, 0, 3f, Line + 12f));
+                foreach (KeyValuePair<string, float[][]> one in new[] { new KeyValuePair<string, float[][]>("25 cm", bare), new KeyValuePair<string, float[][]>("60 cm", deep) })
+                {
+                    float whole = one.Key == "25 cm" ? 0.25f : 0.6f;
+                    var foot = new List<float>(); var way = new List<float>(); var steep = new List<double>();
+                    for (float x = -26f; x < 26f; x += 0.25f)
+                    {
+                        float a = float.NaN, b = float.NaN;
+                        for (float y = Line - 6f; y < Line + 8f; y += 0.25f)
+                        {
+                            float v = Of(one.Value, 0, x, y);
+                            if (float.IsNaN(a) && v > 0.1f * whole) a = y;
+                            if (float.IsNaN(b) && v > 0.75f * whole) b = y;
+                            if (Of(alone, 0, x, y) < 0.08f) continue;
+                            steep.Add(Math.Atan(Math.Sqrt(Math.Pow(Of(one.Value, 0, x + 0.25f, y) - v, 2) + Math.Pow(Of(one.Value, 0, x, y + 0.25f) - v, 2)) / 0.25) * 180.0 / Math.PI);
+                        }
+
+                        if (float.IsNaN(a) || float.IsNaN(b)) continue;
+                        foot.Add(a - Line); way.Add(b - a);
+                    }
+
+                    way.Sort(); foot.Sort(); steep.Sort();
+                    Expect("its border, " + one.Key, steep[steep.Count - 1] < 45.0 && steep[steep.Count * 999 / 1000] < 40.0 && foot[foot.Count - 1] - foot[0] > 1.2f && way[way.Count * 9 / 10] > 1.6f * way[way.Count / 10],
+                        "steepest " + F(steep[steep.Count - 1]) + " degrees, one in a thousand over " + F(steep[steep.Count * 999 / 1000]) + "; begins " + F(foot[0]) + " to " + F(foot[foot.Count - 1]) + " m from the straight line; rises over "
+                        + F(way[way.Count / 10]) + " to " + F(way[way.Count * 9 / 10]) + " m (one in ten less, one in ten more)");
+                }
+
+                // The coarser cells have the same border: no jump where the one goes over into the other.
+                double off = 0.0; int looked = 0;
+                for (float y = Line - 6f; y < Line + 8f; y += 1f)
+                    for (float x = -26f; x < 26f; x += 1f)
+                    {
+                        float mean = 0f;
+                        for (int n = 0; n < 16; n++) mean += Of(bare, 0, x + 0.25f * (n & 3), y + 0.25f * (n >> 2)) / 16f;
+                        off += Math.Abs(mean - Of(bare, 1, x, y)); looked++;
+                    }
+
+                Expect("the next coarser cells say the same", off / looked < 0.012, F(100 * off / looked, "0.00") + " cm off on the mean");
                 Expect("the card is well", device.DeviceRemovedReason.Success);
                 SnowDeepLies.Release();
                 SnowDeepStubs.LetGo();

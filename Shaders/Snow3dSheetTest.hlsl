@@ -12,7 +12,7 @@ RWTexture2D<float2> GiveDrift : register(u2);
 {
     int2 cell = part.xy + (int2)id.xy;
     float2 p = ((float2)cell + 0.5) * (0.05 * exp2((float)part.z)) + asfloat(span_.xy);
-    GiveTwo[int3(cell & 511, part.z)] = float2(length(p - float2(3.0, 24.0)) < 1.5 ? 0.0 : 1.0, 0.0);       // (a piece nobody knows, to see the snow run out round it)
+    GiveTwo[int3(cell & 511, part.z)] = float2(length(p - float2(3.0, 24.0)) < 1.5 ? 0.0 : 1.0, OwnThere(p));       // (a piece nobody knows, to see the snow run out round it)
 }
 float Roofed(float4 drift) { return lerp(smoothstep(0.02, 0.75, drift.z), 1.0, saturate(drift.x * 5.0)); }
 [numthreads(8, 8, 1)] void CSGiveLies(uint3 id : SV_DispatchThreadID)

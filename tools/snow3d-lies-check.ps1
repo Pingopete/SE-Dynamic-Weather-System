@@ -1,5 +1,5 @@
 # 3D snow, the depth outside the game (SnowDeepLiesCheck.cs; GroundRecord.Deep.cs, SnowDeepLies.cs). Run after building.
-#   -What rule   one place under made-up weather (a second);   card   the map, over made-up ground (ten seconds);   days   the real weather over the EarthLike planet for -Days, and what comes to lie where (some minutes)
+#   -What rule   one place under made-up weather (a second);   own   the layer on the planet's own snow, its border;   card   the map, over made-up ground (ten seconds);   days   the real weather over the EarthLike planet for -Days, and what comes to lie where (some minutes)
 # -Hardware only through docs-research/tools/night/card.ps1.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
