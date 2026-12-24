@@ -10,6 +10,7 @@
 # With $env:WS_SNOW_REAL=1: WS_SNOW_WEATHER (1 calm fall; 2 then an hour at 12 m/s and a calm day; 3 new snow on that; 4 a thaw and a day of frost in its place; 5 half a day at 17 m/s), WS_SNOW_RELIEF (the dial). The open surface: views open, open10, open60.
 # The walls of prints: views print15, print30, print60 (from so far, in decimetres). $env:WS_DEEP_EYE (metres the eye is taken to be too high), WS_DEEP_NEAR (1: no pixel put on the heights, 2: all near by),
 # WS_DEEP_GAMECORNERS=1 (corners darkened by the depth alone, about as the game does it over the sheet).
+# $env:WS_DEEP_BLOCKS=1, WS_SNOW_REAL=1: four blocks of the game in the snow (view blocks). With them WS_DEEP_GONE=1: two of them taken away, and then 5 and 80 mm of new snow; WS_DEEP_BARE=0: the painted snow stays where the 3D snow is cleared, as it was.
 # -Hardware only through docs-research/tools/night/card.ps1.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

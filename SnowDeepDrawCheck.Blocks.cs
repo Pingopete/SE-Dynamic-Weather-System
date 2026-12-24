@@ -55,7 +55,7 @@ namespace WeatherSurfaces
         }
 
         // Their faces, two rows a corner (east, north, up; Shaders\Snow3dSheetTest.hlsl); and boxes in the place of the wall and the ship, which throw their shadows.
-        private static Vector4[] BlockModels(Func<float, float, float> ground)
+        private static Vector4[] BlockModels(Func<float, float, float> ground, params int[] without)
         {
             if (!SnowDeepPrintsCheck.GameFiles())
                 throw new InvalidOperationException("the game's own models are not to be had");
@@ -74,6 +74,8 @@ namespace WeatherSurfaces
             int box = 0;
             for (int n = 0; n < 4; n++)
             {
+                if (Array.IndexOf(without, n) >= 0)
+                    continue;
                 Vector3 right = RightOf(n), back = Vector3.Cross(right, Vector3.Backward), middle = new Vector3(BlocksAt[n], ground(BlocksAt[n].X, BlocksAt[n].Y) + 1.3f);
                 Vector3 At(Vector3 v) => middle + right * v.X + back * v.Z + Vector3.Backward * v.Y;
                 void Solid(Vector3 low, Vector3 high)
