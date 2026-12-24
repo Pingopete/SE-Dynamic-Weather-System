@@ -8,6 +8,44 @@ namespace WeatherSurfaces
     // tools\snow-face-check.ps1 -What record: one cell of the ground record led through made-up weather, by the very rules of the pass (DeepCell, WorkCell). No card, no game.
     internal static partial class GroundRecord
     {
+        // `towards`: degrees, 0 north, 90 east; `step`: seconds of the planet's between passes.
+        private static void Go(Depths deep, float hours, float wind, float towards, float snow, float rain, float warmth, float step = 600f, bool own = false)
+        {
+            float a = MathHelper.ToRadians(towards);
+            var blows = new Vector2(wind * (float)Math.Sin(a), wind * (float)Math.Cos(a));
+            var here = new Weather { Rain = rain, Snow = snow, Warmth = warmth };
+            var by = new Paces { Planet = step, Player = 4f, BuildRain = 600f, BuildSnow = 600f, BuildDust = 600f };
+            for (int n = (int)Math.Round(hours * 3600f / step); n > 0; n--)
+            {
+                float laid = DeepCell(deep, 0, here, 0f, 1f, 0f, 0f, default, 0f, false, by);
+                WorkCell(deep, 0, here, 0f, laid, blows, warmth, own, by);
+            }
+        }
+
+        /// <summary>What a made-up weather leaves, for the pictures ($env:WS_SNOW_WEATHER): xy = Work, z = Thaw, w = how fresh. 1 calm fall; 2 then an hour at 12 m/s and a calm day; 3 new snow on that; 4 a thaw and a day of frost in its place; 5 half a day at 17 m/s.</summary>
+        internal static Vector4 Weathered(int which, float towards)
+        {
+            var deep = new Depths(1);
+            Go(deep, 12f, 2.5f, towards, 0.35f, 0f, -6f);
+            if (which == 5)
+                Go(deep, 12f, 17f, towards, 0f, 0f, -10f);
+            else if (which >= 2)
+            {
+                Go(deep, 1f, 12f, towards, 0f, 0f, -6f);
+                Go(deep, 24f, 2f, towards, 0f, 0f, -6f);
+            }
+
+            if (which == 3)
+                Go(deep, 4f, 2f, towards, 0.5f, 0f, -6f);
+            if (which == 4)
+            {
+                Go(deep, 10f, 3f, towards, 0f, 0f, 3f);
+                Go(deep, 24f, 4f, towards, 0f, 0f, -8f);
+            }
+
+            return new Vector4(deep.WorkE[0], deep.WorkN[0], deep.Thaw[0], Fresh(deep.Pack[0]));
+        }
+
         internal static bool CheckWorked(Action<string> say)
         {
             CultureInfo c = CultureInfo.InvariantCulture;
@@ -16,20 +54,6 @@ namespace WeatherSurfaces
             {
                 say((holds ? "  ok      " : "  FAULT   ") + what);
                 right &= holds;
-            }
-
-            // `towards`: degrees, 0 north, 90 east; `step`: seconds of the planet's between passes.
-            void Go(Depths deep, float hours, float wind, float towards, float snow, float rain, float warmth, float step = 600f, bool own = false)
-            {
-                float a = MathHelper.ToRadians(towards);
-                var blows = new Vector2(wind * (float)Math.Sin(a), wind * (float)Math.Cos(a));
-                var here = new Weather { Rain = rain, Snow = snow, Warmth = warmth };
-                var by = new Paces { Planet = step, Player = 4f, BuildRain = 600f, BuildSnow = 600f, BuildDust = 600f };
-                for (int n = (int)Math.Round(hours * 3600f / step); n > 0; n--)
-                {
-                    float laid = DeepCell(deep, 0, here, 0f, 1f, 0f, 0f, default, 0f, false, by);
-                    WorkCell(deep, 0, here, 0f, laid, blows, warmth, own, by);
-                }
             }
 
             Depths Lying(float metres, float pack = 180f) { var deep = new Depths(1); deep.Water[0] = deep.High[0] = metres * pack; deep.Pack[0] = pack; return deep; }

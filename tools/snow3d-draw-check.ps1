@@ -6,6 +6,7 @@
 #   -What change     the frame of measure laid anew under a camera that stands still: how much the picture changes.
 # Views: eye, prints, rims, wall, ship, crate, end, far. Skies: morning, noon, low-sun-ahead, low-sun-behind, evening, dusk, overcast, moonlight, lamp and the others of OverlayCheck.Snow.cs.
 # $env:WS_DEEP_WIND (0 to 1), WS_DEEP_WAY (degrees, where to), WS_DEEP_THROUGH (light through snow), WS_DEEP_FAR (the distance dial), WS_DEEP_FADE (how far the sheet has come up).
+# With $env:WS_SNOW_REAL=1: WS_SNOW_WEATHER (1 calm fall; 2 then an hour at 12 m/s and a calm day; 3 new snow on that; 4 a thaw and a day of frost in its place; 5 half a day at 17 m/s), WS_SNOW_RELIEF (the dial). The open surface: views open, open10, open60.
 # -Hardware only through docs-research/tools/night/card.ps1.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
