@@ -61,6 +61,12 @@ namespace WeatherSurfaces
                         return;
                     }
 
+                    if (what == "near")
+                    {
+                        Near();
+                        return;
+                    }
+
                     if (what == "sizes")
                     {
                         Sizes();
@@ -283,6 +289,8 @@ namespace WeatherSurfaces
         {
             Say("Which maps are worked out for the glass near by (X, Y, Z: the axis; 1 the near one to 3 the far one):");
             var none = new bool[9];
+            float blend = WeatherState.RainDropBlend;
+            WeatherState.RainDropBlend = 0.1f;      // (with a short way over from one set to the next, as it was before that could be set)
             Judge(Ask(new Scene.GlassItem[0], Vector3.Zero, none) == "none", "no glass: none");
             Judge(Ask(new[] { Pane(new Vector3(40f, 0f, 0f), Vector3.Right) }, Vector3.Zero, none) == "none", "a window forty metres off: none");
             Judge(Ask(new[] { Pane(new Vector3(16f, 16f, 0f), Vector3.Right, 0.5f) }, Vector3.Zero, none) == "none", "a diagonal pane outside the rain and warm-up sphere: none");
@@ -295,6 +303,12 @@ namespace WeatherSurfaces
             Judge(slant == "X1, Y1", "one that slants half way between two axes: " + slant);
             string other = Ask(new[] { Pane(new Vector3(0f, 0f, 0f), Vector3.Right, 0.6f) }, Vector3.Zero, none, Matrix.CreateRotationY((float)Math.PI / 2f) * Matrix.CreateTranslation(0f, 0f, 0.5f));
             Judge(other == "Z1", "a pane on another grid that stands turned by a quarter: " + other + ", in the axes of the grid the maps belong to");
+
+            // With a long way over the next set is read, and so worked out, for glass that much nearer.
+            WeatherState.RainDropBlend = 0.6f;
+            string close = Ask(new[] { Pane(new Vector3(0.5f, 0f, 0f), Vector3.Left, 0.1f) }, Vector3.Zero, none), nears = Ask(new[] { Pane(new Vector3(1.2f, 0f, 0f), Vector3.Left, 0.1f) }, Vector3.Zero, none);
+            Judge(close == "X1" && nears == "X1, X2", "with drops that change size over most of the way: a small pane at half a metre " + close + ", at 1.2 m " + nears);
+            WeatherState.RainDropBlend = blend;
 
             // At the edge of reach it is not taken up and left off by turns.
             var items = new[] { Pane(new Vector3(0f, 0f, 0f), Vector3.Right, 0f) };
