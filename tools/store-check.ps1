@@ -31,7 +31,7 @@
 # Nothing is read from or written to the player's own saves or the plugin's own folder: the game's folders are moved to the
 # scratch folder first, and that is confirmed before anything else is run.
 #
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\store-check.ps1 [-Keep] [-Only TheNewWeather]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\store-check.ps1 [-Keep] [-Only TheNewWeather]     (WS_STORE_MINUTES=30: where the PC is held slow. It gives up after seven otherwise)
 # The last line is STORE CHECK PASSED or STORE CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -108,7 +108,8 @@ public static class WsStoreCheck
             Console.Out.Flush();
         }, 64 << 20);
         thread.Start();
-        if (!thread.Join(420000)) { Console.WriteLine("  FAULT  the check hangs: given up after seven minutes"); Console.WriteLine("STORE CHECK FAILED"); Console.Out.Flush(); }
+        int minutes; if (!int.TryParse(Environment.GetEnvironmentVariable("WS_STORE_MINUTES"), out minutes)) minutes = 7;
+        if (!thread.Join(60000 * minutes)) { Console.WriteLine("  FAULT  the check hangs: given up after " + minutes + " minutes"); Console.WriteLine("STORE CHECK FAILED"); Console.Out.Flush(); }
         // (Not by returning: the game's own threads, if any were started, would keep the process.)
         Environment.Exit(answer);
         return answer;
