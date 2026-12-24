@@ -57,7 +57,6 @@ namespace WeatherSurfaces
             // (What is on its way up, and what is still raised, goes along with the wind that carries the clouds.)
             if (Steps % 5 == 0) { Along(Loaded); Along(LoadedRise); }
             if (Steps % 5 == 2) Along(Raised);
-            RunsOut();
             Rims();
             bool keep = SinceKept >= Hold;
             Array.Clear(CShow, 0, CN); Array.Clear(CLift, 0, CN); Array.Clear(CRain, 0, CN); Array.Clear(CHeat, 0, CN);
@@ -75,30 +74,6 @@ namespace WeatherSurfaces
         /// <summary>Of the steady rain that is told, what only comes of air blown up a slope.</summary>
         public readonly float[] Slopes = new float[N];
         private bool _begins;           // these begin at what the air gives at the moment (after a state of the older weather was taken up, which has none of them)
-
-        // The cold air that has come down under a storm runs out over the ground, the faster the colder it is, and gets thinner as it does: its edge moves on, and grows weak, and does not stand lifting the air at one place beside
-        // the storm for as long as the storm lives. What one place loses the next one gets. (PoolRuns: how fast, m2/s for each K. Held to what one step of the map can carry.)
-        private void RunsOut()
-        {
-            if (AirRules.PoolRuns <= 0f) return;
-            const float most = 0.2f;
-            float by = 0.5f * AirRules.PoolRuns * Dt / (Step * R * Step * R);
-            Bands(cy =>
-            {
-                for (int y = cy * 4; y < cy * 4 + 4; y++)
-                {
-                    int row = y * W, up = Math.Max(y - 1, 0) * W, down = Math.Min(y + 1, H - 1) * W;
-                    float cos = Math.Max(Cos[y], 0.05f), side = by / (cos * cos), over = 0.5f * (Cos[Math.Max(y - 1, 0)] + Cos[y]) / cos, under = 0.5f * (Cos[Math.Min(y + 1, H - 1)] + Cos[y]) / cos;
-                    for (int x = 0; x < W; x++)
-                    {
-                        float c = Chill[x + row], e = Chill[((x + 1) & (W - 1)) + row], w = Chill[((x - 1) & (W - 1)) + row], n = Chill[x + up], s = Chill[x + down];
-                        _alongs[x + row] = c + e + w + n + s < 0.05f ? 0f
-                            : Math.Min(side * (c + e), most) * (e - c) + Math.Min(side * (c + w), most) * (w - c) + over * Math.Min(by * (c + n), most) * (n - c) + under * Math.Min(by * (c + s), most) * (s - c);
-                    }
-                }
-            });
-            Bands(cy => { for (int i = cy * 4 * W, end = i + 4 * W; i < end; i++) if (_alongs[i] != 0f) { Chill[i] += _alongs[i]; ChillSince[i] += _alongs[i]; } });
-        }
 
         // Where the cold air under storms ends it pushes the warm air up: by how steeply it ends there, all of it at GustEdge.
         private void Rims()
