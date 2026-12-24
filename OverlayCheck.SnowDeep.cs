@@ -44,6 +44,10 @@ namespace WeatherSurfaces
             new Stand { Name = "crate", Eye = new Vector3(-0.6f, 1.6f, 1.5f), At = new Vector3(-3.6f, 5.4f, 0.1f), Lens = 60f },
             new Stand { Name = "end", Eye = new Vector3(-20f, 42f, 3.0f), At = new Vector3(-10f, 82f, 0f), Lens = 70f },
             new Stand { Name = "far", Eye = new Vector3(10f, -45f, 14f), At = new Vector3(-6f, 40f, 0f), Lens = 65f },
+            // (The surface by itself, away from all that stands there: from a man's eye, 10 m up, 60 m up.)
+            new Stand { Name = "open", Eye = new Vector3(24f, -42f, 1.7f), At = new Vector3(4f, -8f, 0f), Lens = 75f },
+            new Stand { Name = "open10", Eye = new Vector3(24f, -42f, 10f), At = new Vector3(4f, -14f, 0f), Lens = 75f },
+            new Stand { Name = "open60", Eye = new Vector3(24f, -42f, 60f), At = new Vector3(4f, 4f, 0f), Lens = 75f },
         };
 
         private static readonly Snowy[] DeepSkies =
