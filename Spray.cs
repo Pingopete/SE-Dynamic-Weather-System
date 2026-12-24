@@ -45,15 +45,15 @@ namespace WeatherSurfaces
         }
 
         private static Device _device;
-        private static ComputeShader _gusts, _from, _work, _near, _light, _tiles;
+        private static ComputeShader _gusts, _land, _from, _work, _near, _light, _tiles;
         private static VertexShader _corners;
         private static PixelShader _lay;
         private static Buffer _frame, _tileList, _workList, _orders, _ordersStart;
         private static UnorderedAccessView _tilesInto, _workInto, _ordersInto;
         private static ShaderResourceView _tilesView, _workView;
-        private static Texture2D _gustPicture, _fromPicture, _anyPicture, _givesPicture, _hidesPicture;
-        private static UnorderedAccessView _gustInto, _fromInto, _anyInto, _givesInto, _hidesInto;
-        private static ShaderResourceView _gustView, _fromView, _anyView, _givesView, _hidesView;
+        private static Texture2D _gustPicture, _landPicture, _passesPicture, _fromPicture, _anyPicture, _givesPicture, _hidesPicture;
+        private static UnorderedAccessView _gustInto, _landInto, _passesInto, _fromInto, _anyInto, _givesInto, _hidesInto;
+        private static ShaderResourceView _gustView, _landView, _passesView, _fromView, _anyView, _givesView, _hidesView;
         private static BlendState _over;
         private static int _wide, _tall;
         internal static int TestStop;       // for timing its parts: 1 to 3, it is left off after so many of them; -1: next to nothing is done, for the card to have ended what came before
@@ -67,7 +67,7 @@ namespace WeatherSurfaces
                 return Texts.TryGetValue(sky, out string text) ? text : Texts[sky] = RainDrops.TextOf(sky) + "\n" + ShaderText.Get("Spray.hlsl");
         }
 
-        private static readonly string[][] Entries = { new[] { "CSSprayGusts", "cs_5_0" }, new[] { "CSSprayFrom", "cs_5_0" }, new[] { "CSSprayWork", "cs_5_0" }, new[] { "CSSprayNear", "cs_5_0" }, new[] { "CSSprayLight", "cs_5_0" }, new[] { "CSSprayTiles", "cs_5_0" }, new[] { "VSSpray", "vs_5_0" }, new[] { "PSSpray", "ps_5_0" } };
+        private static readonly string[][] Entries = { new[] { "CSSprayGusts", "cs_5_0" }, new[] { "CSSprayFrom", "cs_5_0" }, new[] { "CSSprayWork", "cs_5_0" }, new[] { "CSSprayNear", "cs_5_0" }, new[] { "CSSprayLight", "cs_5_0" }, new[] { "CSSprayTiles", "cs_5_0" }, new[] { "VSSpray", "vs_5_0" }, new[] { "PSSpray", "ps_5_0" }, new[] { "CSSprayLand", "cs_5_0" } };
 
         /// <summary>Adds these shaders to the list of those to be built.</summary>
         internal static void Shaders(string sky, List<string[]> into)
@@ -94,6 +94,7 @@ namespace WeatherSurfaces
                 _light = new ComputeShader(device, built[4].Bytecode);
                 _tiles = new ComputeShader(device, built[5].Bytecode);
                 _corners = new VertexShader(device, built[6].Bytecode);
+                _land = new ComputeShader(device, built[8].Bytecode);
                 _lay = new PixelShader(device, built[7].Bytecode);
             }
             finally
@@ -112,7 +113,7 @@ namespace WeatherSurfaces
             return rain <= 0.001f || WeatherState.SplashHaze <= 0.001f ? 0f : Math.Min(WeatherState.SplashHaze, 10f) * (everywhere ? (float)Math.Pow(Math.Min(rain, 1f), Needs) : Math.Min(rain, 1f)) * wet * wet;
         }
 
-        // About 4.7 MB for a screen of 3840 by 2160, for as long as there is rain about.
+        // About 9 MB for a screen of 3840 by 2160, for as long as there is rain about.
         private static void Make(Device device, int wide, int tall)
         {
             ReleaseStorage();
@@ -120,6 +121,8 @@ namespace WeatherSurfaces
             _tall = tall;
             int w = (wide + Cell - 1) / Cell, h = (tall + Cell - 1) / Cell, tiles = (w + Tile - 1) / Tile * ((h + Tile - 1) / Tile);
             Picture(device, Gusts, Gusts, Format.R8_SNorm, "Spray.gusts", out _gustPicture, out _gustInto, out _gustView);
+            Picture(device, RainTops.Side, RainTops.Side, Format.R32G32_Float, "Spray.land", out _landPicture, out _landInto, out _landView, 2);
+            Picture(device, w, h, Format.R16G16B16A16_Float, "Spray.passes", out _passesPicture, out _passesInto, out _passesView);
             Picture(device, w, h, Format.R32_UInt, "Spray.from", out _fromPicture, out _fromInto, out _fromView);
             Picture(device, (w + Tile - 1) / Tile, (h + Tile - 1) / Tile, Format.R8_UNorm, "Spray.any", out _anyPicture, out _anyInto, out _anyView);
             Picture(device, w, h, Format.R11G11B10_Float, "Spray.gives", out _givesPicture, out _givesInto, out _givesView);
@@ -156,11 +159,11 @@ namespace WeatherSurfaces
             _over = new BlendState(device, blend);
         }
 
-        private static void Picture(Device device, int wide, int tall, Format kind, string name, out Texture2D picture, out UnorderedAccessView into, out ShaderResourceView view)
+        private static void Picture(Device device, int wide, int tall, Format kind, string name, out Texture2D picture, out UnorderedAccessView into, out ShaderResourceView view, int leaves = 1)
         {
             picture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
             {
-                Width = wide, Height = tall, ArraySize = 1, MipLevels = 1, Format = kind,
+                Width = wide, Height = tall, ArraySize = leaves, MipLevels = 1, Format = kind,
                 SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess | BindFlags.ShaderResource,
             }), name);
             into = new UnorderedAccessView(device, picture);
@@ -228,11 +231,19 @@ namespace WeatherSurfaces
                 context.Dispatch(Gusts / 8, Gusts / 8, 1);
             }
 
+            // The ground round the camera, and the layer on it.
+            card.SetUnorderedAccessView(0, _landInto);
+            card.SetShaderResource(80, _gustView);
+            card.Set(_land);
+            context.Dispatch(RainTops.Side / 8, RainTops.Side / 8, 2);
+
             card.SetUnorderedAccessView(0, _fromInto);
             card.SetUnorderedAccessView(1, _anyInto);
-            card.SetShaderResource(80, _gustView);
+            card.SetUnorderedAccessView(2, _passesInto);
+            card.SetShaderResource(81, _landView);
             card.Set(_from);
             context.Dispatch((w + Tile - 1) / Tile, (h + Tile - 1) / Tile, 1);
+            card.SetUnorderedAccessView(2, null);
             if (TestStop == 1)
                 return;
 
@@ -250,10 +261,13 @@ namespace WeatherSurfaces
             context.DispatchIndirect(_orders, 16);
             if (TestStop == 2)
                 return;
+            // (Both: a tile that is not worked on this time may still be drawn for the sake of the one beside it, and what an older frame had left of its light stood there as a pale square.)
+            context.ClearUnorderedAccessView(_givesInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 0f, 0f, 0f));
             context.ClearUnorderedAccessView(_hidesInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 0f, 0f, 0f));
             card.SetUnorderedAccessView(0, _givesInto);
             card.SetUnorderedAccessView(1, _hidesInto);
             card.SetShaderResource(79, _fromView);
+            card.SetShaderResource(81, _passesView);
             card.Set(_light);
             context.DispatchIndirect(_orders, 16);
             if (TestStop == 3)
@@ -289,6 +303,7 @@ namespace WeatherSurfaces
             ComputeShaderStage card = context.ComputeShader;
             card.SetUnorderedAccessView(0, null);
             card.SetUnorderedAccessView(1, null);
+            card.SetUnorderedAccessView(2, null);
             card.SetConstantBuffer(2, null);
             foreach (int slot in new[] { 78, 79, 80, 81, 82 })
                 card.SetShaderResource(slot, null);
@@ -350,7 +365,7 @@ namespace WeatherSurfaces
             if (_fromPicture == null)
                 return 0;
             long w = (_wide + Cell - 1) / Cell, h = (_tall + Cell - 1) / Cell;
-            return w * h * 9 + Gusts * Gusts + _anyPicture.Description.Width * _anyPicture.Description.Height + _tileList.Description.SizeInBytes * 2 + sizeof(Frame) + 2 * Orders;
+            return w * h * 17 + Gusts * Gusts + 2 * 8 * RainTops.Side * RainTops.Side + _anyPicture.Description.Width * _anyPicture.Description.Height + _tileList.Description.SizeInBytes * 2 + sizeof(Frame) + 2 * Orders;
         }
 
         private static long _idleSince;
@@ -377,6 +392,8 @@ namespace WeatherSurfaces
             Drop(ref _hidesView); Drop(ref _hidesInto); Drop(ref _hidesPicture);
             Drop(ref _givesView); Drop(ref _givesInto); Drop(ref _givesPicture);
             Drop(ref _gustView); Drop(ref _gustInto); Drop(ref _gustPicture);
+            Drop(ref _landView); Drop(ref _landInto); Drop(ref _landPicture);
+            Drop(ref _passesView); Drop(ref _passesInto); Drop(ref _passesPicture);
             Drop(ref _fromView); Drop(ref _fromInto); Drop(ref _fromPicture);
             _idleSince = 0;
         }
@@ -384,7 +401,7 @@ namespace WeatherSurfaces
         internal static void Release()
         {
             ReleaseStorage();
-            Drop(ref _lay); Drop(ref _corners); Drop(ref _tiles); Drop(ref _light); Drop(ref _near); Drop(ref _work); Drop(ref _from); Drop(ref _gusts);
+            Drop(ref _lay); Drop(ref _corners); Drop(ref _tiles); Drop(ref _light); Drop(ref _near); Drop(ref _work); Drop(ref _from); Drop(ref _land); Drop(ref _gusts);
             _device = null;
         }
 
@@ -413,6 +430,7 @@ namespace WeatherSurfaces
                 Faults.Trip(Faults.Spray);
                 if (!Spray.MadeFor(device))
                     Spray.Create(device, GustText);
+                FallShadow.Keep(FallShadow.Straight);       // (the ground straight down, which that over natural ground goes by)
                 bool moving = false;
                 for (int n = 0; state != null && n < state.Count && !moving; n++)
                     moving = state.Grids[n].Velocity.LengthSquared() > 4f;

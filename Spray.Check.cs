@@ -158,6 +158,7 @@ namespace WeatherSurfaces
                             case "still": SprayStill(device, context, use, stage); break;
                             case "ship": SprayShip(device, context, use, stage); break;
                             case "same": SpraySame(device, context, use, stage); break;
+                            case "field": SprayField(device, context, use, stage); break;
                             case "leaves": SprayLeaves(device, context, use, stage); break;
                         }
                 }
@@ -198,6 +199,99 @@ namespace WeatherSurfaces
                     }
                     SpraySay("  picture \"{0}\", rain {1}: {2:X16} ({3})", SprayViews[view - 1].Name, hard < 0f ? "by the map" : hard.ToString(CultureInfo.InvariantCulture), sum, haze);
                 }
+        }
+
+        // Over a field of high grass: it is a smooth veil over the ground, with no streak up from each blade, and there is as much of it seen along a line whichever way the camera is turned, whether the ground it lies on is in
+        // the picture or not. (Rain as hard everywhere, so without gusts: what differs from place to place is not the weather.)
+        private static void SprayField(Device device, DeviceContext context, Resolved use, SprayStage stage)
+        {
+            float grass = TestSprayGrass, down = TestSprayDown;
+            TestSprayGrass = 2.5f;
+            _sprayStood = new Vector3(float.NaN);
+            try
+            {
+                foreach (float high in new[] { 1f, 4f })
+                {
+                    WeatherState.SplashHazeHeight = high;
+                    float[] first = null;
+                    Constants firstData = default;
+                    foreach (float turned in new[] { 0f, 24f, 54f, -20f, -36f, -66f })      // (over the view's own 6 degrees down: 6, 30 and 60 down, 14, 30 and 60 up)
+                    {
+                        TestSprayDown = turned;
+                        SprayStand(device, context, stage, 7);
+                        SprayGo(device, context, use, stage, 1f);
+                        float[] hides = (float[])Spray.Told(device, context, out _, out int wide, out int tall, out _).Clone();
+                        var jumps = new List<float>();
+                        double all = 0.0;
+                        for (int y = 0; y < tall; y++)
+                            for (int x = 1; x < wide - 1; x++)
+                            {
+                                bool near = false;
+                                for (int k = -1; k <= 1; k++)
+                                {
+                                    SprayKind kind = SprayKindAt(stage, x + k, y);
+                                    float ahead = stage.Depths[(x + k) * 4 + 2 + (y * 4 + 2) * stage.Wide];
+                                    near |= kind != SprayKind.Ground && kind != SprayKind.Grass && kind != SprayKind.Sky || ahead > 0.125f;
+                                }
+                                if (near)
+                                    continue;       // (trees, and what stands within eight metres)
+                                int n = x + y * wide;
+                                jumps.Add(Math.Abs(hides[n] - 0.5f * (hides[n - 1] + hides[n + 1])));
+                                all += hides[n];
+                            }
+                        jumps.Sort();
+                        float worst = jumps.Count > 0 ? jumps[jumps.Count - 1 - jumps.Count / 1000] : 0f, mean = 0f;
+                        foreach (float one in jumps) mean += one;
+                        mean /= Math.Max(jumps.Count, 1);
+                        SprayJudge(worst < 0.02f && mean < 0.004f, "height {0}, looking {1:0} degrees down: from column to column it is off the mean of its neighbours by {2:0.0000} on the mean, and by less than {3:0.000} at 999 in 1000 of {4} places (it hides {5:0.000} on the mean)", high, 6f + turned, mean, worst, jumps.Count, all / Math.Max(jumps.Count, 1));
+
+                        // The same lines as in the first picture.
+                        if (first == null)
+                        {
+                            first = hides;
+                            firstData = stage.Data;
+                            continue;
+                        }
+
+                        double was = 0.0, now = 0.0;
+                        var differ = new List<float>();
+                        for (int y = 0; y < tall; y += 2)
+                            for (int x = 0; x < wide; x += 2)
+                            {
+                                Vector4 r = stage.Data.Right, u = stage.Data.Up, f = -stage.Data.Back;
+                                Vector3 way = new Vector3(r.X, r.Y, r.Z) * (((x * 4 + 2.5f) / stage.Wide * 2f - 1f) * stage.Want.Lens.X) + new Vector3(u.X, u.Y, u.Z) * ((1f - (y * 4 + 2.5f) / stage.Tall * 2f) * stage.Want.Lens.Y) + new Vector3(f.X, f.Y, f.Z);
+                                float z = -Vector3.Dot(way, new Vector3(firstData.Back.X, firstData.Back.Y, firstData.Back.Z));
+                                if (z <= 0.05f)
+                                    continue;
+                                float sx = Vector3.Dot(way, new Vector3(firstData.Right.X, firstData.Right.Y, firstData.Right.Z)) / z / stage.Want.Lens.X, sy = Vector3.Dot(way, new Vector3(firstData.Up.X, firstData.Up.Y, firstData.Up.Z)) / z / stage.Want.Lens.Y;
+                                float px = ((sx * 0.5f + 0.5f) * stage.Wide - 2.5f) / 4f, py = ((0.5f - 0.5f * sy) * stage.Tall - 2.5f) / 4f;
+                                int ix = (int)Math.Floor(px), iy = (int)Math.Floor(py);
+                                if (ix < 0 || iy < 0 || ix >= wide - 1 || iy >= tall - 1)
+                                    continue;
+                                float ahead = stage.Depths[x * 4 + 2 + (y * 4 + 2) * stage.Wide];
+                                SprayKind kind = SprayKindAt(stage, x, y);
+                                if (kind != SprayKind.Ground && kind != SprayKind.Grass && kind != SprayKind.Sky || ahead > 0.125f)
+                                    continue;
+                                px -= ix; py -= iy;
+                                float then = MathHelper.Lerp(MathHelper.Lerp(first[ix + iy * wide], first[ix + 1 + iy * wide], px), MathHelper.Lerp(first[ix + (iy + 1) * wide], first[ix + 1 + (iy + 1) * wide], px), py);
+                                differ.Add(Math.Abs(then - hides[x + y * wide]));
+                                was += then; now += hides[x + y * wide];
+                            }
+                        differ.Sort();
+                        if (differ.Count < 2000)
+                            SpraySay("         (it shares {0} places with the first picture)", differ.Count);
+                        else
+                            SprayJudge(differ[differ.Count * 99 / 100] < 0.03f && Math.Abs(now - was) < 0.02 * Math.Max(was, 1.0), "         and of {0} lines that are in the first picture as well it hides {1:0.000} on the mean, there {2:0.000}; 99 in 100 differ by less than {3:0.000}", differ.Count, now / differ.Count, was / differ.Count, differ[differ.Count * 99 / 100]);
+                    }
+                }
+            }
+            finally
+            {
+                TestSprayGrass = grass;
+                TestSprayDown = down;
+                WeatherState.SplashHazeHeight = 1f;
+                _sprayStood = new Vector3(float.NaN);
+            }
         }
 
         // At nought, without rain and in snow nothing is run and not one value of the picture is another.
