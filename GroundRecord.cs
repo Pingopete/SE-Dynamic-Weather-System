@@ -248,6 +248,8 @@ namespace WeatherSurfaces
             public Resolved Use;
             public bool NewCloud;           // the weather's cloud rains (off only for the checks that make up rain of their own, after Settle: GroundFalls.Pretend)
             public ByHand Hand;
+            public bool WindByHand;         // the wind near the camera is not the model's (set by hand, or the game's own weather's), but
+            public Vector3 HandWind;        // this, over the land, m/s, in the world
             public bool ByItself;           // how fast ground dries is left to the weather; or it is HandDries
             public float HandDries;         // the player's seconds for what is wet here to dry, as surfaces at the camera do
             public Paces Paces;
@@ -353,6 +355,8 @@ namespace WeatherSurfaces
                 LowRadius = frame.GroundKnown ? frame.LowGround : planet.MinRadius, MinRadius = planet.MinRadius, MaxRadius = planet.MaxRadius, Coming = WeatherState.GroundView == 5,
                 Hand = HandNow(frame), Near = NearMost,
             };
+            ask.WindByHand = !WeatherState.WindDirectionAuto || !WeatherState.WindSpeedAuto || !WeatherState.SkyModel || !WeatherState.SkyDrive || Faults.Model.Stopped;
+            ask.HandWind = ask.WindByHand ? WeatherState.WindDirection * WeatherState.WindSpeedLand : Vector3.Zero;
             if (ReferenceEquals(Planets.Under(frame), planet))
                 ask.Under = WeatherState.GroundHigh + planet.MinRadius - ask.LowRadius;
             Settle(ask);
@@ -958,7 +962,8 @@ namespace WeatherSurfaces
         // "lines." for each square), which are worked out again if they are missing; "owed", how much time had gone since the last pass;
         // "looks", what was known to be coming down (GroundRecord.Keep.cs), without which the first pass looks at all of the planet,
         // "powder" and "powder." for the loose snow on the planet and the squares, without which the snow starts settled; and "deep" and "deep.", how deep
-        // it lies, which are there only if the 3D snow has been on, and are told by the cover if not.
+        // it lies, which are there only if the 3D snow has been on, and are told by the cover if not; and "worked" and "worked.", what the weather has done to its
+        // surface (GroundRecord.Worked.cs), without which that is even.
 
         private const int PackMagic = 0x52475357;       // the letters WSGR
         private const int PackLayout = 1;               // goes up when a block changes its meaning or its form
@@ -1050,6 +1055,7 @@ namespace WeatherSurfaces
                         UnpackOwed(store, name, bytes);
                         UnpackLooks(store, name, bytes);
                         UnpackDeep(store, name, bytes);
+                        UnpackWorked(store, name, bytes);
                         if (name == "powder")
                             ReadPowder(bytes, store.LooseSnow);
                         found += UnpackBlock(name, bytes, fields);

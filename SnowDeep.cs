@@ -22,6 +22,7 @@ namespace WeatherSurfaces
         public static float Snow3DDepth = 1f;       // how deep it lies
         public static float Snow3DPrints = 1f;      // how deep feet, wheels and landing gear press it
         public static float Snow3DDrifts = 1f;      // how much wind and what stands about shape it
+        public static float Snow3DRelief = 1f;      // how high the shapes stand that the weather gives its surface (Shaders\SnowFace.hlsli)
         public static float Snow3DLight = 1f;       // how much light comes through its edges
         public static float Snow3DFar = 1f;         // how far off it has shape
     }
@@ -45,6 +46,7 @@ namespace WeatherSurfaces
         public int Wide, Tall;          // the game's picture, pixels
         public float Fade;              // how far the sheet has come up, 0 to 1
         public float Depth, Prints, Drifts, Light, Far;     // the owner's dials
+        public float Relief = 1f;       // and that of the shapes of its surface
 
         public Vector3 In(Vector3D world)
         {
@@ -322,6 +324,7 @@ namespace WeatherSurfaces
                 Number = ++_number, Camera = camera, View = view, Projection = projection, Sun = Planets.Now.Sun, Seconds = paused ? 0f : seconds,
                 Depth = MathHelper.Clamp(WeatherState.Snow3DDepth, 0f, 4f), Prints = MathHelper.Clamp(WeatherState.Snow3DPrints, 0f, 4f), Drifts = MathHelper.Clamp(WeatherState.Snow3DDrifts, 0f, 4f),
                 Light = MathHelper.Clamp(WeatherState.Snow3DLight, 0f, 4f), Far = MathHelper.Clamp(WeatherState.Snow3DFar, 0.1f, 4f),
+                Relief = MathHelper.Clamp(WeatherState.Snow3DRelief, 0f, 2f),
             };
             if (anew && planet != null)
             {
@@ -469,7 +472,7 @@ namespace WeatherSurfaces
             SnowDeepDraw.Step(device, context, frame);
         }
 
-        /// <summary>The numbers and every map there is, on one stage: b0, s0, s1, t0 to t5. (The finished heights, t6, are the drawing's: it binds them itself, since it also writes them.)</summary>
+        /// <summary>The numbers and every map there is, on one stage: b0, s0, s1, t0 to t5, t14 (what the weather has done to its surface). (The finished heights, t6, are the drawing's: it binds them itself, since it also writes them.)</summary>
         internal static void Bind(CommonShaderStage stage, SamplerState round, SamplerState clamped)
         {
             stage.SetConstantBuffer(0, _numbers);
@@ -481,6 +484,7 @@ namespace WeatherSurfaces
             stage.SetShaderResource(3, SnowDeepPrints.DriftView);
             stage.SetShaderResource(4, SnowDeepPrints.BinsView);
             stage.SetShaderResource(5, SnowDeepPrints.ListView);
+            stage.SetShaderResource(14, SnowDeepLies.FaceView);
         }
 
         internal static void Unbind(CommonShaderStage stage)

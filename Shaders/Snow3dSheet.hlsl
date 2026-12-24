@@ -9,15 +9,14 @@
 // The one spare row: s_spare[1].x = the finest slice of the heights that is filled in (a fraction while a finer one comes in), yz = SnowFrame.Shift: the shapes in the open and the crust go by places so shifted, and lie as they lay when the frame of measure is laid anew.
 #include "SnowDeep.hlsli"
 #include "SnowPressed.hlsli"
+#define FACE_DIAL s_spare[2].x
+#include "SnowFace.hlsli"
 cbuffer Part : register(b1) { int4 part; int4 span_; };    // xy = first cell, z = slice; span_.xy: how many cells
 StructuredBuffer<float4> Patches : register(t7);
 Texture2D<float> DepthAt : register(t8);
 Texture2D<float> ReachAt : register(t10);       // where the light reaches, as the game's shadow maps and the clouds have it
 Texture2D<float4> ShadeAt : register(t11);
 Texture2D<float4> SnowNormal : register(t12);   // (the game's own picture of snow, only read: its crust, too fine for the heights)
-
-// How much of a pattern so many metres across a square with cells of `t` can hold.
-float Holds(float across, float t) { return saturate(across / (t * 3.0) - 1.0); }
 
 // (A map's cells show as flat facets with edges between them once light falls low over the snow. A cubic through sixteen of them has none: four looks between texels.)
 float4 Even(float2 at, out float2 lo, out float2 hi)
@@ -45,29 +44,10 @@ float Snow(float2 p, float t)
     float2 drift = SnowDrift(p);      // (a cubic by itself)
     float deep = LiesEven(p);
     if (deep + drift.x < 0.0005) return 0.0;
-    float2 wind = dot(s_wind.xy, s_wind.xy) > 0.5 ? s_wind.xy : float2(1, 0), q = p + s_spare[1].yz, w = float2(dot(q, wind), dot(q, float2(-wind.y, wind.x)));
-    float blows = s_wind.z;
     // What fell, less where the wind has it away, and what it has carried up behind and before things (which knows by itself how much there is to carry).
     float lies = deep * drift.y + drift.x;
-    float open = lies;
-
-    // Drifts in the open: long tails down the wind with a sharper lee side.
-    w.y += SnowLumps(w / 7.0) * 1.3;
-    float a = SnowLumps(w / float2(11.0, 3.6) + 5.0), more = SnowLumps(w / float2(5.0, 1.7) + 17.0);
-    float shape = (1.0 - sqrt(a * a + 0.01)) * (0.6 + 0.4 * SnowLumps(q / 21.0)) - 0.42 + 0.2 * more;
-    lies += min(deep * 1.15, 0.42) * shape * blows * Holds(1.7, t);
-
-    // Ripples cut by the wind, in some places; others are smooth.
-    float cuts = smoothstep(-0.25, 0.45, SnowLumps(q / 3.7 + 3.0) + 0.35 * more), thick = saturate(lies / 0.08);
-    if (t < 0.12)
-    {
-        float cut = SnowLumps(w / float2(1.5, 0.33) + 31.0);
-        lies += 0.030 * (1.0 - sqrt(cut * cut + 0.006) - 0.55) * cuts * thick * blows * Holds(0.33, t) * saturate(1.0 - drift.x / (deep + 0.05));
-    }
-    if (t < 0.02)
-        lies += (0.0032 * SnowLumps(w / float2(0.11, 0.05)) * lerp(0.35, 1.0, cuts) * Holds(0.05, t) + 0.0012 * SnowLumps(q / 0.021) * Holds(0.021, t)) * thick;
-    // (Never less than nothing, no edge where it comes to that, and nothing of all this where next to nothing lies.)
-    lies = lerp(open, lies, saturate(deep / 0.03));
+    // And the shape the weather has given its surface (SnowFace.hlsli). None of it where next to nothing lies, and no edge there.
+    lies += FaceShape(p + s_spare[1].yz, t, deep, lies, SnowFace(p), saturate(1.0 - drift.x / (deep + 0.05))) * saturate(deep / 0.03);
     lies = 0.5 * (lies + sqrt(lies * lies + 0.0001)) - 0.005;
     // (Pressed snow stays snow: a thin hard layer is left under a foot, or the smooth painted ground would look out with an edge round it.)
     return max(lies + SnowPressed(p, t, lies), min(lies * 0.45, 0.024));
@@ -125,7 +105,7 @@ float EndAt(float far) { return max(smoothstep(s_ends.x, s_ends.y, far), 1.0 - s
 float Far(float2 p) { float2 d = p - s_eye.xy; return sqrt(dot(d, d) + max(s_east.w, 0.3) * max(s_east.w, 0.3)); }
 
 // ---- drawn ------------------------------------------------------------------------------------
-struct Drawn { float4 at : SV_Position; float3 p : PLACE; };
+struct Drawn { float4 at : SV_Position; float3 p : PLACE; float2 crust : CRUST; };     // (crust: which piece of the picture of it, FaceTile; how strongly it shows)
 struct Cut { Drawn it; float cut : SV_ClipDistance0; };
 float Top(float2 p, float level) { return SnowTopIn(p, level); }
 
@@ -150,6 +130,7 @@ Cut VSSheet(uint id : SV_VertexID, uint which : SV_InstanceID)
     }
     Cut o;
     o.it.p = float3(p, high);
+    o.it.crust = float2(FaceTile(p + s_spare[1].yz), 0.75 + 0.55 * SnowLumps((p + s_spare[1].yz) / 6.7 + 12.0));
     o.it.at = mul(float4(o.it.p - s_eye.xyz, 1.0), s_clip);
     o.cut = high < s_eye.z - 2000.0 ? -1.0 : 1.0;
     return o;
@@ -191,8 +172,13 @@ Kept PSSheet(Drawn i)
         }
     }
     // (Read somewhat softer than it could be, and the fainter the farther: at its sharpest it flickers under a camera that walks.)
-    float3 crust = SnowNormal.SampleBias(SnowRound, i.p.xy / 2.0 + frac(s_spare[1].yz / 2.0), 0.8).xyz * 2.0 - 1.0;
-    n = normalize(n + float3(-crust.x, crust.y, 0.0) * ((1.0 - ends) * lerp(0.45, 0.2, saturate(far / 15.0))) / max(crust.z, 0.3));
+    float2 u = i.p.xy / 2.0 + frac(s_spare[1].yz / 2.0), ux = ddx(u) * 1.74, uy = ddy(u) * 1.74;
+    float first = floor(i.crust.x), second = first + 1.0, next = FaceNext(i.crust.x);
+    float3 one = SnowNormal.SampleGrad(SnowRound, FacePlace(u, first), FaceTurned(ux, FaceTurn(first)), FaceTurned(uy, FaceTurn(first))).xyz * 2.0 - 1.0;
+    float3 two = SnowNormal.SampleGrad(SnowRound, FacePlace(u, second), FaceTurned(ux, FaceTurn(second)), FaceTurned(uy, FaceTurn(second))).xyz * 2.0 - 1.0;
+    // (Which way each piece leans, turned back as it was turned.)
+    float2 leans = lerp(FaceTurned(float2(-one.x, one.y), fmod(4.0 - FaceTurn(first), 4.0)) / max(one.z, 0.3), FaceTurned(float2(-two.x, two.y), fmod(4.0 - FaceTurn(second), 4.0)) / max(two.z, 0.3), next);
+    n = normalize(n + float3(leans * ((1.0 - ends) * lerp(0.45, 0.2, saturate(far / 15.0)) * max(i.crust.y, 0.2)), 0.0));
     // What a hollow loses of the sky: how much higher it stands round about, at two distances.
     // (By heights no coarser than 4 cm: feet are not in the next ones, and a trodden place would go dark at once where those begin.)
     float shut = 0.0;

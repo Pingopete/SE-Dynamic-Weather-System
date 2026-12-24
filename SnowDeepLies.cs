@@ -35,6 +35,9 @@ namespace WeatherSurfaces
         /// <summary>SnowLiesAt (Shaders\SnowDeep.hlsli has its shape), or null.</summary>
         internal static ShaderResourceView View;
 
+        /// <summary>What the weather has done to the surface, laid out as View is and made with it (SnowFaceAt in Shaders\SnowFace.hlsli), or null.</summary>
+        internal static ShaderResourceView FaceView;
+
         internal static bool Ready => View != null && (_picture == null || _whole);
 
         /// <summary>The most snow there is on the ground within some 400 m of the camera, metres, the depth dial in it. Written by Update; under 4 mm nothing of the 3D snow runs.</summary>
@@ -140,7 +143,10 @@ namespace WeatherSurfaces
                 for (int x = 0; x < Across; x++)
                 {
                     Vector3D way = frame.Out(new Vector3((x0 + x) * Step, (y0 + y) * Step, 0f)) - frame.Middle;
-                    reader.Read((Vector3)Vector3D.Normalize(way), z0 * stepUp, stepUp, Up, made.Lies, (x + y * Across) * Up);
+                    var to = (Vector3)Vector3D.Normalize(way);
+                    reader.Read(to, z0 * stepUp, stepUp, Up, made.Lies, (x + y * Across) * Up);
+                    Vector3 worked = reader.Worked(to), blown = frame.WayIn(Conditions.Along(to, worked.X, worked.Y));
+                    made.Works[x + y * Across] = new Vector4(blown.X, blown.Y, worked.Z, 0f);
                 }
 
             // Does it say anything that is to be seen, against what the map was last made by?
@@ -157,6 +163,7 @@ namespace WeatherSurfaces
                     if (sx < 0f || sy < 0f || sx > Across - 1 || sy > Across - 1)
                         continue;
                     both++;
+                    news |= Reworked(said.Works[(int)(sx + 0.5f) + (int)(sy + 0.5f) * Across], made.Works[x + y * Across], 0.06f);
                     for (int k = Math.Max(0, said.FirstZ - z0); k < Math.Min(Up, Up + said.FirstZ - z0); k++)
                     {
                         float was = Between(said, sx, sy, k + z0 - said.FirstZ).W, now = made.Lies[(x + y * Across) * Up + k].W;
@@ -171,6 +178,7 @@ namespace WeatherSurfaces
                     if (sx < 0 || sy < 0 || sx >= Across || sy >= Across)
                         continue;
                     both++;
+                    news |= Reworked(said.Works[sx + sy * Across], made.Works[x + y * Across], 0.02f);
                     for (int k = Math.Max(0, -rise); k < Math.Min(Up, Up - rise); k++)
                     {
                         float was = said.Lies[(sx + sy * Across) * Up + k + rise].W, now = made.Lies[(x + y * Across) * Up + k].W;
@@ -192,6 +200,9 @@ namespace WeatherSurfaces
                 _spare = made.Lies;     // (nobody has seen it)
             TableTook = (Stopwatch.GetTimestamp() - began) * 1000.0 / Stopwatch.Frequency;
         }
+
+        // Whether the surface has changed so far that it is to be made anew: by steps of a few millimetres.
+        private static bool Reworked(in Vector4 was, in Vector4 now, float by) => Math.Abs(now.X - was.X) > by || Math.Abs(now.Y - was.Y) > by || Math.Abs(now.Z - was.Z) > by;
 
         /// <summary>What the newest table has at a place of a frame of measure, the ground there so high over the low ground: depth (no dial, no slope, no roof), cover, freshness, depth to be seen.</summary>
         internal static Vector4 At(SnowFrame frame, Vector2 place, float height)
@@ -223,6 +234,10 @@ namespace WeatherSurfaces
         private static Texture2D _picture;
         private static UnorderedAccessView _into;
         private static ComputeShader _shader;
+        private static Texture2D _face, _workedPicture;
+        private static UnorderedAccessView _faceInto;
+        private static ShaderResourceView _workedView;
+        private static float _relief;           // the dial of the surface's shapes, as the heights were last told of it
         private static Texture3D _tablePicture;
         private static ShaderResourceView _tableView;
         private static Buffer _numbers, _job;
@@ -258,6 +273,7 @@ namespace WeatherSurfaces
         /// <summary>This part's own rows of the numbers.</summary>
         internal static void Fill(ref SnowNumbers numbers, SnowFrame frame)
         {
+            numbers.SpareLies = new Vector4(frame.Relief, FaceView != null ? 1f : 0f, 0f, 0f);
         }
 
         private static void Make(Device device)
@@ -271,6 +287,19 @@ namespace WeatherSurfaces
             }), "SnowDeepLies.map");
             _into = new UnorderedAccessView(device, _picture);
             View = new ShaderResourceView(device, _picture);
+            _face = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
+            {
+                Width = Cells, Height = Cells, ArraySize = Slices, MipLevels = 1, Format = Format.R16G16B16A16_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default,
+                BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess,
+            }), "SnowDeepLies.face");
+            _faceInto = new UnorderedAccessView(device, _face);
+            FaceView = new ShaderResourceView(device, _face);
+            _workedPicture = GpuMemory.Made(new Texture2D(device, new Texture2DDescription
+            {
+                Width = GroundRecord.DeepTable.Across, Height = GroundRecord.DeepTable.Across, ArraySize = 1, MipLevels = 1, Format = Format.R32G32B32A32_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
+            }), "SnowDeepLies.worked");
+            _workedView = new ShaderResourceView(device, _workedPicture);
+            _relief = -1f;
             _tablePicture = GpuMemory.Made(new Texture3D(device, new Texture3DDescription
             {
                 Width = GroundRecord.DeepTable.Across, Height = GroundRecord.DeepTable.Across, Depth = GroundRecord.DeepTable.Up, MipLevels = 1, Format = Format.R32G32B32A32_Float, Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource,
@@ -312,6 +341,10 @@ namespace WeatherSurfaces
             }
 
             _frame = frame;
+            // (The heights alone go by that dial, but for the coarsest, which show none of it: what is told with those is new ground to others.)
+            if (_relief != frame.Relief && _relief >= 0f)
+                SnowDeep.Touched(new Vector2(-1e5f), new Vector2(1e5f), 0, 6);
+            _relief = frame.Relief;
             if (!_whole || (frame.Number & 7) == 0)
                 SeeGrids(frame);
             if (_whole)
@@ -359,10 +392,12 @@ namespace WeatherSurfaces
             card.SetShaderResource(0, SnowDeepGround.View);
             card.SetShaderResource(1, SnowDeepGround.MarkView);
             card.SetShaderResource(7, _tableView);
+            card.SetShaderResource(8, _workedView);
             card.SetShaderResource(9, _stoodView);
             FallShadow.Bind(card);
             card.SetUnorderedAccessView(0, _into);
             card.SetUnorderedAccessView(1, _standsInto);
+            card.SetUnorderedAccessView(2, _faceInto);
             for (int first = 0; first < Jobs.Count; first += JobPieces)
             {
                 int count = Math.Min(Jobs.Count - first, JobPieces);
@@ -413,6 +448,7 @@ namespace WeatherSurfaces
                     cells[to] = table.Lies[at * Up + k];
             fixed (Vector4* first = cells)
                 context.UpdateSubresource(new DataBox((IntPtr)first, Across * 16, Across * Across * 16), _tablePicture, 0);
+            context.UpdateSubresource(table.Works, _workedPicture, 0, Across * 16);
         }
 
         // What is to be made in this frame, the nearest first, into Due and into the job's rows; what of it others have to know is told. Gives the table to make it by: while a time through is under way, that it was begun with.
@@ -582,6 +618,13 @@ namespace WeatherSurfaces
                     Vector4 at = At(frame, new Vector2(frame.Eye.X, frame.Eye.Y) + off, WeatherState.GroundHigh + (Planets.Now.Sky?.MinRadius ?? table.LowRadius) - table.LowRadius);
                     into.AppendLine((n == 0 ? "here" : n == 1 ? "100 m east" : n == 2 ? "100 m west" : n == 3 ? "100 m north" : "100 m south") + ", on ground as high as here: " + (100f * at.X).ToString("0.0", c) + " cm, cover " + at.Y.ToString("0.00", c)
                         + ", fresh " + at.Z.ToString("0.00", c) + ", to be seen " + (100f * at.W).ToString("0.0", c) + " cm");
+                    if (n > 0)
+                        continue;
+                    Vector3 here = table.Frame.In(frame.Camera) / GroundRecord.DeepTable.Step;
+                    int across = GroundRecord.DeepTable.Across, cx = MathHelper.Clamp((int)Math.Round(here.X) - table.FirstX, 0, across - 1), cy = MathHelper.Clamp((int)Math.Round(here.Y) - table.FirstY, 0, across - 1);
+                    Vector4 worked = table.Works[cx + cy * across];
+                    into.AppendLine("its surface: worked by the wind " + new Vector2(worked.X, worked.Y).Length().ToString("0.00", c) + " (0 to 1), that wind towards " + ((MathHelper.ToDegrees((float)Math.Atan2(worked.X, worked.Y)) + 360f) % 360f).ToString("0", c)
+                        + " degrees of the frame (0 north, 90 east), thawed " + worked.Z.ToString("0.00", c) + "; the wind of the last minutes shapes what lies behind things by " + SnowDeepPrints.Blows.ToString("0.00", c));
                 }
 
                 into.AppendLine("the table: " + table.Changed + " times something new, laid at " + table.FirstX + " " + table.FirstY + " " + table.FirstZ + ", " + table.StepUp.ToString("0.0", c) + " m a step up; its frame " + table.Frame.Laid + " (now " + frame.Laid + ")");
@@ -597,8 +640,12 @@ namespace WeatherSurfaces
         {
             if (_picture == null)
                 return;
-            foreach (IDisposable one in new IDisposable[] { View, _into, _picture, _tableView, _tablePicture, _numbers, _job, _round, _clamped, _shader })
+            foreach (IDisposable one in new IDisposable[] { FaceView, _faceInto, _face, _workedView, _workedPicture, View, _into, _picture, _tableView, _tablePicture, _numbers, _job, _round, _clamped, _shader })
                 one?.Dispose();
+            FaceView = null;
+            _faceInto = null;
+            _face = _workedPicture = null;
+            _workedView = null;
             View = null;
             _into = null;
             _picture = null;

@@ -617,7 +617,9 @@ namespace WeatherSurfaces
                 AddSlider(ref y, "Footprints (x)", 0f, 2f, 2, () => WeatherState.Snow3DPrints, v => WeatherState.Snow3DPrints = v, 1f, null,
                     "How deep feet, wheels and landing gear press into it. 1: natural. 0: no prints.");
                 AddSlider(ref y, "Drifts (x)", 0f, 2f, 2, () => WeatherState.Snow3DDrifts, v => WeatherState.Snow3DDrifts = v, 1f, null,
-                    "How much the wind piles snow up behind things and shapes it in the open. 1: natural. 0: it lies even.");
+                    "How much the wind piles snow up behind things. 1: natural. 0: none.");
+                AddSlider(ref y, "Snow surface relief (x)", 0f, 2f, 2, () => WeatherState.Snow3DRelief, v => WeatherState.Snow3DRelief = v, 1f, null,
+                    "How high ripples, drifts and hollows stand in open snow. Which there are follows from the weather that lay on it. 1: natural. 0: even.");
                 AddSlider(ref y, "Light through snow (x)", 0f, 2f, 2, () => WeatherState.Snow3DLight, v => WeatherState.Snow3DLight = v, 1f, null,
                     "Sunlight that glows through thin edges and the rims of prints. 1: natural. 0: none.");
                 AddSlider(ref y, "3D snow distance (x)", 0.25f, 2f, 2, () => WeatherState.Snow3DFar, v => WeatherState.Snow3DFar = v, 1f, null,

@@ -661,6 +661,7 @@ namespace WeatherSurfaces
             Number("snow3dDepth", nameof(WeatherState.Snow3DDepth), () => WeatherState.Snow3DDepth, v => WeatherState.Snow3DDepth = v, 1f, 0f, 3f).Slider(MenuPage.Surface, "Snow depth (x)", 0f, 3f, 2).In("x");
             Number("snow3dPrints", nameof(WeatherState.Snow3DPrints), () => WeatherState.Snow3DPrints, v => WeatherState.Snow3DPrints = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Footprints (x)", 0f, 2f, 2).In("x");
             Number("snow3dDrifts", nameof(WeatherState.Snow3DDrifts), () => WeatherState.Snow3DDrifts, v => WeatherState.Snow3DDrifts = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Drifts (x)", 0f, 2f, 2).In("x");
+            Number("snow3dRelief", nameof(WeatherState.Snow3DRelief), () => WeatherState.Snow3DRelief, v => WeatherState.Snow3DRelief = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Snow surface relief (x)", 0f, 2f, 2).In("x");
             Number("snow3dLight", nameof(WeatherState.Snow3DLight), () => WeatherState.Snow3DLight, v => WeatherState.Snow3DLight = v, 1f, 0f, 2f).Slider(MenuPage.Surface, "Light through snow (x)", 0f, 2f, 2).In("x");
             Number("snow3dFar", nameof(WeatherState.Snow3DFar), () => WeatherState.Snow3DFar, v => WeatherState.Snow3DFar = v, 1f, 0.25f, 2f).Slider(MenuPage.Surface, "3D snow distance (x)", 0.25f, 2f, 2).In("x");
             Number("snowDriftFall", nameof(WeatherState.SnowDriftFall), () => WeatherState.SnowDriftFall, v => WeatherState.SnowDriftFall = v, 1f, 0f, 2f).Slider(MenuPage.Precipitation, "Blown flake fall (x)", 0f, 2f, 2).In("x");

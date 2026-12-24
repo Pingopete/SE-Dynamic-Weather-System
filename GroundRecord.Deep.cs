@@ -39,9 +39,16 @@ namespace WeatherSurfaces
                 Water = new float[cells];
                 High = new float[cells];
                 Pack = new float[cells];
+                WorkE = new float[cells];
+                WorkN = new float[cells];
+                Thaw = new float[cells];
             }
 
             public float[][] All => new[] { Water, High, Pack };
+
+            /// <summary>What the weather has done to its surface (GroundRecord.Worked.cs): the way the wind went that worked it, east and north, times how far, 0 to 1; and how far it has thawed, 0 to 1.</summary>
+            public readonly float[] WorkE, WorkN, Thaw;
+            public float[][] Face => new[] { WorkE, WorkN, Thaw };
         }
 
         // ---- the rule for one place ----------------------------------------------------------------------------------
@@ -72,10 +79,13 @@ namespace WeatherSurfaces
             return t * t * (3f - 2f * t) / (was * was * (3f - 2f * was));
         }
 
+        // As it falls.
+        private static float Loose(float warmth) => MathHelper.Lerp(PackLoose, PackWet, MathHelper.Clamp((warmth + 4f) / 5f, 0f, 1f));
+
         /// <summary>The pack moved on: what has just been laid is loose, what lay there has settled. `had`, `laid`: millimetres.</summary>
         internal static float Settled(float pack, float had, float laid, float warmth, bool rains, float days)
         {
-            float loose = MathHelper.Lerp(PackLoose, PackWet, MathHelper.Clamp((warmth + 4f) / 5f, 0f, 1f));
+            float loose = Loose(warmth);
             if (had <= 0f || pack <= 0f)
                 return laid > 0f ? loose : 0f;
             // (Two days or so in the frost, longer the harder it is, some hours in a thaw. Under more of it, heavier.)
@@ -167,11 +177,11 @@ namespace WeatherSurfaces
         }
 
         // One cell. `rise`: how it lies; `peaks`: how high its peaks are.
-        private static void DeepCell(Depths deep, int at, in Weather here, float hand, float snow, float foot, float line, in Rise rise, float peaks, bool lined, in Paces by)
+        private static float DeepCell(Depths deep, int at, in Weather here, float hand, float snow, float foot, float line, in Rise rise, float peaks, bool lined, in Paces by)
         {
             float falls = here.Rain + here.Snow;
             if (falls < Trace && deep.Water[at] <= 0f && deep.High[at] <= 0f)
-                return;
+                return 0f;
             float days = by.Planet / 86400f, pace = 1f + (HandPace - 1f) * hand, had = Math.Max(deep.Water[at], deep.High[at]);
             bool asSet = here.AsSet || by.SnowGoes > 0f;
             float lies = here.Snow >= Trace ? asSet ? here.Snow : here.Snow * Land.Stays(here.Warmth) : 0f, laid = Deepen(ref deep.Water[at], snow, lies, here.Rain, here.Warmth, Fades(here.Warmth, here.Rain, falls, by), days, pace);
@@ -183,6 +193,7 @@ namespace WeatherSurfaces
             else
                 deep.High[at] = deep.Water[at];
             deep.Pack[at] = deep.Water[at] <= 0f && deep.High[at] <= 0f ? 0f : Settled(deep.Pack[at], had, laid, deep.Water[at] > 0f || !lined ? here.Warmth : (rise.Zero - peaks) / rise.Degree, here.Rain >= Trace && deep.Water[at] > 0f, days);
+            return laid;
         }
 
         // How many covers of snow have gone in that time (as Step takes them).
@@ -204,6 +215,8 @@ namespace WeatherSurfaces
             int firstX = finer != null ? finer.X / Square.Finer : 0, firstY = finer != null ? finer.Y / Square.Finer : 0;
             Depths deep = store.Deep;
             float[] relief = lined ? looks.Surveyed.Relief : null;
+            bool[] own = OwnSnow(looks);
+            Winds winds = WindsOf(ask, looks, model, nothingFalls);
             for (int y = 0; y < Tall; y++)
             {
                 bool crossed = finer != null && y >= firstY && y < firstY + Square.Parents;
@@ -228,11 +241,19 @@ namespace WeatherSurfaces
                     if (byHand > 0f)
                         Hand(ref here, hand, byHand, here.Warmth);
                     if (here.Rain + here.Snow < Trace && deep.Water[at] <= 0f && deep.High[at] <= 0f)
+                    {
+                        if (own != null && own[at])
+                            WorkCell(deep, at, here, byHand, 0f, winds.At(at, LatCos[y] * LonCos[x], LatSin[y], LatCos[y] * LonSin[x]), here.Warmth, true, by);
+                        else
+                            deep.WorkE[at] = deep.WorkN[at] = deep.Thaw[at] = 0f;
                         continue;
+                    }
+
                     Rise rise = lined ? RiseOf(looks, at) : default;
                     if (lined)
                         SameAllUp(ref rise, hand, byHand, here);
-                    DeepCell(deep, at, here, byHand, store.Snow[at], store.Foot[at], store.Line[at], rise, lined ? PeaksOf(rise.Ground, relief[at], rise.Degree) : 0f, lined, by);
+                    float peaks = lined ? PeaksOf(rise.Ground, relief[at], rise.Degree) : 0f, laid = DeepCell(deep, at, here, byHand, store.Snow[at], store.Foot[at], store.Line[at], rise, peaks, lined, by);
+                    WorkCell(deep, at, here, byHand, laid, winds.At(at, LatCos[y] * LonCos[x], LatSin[y], LatCos[y] * LonSin[x]), deep.Water[at] > 0f || deep.High[at] <= 0f || !lined ? here.Warmth : (rise.Zero - peaks) / rise.Degree, own != null && own[at], by);
                 }
             }
         }
@@ -248,6 +269,8 @@ namespace WeatherSurfaces
             Vector3 camera = ask.Camera;
             Depths deep = one.Deep;
             float[] relief = lined ? looks.Surveyed.Relief : null;
+            bool[] owns = OwnSnow(looks);
+            Winds winds = WindsOf(ask, looks, model, nothingFalls);
             for (int j = 0; j < Square.Side; j++)
             {
                 int row = one.Y + j;
@@ -268,8 +291,13 @@ namespace WeatherSurfaces
                         here.Snow = seen.Snow[at];
                     }
 
-                    if (byHand <= 0f && here.Rain + here.Snow < Trace && deep.Water[at] <= 0f && deep.High[at] <= 0f)
+                    bool own = owns != null && owns[(column / one.Times & (Wide - 1)) + row / one.Times * Wide];
+                    if (byHand <= 0f && here.Rain + here.Snow < Trace && deep.Water[at] <= 0f && deep.High[at] <= 0f && !own)
+                    {
+                        deep.WorkE[at] = deep.WorkN[at] = deep.Thaw[at] = 0f;
                         continue;
+                    }
+
                     if (model)
                         here.Warmth = WarmthOn(looks, seen, i, j);
                     if (byHand > 0f)
@@ -277,7 +305,8 @@ namespace WeatherSurfaces
                     Rise rise = lined ? RiseOf(looks, seen, one, i, j) : default;
                     if (lined)
                         SameAllUp(ref rise, hand, byHand, here);
-                    DeepCell(deep, at, here, byHand, one.Snow[at], one.Foot[at], one.Line[at], rise, lined ? PeaksOf(rise.Ground, Between(relief, seen, i, j), rise.Degree) : 0f, lined, by);
+                    float peaks = lined ? PeaksOf(rise.Ground, Between(relief, seen, i, j), rise.Degree) : 0f, laid = DeepCell(deep, at, here, byHand, one.Snow[at], one.Foot[at], one.Line[at], rise, peaks, lined, by);
+                    WorkCell(deep, at, here, byHand, laid, winds.At(seen, i, j), deep.Water[at] > 0f || deep.High[at] <= 0f || !lined ? here.Warmth : (rise.Zero - peaks) / rise.Degree, own, by);
                 }
             }
         }
@@ -323,6 +352,7 @@ namespace WeatherSurfaces
                     to.Water[at] = DeepFollows(to.Water[at], before[from], now[from]);
                     to.High[at] = DeepFollows(to.High[at], before[from + 1], now[from + 1]);
                     to.Pack[at] = to.Water[at] <= 0f && to.High[at] <= 0f ? 0f : now[from + 2] > 0f ? now[from + 2] : Math.Max(to.Pack[at], PackLoose);
+                    WorkUp(one, to, at, i, j);
                 }
         }
 
@@ -338,17 +368,23 @@ namespace WeatherSurfaces
         // A block of sixteen that has just come into a square, from the nine cells above it (Nine, as Lay has them).
         private static void LayDeep(Depths from, Depths into, int at, int first)
         {
-            float water = 0f, high = 0f, room = 0f;
+            float water = 0f, high = 0f, room = 0f, workE = 0f, workN = 0f, thaw = 0f;
             for (int c = 0; c < 9; c++)
             {
                 float counts = Sixteen[first + c];
                 int cell = Nine[c];
+                workE += from.WorkE[cell] * counts;
+                workN += from.WorkN[cell] * counts;
+                thaw += from.Thaw[cell] * counts;
                 water += from.Water[cell] * counts;
                 high += from.High[cell] * counts;
                 if (from.Pack[cell] > 0f)
                     room += (from.Water[cell] + from.High[cell]) * counts / from.Pack[cell];
             }
 
+            into.WorkE[at] = workE;
+            into.WorkN[at] = workN;
+            into.Thaw[at] = thaw;
             into.Water[at] = water > 1e-3f ? water : 0f;
             into.High[at] = high > 1e-3f ? high : 0f;
             into.Pack[at] = room > 0f && (water > 1e-3f || high > 1e-3f) ? (water + high) / room : 0f;
@@ -416,6 +452,7 @@ namespace WeatherSurfaces
                     one.Snow[at] = 1f;
                     one.Foot[at] = one.Line[at] = -Nowhere;
                     one.Deep.Pack[at] = 160f;
+                    one.Deep.WorkE[at] = one.Deep.WorkN[at] = one.Deep.Thaw[at] = 0f;
                     one.Deep.Water[at] = one.Deep.High[at] = metres * 160f;
                 }
             }
@@ -436,6 +473,7 @@ namespace WeatherSurfaces
             to.Write(store.DeepPasses);
             foreach (float[] field in store.Deep.All)
                 Put(to, field);
+            PackWorked(store, to);
             foreach (Square one in store.Squares)
             {
                 if (!one.There || one.Deep == null)
@@ -444,6 +482,7 @@ namespace WeatherSurfaces
                 to.Write(Square.Held * 4 * 3);
                 foreach (float[] field in one.Deep.All)
                     Put(to, field);
+                PackWorked(one, to);
             }
         }
 
@@ -497,6 +536,7 @@ namespace WeatherSurfaces
             public int FirstX, FirstY, FirstZ;          // the first place, in steps from the frame's origin, and the first height, in steps over the low ground
             public float StepUp;                        // metres from one height to the next
             public float LowRadius;                     // what the heights are over
+            public Vector4[] Works = new Vector4[Across * Across];      // of each place: xy = the way the wind went that worked the snow, along that frame's axes, times how far, 0 to 1; z = how far it has thawed (GroundRecord.Worked.cs)
             public Vector4[] Lies;     // x = metres, y = cover 0 to 1, z = how fresh, w = metres that are to be seen of it (Seen)
             public int Changed;                         // rises when it says something else, to be seen, than before: what has been made by it is to be made again
         }
@@ -591,6 +631,25 @@ namespace WeatherSurfaces
                 }
 
                 return any;
+            }
+
+            /// <summary>What the weather has done to the surface at a place: east and north, and thawed (Depths.Face).</summary>
+            internal Vector3 Worked(Vector3 way)
+            {
+                Around(way, out double u, out double v);
+                int times = _square != null ? _square.Times : 1;
+                double x = u * times, y = v * times;
+                int column = (int)Math.Floor(x), row = (int)Math.Floor(y);
+                Vector3 columns = Three((float)(x - column)), rows = Three((float)(y - row)), sum = Vector3.Zero;
+                Depths deep = _square != null ? _square.Deep : _store.Deep;
+                for (int b = 0; b < 3; b++)
+                    for (int a = 0; a < 3; a++)
+                    {
+                        int at = CellOf(_square, column + a - 1, row + b - 1);
+                        sum += new Vector3(deep.WorkE[at], deep.WorkN[at], deep.Thaw[at]) * (columns.GetDim(a) * rows.GetDim(b));
+                    }
+
+                return sum;
             }
 
             /// <summary>Whether the planet's own ground round a place is snow anywhere, by the survey of it.</summary>

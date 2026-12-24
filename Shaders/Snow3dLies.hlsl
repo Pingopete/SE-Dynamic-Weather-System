@@ -19,6 +19,8 @@ Texture3D<float4> SnowTable : register(t7);         // x = metres of snow, y = h
 Texture2DArray<uint> SnowStoodAt : register(t9);    // what stood where by the frame of measure before
 RWTexture2DArray<float2> SnowLiesTo : register(u0);
 RWTexture2DArray<uint> SnowStandsTo : register(u1); // SNOW_STANDS_* (SnowDeep.hlsli)
+Texture2D<float4> SnowWorked : register(t8);        // the table's places again: xy = the way the wind went that worked the snow, along the frame's own axes, times how far; z = how far it has thawed
+RWTexture2DArray<float4> SnowFaceTo : register(u2); // SnowFaceAt (SnowFace.hlsli)
 
 #define LIES_ACROSS 41.0
 #define LIES_UP 16.0
@@ -46,6 +48,23 @@ float LiesOpen(float3 from)
 // (A post or a rail that lets half of it by takes little away.)
 float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
 
+// What the weather has done to the surface at a place: more on a crest and on ground that rises before the wind, less in a hollow and to lee, where it lies smooth; and with quiet stretches between, until it has blown hard for long.
+float4 LiesFace(float2 p, float2 q, float high, float t, float2 at)
+{
+    float4 face = SnowWorked.SampleLevel(SnowClamped, (at + 0.5) / LIES_ACROSS, 0);
+    float much = length(face.xy);
+    [branch] if (much > 0.004)
+    {
+        float2 way = face.xy / much * max(4.0, 2.0 * t), aside = float2(-way.y, way.x);
+        float a, b, c, d, r = length(way), before = SnowGroundHigh(p - way, a), after = SnowGroundHigh(p + way, b), left = SnowGroundHigh(p + aside, c), right_ = SnowGroundHigh(p - aside, d);
+        float open = min(min(a, b), min(c, d)) < 0.5 ? 1.0 : clamp(1.0 + (12.0 * (high - 0.25 * (before + after + left + right_)) + 1.6 * (high - before)) / r, 0.15, 1.5);
+        float quiet = smoothstep(-0.50, 0.25, SnowLumps(q / 26.0 + 1.7) + 0.6 * SnowLumps(q / 9.5 + 4.2));
+        face.xy *= open * lerp(lerp(0.15, 1.0, quiet), 1.0, smoothstep(0.55, 1.0, much));
+        face.xy /= max(length(face.xy), 1.0);
+    }
+    return float4(face.xyz, 0.0);
+}
+
 [numthreads(8, 8, 1)] void CSSnowLies(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
 {
     float4 piece = l_piece[group.z];
@@ -62,6 +81,7 @@ float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
         // (How high and how steep it is nobody knows: no snow with a shape.)
         SnowLiesTo[to] = 0.0;
         SnowStandsTo[to] = 0u;
+        SnowFaceTo[to] = 0.0;
         return;
     }
 
@@ -162,6 +182,7 @@ float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
         lies = float2(stands * dial, fresh);
     }
 
+    SnowFaceTo[to] = lies.x > 0.0 ? LiesFace(p, p.x * l_grain.xy + p.y * l_grain.zw + l_high.zw, high, t, at.xy) : 0.0;
     SnowStandsTo[to] = stood;
     SnowLiesTo[to] = lies;
 }

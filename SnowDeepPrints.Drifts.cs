@@ -84,6 +84,7 @@ namespace WeatherSurfaces
             _blows = Strength(wind.Length());
         }
 
+        internal static float Blows => _blows;
         private static float Strength(float speed) => (float)Math.Round(MathHelper.SmoothStep(0f, 1f, MathHelper.Clamp((speed - 2f) / 11f, 0f, 1f)) * 20f) / 20f;
 
         internal static bool WindHeld;      // (a check has put it)
@@ -121,7 +122,8 @@ namespace WeatherSurfaces
                     WindChanged();
                 }
 
-                if (_blows != was || _dialThen >= 0f && _dialThen != frame.Drifts)
+                // (The open snow has its shapes from what the weather has done to it, SnowFace.hlsli; by this wind only where nobody says that: the checks.)
+                if ((_blows != was || _dialThen >= 0f && _dialThen != frame.Drifts) && SnowDeepLies.FaceView == null)
                     _sweep = 0;
                 if (_dialThen >= 0f && _dialThen != frame.Drifts)
                     WindChanged();

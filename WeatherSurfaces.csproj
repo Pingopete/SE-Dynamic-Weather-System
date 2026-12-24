@@ -26,6 +26,7 @@
     <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
     <EmbeddedResource Include="Shaders\SnowDeep.hlsli" LogicalName="SnowDeep.hlsli" />
     <EmbeddedResource Include="Shaders\SnowPressed.hlsli" LogicalName="SnowPressed.hlsli" />
+    <EmbeddedResource Include="Shaders\SnowFace.hlsli" LogicalName="SnowFace.hlsli" />
     <EmbeddedResource Include="Shaders\Snow3dGround.hlsl" LogicalName="Snow3dGround.hlsl" />
     <EmbeddedResource Include="Shaders\Snow3dLies.hlsl" LogicalName="Snow3dLies.hlsl" />
     <EmbeddedResource Include="Shaders\Snow3dPrints.hlsl" LogicalName="Snow3dPrints.hlsl" />
