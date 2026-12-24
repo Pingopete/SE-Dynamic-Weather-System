@@ -124,7 +124,15 @@ public static class WsMenuCheck
             object controls = Activator.CreateInstance(target.FieldType, All, null, new object[] { null }, null);
             target.SetValue(menu, controls);
             Menu.GetField("_group", All).SetValue(null, function == "MainTabs" ? 7 : group);
-            if (kindField != null) Menu.GetField(kindField, All).SetValue(null, kind);
+            FieldInfo cloudType = Menu.GetField("_cloudType", All);      // (none in a build from before the types of edge noise)
+            if (cloudType != null)
+            {
+                bool own = kindField == "_cloudType" && kind >= 100;
+                cloudType.SetValue(null, kindField == "_cloudType" ? kind % 100 : 1);
+                if (own) ((int[][])T("CloudLooks").GetField("Kinds", All).GetValue(null))[kind % 100][2] = 1;
+            }
+            else if (kindField == "_cloudType") kindField = null;
+            if (kindField != null && kindField != "_cloudType") Menu.GetField(kindField, All).SetValue(null, kind);
             var at = new object[] { 0.022f };
             Menu.GetMethod(function, All).Invoke(menu, at);
             MethodInfo end = Menu.GetMethod("EndHeadings", All);
@@ -210,6 +218,9 @@ public static class WsMenuCheck
         { "PLAYER rain", "PlayerPage", "7", "_playerKind", "0" }, { "PLAYER snow", "PlayerPage", "7", "_playerKind", "1" }, { "PLAYER dust", "PlayerPage", "7", "_playerKind", "2" },
         { "PERFORMANCE", "PerformancePage", "8", null, "0" },
         { "TABS", "MainTabs", "-2", null, "0" },
+        // (The rows of each cloud type, by its number in CloudLooks: CLOUDS above is that of the small puffy cloud. 100 more: with an underside of its own.)
+        { "CLOUDS stratus", "CloudsPage", "3", "_cloudType", "0" }, { "CLOUDS tower", "CloudsPage", "3", "_cloudType", "102" }, { "CLOUDS cirrus", "CloudsPage", "3", "_cloudType", "3" },
+        { "CLOUDS dissolving", "CloudsPage", "3", "_cloudType", "104" }, { "CLOUDS tower top", "CloudsPage", "3", "_cloudType", "5" }, { "CLOUDS anvil", "CloudsPage", "3", "_cloudType", "6" },
     };
 
     static List<Page> AllOf(Build build, bool on, bool nearAndFar = true)
