@@ -86,7 +86,7 @@ float FaceShape(float2 q, float t, float deep, float lies, float4 face, float fi
     float calm = 1.0 - 0.75 * smoothstep(0.15, 0.60, much), laid = 0.0;
     laid += min(deep * 0.16, 0.045) * (0.65 * SnowLumps(q / 3.1 + 8.8) * FaceHolds(3.1, t) + 0.45 * SnowLumps(q / 1.35 + 2.2) * FaceHolds(1.35, t)) * calm;
     if (t < 0.2)
-        laid -= min(deep * 0.10, 0.022) * smoothstep(0.15, 0.75, SnowLumps(q / 0.66 + 6.6)) * smoothstep(-0.25, 0.35, some) * calm * (1.0 - thaw) * FaceHolds(0.66, t);
+        laid -= min(deep * 0.08, 0.018) * smoothstep(-0.35, 0.95, SnowLumps(q / 0.92 + 6.6)) * smoothstep(-0.25, 0.35, some) * calm * (1.0 - thaw) * FaceHolds(0.92, t);      // (wide and without a rim: with one they look like old footprints)
 
     if (much > 0.01)
     {
