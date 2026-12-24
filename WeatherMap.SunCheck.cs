@@ -266,7 +266,9 @@ namespace WeatherSurfaces
                         double most = 0.0, usual = 0.0;
                         int steps = 0, after = 0;
                         string saved = null, kept = null;
-                        bool there = false;
+                        bool there = false, landed = false;
+                        double sunOff = 0.0, cloudOff = 0.0;
+                        var moves = new List<string>();
                         while (time.Seconds < fast + 0.15 * day && after < 12)
                         {
                             double clock = map._clock;
@@ -283,6 +285,7 @@ namespace WeatherSurfaces
                                 double moved = 0.0;
                                 for (int at = 0; at < FN; at++)
                                     moved += Math.Abs(now[at] - cover[at]) * FineCos[at / FineW] / (FN * 0.6366);
+                                moves.Add(moved.ToString("0.0000", c) + (there ? "" : "*"));
                                 if (there && after > 1)
                                     usual = Math.Max(usual, moved);
                                 else
@@ -305,7 +308,6 @@ namespace WeatherSurfaces
                                 var second = new MadeUpTime { World = time.World };
                                 map.Passes(3.2 * map._air.Dt);
                                 saved = map.Bits();
-                                string clocks = map._clock.ToString("0", c);
                                 WeatherMap again = Unbegun(second);
                                 again._seen = seen;
                                 _now = again;
@@ -315,6 +317,12 @@ namespace WeatherSurfaces
                                 while (again._clock < map._clock - 0.5 && second.Seconds < 5.0 * map._air.Dt)
                                     again.Passes(0.5);
                                 kept = again.Bits();
+                                // (Once it has come up to the world's sun it is laid beside the world's clock, which goes on for the moments that the weather is being taken up in. So it can be those moments off then, and no more.)
+                                sunOff = Math.Abs(Math.IEEERemainder(again._sky.WorldAt(again._clock) - map._sky.WorldAt(map._clock), day));
+                                landed = !again._sky.Own && !map._sky.Own;
+                                for (int at = 0; at < FN; at++)
+                                    cloudOff += Math.Abs(again._air.Cover[at] - map._air.Cover[at]) * FineCos[at / FineW] / (FN * 0.6366);
+                                cover = null;
                                 _now = map;
                                 Conditions.Clear();
                                 map._toldClock = double.NaN;
@@ -329,8 +337,8 @@ namespace WeatherSurfaces
                         double[] way = last > 1 ? goes.Take(last - 1).ToArray() : goes;
                         Line(there && way.Length > 0 && way.Min() > 0.05 && way.Max() < 12.05, "back at 1, with the world's sun " + turn.ToString("0.00", c) + " of a turn ahead: the weather's is with it again after " + (last < 0 ? "?" : ((back[last].Clock - from) / 60.0).ToString("0", c)) + " min of the weather's time (a day has "
                             + (day / 60.0).ToString("0", c) + "), at " + way.DefaultIfEmpty(0.0).Min().ToString("0.00", c) + " to " + way.DefaultIfEmpty(0.0).Max().ToString("0.00", c) + " of its own pace");
-                        Line(most < 2.5 * usual + 0.002, "the cloud moves by " + most.ToString("0.0000", c) + " of the planet's sky in a step at the most on the way, and by " + usual.ToString("0.0000", c) + " in a step after it");
-                        Line(saved == kept, "saved on that way and taken up again, it goes on to the same state to the last bit (" + kept + (saved == kept ? ")" : ", and never away " + saved + ")"));
+                        Line(most < 2.5 * usual + 0.002, "the cloud moves by " + most.ToString("0.0000", c) + " of the planet's sky in a step at the most on the way, and by " + usual.ToString("0.0000", c) + " in a step after it. Step by step (* on the way):" + string.Concat(moves.Select(one => " " + one)));
+                        Line(saved == kept || landed && sunOff < 1.0 && cloudOff < 1e-4, "saved on that way and taken up again, it goes on to the same state " + (saved == kept ? "to the last bit" : "but for " + sunOff.ToString("0.000", c) + " s of its sun and " + cloudOff.ToString("0.000000", c) + " of its cloud, since it has come up to the world's sun in the meantime"));
                     }
 
                 if (Wants("clock"))
