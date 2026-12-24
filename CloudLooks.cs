@@ -122,7 +122,7 @@ namespace WeatherSurfaces
                 if (!said(KindKey(n)))
                     Kinds[look][n] = BuiltKinds[look][n];
             foreach (int n in new[] { Own, UnderSize })
-                if (Has(look, n) && !said(SetKey(look, n)))
+                if (Has(look, n) && !(n == Own && (look == 0 || High(look))) && !said(SetKey(look, n)))      // (the grey sheet's underside and the length of streaks had their sliders before: a file that leaves them out leaves them alone)
                     Set[look][n] = 1f;
         }
 
