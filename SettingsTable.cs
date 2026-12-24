@@ -570,7 +570,7 @@ namespace WeatherSurfaces
             Number("wxUnderlight", nameof(WeatherState.WxUnderlight), () => WeatherState.WxUnderlight, v => WeatherState.WxUnderlight = v, 1f, 0f, 4f);
             Switch("wxEdges", nameof(WeatherState.WxEdges), () => WeatherState.WxEdges, v => WeatherState.WxEdges = v, true).Toggle(MenuPage.Clouds, "Cloud edges");
             Number("flatFarCloud", nameof(WeatherState.FlatFarCloud), () => WeatherState.FlatFarCloud, v => WeatherState.FlatFarCloud = v, 1f, 0.25f, 2f).Slider(MenuPage.Clouds, "Flat far cloud from (x)", 0.25f, 2f, 2).In("x");
-            Switch("wxShowLooks", nameof(WeatherState.WxShowLooks), () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v, false).Toggle(MenuPage.Settings, "Colour looks (test)");
+            Switch("wxShowLooks", nameof(WeatherState.WxShowLooks), () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v, false).Toggle(MenuPage.Clouds, "Show cloud types");
             // (What the owner sets for each look of the edges. It is kept in CloudLooks and not in WeatherState, so it has no field here; nor does it go by the planet: CloudLooks scales what it multiplies. The menu takes the same labels and ranges from there.)
             for (int k = 0; k < CloudLooks.Looks; k++)
             {

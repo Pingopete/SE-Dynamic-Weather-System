@@ -14,8 +14,9 @@ namespace WeatherSurfaces
             var names = new string[CloudLooks.MenuOrder.Length];
             for (int n = 0; n < names.Length; n++)
                 names[n] = CloudLooks.Names[CloudLooks.MenuOrder[n]];
+            Color[] tints = Array.ConvertAll(CloudLooks.MenuOrder, k => CloudLooks.Tints[k]);
             AddDropdown(ref y, "Cloud type", names, () => Array.IndexOf(CloudLooks.MenuOrder, _cloudType), v => { _cloudType = CloudLooks.MenuOrder[v]; _rebuild = true; },
-                "Which clouds the rows below are for. All types keep their settings. To see which cloud is which type, use Colour looks (test) under SETTINGS.");
+                "Which clouds the rows below are for. All types keep their settings. Each name has the colour its clouds are painted in by Show cloud types above.", tints);
 
             int look = _cloudType;
             bool high = CloudLooks.High(look);

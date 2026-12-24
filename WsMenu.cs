@@ -877,6 +877,8 @@ namespace WeatherSurfaces
                 ? "Off" : WeatherState.FlatFarCloud.ToString("F2", CultureInfo.InvariantCulture);
 
             AddSection(ref y, "Cloud edges");
+            AddToggle(ref y, "Show cloud types", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
+                "Paints every cloud in the colour of its type, the same colour its name has in the list below. Colours blend where types meet.");
             AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
                 "Noise on the edges of all cloud. Off: the bare cloud shapes, and nothing below has any effect.");
             LookRows(ref y);
@@ -1139,8 +1141,6 @@ namespace WeatherSurfaces
             AddDropdown(ref y, "Show (test)", ConditionViews.Names,
                 () => WeatherState.SkyShow, choice => WeatherState.SkyShow = choice,
                 "Views of the weather's workings in false colour.");
-            AddToggle(ref y, "Colour looks (test)", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
-                "Paints each cloud type of the CLOUDS page: " + CloudLooks.InColours() + ". Colours blend where types meet.");
             AddToggle(ref y, "Full diagnostics", () => _statusDetails,
                 v => { _statusDetails = v; _statusCache = null; _rebuild = true; },
                 "Shows detailed readings under Status below until the menu closes. Warnings stay visible either way.");
@@ -1983,14 +1983,14 @@ namespace WeatherSurfaces
         }
 
         // A drop-down list (same control as the filter lists in RspSettingsMenu). Read back in Update.
-        private void AddDropdown(ref float y, string label, string[] options, Func<int> get, Action<int> set, string tooltip)
+        private void AddDropdown(ref float y, string label, string[] options, Func<int> get, Action<int> set, string tooltip, Color[] tints = null)
         {
             y += 0.006f;
             MyGuiControlLabel labelControl = Label(label, new Vector2(Left, y), 0.56f, "White");
             SetHint(labelControl, tooltip);
             Add(labelControl);
 
-            var combo = new MyGuiControlCombobox(
+            var combo = new TintedCombobox(tints,
                 position: new Vector2(-0.085f, y),
                 size: new Vector2(0.32f, 0.035f),
                 openAreaItemsCount: 8,

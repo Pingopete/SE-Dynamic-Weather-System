@@ -26,7 +26,8 @@ namespace WeatherSurfaces
         private static int BodyLook(int k) => k == 3 ? Crown : k;
         public const int Looks = 7, Numbers = 12;
         public static readonly string[] Names = { "Stratus (grey sheet)", "Cumulus (small puffy)", "Cumulonimbus (storm tower)", "Cirrus (high ice)", "Dissolving cloud", "Cumulonimbus top", "Anvil" };
-        public static readonly string[] Colours = { "yellow", "green", "red", "light blue", "violet", "orange", "pink" };
+        // (The same colours as TintOf in CloudShape.hlsl and the high cloud's in CloudSky.hlsl give; violet a little lighter, so that it can be read on the menu's dark ground.)
+        public static readonly VRageMath.Color[] Tints = { new VRageMath.Color(255, 209, 38), new VRageMath.Color(64, 255, 77), new VRageMath.Color(255, 74, 48), new VRageMath.Color(64, 217, 255), new VRageMath.Color(217, 60, 255), new VRageMath.Color(255, 140, 16), new VRageMath.Color(255, 70, 160) };
         public static readonly string[] Keys = { "Sheet", "Heap", "Tower", "Ice", "Scrap", "Crown", "Anvil" };
 
         // size (metres to a block of noise: its lumps are a fifth of that), strength, reach (in lumps), 0 (its kind: BuiltKinds); the same for the second;
@@ -90,15 +91,6 @@ namespace WeatherSurfaces
         public static string Label(int look, int n) => n == Own && High(look) ? "Streak length (x)" : SetLabels[n];
         /// <summary>The most a settings file may hold. (The fine noise of older settings was two sliders multiplied.)</summary>
         public static float FileMost(int n) => n == FineStrength ? 9f : Most[n];
-
-        /// <summary>Which colour is which look's in the view that shows them (TintOf in CloudShape.hlsl), for the menu.</summary>
-        public static string InColours()
-        {
-            var said = new List<string>();
-            foreach (int k in MenuOrder)
-                said.Add(Colours[k] + " " + Names[k].Split('(')[0].Trim().ToLowerInvariant());
-            return string.Join(", ", said);
-        }
 
         /// <summary>What the owner has set, for each look. (The settings table reads and writes these: wxEdge...)</summary>
         public static readonly float[][] Set = { Ones(), Ones(), Ones(), Ones(), Ones(), Ones(), Ones() };
