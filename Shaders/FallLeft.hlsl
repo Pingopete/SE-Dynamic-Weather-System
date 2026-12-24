@@ -133,7 +133,10 @@ float FallTrace(int e, float3 cell, float3 way, bool cached)
 {
     float3 box = fallBox[e].xyz;
     int3 last = (int3)(box + 0.5) - 1, starts = int3((int)(fallBox[e].w + 0.5), 0, 0);
-    float3 per = 1.0 / (abs(way) < 1e-5 ? 1e-5 : way);
+    bool3 straight = abs(way) < 0.002;          // (beside the border between two parts, not on it: FallSolidOnLine)
+    cell = straight ? (floor(cell * 4.0) + clamp(frac(cell * 4.0), 0.01, 0.99)) * 0.25 : cell;
+    way = straight ? 0.0 : way;
+    float3 per = 1.0 / (straight ? 1e-7 : way);
     float3 ahead = per > 0.0 ? 1.0 : 0.0;       // which side of a cell the line leaves it by
     float3 one = -cell * per, other = (box - cell) * per, goesIn = min(one, other), goesOut = max(one, other);
     float t = max(max(goesIn.x, goesIn.y), max(goesIn.z, 0.0)), end = min(min(goesOut.x, goesOut.y), min(goesOut.z, 1e5));

@@ -55,7 +55,12 @@ float FallSolidOnLine(int e, float3 cell, float3 way, float from, float to)
 {
     float3 box = fallBox[e].xyz;
     int3 last = (int3)(box + 0.5) - 1, starts = int3((int)(fallBox[e].w + 0.5), 0, 0);
-    float3 per = 1.0 / (abs(way) < 1e-5 ? 1e-5 : way);
+    // Straight along the parts of its cells, or as good as: on the border between two of them it would find neither the one nor the other, for the little it goes to one side is lost in what a float holds
+    // of the place (a lone wet spot under a sound roof). It goes straight then, a hundredth of a part beside the border. (Two thousandths: 10 cm in 50 m.)
+    bool3 straight = abs(way) < 0.002;
+    cell = straight ? (floor(cell * 4.0) + clamp(frac(cell * 4.0), 0.01, 0.99)) * 0.25 : cell;
+    way = straight ? 0.0 : way;
+    float3 per = 1.0 / (straight ? 1e-7 : way);
     float3 ahead = per > 0.0 ? 1.0 : 0.0;       // which side of a cell the line leaves it by
     float3 one = -cell * per, other = (box - cell) * per, goesIn = min(one, other), goesOut = max(one, other);
     float t = max(max(goesIn.x, goesIn.y), max(goesIn.z, from)), end = min(min(goesOut.x, goesOut.y), min(goesOut.z, to));

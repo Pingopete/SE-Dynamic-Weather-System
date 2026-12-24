@@ -319,11 +319,22 @@ namespace WeatherSurfaces
                 return whole > last ? last : whole;
             }
 
+            // One over how fast the line goes that way; and where that is next to nothing it goes straight, a little beside the border between two parts of a cell (FallSolidOnLine tells why).
+            private static float Straight(ref float at, ref float way)
+            {
+                if (Math.Abs(way) >= 0.002f)
+                    return 1f / way;
+                float part = at * 4f, whole = (float)Math.Floor(part);
+                at = (whole + Math.Min(Math.Max(part - whole, 0.01f), 0.99f)) * 0.25f;
+                way = 0f;
+                return 1e7f;
+            }
+
             // FallSolidOnLine, from the place on and as far as the box goes.
             private float OnLine(in One one, float x, float y, float z)
             {
                 float wx = one.Up.X, wy = one.Up.Y, wz = one.Up.Z;
-                float px = 1f / (Math.Abs(wx) < 1e-5f ? 1e-5f : wx), py = 1f / (Math.Abs(wy) < 1e-5f ? 1e-5f : wy), pz = 1f / (Math.Abs(wz) < 1e-5f ? 1e-5f : wz);
+                float px = Straight(ref x, ref wx), py = Straight(ref y, ref wy), pz = Straight(ref z, ref wz);
                 float ax = -x * px, bx = (one.Box.X - x) * px, ay = -y * py, by = (one.Box.Y - y) * py, az = -z * pz, bz = (one.Box.Z - z) * pz;
                 float t = Math.Max(Math.Max(Math.Min(ax, bx), Math.Min(ay, by)), Math.Max(Math.Min(az, bz), 0f)), end = Math.Min(Math.Min(Math.Max(ax, bx), Math.Max(ay, by)), Math.Max(az, bz));
                 if (!(t < end))
