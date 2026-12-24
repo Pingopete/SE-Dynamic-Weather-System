@@ -862,6 +862,26 @@ namespace WeatherSurfaces
                 Moved(frame);
                 Shape(device, device.ImmediateContext, frame);
                 expect("an underside nobody has is let go of when no set names it any more", named == 2 && between == 2 && _card.Held.Count == 1, named + ", " + between + ", then " + _card.Held.Count + " held");
+                // Two are made in the same moment and one is freed at once, before its turn on the card: it is passed over, and nothing of it is left behind there.
+                Mould Fresh()
+                {
+                    var made = new Mould { Users = 1, Points = new[] { Vector3.Zero, Vector3.Right, Vector3.Forward }, Corners = new[] { 0, 1, 2 }, Skin = new CarveSkin { Many = 3 }, Name = "check" };
+                    lock (_card)
+                        _card.Make.Enqueue(made);
+                    return made;
+                }
+
+                int heldThen = _card.Held.Count;
+                Mould stays = Fresh(), goes_ = Fresh();
+                Free(goes_);
+                for (int n = 0; n < 4; n++)
+                    Shape(device, device.ImmediateContext, frame);
+                expect("an underside freed before its turn is never put on the card", stays.OnCard && !goes_.OnCard && goes_.Skin.Vertices == null && _card.Held.Count == heldThen + 1 && _card.Make.Count == 0, _card.Held.Count - heldThen + " put there of 2, 1 of them freed before");
+                Free(stays);
+                for (int n = 0; n < 2; n++)
+                    Shape(device, device.ImmediateContext, frame);
+                expect("and the other goes when it is freed", _card.Held.Count == heldThen && _card.Free.Count == 0, _card.Held.Count - heldThen + " left, " + _card.Free.Count + " to be let go of");
+
                 ReleaseShapes();
                 expect("all is let go of", _card.Gone && _card.Held.Count == 0 && _set == null, _card.Held.Count + " held");
                 LeaveAll();

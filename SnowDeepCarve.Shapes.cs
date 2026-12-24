@@ -293,7 +293,12 @@ namespace WeatherSurfaces
             Card card = _card;
             lock (card)
                 if (mould.Skin != null)
+                {
                     card.Free.Add(mould.Skin);
+                    // (One that still waits to be put on the card is passed over there: Shape.)
+                    mould.Points = null;
+                    mould.Corners = null;
+                }
             _skinBytes -= mould.Bytes;
             mould.Bytes = 0;
             _other = true;
@@ -608,7 +613,7 @@ namespace WeatherSurfaces
                 while (card.Make.Count > 0)
                 {
                     Mould mould = card.Make.Dequeue();
-                    if (mould.Points == null || card.Free.Contains(mould.Skin))
+                    if (mould.Points == null)
                         continue;
                     mould.Skin.Vertices = GpuMemory.Made(Buffer.Create(device, BindFlags.VertexBuffer, mould.Points, 0, ResourceUsage.Immutable), "3D snow: undersides");
                     mould.Skin.Indices = GpuMemory.Made(Buffer.Create(device, BindFlags.IndexBuffer, mould.Corners, 0, ResourceUsage.Immutable), "3D snow: undersides");
