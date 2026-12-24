@@ -266,7 +266,7 @@ namespace WeatherSurfaces
             Values = new[] { 3f, 2f, 1f },
             Says = step => Against(step, step == 0, DropSim.BytesAt(MapsAt, FarAt, 0, FadeAt), DropSim.BytesAt(MapsAt, FarAt, step, FadeAt)) + ReachSaid(step, FadeAt),
             Hint = "How many sets of maps lie round you, one about the other. With 3, one goes to 2 metres, one to 5 and one to 15, each coarser than the last. With 2 the middle one is left out and the outer one, made finer, begins at 2 metres. "
-                + "With 1 there is a single one to 5 metres: drops end there, and right at a window they are too large. A set that is left out takes no memory and no work.",
+                + "With 1 there is a single one to 5 metres: drops end there, and right at a window they are too large. A set that is left out takes no memory and no work. How large the drops of each are is set under Surface, below Drop size.",
         };
 
         // ---- from where on the drops fade out. Value: metres from the camera. (They are gone half as far again, at least a metre on.)
@@ -278,7 +278,7 @@ namespace WeatherSurfaces
             Names = new[] { "10 m", "9 m", "8 m", "7 m", "6 m", "5 m", "4 m", "3 m", "2 m", "1 m" },
             Values = new[] { 10f, 9f, 8f, 7f, 6f, 5f, 4f, 3f, 2f, 1f },
             Says = step => Gone(SetsAt, step) + (DropSim.BytesAt(MapsAt, FarAt, SetsAt, step) < DropSim.BytesAt(MapsAt, FarAt, SetsAt, 0) ? ", " + Against(step, false, DropSim.BytesAt(MapsAt, FarAt, SetsAt, 0), DropSim.BytesAt(MapsAt, FarAt, SetsAt, step)) : ""),
-            Hint = "How far off the drops on windows begin to fade out. They are gone half as far again; past that is plain wet glass, with its mist and grain. "
+            Hint = "How far off the drops on windows begin to fade out. They are gone half as far again; past that is plain wet glass, with its mist and grain. From 8 metres down the outer maps cover only that much, so that they are finer and hold smaller drops. "
                 + "A set of maps that lies wholly beyond is let go of, with its memory and its work: the outer one from 4 metres down, the middle one as well at 1 metre.",
         };
 

@@ -47,6 +47,20 @@ namespace WeatherSurfaces
 
             Judge(wrong.Count == 0, plans + " places of the sliders, each with every step of the other rows" + (wrong.Count == 0 ? "" : ": " + wrong.Count + " wrong, " + string.Join("; ", wrong.Take(6))));
 
+            // What the overlay shows of the sets at every distance, by its own sums: nowhere an edge, nowhere dry.
+            float blend = WeatherState.RainDropBlend;
+            var edges = new List<string>();
+            int looked = 0;
+            foreach (float one in new[] { 0.1f, 0.35f, 0.6f, 0.95f })
+            {
+                WeatherState.RainDropBlend = one;
+                looked += OverlayCheck.EverySetting(what => edges.Add("blend " + N(one) + ", " + what));
+            }
+
+            WeatherState.RainDropBlend = blend;
+            Judge(edges.Count == 0, looked + " settings of the rows and the blend: no edge and no dry ring" + (edges.Count == 0 ? "" : ": " + edges.Count + " wrong, " + string.Join("; ", edges.Take(6))));
+            Widens();
+
             // One wall in the heaviest rain, its set worked out in squares of these lengths. (`glass`: how many times as wide, in its drops' lengths, as a set by itself.)
             Say("  one map in the heaviest rain, half a minute after it began, on one thread (sitting, running, a step in ms; for a set stepped every other frame half of that a frame):");
             foreach (int level in new[] { 0, 2 })
@@ -80,6 +94,45 @@ namespace WeatherSurfaces
                 DropSim.Main.Sheets[level].Lay(DropSim.Resolution, 1f, 1f);
             }
 
+            DropSim.Main.Clear();
+        }
+
+        // A square that is made wider, and drops that are made larger and smaller again, as DropSim.Resize and Regrow go about it: soon after, there is as much on the glass everywhere as there was before.
+        private static void Widens()
+        {
+            const int map = 6;
+            DropSim.Inputs input = Owner(0.4f, Onto(8f));
+            input.Soaked = 2000f;
+            input.Wanted = new bool[9];
+            input.Wanted[map] = true;
+            DropSim.Sheet sheet = DropSim.Main.Sheets[map / 3];
+            DropSim.Plane plane = DropSim.Main.Planes[map];
+            sheet.Lay(DropSim.Resolution, 1f, 0.55f);
+            DropSim.Main.Clear();
+            Rain(ref input, 40f);
+            foreach (Vector2 to in new[] { new Vector2(1f, 1f), new Vector2(2f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0.55f) })     // drops so large, the square so wide
+            {
+                float half = sheet.HalfSide, scale = sheet.Scale;
+                sheet.Lay(DropSim.Resolution, to.X, to.Y);
+                DropSim.Main.Jobs[map].Recut(plane, sheet, scale / sheet.Scale);
+                if (sheet.HalfSide > half) plane.Filled = half / sheet.Scale;
+                DropSim.Main.Anew[map] = true;
+                Rain(ref input, 0.2f);
+                Vector2 middle = new Vector2(input.Camera.Y, input.Camera.Z);
+                int near = 0, far = 0;
+                for (int i = 0; i < plane.Used; i++)
+                {
+                    if (plane.Sitting[i].R <= 0f) continue;
+                    float away = Math.Max(Math.Abs(plane.Sitting[i].X * sheet.Scale - middle.X), Math.Abs(plane.Sitting[i].Y * sheet.Scale - middle.Y));
+                    if (away < 5f) near++;
+                    else if (away < sheet.HalfSide) far++;
+                }
+
+                double ring = 4.0 * (sheet.HalfSide * sheet.HalfSide - 25.0), each = 100.0, bare = far / ring / (near / each);
+                Judge(plane.Filled <= 0f && near > 50 && bare > 0.7 && bare < 1.4, "drops " + N(sheet.Coarser) + " times as large, square " + N(sheet.Square) + ": " + N(near / each, "0.0") + " to a square metre within 5 m, " + N(far / ring, "0.0") + " further out");
+            }
+
+            sheet.Lay(DropSim.Resolution, 1f, 1f);
             DropSim.Main.Clear();
         }
     }

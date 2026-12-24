@@ -71,13 +71,9 @@ namespace WeatherSurfaces
             };
         }
 
-        private static bool Breaks(StringBuilder said)
+        // Every setting there is, in sums: that is all it takes, so tools\window-check.ps1 has it as well. How many there were.
+        internal static int EverySetting(Action<string> wrong)
         {
-            bool ok = true;
-            var wrongs = new List<string>();
-            Action<string> wrong = what => { ok = false; if (wrongs.Count < 40) wrongs.Add(what); };
-
-            // Every setting there is.
             int all = 0;
             for (int maps = 0; maps <= PerfPage.DropMaps.Last; maps++)
                 for (int far = 0; far <= PerfPage.DropFar.Last; far++)
@@ -101,6 +97,17 @@ namespace WeatherSurfaces
 
                             if (DropSim.BytesAt(maps, far, sets, fade) > DropSim.BytesAt(0)) wrong(name + "takes more than the defaults");
                         }
+
+            return all;
+        }
+
+        private static bool Breaks(StringBuilder said)
+        {
+            bool ok = true;
+            var wrongs = new List<string>();
+            Action<string> wrong = what => { ok = false; if (wrongs.Count < 40) wrongs.Add(what); };
+
+            int all = EverySetting(wrong);
 
             // Moved at random.
             SetWeather(new Case { Falls = 1f });

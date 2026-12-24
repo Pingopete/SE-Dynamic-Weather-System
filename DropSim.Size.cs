@@ -344,7 +344,17 @@ namespace WeatherSurfaces
                 wide[level] = sheet.Wide;
             }
 
-            wide[3] = Blends;
+            // (While the only set beyond the innermost comes in or goes, the way over to it gets longer or shorter with it: there is little of it yet to go over to.)
+            float beyond = 0f;
+            bool first = true;
+            for (int level = 0; level < Levels; level++)
+                if (set.Sheets[level].Maps != null && set.Sheets[level].Shown > 0f)
+                {
+                    if (!first) beyond = Math.Max(beyond, set.Sheets[level].Shown);
+                    first = false;
+                }
+
+            wide[3] = made ? MathHelper.Lerp(EdgeFades, Blends, beyond) : Blends;
 
             f[3] = made ? _ends : 15f;
             f[7] = 1f / (made ? _ends - _begins : 5f);
