@@ -69,7 +69,8 @@ namespace WeatherSurfaces
             internal PerfTrace.Session Session;
             internal Hands Hands;
             internal object Device;
-            internal string Stamp, Stem;
+            internal string Stem;
+            internal int[] Page;
             internal int Stopped;
             internal bool WasEnabled, WasQuiet;
 
@@ -132,7 +133,7 @@ namespace WeatherSurfaces
                 Steps = Plan(course),
                 Hands = hands,
                 Device = hands.Device,
-                Stamp = PerfPage.Stamp(),
+                Page = PerfPage.Steps(),
                 Stopped = StoppedParts(),
                 WasEnabled = Perf.Enabled,
                 WasQuiet = Perf.Quiet,
@@ -367,7 +368,7 @@ namespace WeatherSurfaces
             if (!ReferenceEquals(hands.Device, run.Device)) return "the graphics device was lost or made anew";
             if (hands.Blocked() is string blocked) return blocked;
             if (StoppedParts() > run.Stopped) return "a part of the plugin stopped on an error";
-            return run.Stamp != PerfPage.Stamp() ? "a row of the PERFORMANCE page was moved" : null;
+            return !PerfPage.Same(run.Page) ? "a row of the PERFORMANCE page was moved" : null;
         }
 
         // ---- what stands for the game -------------------------------------------------------------------------------------------

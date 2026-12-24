@@ -234,16 +234,24 @@ namespace WeatherSurfaces
 
         private const string WhenForm = "d MMM yyyy, HH:mm";
 
-        /// <summary>What the page is set to: a test ends if it changes, since what it measures against has gone.</summary>
-        internal static string Stamp()
+        /// <summary>What every row of the page is set to, and last which clouds are drawn: the test ends if it changes, since what it measures against has gone.</summary>
+        internal static int[] Steps()
         {
-            var text = new StringBuilder(Noted());
-            foreach (Control control in Apart)
-                text.Append(' ').Append(control.Key).Append(':').Append(AsSet(control));
-            return text.Append(WeatherState.CloudDrawNew ? " near and far" : " classic").ToString();
+            var steps = new int[Every.Length + 1];
+            for (int n = 0; n < Every.Length; n++) steps[n] = AsSet(Every[n]);
+            steps[Every.Length] = WeatherState.CloudDrawNew ? 1 : 0;
+            return steps;
         }
 
-        /// <summary>How the page stands, in words, for the head of a test's table: what a frame cost is worth little without it. Null with every row at full quality.</summary>
+        /// <summary>Whether it still is. (Asked in every update of a test, the clean parts among them: no memory is made.)</summary>
+        internal static bool Same(int[] steps)
+        {
+            for (int n = 0; n < Every.Length; n++)
+                if (steps[n] != AsSet(Every[n])) return false;
+            return steps[Every.Length] == (WeatherState.CloudDrawNew ? 1 : 0);
+        }
+
+        /// <summary>How the page stands, in words, for the test's report: what a frame cost is worth little without it. Null with every row at full quality.</summary>
         internal static string Stands()
         {
             var rows = new List<string>();
@@ -267,6 +275,7 @@ namespace WeatherSurfaces
         private static volatile Dictionary<string, Figure> _figures;
         private static string _folder = null;       // (a check points it elsewhere)
         private static string Folder => _folder ?? Path.Combine(DataFolder.Weather, "perf");
+        internal static void Files(string folder) { _folder = folder; _figures = null; }
 
         /// <summary>The writer's thread, when a test has been worked out: keeps what each row saved, in the file and beside the rows. A row that was not counted keeps what it had. What went wrong, or null.</summary>
         internal static string Keep(FrameSums sums)

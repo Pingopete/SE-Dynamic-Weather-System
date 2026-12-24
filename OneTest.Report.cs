@@ -432,7 +432,6 @@ namespace WeatherSurfaces
             if (all != null && all.Says == FrameSums.Verdict.Saves && all.Saved > Costs.FullMs)
                 _doubts.Add("\"Everything of ours\" seems to save more than the whole frame. Do not go by it.");
             if (_dropped > 0) _doubts.Add(N(_dropped, "0") + " rows were lost because the disc was too slow. The sums of the parts that record everything are too small by that much; the clean times are not touched by it.");
-            if (Costs.WeatherRan) { }
         }
 
         private FrameSums.Row All => Costs.Rows.Count > 0 && Costs.Course.Trials[Costs.Rows[Costs.Rows.Count - 1].Mode].Whole ? Costs.Rows[Costs.Rows.Count - 1] : null;

@@ -722,14 +722,7 @@ namespace WeatherSurfaces
             }
         }
 
-        /// <summary>`/ws snow test`: what could not be measured outside the game, into a file; the answer says where. Game thread.</summary>
-        public static string Test()
-        {
-            string path = System.IO.Path.Combine(ShaderInstaller.DataDir, "snow3d-test.txt");
-            System.IO.File.WriteAllText(path, Tell());
-            return (Now == null ? Status + " " : "") + "Written to " + path + ".";
-        }
-
+        /// <summary>What could not be measured outside the game, for the test in the game (PerfRows.cs). Game thread.</summary>
         internal static string Tell()
         {
             var said = new StringBuilder();

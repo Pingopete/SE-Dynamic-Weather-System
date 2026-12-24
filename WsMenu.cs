@@ -1084,6 +1084,9 @@ namespace WeatherSurfaces
                 "Views of the weather's workings in false colour.");
             AddToggle(ref y, "Colour looks (test)", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
                 "Orange marks tower crowns, light blue marks cirrus and pink marks spreading anvils. Colours blend where cloud types overlap.");
+            AddToggle(ref y, "Full diagnostics", () => _statusDetails,
+                v => { _statusDetails = v; _statusCache = null; _rebuild = true; },
+                "Shows detailed readings under Status below until the menu closes. Warnings stay visible either way.");
             if (WeatherState.CloudDrawNew)
                 AddDropdown(ref y, "Show who draws (test)", Sky.DrawShowNames, () => WeatherState.DrawShow, v => WeatherState.DrawShow = v,
                     "Colours cloud by who drew it.");
@@ -1098,15 +1101,8 @@ namespace WeatherSurfaces
             Add(ground);
             _readouts.Add(new ReadoutBinding(ground, ShelterFeed.GroundStatus, wide: WideSmall));
             y += 0.066f;
-            AddToggle(ref y, "Far shadow test 1", () => WeatherState.FarShadowNoVolume > 0.5f, v => WeatherState.FarShadowNoVolume = v ? 1f : 0f,
-                "Shadow worked out per pixel, not from the volume.");
-            AddToggle(ref y, "Far shadow test 2", () => WeatherState.FarShiftOff > 0.5f, v => WeatherState.FarShiftOff = v ? 1f : 0f,
-                "Far ground shift off.");
 
             AddSection(ref y, "Status");
-            AddToggle(ref y, "Full diagnostics", () => _statusDetails,
-                v => { _statusDetails = v; _statusCache = null; _rebuild = true; },
-                "Show detailed readings until the menu closes. Warnings stay visible in both views.");
             // A part that stops on an error is tried again by itself twice (see Faults.cs); after that, and at any time
             // before, this starts every stopped part again. What stopped, and why, is in the text below.
             const string retryHint = "Parts stopped by an error. Press to retry.";
@@ -1137,6 +1133,14 @@ namespace WeatherSurfaces
             Add(frames);
             _readouts.Add(new ReadoutBinding(frames, () => Sky.FrameStatus));
             y += 0.03f;
+            const string testHint = "Measures the frame rate, what each part of the plugin costs and what is wrong, in about two minutes, and writes a short report. The menu closes; a line at the top of the screen says when to stand still and when to walk. Your settings are not touched. The same button, or /ws test stop, ends it.";
+            MyGuiControlLabel testLabel = Label("Test the game's speed", new Vector2(Left, y), 0.56f, "White");
+            SetHint(testLabel, testHint);
+            Add(testLabel);
+            WsButton test = SmallButton(new Vector2(ButtonX - 0.012f, y), testHint, 0.10f);
+            Add(test);
+            _toggles.Add(new ToggleBinding("Run test", test, () => Notify(OneTest.Command(null)), () => OneTest.Running ? "END TEST" : "RUN TEST", () => OneTest.Running));
+            y += ToggleRow + 0.004f;
 
             if (PerfPage.Any)
             {
@@ -1146,7 +1150,7 @@ namespace WeatherSurfaces
                 quality.Show = () => PerfPage.LevelSaid;
                 quality.Reset = PerfPage.AllFull;
                 quality.Live = true;
-                Add(Label("At the right of each row: what fully left saved, by the last /ws perf levels.", new Vector2(Left, y - 0.003f), 0.48f, "White"));
+                Add(Label("At the right of each row: what fully left saved, by the last test that had time for it.", new Vector2(Left, y - 0.003f), 0.48f, "White"));
                 y += 0.016f;
 
                 string section = null;
@@ -1643,7 +1647,7 @@ namespace WeatherSurfaces
                 sb.AppendLine();
             }
             sb.Append(split ? "Near and far clouds" : "Classic clouds")
-                .Append(recording ? "  |  Recording performance" : "  |  Recording off");
+                .Append(recording ? "  |  The test runs" : "");
         }
 
         private static string ReadStatus(bool details)
@@ -1667,7 +1671,7 @@ namespace WeatherSurfaces
             if (!details)
             {
                 AppendCompactStatus(sb, Planets.AirHere, WeatherMap.HereValid, WeatherMap.HereWarmth,
-                    WeatherState.WindSpeedNow, WeatherState.RainHere, WeatherState.CloudDrawNew, PerfTrace.On);
+                    WeatherState.WindSpeedNow, WeatherState.RainHere, WeatherState.CloudDrawNew, OneTest.Running);
                 return sb.ToString();
             }
             sb.AppendLine(Planets.Line());

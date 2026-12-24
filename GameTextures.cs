@@ -45,7 +45,7 @@ namespace WeatherSurfaces
             lock (Gate)
             {
                 _stopped = false;
-                _own = _written = _testLess = 0;
+                _own = _written = 0;
                 _trouble = null;
                 try
                 {

@@ -44,7 +44,7 @@ namespace WeatherSurfaces
     }
 
     /// <summary>
-    /// The sums of a `/ws perf frame` recording: how long frames took in each hold, what each trial saved, and how far that
+    /// The sums of the second part of the test in the game: how long frames took in each hold, what each trial saved, and how far that
     /// can be trusted. Fed the recording's own rows as they are written, off the drawing thread, and worked out when it ends.
     /// tools/perf-report.js does the same sums from the file; tools/frame-test-check.ps1 holds the two against each other.
     ///

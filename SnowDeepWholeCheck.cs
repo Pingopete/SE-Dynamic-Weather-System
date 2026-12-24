@@ -255,7 +255,7 @@ namespace WeatherSurfaces
             float told = -SnowDeepStands.Over(asked, out float share, out _, out _), there0 = Over(tops, frame, 2.5f, -6f);
             float toldEye = SnowDeepStands.Over(frame.Camera, out float shareEye, out _, out _), thereEye = eye.Z - High(eye.X, eye.Y) - Over(tops, frame, eye.X, eye.Y);
             Expect("the effects over it are told how high it stands", share > 0.95f && shareEye > 0.95f && Math.Abs(told - there0) < 0.06f && Math.Abs(toldEye - thereEye) < 0.06f, "at the feet " + F(told) + " m of snow (the map has " + F(there0) + "), the eye " + F(toldEye) + " m over it (" + F(thereEye) + ")");
-            _say("---- what /ws snow test would write here ----");
+            _say("---- what the test in the game would write here ----");
             foreach (string line in SnowDeep.Tell().Split('\n'))
                 _say("        " + line.TrimEnd());
             _say("----");

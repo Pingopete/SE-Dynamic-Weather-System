@@ -3,7 +3,7 @@ namespace WeatherSurfaces
     /// <summary>
     /// The PERFORMANCE page's own rows: what each is called, its steps, and whether its control is there yet. Step 0 of
     /// every row is the picture and the cost of 22 December 2026, and the built-in value; each step after it gives up
-    /// more. The settings table (SettingsTable.cs), the menu (WsMenu.cs) and `/ws perf levels` all go by this list.
+    /// more. The settings table (SettingsTable.cs), the menu (WsMenu.cs) and the test in the game (OneTest.cs) all go by this list.
     ///
     /// Whoever builds a control works in his own block here and in no other: he reads At or Value where the work is done,
     /// sets On to true, and makes the names, the values, the hint, the Quality line and the Card line say what he built.
@@ -299,7 +299,7 @@ namespace WeatherSurfaces
         // ======== the list ======== (in the order the page has them, each section's rows together)
         internal static readonly Control[] All = { Rain, Air, SkyLight, Bounce, WetPixels, CloudRefresh, RainFine, LightPixels, RainDeep, AirDeep, AirAcross, CloudCoarse, WetFar, Grids };
 
-        // Rows that give up picture for the card's memory and hardly any time (0.1 to 0.2 ms, outside the game): the slider over the rest leaves them alone and `/ws perf levels` does not hold them, since that is too little for it to tell from noise.
+        // Rows that give up picture for the card's memory and hardly any time (0.1 to 0.2 ms, outside the game): the slider over the rest leaves them alone and the test in the game (OneTest.cs) does not hold them, since that is too little for it to tell from noise.
         // (To put one under the slider: move it up into All and give it a Quality line and a Card line. Its figure beside it is then what the test measured, a time, in place of the megabytes.)
         internal static readonly Control[] Apart = { DropMaps, DropFar, DropSets, DropFade };
     }

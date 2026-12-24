@@ -11,7 +11,7 @@ namespace WeatherSurfaces
     ///
     /// The time the processor spends handing work over (Perf.cs) says nothing of how long the card then
     /// takes over it, and nearly all of the plugin's cost is on the card. So while timing is on
-    /// (/ws perf), the card is asked the time before and after each part of the plugin's drawing, and
+    /// (the test in the game, OneTest.cs), the card is asked the time before and after each part of the plugin's drawing, and
     /// the differences are added up and written to the game log every ten seconds, as milliseconds a
     /// frame.
     ///
