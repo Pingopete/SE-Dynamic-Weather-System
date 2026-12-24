@@ -350,6 +350,18 @@ namespace WeatherSurfaces
             Expect("200 m away and back it is there again", SnowDeepCarve.LaidAgain > 0 && mean1 < 0.004 && mean0 < 0.03, "8 cm slice off by " + F(mean1, "0.0000") + " m on the whole, " + F(most1) + " at the most; 4 cm slice, taken from it, by " + F(mean0) + "; " + kept);
             Save(device, folder, "back", 0, lies);
 
+            // At a stroke 25 m on and back: nothing of the one place is found in the other.
+            Seen here0 = Look(device, 0);
+            Step(device, Over(14f, 20f), 1f / 60f, null);
+            Seen there0 = Look(device, 0), there1 = Look(device, 1);
+            double strange = 0.0;
+            for (double y = 9.0; y < 38.0; y += 0.07)
+                for (double x = -4.0; x < 32.0; x += 0.07)
+                    strange = Math.Max(strange, Math.Max(lies - there0.X(x, y), lies - there1.X(x, y)));
+            Step(device, Over(0f, -1f), 1f / 60f, null);
+            (double mostJump, double meanJump) = Off(here0, Look(device, 0), lies);
+            Expect("at a stroke 25 m on, and back", strange <= 0.0 && meanJump < 0.03, "found there " + F(strange) + " m deep where nobody has been; back again off by " + F(meanJump) + " m on the whole, " + F(mostJump) + " at the most");
+
             Seen slice0 = Look(device, 0);
             SnowFrame was = _frame;
             var anew = Next(_frame, _frame.Eye, 1f / 60f);
