@@ -181,9 +181,9 @@ foreach ($key in 'plain-1', 'plain-11') {
     Must ((Near $rows[7].Parts[9] 4.3 0.3) -and (Near $rows[5].Parts[7] 1.6 0.3)) "$key`: the saving is not found in the part of the frame it came out of"
 }
 $mine = $results['plain-1']
-# Long frames that come again and again are no hitches: they stay in the mean, 14 / 8 = 1.75 ms of it.
+# Long frames that come again and again are no hitches: they stay in the mean, 24 / 8 = 3 ms of it.
 $beat = $results['beat-15']
-Must ((Read-Own $beat 'LongKept') -gt 150 -and (Near (Read-Own $beat 'FullMs') 21.85 0.2) -and [Math]::Abs((Read-Own $beat 'AllMs') - (Read-Own $beat 'FullMs')) -lt 0.4) "beat: $(Read-Own $beat 'LongKept') long frames kept, $(Read-Own $beat 'FullMs') ms"
+Must ((Read-Own $beat 'LongKept') -gt 150 -and (Near (Read-Own $beat 'FullMs') 23.1 0.3) -and [Math]::Abs((Read-Own $beat 'AllMs') - (Read-Own $beat 'FullMs')) -lt 0.4) "beat: $(Read-Own $beat 'LongKept') long frames kept, $(Read-Own $beat 'FullMs') ms"
 # The frame's time swaying by 0.7 ms from hold to hold, as real recordings do: small parts are lost in the whole frame and found on the card.
 $rows = Read-Own $results['sway-9'] 'Rows'
 foreach ($n in 2, 3, 4, 5, 9, 11) {

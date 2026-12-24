@@ -214,7 +214,7 @@ namespace WeatherSurfaces
                 int now = AsSet(control);
                 if (now >= control.Last) continue;
                 string to = control.Names[control.Last];
-                trials.Add(new KeyValuePair<DateTime, FrameTest.Trial>(Measured(control.Key), new FrameTest.Trial(control.Label + ": " + to, 0, control.CatchUpMs, control.Card, "At \"" + to + "\" in place of \"" + control.Names[now] + "\". " + control.Hint, held: n + 1, key: control.Key)));
+                trials.Add(new KeyValuePair<DateTime, FrameTest.Trial>(MeasuredAt(control.Key), new FrameTest.Trial(control.Label + ": " + to, 0, control.CatchUpMs, control.Card, "At \"" + to + "\" in place of \"" + control.Names[now] + "\". " + control.Hint, held: n + 1, key: control.Key)));
             }
             // (In the page's own order among those as old as each other.)
             var sorted = new List<FrameTest.Trial>();
@@ -229,7 +229,7 @@ namespace WeatherSurfaces
             return sorted;
         }
 
-        private static DateTime Measured(string key) => Figures().TryGetValue(key, out Figure figure)
+        private static DateTime MeasuredAt(string key) => Figures().TryGetValue(key, out Figure figure)
             && DateTime.TryParseExact(figure.When, WhenForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime when) ? when : DateTime.MinValue;
 
         private const string WhenForm = "d MMM yyyy, HH:mm";

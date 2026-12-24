@@ -64,7 +64,7 @@ const drawTruth = { 13: 1.3, 14: 1.3 };
  * "driver" the graphics driver holds every frame to 13 ms, which only the last trial comes up against: the drawing thread stands in Present and the card is idle at the
  * end; "driver all" the same at 22 ms, which holds the full picture too; "pause" the game stood still for seven minutes between two updates;
  * "idle" held to the frame cap with the card busy for 12 ms of each frame, the parts saving on the card what they do in "plain".
- * "beat" every eighth frame takes 14 ms more, in our sky (as when the cloud maps are drawn anew).
+ * "beat" every eighth frame takes 24 ms more, in our sky (as when the cloud maps are drawn anew).
  * `other`: what a trial saves in place of the truth above, by its number (another build, for two tests held against each other), or [what it saves, which part of
  * the frame it comes out of].
  */
@@ -88,7 +88,7 @@ function frameTest(kind, seed, holds = plan(), other = {}) {
         const cost = base - saves + swell + sway;
         let ms = capped ? base + 0.02 * rnd.bell() : cost + 0.6 * rnd.bell();
         if (driver) ms = Math.max(ms, driver + 0.3 * rnd.bell());
-        const long = kind === "beat" && id % 8 === 0 ? 14 : 0;
+        const long = kind === "beat" && id % 8 === 0 ? 24 : 0;
         ms += long;
         const hitch = rnd.next() < 0.004;
         if (hitch) ms *= 3;

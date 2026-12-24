@@ -185,6 +185,8 @@ Must ((Same)) 'the page is not as it was a moment ago'
 Run $page 'NextFrame' | Out-Null
 foreach ($trial in (Trials)) {
     $key_ = Read-Own $trial 'Key'
+    Run $page 'LetGo' | Out-Null
+    Run $page 'NextFrame' | Out-Null
     Run $page 'Hold' @([int](Read-Own $trial 'Held')) | Out-Null
     Must ((Works) -eq $normal) "$key_ is held in the middle of a frame"
     Run $page 'NextFrame' | Out-Null
