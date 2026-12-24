@@ -285,7 +285,7 @@ namespace WeatherSurfaces
         /// <summary>How far out a level's square goes, metres.</summary>
         internal static float HalfSide(int level) => Main.Sheets[level].HalfSide;
 
-        /// <summary>Over how much of its reach a level goes over into the next, from its edge inwards: at the least the fifth of a metre and a half that it always was.</summary>
+        /// <summary>Over how much of its reach a level goes over into the next, from its edge inwards: at the least the fifth of a metre (of the near set; of the wider ones as many times more) that it always was.</summary>
         internal static float Blends => MathHelper.Clamp(WeatherState.RainDropBlend, EdgeFades, 0.95f);
 
         /// <summary>From where on out a level is read, metres: some way inside the edge of the one before it. Nothing before it: from the camera on.</summary>
