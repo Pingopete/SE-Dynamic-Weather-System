@@ -133,6 +133,8 @@ namespace WeatherSurfaces
         private static GroundSurvey _ownOf;
         private static bool[] _own;
 
+        internal static bool[] TestOwnSnow(GroundSurvey survey) => OwnSnow(new Looks { Surveyed = survey });
+
         // The planet's cells whose own ground is snow, and those next to them; null: nobody knows, or none are. (The pass only.)
         private static bool[] OwnSnow(Looks looks)
         {

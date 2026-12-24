@@ -403,6 +403,29 @@ namespace WeatherSurfaces
                 if (cells > 0) say("  ground " + classes[k] + " degrees on the mean, " + cells + " cells: with snow of a shape " + F(100.0 * deep.Count(v => v > 0.5f) / cells, "0") + " %, middle " + F(deep[cells / 2]) + " cm, 1 in 10 over " + F(deep[(int)(cells * 0.9)]) + ", 1 in 100 over " + F(deep[(int)(cells * 0.99)]) + ", most " + F(deep[cells - 1]));
             }
 
+            // What the weather has done to its surface (GroundRecord.Worked.cs), where snow lies or the ground is the planet's own snow.
+            if (store.Deep != null)
+            {
+                using ConditionsView view = Conditions.Take();
+                bool[] own = GroundRecord.TestOwnSnow(survey);
+                foreach (bool ofItself in new[] { false, true })
+                {
+                    var worked = new List<float>(); var blows = new List<float>(); var thaws = new List<float>();
+                    for (int at = 0; at < Cells; at++)
+                    {
+                        if (ofItself ? own == null || !own[at] : !(store.Deep.Water[at] > 1f)) continue;
+                        worked.Add((float)Math.Sqrt(store.Deep.WorkE[at] * store.Deep.WorkE[at] + store.Deep.WorkN[at] * store.Deep.WorkN[at]));
+                        thaws.Add(store.Deep.Thaw[at]);
+                        Condition blown = view.New.Cells[at];
+                        blows.Add((float)Math.Sqrt(blown.WindE * blown.WindE + blown.WindN * blown.WindN) * Sky.SurfaceShare(0f));
+                    }
+
+                    if (worked.Count == 0) { say("  no " + (ofItself ? "ground that is the planet's own snow" : "snow on record")); continue; }
+                    string Parts(List<float> of, string form) { of.Sort(); return string.Join(" / ", new[] { 0.1, 0.25, 0.5, 0.75, 0.9, 0.99 }.Select(part => F(of[(int)(part * (of.Count - 1))], form))); }
+                    say("  " + (ofItself ? "the planet's own snow, " : "snow on record, ") + worked.Count + " cells, 10 / 25 / 50 / 75 / 90 / 99 in 100 of them under: worked by the wind " + Parts(worked, "0.00") + "; thawed " + Parts(thaws, "0.00") + "; the wind near the ground at the end " + Parts(blows, "0.0") + " m/s");
+                }
+            }
+
             // The places: where most came down in a day, the deepest mountain, the one a thaw took most from, an ordinary one at the edge of the frost.
             int day = Math.Min((int)Math.Round(24.0 / every), looks.Count - 1);
             int Best(Func<int, float> of) { int best = 0; float most = float.MinValue; for (int at = GroundRecord.Wide * 6; at < Cells - GroundRecord.Wide * 6; at++) { float v = of(at); if (v > most) { most = v; best = at; } } return best; }
