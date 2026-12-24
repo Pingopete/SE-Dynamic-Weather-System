@@ -21,8 +21,57 @@ namespace WeatherSurfaces
             public double Late, Rate;
         }
 
+        // The showers as the card gets them, from one interval of the cells to the next: the rain of the domes at the end of the one is what the next begins with.
+        private static void RainGoesOn()
+        {
+            const float half = 3200f;
+            double from = 0.0, to = 0.0, step = 0.0, was = 0.0;
+            int rains = 0;
+            // (All the rain of the domes' feet, by their area, at a moment of the list's own time.)
+            double Rain(CloudInterval of, double since)
+            {
+                double sum = 0.0;
+                rains = 0;
+                for (int n = 0; n < of.DomeCount; n++)
+                {
+                    Dome one = of.Domes[n];
+                    if (one.Ball > 0.5f || one.Rain <= 0f && one.Reach <= 0f)
+                        continue;
+                    double wide = Math.Max(one.Radius + one.RadiusGrows * since, 0.0);
+                    sum += MathHelper.Clamp((float)(one.Rain + one.Reach * since), 0f, 1f) * wide * wide;
+                    was += MathHelper.Clamp(one.Rain, 0f, 1f) * wide * wide;
+                    rains++;
+                }
+                return sum;
+            }
+
+            Scene(10, Middle, CellRule.StockDepth);
+            double clock = Sky.TestSceneClock, most = 0.0, old = 0.0;
+            for (int n = 0; n < 6; n++)
+            {
+                Conditions.HoldClock(clock, 10.0);
+                using (ConditionsView view = Conditions.Take())
+                {
+                    CloudInterval now = CloudCells.Step(view, Middle, 0f, half, 5, true);
+                    from = Rain(now, 0.0);
+                    if (n > 0)
+                    {
+                        most = Math.Max(most, Math.Abs(from - to) / Math.Max(from, 1.0));
+                        old = Math.Max(old, Math.Abs(from - step) / Math.Max(from, 1.0));
+                    }
+                    was = 0.0;
+                    to = Rain(now, now.To - now.From);
+                    step = was;
+                    clock = now.To;
+                }
+            }
+            Judge(rains > 0 && most < 0.002 && most < 0.5 * old, "six intervals of the cells at time speed 10, " + rains + " domes with rain: where one ends and the next begins the rain of them all differs by " + (100.0 * most).ToString("0.000") + " % (" + (100.0 * old).ToString("0.000") + " % as it was)");
+            Conditions.Clear();
+        }
+
         private static void TheShown()
         {
+            RainGoesOn();
             foreach (bool without in new[] { true, false })
             {
                 Say(without ? "As it was read before (the newest answer, at the moment of asking):" : "As it is shown:");
