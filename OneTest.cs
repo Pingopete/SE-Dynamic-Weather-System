@@ -142,6 +142,7 @@ namespace WeatherSurfaces
                 Last = new CleanPart("clean again"),
             };
             Words(run);
+            run.First.Warm(hands);
             run.Session = new PerfTrace.Session(Path.Combine(Folder, run.Stem + ".tsv.gz"), true) { Flash = true, Reader = new OneTestReport() };
             string settings = hands.Settings();
             var head = new List<string>();

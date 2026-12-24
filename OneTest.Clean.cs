@@ -59,6 +59,15 @@ namespace WeatherSurfaces
                 Gc2 = GC.CollectionCount(2) - Gc2;
             }
 
+            /// <summary>Once through before it counts: what .NET itself lays down the first time some code runs is made now and not in the clean part.</summary>
+            internal void Warm(Hands hands)
+            {
+                Note(hands);
+                Note(hands);
+                Clocked = Behind = _placed = false;
+                Moved = Turned = 0.0;
+            }
+
             internal void Note(Hands hands)
             {
                 float clock = hands.Clock;

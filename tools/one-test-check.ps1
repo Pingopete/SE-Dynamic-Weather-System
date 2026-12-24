@@ -38,10 +38,11 @@ if ($Real) {
 }
 $folder = Join-Path ([IO.Path]::GetTempPath()) ("ws-one-test-" + [Guid]::NewGuid().ToString("N"))
 [IO.Directory]::CreateDirectory($folder) | Out-Null
+$told = if ($Show) { $Show } else { "$folder.txt" }
 $device = New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Warp)
 $watch = [Diagnostics.Stopwatch]::StartNew()
 try {
-    $arguments = [object[]]@($device.PSObject.BaseObject, [string]$folder, $(if ($Show) { [string]$Show } else { $null }))
+    $arguments = [object[]]@($device.PSObject.BaseObject, [string]$folder, [string]$told)
     $said = $plugin.GetType("WeatherSurfaces.OneTest").GetMethod("Check", $all).Invoke($null, $arguments)
 }
 catch {
@@ -53,6 +54,15 @@ catch {
 }
 finally { if ($folder -like "*ws-one-test-*") { Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue } }
 $faults = @($said | Where-Object { -not $_.StartsWith("+") })
+# The long report of tools\perf-report.js, from the same file: the same trials, each by the card's parts the file names.
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+if ($node -and (Test-Path "$told.tsv.gz")) {
+    $long = (& $node (Join-Path $PSScriptRoot 'perf-report.js') "$told.tsv.gz") -join "`n"
+    $lines = @($long -split "`n" | Where-Object { $_ -match '^ +[+-]?\d+\.\d\d .*  (card|frame|uncap) .*  (cloud maps refresh|surface effects|everything of ours)$' })
+    if ($LASTEXITCODE -ne 0 -or $long -notmatch 'FRAME TEST' -or $lines.Count -ne 3) { $faults += 'perf-report'; Write-Host "tools\perf-report.js does not read the test's file as it should ($($lines.Count) of 3 lines): $($long.Substring(0, [Math]::Min(1500, $long.Length)))" }
+    else { Write-Host '+ tools\perf-report.js reads the packed file:'; $lines | ForEach-Object { Write-Host "    $_" } }
+}
+if ($told -like "$folder*") { Remove-Item "$folder.txt*" -Force -ErrorAction SilentlyContinue } else { Remove-Item "$told.tsv.gz" -Force -ErrorAction SilentlyContinue }
 Write-Host ("{0:0.0} s" -f $watch.Elapsed.TotalSeconds)
 if ($faults.Count) { Write-Host "ONE TEST CHECK FAILED: $($faults.Count) faults" -ForegroundColor Red; exit 1 }
 Write-Host "ONE TEST CHECK PASSED" -ForegroundColor Green

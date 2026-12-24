@@ -192,7 +192,10 @@ namespace WeatherSurfaces
                 Run run = _run;
                 if (run == null) return;
                 if (PerfTrace.Level >= PerfTrace.Costs)
-                    while (run.Session.Behind > 4000) Thread.Sleep(0);
+                {
+                    if (run.Session.Behind > 6000)
+                        while (run.Session.Behind > 500) Thread.Sleep(0);
+                }
                 else if (run.At == 4 && !run.Counting)
                     for (int n = 0; n < 5000 && !run.Session.Asleep; n++) Thread.Sleep(run.Session.Behind > 0 ? 0 : 1);
                 else if (run.At == 5) Thread.Sleep(1);
@@ -288,7 +291,8 @@ namespace WeatherSurfaces
             string text = File.ReadAllText(words);
             OneTestReport report = OneTestReport.FromFile(data);
             Must(report.Text() == text, "the report made again from the file is another one");
-            if (show != null) File.Copy(words, show, true);
+            File.Copy(words, show, true);
+            File.Copy(data, show + ".tsv.gz", true);        // (for tools\perf-report.js, which is to read it too)
 
             OneTestReport.Speed clean = report.CleanSpeed;
             double truth = 0.0;
