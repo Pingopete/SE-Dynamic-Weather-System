@@ -74,6 +74,9 @@ namespace WeatherSurfaces
                             maps[2][d][at] += map.Falls(at) / looks;
                         }
                     }
+
+                    if (into.Length > 0)
+                        File.AppendAllText(Path.Combine(into, "going.txt"), "day " + (d + 1) + " of " + days + " after " + watch.Elapsed.TotalSeconds.ToString("0", c) + " s\r\n");
                 }
 
                 turned = (map._sky.WorldAt(map._clock) - turned) / map._sky.Day;
