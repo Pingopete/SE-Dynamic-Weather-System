@@ -75,9 +75,11 @@ namespace WeatherSurfaces
                 // when it is well short of the end of its nominal lifetime.
                 if (old.Radius > 0.1f * rule.Spacing[Large] && cell.Radius < old.Radius)
                     cell.Ragged = Math.Max(cell.Ragged, 1f - cell.Radius / old.Radius);
-                cell.Height = Approach(old.Height, cell.Height, height);
-                cell.Radius = Approach(old.Radius, cell.Radius, width);
-                cell.Spread = Approach(old.Spread, cell.Spread, width);
+                // (It swells at half the pace at which it may fall in: 19 m/s up and 9 out are as fast as the strongest towers get on.)
+                float up = AirRules.CellsKeep > 0f ? 0.5f : 1f;
+                cell.Height = Approach(old.Height, cell.Height, cell.Height > old.Height ? up * height : height);
+                cell.Radius = Approach(old.Radius, cell.Radius, cell.Radius > old.Radius ? up * width : width);
+                cell.Spread = Approach(old.Spread, cell.Spread, cell.Spread > old.Spread ? up * width : width);
                 cell.Body = Approach(old.Body, cell.Body, height);
                 cell.Filled = Approach(old.Filled, cell.Filled, change);
                 cell.Vigour = Approach(old.Vigour, cell.Vigour, change);
@@ -117,8 +119,7 @@ namespace WeatherSurfaces
                 int n = (int)((long)count * part / parts), end = (int)((long)count * (part + 1) / parts);
                 if (n >= end) return;
                 // (Both are in the order of their patches.)
-                int p = 0, last = many;
-                while (p < last) { int mid = (p + last) >> 1; if (from[mid].Patch < cells[n].Patch) p = mid + 1; else last = mid; }
+                int p = From(from, many, cells[n].Patch);
                 for (; n < end; n++)
                 {
                     while (p < many && from[p].Patch < cells[n].Patch) p++;
@@ -142,8 +143,75 @@ namespace WeatherSurfaces
             });
         }
 
-        private static float Visibility(Vector3 way, CellSet set, float radius)
-            => 1f - CellRule.Ease(0.6f, 1f, (way - set.Foot).Length() * radius / Math.Max(set.Reach[Large], 1f));
+        // How fast a small and a medium cloud may change at the most: seconds in which one could come up from nothing to the greatest there is, or go (Seconds, at the stock depth), and never under a fifth of its own life. That
+        // is a little faster than one that lives its ordinary life gets on: some 4 and 8 m/s.
+        private static readonly float[] Seconds = { 180f, 300f };
+
+        /// <summary>
+        /// The same for the small and the medium clouds, which are looked at from much nearer: what the air asks of one may turn within a step (a storm beside it takes its air away, the sheet it stood in goes), but what stands in the
+        /// sky comes and goes no faster than air rises. All of its shape goes the same part of the way at once, so that none is left tall and thin; and it is where the rule has it when its time is up.
+        /// (Without this one medium cloud in a hundred grew or shrank by 20 to 30 m/s, and the worst by 150.)
+        /// </summary>
+        public static void Keeps(CellRule rule, CellSet next, CloudInterval previous, CellSet start, int kind)
+        {
+            if (previous == null && start == null || AirRules.CellsKeep <= 0f) return;
+            bool first = start == null;
+            CellSet source = first ? previous.A : start;
+            float seconds = (float)Math.Max(0.0, next.Clock - (first ? previous.To : start.Clock)), most = Seconds[kind] * (float)Math.Sqrt(rule.Depth / CellRule.StockDepth) * AirRules.CellsKeep;
+            float wide = 0.6f * rule.Spacing[kind], tall = CellRule.Tallest[kind] * 0.45f * rule.Spacing[kind], sheet = 1.45f * rule.Spacing[kind];
+            Cell[] cells = next.Cells[kind], from = source.Cells[kind];
+            int count = next.Count[kind], many = first ? Math.Min(source.Count[kind], previous.B.Count[kind]) : source.Count[kind], parts = CellRule.Threads;
+            Parallel.For(0, parts, part =>
+            {
+                int n = (int)((long)count * part / parts), end = (int)((long)count * (part + 1) / parts);
+                if (n >= end) return;
+                for (int p = From(from, many, cells[n].Patch); n < end; n++)
+                {
+                    while (p < many && from[p].Patch < cells[n].Patch) p++;
+                    if (p == many) return;
+                    ref Cell cell = ref cells[n];
+                    if (from[p].Patch != cell.Patch || (first ? previous.B.Cells[kind][p].Round : from[p].Round) != cell.Round || first && from[p].Round != cell.Round) continue;
+                    if (cell.Radius <= 0f && cell.Spread <= 0f && from[p].Radius <= 0f && from[p].Spread <= 0f && !first) continue;
+                    Cell old = first ? previous.At(kind, p, Math.Min(next.Clock, previous.To)) : from[p];
+                    if (first && (source.Foot != next.Foot || source.Reach[kind] != next.Reach[kind]))
+                    {
+                        // (How it fades at the end of the reach is the viewer's, and no change of the cloud.)
+                        float was = Visibility(old.Way, source, rule.Radius, kind), now = Visibility(old.Way, next, rule.Radius, kind);
+                        if (was < 0.01f || now < 0.01f) continue;
+                        old.Radius *= now / was;
+                        old.Spread *= now / was;
+                    }
+
+                    float change = seconds / Math.Min(most, 0.2f * (float)(cell.Ends - cell.Born));
+                    float asks = Math.Max(Math.Max(Math.Abs(cell.Radius - old.Radius) / wide, Math.Abs(cell.Height - old.Height) / tall), Math.Max(Math.Abs(cell.Spread - old.Spread) / sheet, Math.Abs(cell.Body - old.Body) / tall));
+                    asks = Math.Max(Math.Max(asks, Math.Abs(cell.Filled - old.Filled)), (cell.Lean - old.Lean).Length());
+                    if (asks <= change) continue;
+                    float part1 = Math.Min(Math.Max(change / asks, seconds / (float)Math.Max(cell.Ends - next.Clock + seconds, 1e-3)), 1f);
+                    cell.Radius = old.Radius + (cell.Radius - old.Radius) * part1;
+                    cell.Height = old.Height + (cell.Height - old.Height) * part1;
+                    cell.Spread = old.Spread + (cell.Spread - old.Spread) * part1;
+                    cell.Body = old.Body + (cell.Body - old.Body) * part1;
+                    cell.Filled = old.Filled + (cell.Filled - old.Filled) * part1;
+                    cell.Even = old.Even + (cell.Even - old.Even) * part1;
+                    cell.Vigour = old.Vigour + (cell.Vigour - old.Vigour) * part1;
+                    cell.Ragged = old.Ragged + (cell.Ragged - old.Ragged) * part1;
+                    cell.Rain = old.Rain + (cell.Rain - old.Rain) * part1;
+                    cell.Charge = old.Charge + (cell.Charge - old.Charge) * part1;
+                    cell.Lean = old.Lean + (cell.Lean - old.Lean) * part1;
+                }
+            });
+        }
+
+        // Where in cells that stand in the order of their patches the first is that is not before this patch.
+        private static int From(Cell[] cells, int count, int patch)
+        {
+            int at = 0;
+            while (at < count) { int mid = (at + count) >> 1; if (cells[mid].Patch < patch) at = mid + 1; else count = mid; }
+            return at;
+        }
+
+        private static float Visibility(Vector3 way, CellSet set, float radius, int kind = Large)
+            => 1f - CellRule.Ease(0.6f, 1f, (way - set.Foot).Length() * radius / Math.Max(set.Reach[kind], 1f));
 
         private static float Approach(float from, float to, float limit) => MathHelper.Clamp(to, from - limit, from + limit);
 

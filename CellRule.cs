@@ -13,7 +13,7 @@ namespace WeatherSurfaces
         // The three sizes of patch: small, medium, large. Shares of the weather's depth, and seconds at the stock planet's depth.
         private static readonly float[] SpacingShare = { 0.16f, 0.45f, 1.1f }, LifeStock = { 900f, 1800f, 3600f };
         private static readonly float[] Middling = { 0.5f, 0.85f, 0.95f }, Uneven = { 0.95f, 0.6f, 0.6f };
-        private static readonly float[] Tallest = { 1.7f, 2.2f, 2.4f };     // how many times as high as half its widest a cell can get
+        internal static readonly float[] Tallest = { 1.7f, 2.2f, 2.4f };     // how many times as high as half its widest a cell can get
         public const float StockDepth = 5700f;
 
         // The weakest rising air that cells are sized by. Where the air hardly rises at all there is cloud too, low flat heaps and sheets of them: with no rising air
@@ -267,6 +267,8 @@ namespace WeatherSurfaces
                 // Smaller cells and the sky queries must see the same large storms.
                 if (kind == 2)
                     StormGrowth.Continue(this, into, previous, start);
+                else
+                    StormGrowth.Keeps(this, into, previous, start, kind);
                 if (into.Asks != null)
                     return;         // (the storms' work wants the large ones alone)
             }
