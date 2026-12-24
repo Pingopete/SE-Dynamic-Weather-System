@@ -33,12 +33,15 @@ cbuffer CloudNest : register(b5)
     float4 nestC[NestMost];         // its middle, a direction; w: how far north
     float4 edgeOne[EdgeLooks];      // sheet, heap, tower, crown, ragged: size (metres to a block of noise), strength, reach (in lumps: a fifth of the size), kind
     float4 edgeTwo[EdgeLooks];
-    float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: what each look has of its own (sheet: how much of its swells its underside has; ragged: so many times as wide as high); w: opacity
+    float4 edgeAll[EdgeLooks];      // x: how hard (metres from nothing to solid); y: how fast its noise goes up, m/s; z: what each look has of its own (sheet: how much of its swells its underside has, 0 with a noise of its own there; ragged: so many times as wide as high); w: opacity
     float4 nestF;                   // x: the first square on which cloud that is too small or too far to be drawn one by one is laid out as an even share; y: how many of the squares have 43 heights; z: reserved; w: how wide a cell of the picture is a metre away, metres
     float4 nestU[NestMost];         // xy per square: how much further the high sheet has gone than the low cloud, metres east and north; [0].zw: start and end of the far cloud fade, metres
     float4 nestV;                   // for the high sheet's fibres: x, y: seconds since each copy of their noise was in its place; z: how much of the second; w: reserved
     float4 cirrusLook, anvilLook;  // large and fine scales in metres, strength, length in metres
     float4 highSoft;               // softness of cirrus, anvils, then corresponding widths in metres
+    float4 edgeUnder[EdgeLooks];    // a noise of the underside's own: size (metres to a block of noise; 0: none, it moves with the edges), strength, reach (in lumps), kind
+    float4 edgeShare;               // how much more than a quarter of the edges' movement the undersides of heap, tower, crown and ragged cloud take
+    float4 highKinds;               // x: how far an underside can hang down from the bare one at the most, metres; y, z: the kind of noise of cirrus and of anvils; w: reserved
 };
 
 // The heights of a square's slices: close together near the base and further apart higher up.
@@ -205,16 +208,21 @@ void MoreOf(Spot s, inout Place a)
 
 // ---- edges ----------------------------------------------------------------------------------------------------------
 
-// What bites: 0 to 1, about 0.38 in the middle. 0 rounded heads packed together, 1 broad rounded lobes, 2 soft swells, 3 streaks.
+// What bites: 0 to 1, about 0.38 in the middle. 0 rounded heads packed together, 1 broad rounded lobes, 2 soft swells, 3 streaks, 4 sharp ridges, 5 round pits, 6 lobes with heads on them.
+// (The menu names them: CloudLooks.Types.)
 float EdgeBite(float4 s, float kind)
 {
     if (kind < 0.5) return s.b;
     if (kind < 1.5) return saturate(1.15 - s.g * 1.25);
     if (kind < 2.5) return saturate((s.r - 0.5) * 2.6 + 0.5);
-    return saturate(1.0 - abs(s.r - s.a) * 5.0);
+    if (kind < 3.5) return saturate(1.0 - abs(s.r - s.a) * 5.0);
+    if (kind < 4.5) return saturate(abs(s.r - 0.5) * 5.0);
+    if (kind < 5.5) return 1.0 - s.b;
+    return saturate((0.5 * (s.b + saturate(1.15 - s.g * 1.25)) - 0.38) * 1.4 + 0.38);
 }
 
 static const float4 EdgeMean = float4(0.375, 0.384, 0.512, 0.413);      // (measured over the whole block; CloudLooks.Mean is the same)
+static const float3 EdgeMean4 = float3(0.431, 0.625, 0.380);
 
 // How wide a cell of the picture is where the edges are asked about, metres. The noise is read as blurred as that (its smaller copies: Halvings in Sky.cs): heads smaller than a cell
 // are seen by chance, another way in each frame, and far cloud drawn in coarse cells was covered in glittering grains.
@@ -223,11 +231,11 @@ static float EdgeCell = 0.0;
 // How far one size of noise moves the surface at a place: more than nothing outwards, less inwards, metres. Nothing on the whole, so edges take no cloud away and add none.
 float EdgeMoves(float3 rel, float3 wind, float3 up, float4 edge, float rise, float seen, float3 off)
 {
-    float mean = edge.w < 0.5 ? EdgeMean.x : edge.w < 1.5 ? EdgeMean.y : edge.w < 2.5 ? EdgeMean.z : EdgeMean.w;
+    float mean = edge.w < 0.5 ? EdgeMean.x : edge.w < 1.5 ? EdgeMean.y : edge.w < 2.5 ? EdgeMean.z : edge.w < 3.5 ? EdgeMean.w : edge.w < 4.5 ? EdgeMean4.x : edge.w < 5.5 ? EdgeMean4.y : EdgeMean4.z;
     float3 carried = wind + up * rise;
     float one = 0.0, two = 0.0, t = nestT.z, blur = log2(max(EdgeCell * 128.0 / edge.x, 1.0));
-    // (Streaks are where two noises are alike, and blurred ones are alike everywhere: they go as they blur.)
-    if (edge.w > 2.5)
+    // (Streaks are where two noises are alike, and blurred ones are alike everywhere: they go as they blur. So do ridges, where one is at its middle.)
+    if (edge.w > 2.5 && edge.w < 4.5)
         seen *= saturate(1.5 - 0.5 * blur);
     // Once this layer has faded away, neither of its noise samples can move the edge.
     [branch] if (seen == 0.0 || edge.y == 0.0 || edge.z == 0.0)
@@ -349,15 +357,15 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     a = PlaceAt(s, false);
     // (While the one takes over from the other the cells thin out, each as far as keeps the sky as full as it was: solid ones hide as much as they ever did until there is next to nothing of them left.)
     float thin = EvenAt(a), gone = FarAll(away), whole = gone > 0.0 ? saturate(-log(max(gone, 1e-4)) / 8.0) : 1.0;
-    float most = nestH.w > 0.5 ? nestT.w : 0.0;
+    float most = nestH.w > 0.5 ? nestT.w : 0.0, hangs = nestH.w > 0.5 ? highKinds.x : 0.0;
     free = min(-a.inside, MarginOf(s.half)) - most;
     // (No wider than the maps can tell: they know how far a surface is only so far outside it.)
     // (How soft that lets a surface be goes by the evenly widening spots: by the square's own a deck beyond the line had deeper hollows and was darker, and the line could be seen.)
     float margin = MarginOf(s.half), wide = min(LookWide, 2.0 * (MarginOf(s.evenly) - most));
-    [branch] if (free > 0.5 * wide || a.z < -most * 0.25 - 0.5 * wide || LookSeeks && -a.inside > 0.6 * most)
+    [branch] if (free > 0.5 * wide || a.z < -hangs - 0.5 * wide || LookSeeks && -a.inside > 0.6 * most)
     {
         // (Further outside than the margin the maps know of no cloud, and not how far it is.)
-        free = max(free, -a.z - most * 0.25);
+        free = max(free, -a.z - hangs);
         CloudIn = -a.inside > 0.98 * margin ? -1e4 : min(a.inside, a.z) + 0.3 * most;
         CloudFree = max(free, 0.0);
         return WithThin(0.0, thin, a, s);
@@ -415,7 +423,7 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
 
     float3 up = s.w, wind = a.wind;
     float3 rel = p;
-    float moves = 0.0, solid = 0.0, opacity = 0.0;
+    float moves = 0.0, under = 0.0, solid = 0.0, opacity = 0.0;
     [unroll] for (int k = 0; k < 2; k++)
     {
         int look = k == 0 ? first : second;
@@ -427,9 +435,6 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
             // (A wide even sheet would show that the block of noise comes again and again: the sheet's own swells push it about.)
             if (look == 0)
                 at += (nestE[0].xyz - 0.6 * nestN[0].xyz) * (a.floor1.w * 0.45 * one.x);
-            // (The icy top of a tower is soft: swells in place of the streaks that the high sheet is drawn with.)
-            if (look == 3)
-                one.w = two.w = 2.0;
             // (What is torn off lies flat. It is drawn out by height, which every place has of its own: along the wind there is nothing fixed to measure from, and the shreds would swim as the camera goes.)
             if (look == 4)
                 at += up * (a.z * (all.z - 1.0));
@@ -438,6 +443,10 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
             float m = EdgeMoves(at, wind, up, one, all.y, EdgeSeen(away, one.x), float3(0.13, 0.71, 0.47));
             // (And more so: there is no sun down there to show a shape by.)
             float turned = look == 0 ? 1.8 - 2.8 * smoothstep(0.25, 0.65, a.z / max(a.floor0.y, 1.0)) : -1.0;
+            // (An underside with a noise of its own does not move with the edges, and is not darkened by them.)
+            float4 own = edgeUnder[look];
+            if (look == 0 && own.x > 0.0)
+                turned = min(turned, 0.0);
             crease += part * 0.7 * saturate(turned * m / max(one.z * 0.2 * one.x, 1.0));
             [branch] if (fine)
             {
@@ -462,6 +471,24 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
             if (look == 4)
                 m = min(m, 0.0) + 0.12 * max(m, 0.0);
             moves += part * m;
+            // The underside's own noise, near the base only: higher up than it reaches it would not be felt.
+            [branch] if (own.x > 0.0)
+            {
+                float deep = max(own.z * 0.2 * own.x, 1.0), low = saturate(2.0 + (all.x + 60.0 * nestH.z + 0.5 * wide - a.z) / deep);
+                [branch] if (low > 0.0)
+                {
+                    // (As above: the sheet's is pushed about, a sheet's goes no deeper than a third of it, and what dissolves hardly stands out. What hangs down is darker.)
+                    float3 from = look == 0 ? rel + (nestE[0].xyz - 0.6 * nestN[0].xyz) * (a.floor1.w * 0.45 * own.x) : at;
+                    float u = low * EdgeMoves(from, wind, up, own, 0.0, EdgeSeen(away, own.x), float3(0.59, 0.07, 0.41));
+                    if (look == 0)
+                        u *= min(1.0, 0.3 * a.floor0.y / deep);
+                    if (look == 4)
+                        u = min(u, 0.0) + 0.12 * max(u, 0.0);
+                    under += part * u;
+                    crease += part * 0.7 * saturate(1.8 * u / deep);
+                }
+            }
+
             solid += part * log(all.x);
             opacity += part * all.w;
         }
@@ -478,9 +505,9 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     [branch] if (nestX.z > 0.5)
         LookTint = TintOf(looks);
     opacity *= whole;
-    // (The underside is level: edges move it by a quarter of what they move the rest; that of an even sheet, which has nothing else to show, by as much as its look says. Never further down than cloud is looked for.)
+    // (The underside is level: edges move it by a quarter of what they move the rest, or by as much as its look says. Never further down than cloud is looked for.)
     moves = min(moves, most);
-    float inside = min(a.inside + moves, a.z + min(lerp(0.25, edgeAll[0].z, looks[0]) * moves, 0.25 * most));
+    float inside = min(a.inside + moves, a.z + min((lerp(0.25, edgeAll[0].z, looks[0]) + dot(edgeShare, float4(looks[1], looks[2], looks[3], looks[4]))) * moves + under, hangs));
     // The whole sample now lies beyond the furthest edge. Bring the detailed
     // look to the same density, shading and step size as the deep shortcut.
     // Otherwise crossing its boundary instantly loses all rain and creases.

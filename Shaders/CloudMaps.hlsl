@@ -604,13 +604,13 @@ Floors PSFloor(float4 at : SV_Position)
     return o;
 }
 
-float FibreDensity(float3 rel, float3 carried, float3 along, float drawn, float3 way, float filled, float spot, float4 look, float softness)
+float FibreDensity(float3 rel, float3 carried, float3 along, float drawn, float3 way, float filled, float spot, float4 look, float softness, float kind)
 {
     float a = 0.0, b = 0.0;
     [branch] if (nestV.z < 0.999)
-        a = VeilAt(rel - carried * nestV.x, along, drawn, way, filled, spot, look.x, look.y, look.w, look.z, softness, float3(0.13, 0.71, 0.47));
+        a = VeilAt(rel - carried * nestV.x, along, drawn, way, filled, spot, look.x, look.y, look.w, look.z, softness, kind, float3(0.13, 0.71, 0.47));
     [branch] if (nestV.z > 0.001)
-        b = VeilAt(rel - carried * nestV.y, along, drawn, way, filled, spot, look.x, look.y, look.w, look.z, softness, float3(0.83, 0.29, 0.61));
+        b = VeilAt(rel - carried * nestV.y, along, drawn, way, filled, spot, look.x, look.y, look.w, look.z, softness, kind, float3(0.83, 0.29, 0.61));
     return lerp(a, b, nestV.z);
 }
 
@@ -663,13 +663,13 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
         float spot = passX.y * 2.0 / passX.w, filled = min(share, 0.985);
         // Mix contributions, never the noise coordinates. At equal settings the
         // map needs just one evaluation, even where both sources coexist.
-        bool same = all(cirrusLook == anvilLook) && highSoft.x == highSoft.y;
+        bool same = all(cirrusLook == anvilLook) && highSoft.x == highSoft.y && highKinds.y == highKinds.z;
         float veil = 0.0;
         [branch] if (anvil < 1.0 || same)
-            veil = FibreDensity(rel, carried, along, drawn, way, filled, spot, cirrusLook, highSoft.x);
+            veil = FibreDensity(rel, carried, along, drawn, way, filled, spot, cirrusLook, highSoft.x, highKinds.y);
         float cap = veil;
         [branch] if (anvil > 0.0 && !same)
-            cap = FibreDensity(rel, carried, along, drawn, way, filled, spot, anvilLook, highSoft.y);
+            cap = FibreDensity(rel, carried, along, drawn, way, filled, spot, anvilLook, highSoft.y, highKinds.z);
         float core = saturate(near * near * 1.3);
         head = lerp(anvil * cap, 1.0, core);
         thick = head + (1.0 - core) * (1.0 - anvil) * veil;
@@ -700,7 +700,7 @@ float4 PSSpan(float4 at : SV_Position) : SV_Target
             if (even.x > 0.0)
                 t = max(t, even.y);
             if (t > 0.0)
-                span.xy = float2(max(span.x, ground.x + t + nestT.w), min(span.y, ground.x - 0.25 * nestT.w));
+                span.xy = float2(max(span.x, ground.x + t + nestT.w), min(span.y, ground.x - highKinds.x));
             // One mean height can miss both sides of a sloping sheet. Bound all
             // four samples used by the linear filter, allowing for half precision.
             float3 iceSpot = float3(spot, passY.x);

@@ -100,6 +100,7 @@ namespace WeatherSurfaces
         }
 
         /// <summary>The sky's block of noise, made once: what the high sheet's own is made from (for the maps, wherever they are drawn).</summary>
+        internal static ShaderResourceView PuffView => _puffView;
         internal static byte[] PuffBlock() { return (_puffMaking ?? (_puffMaking = Task.Run(() => MakePuff(PuffSide)))).Result; }
 
         // ---- each frame -------------------------------------------------------------------------------------------------

@@ -568,12 +568,30 @@ namespace WeatherSurfaces
             Switch("wxShowLooks", nameof(WeatherState.WxShowLooks), () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v, false).Toggle(MenuPage.Settings, "Colour looks (test)");
             // (What the owner sets for each look of the edges. It is kept in CloudLooks and not in WeatherState, so it has no field here; nor does it go by the planet: CloudLooks scales what it multiplies. The menu takes the same labels and ranges from there.)
             for (int k = 0; k < CloudLooks.Looks; k++)
+            {
+                string name = "wxEdge" + CloudLooks.Keys[k];
+                float[] of = CloudLooks.Set[k];
+                int[] kinds = CloudLooks.Kinds[k];
+                for (int n = 0; n < CloudLooks.Noises; n++)
+                {
+                    int at = n;
+                    if (CloudLooks.HasNoise(k, n))
+                        Whole(name + CloudLooks.KindKey(n), null, () => kinds[at], v => kinds[at] = v, CloudLooks.BuiltKind(k, n), CloudLooks.TypesOf(n).Length - 1f).Unread(CloudLooks.BuiltKind(k, n)).Choice(MenuPage.Clouds, CloudLooks.KindLabel(n), CloudLooks.TypesOf(n));
+                }
+
                 for (int n = 0; n < CloudLooks.Sliders; n++)
                 {
-                    float[] of = CloudLooks.Set[k];
                     int at = n;
-                    Number("wxEdge" + CloudLooks.Keys[k] + CloudLooks.SetKey(k, n), null, () => of[at], v => of[at] = v, 1f, CloudLooks.Least[n], CloudLooks.Most[n]).Slider(MenuPage.Clouds, CloudLooks.Label(k, n), CloudLooks.Least[n], CloudLooks.Most[n], 2).In("x");
+                    if (!CloudLooks.Has(k, n))
+                        continue;
+                    SettingDef def = Number(name + CloudLooks.SetKey(k, n), null, () => of[at], v => of[at] = v, 1f, CloudLooks.Least[n], CloudLooks.FileMost(n));
+                    if (CloudLooks.Label(k, n) != null)
+                        def.Slider(MenuPage.Clouds, CloudLooks.Label(k, n), CloudLooks.Least[n], CloudLooks.Most[n], 2).In("x");
+                    // (An underside that moves with the edges has no size of its own.)
+                    if (n == CloudLooks.UnderSize)
+                        def.OnlyIf(() => kinds[CloudLooks.Under] > 0);
                 }
+            }
 
             Switch("lightVolume", nameof(WeatherState.LightVolume), () => WeatherState.LightVolume, v => WeatherState.LightVolume = v, true);
             Switch("groundShadowFromVolume", nameof(WeatherState.GroundShadowFromVolume), () => WeatherState.GroundShadowFromVolume, v => WeatherState.GroundShadowFromVolume = v, true).Toggle(MenuPage.Performance, "Sharp cloud shadows");
@@ -773,6 +791,7 @@ namespace WeatherSurfaces
             Whole("menuSurfaceKind", null, () => WsMenu.SavedSurfaceKind, v => WsMenu.SavedSurfaceKind = v, 0, 2f).OfTheMenu();
             Whole("menuPlayerKind", null, () => WsMenu.SavedPlayerKind, v => WsMenu.SavedPlayerKind = v, 0, 2f).OfTheMenu();
             Whole("menuPrecipKind", null, () => WsMenu.SavedKind, v => WsMenu.SavedKind = v, 0, 2f).OfTheMenu();
+            Whole("menuCloudType", null, () => WsMenu.SavedCloudType, v => WsMenu.SavedCloudType = v, 0, CloudLooks.Looks - 1f).OfTheMenu();
             // (How far down each page was scrolled, every page's: the seventh, LIGHTING, was left out once, and opened at its top every time.)
             for (int page = 0; page <= (int)MenuPage.Performance; page++)
             {
