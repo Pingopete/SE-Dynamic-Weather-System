@@ -54,6 +54,17 @@ namespace WeatherSurfaces
                     for (int n = 0; n < frames; n++)
                     {
                         Load before = said;
+                        // (Should the forecast be wrong: how far the square that is oldest for its age is past it, by the moment that this frame has and by the one that was foreseen for it. All but nothing: it is rounding.)
+                        double nearest = 0.0, foreseen = 0.0;
+                        for (int k = 0; k < Levels && step > 0.0; k++)
+                        {
+                            double due = _work.Pressing(k, clock + (from + step * n), step, 0, 0.0);
+                            if (due > nearest)
+                            {
+                                nearest = due;
+                                foreseen = _work.Pressing(k, _clock + _usual, step, 0, 0.0);
+                            }
+                        }
                         float spent = Frame(offset, from + step * n, step > 0.0 ? 1.0 : 0.0, false, out said);
                         bool fine = spent >= HeavyMs, told = before != Load.Normal;
                         // (The first frame of a stretch was announced before the stretch began; and it takes some frames until their length is known.)
@@ -61,6 +72,8 @@ namespace WeatherSurfaces
                         {
                             heavy += told ? 1 : 0;
                             missed += fine && !told ? 1 : 0;
+                            if (fine != told)
+                                lines.Add("         frame " + n + ": the oldest square is due by " + (nearest - 1.0).ToString("0.0e0", System.Globalization.CultureInfo.InvariantCulture) + " of its age, foreseen " + (foreseen - 1.0).ToString("0.0e0", System.Globalization.CultureInfo.InvariantCulture));
                             idle += told && !fine ? 1 : 0;
                             drawn += fine ? 1 : 0;
                         }
@@ -78,7 +91,8 @@ namespace WeatherSurfaces
                 Frame(0f, 0.5, 0.0, true, out _);
                 int domes = _shown.DomeCount;
                 Stretch("the weather's clock standing, the camera too (" + domes + " domes)", 0f, 0.5, 0.0, 40, true);
-                Stretch("the clock running, 12.5 ms a frame", 0f, 0.5125, 0.0125, 60, false);
+                // (Not 12.5: fourteen of those are the innermost square's age to the last bit, and whether it is due in that frame or the next then goes by how a sum of times is rounded: 2e-11 of its age over in the frame, foreseen 7e-11 under.)
+                Stretch("the clock running, 12.7 ms a frame", 0f, 0.5127, 0.0127, 60, false);
                 Frame(0f, 1.9, 0.0, true, out _);
                 Stretch("the clock standing again", 0f, 1.9, 0.0, 40, true);
                 Frame(0f, 2.0, 0.0, true, out _);

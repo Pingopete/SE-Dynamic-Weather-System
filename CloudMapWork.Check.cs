@@ -31,7 +31,8 @@ namespace WeatherSurfaces
             public double Mean, Most, Over, Spots, SpotsMost;
             public readonly double[] Oldest = new double[Levels];
             public readonly int[] Drawn = new int[Levels];
-            public int Frames;
+            public int Frames, Heavy, Missed, Idle;        // (Heavy: frames with domes enough to be announced to the light; of them not announced; and announced for nothing)
+            public double MissedMost;
         }
 
         // A minute in frames of the given lengths. `old`: as it was: turns of eight frames, each square in one piece with its wide rim, the innermost in two halves where it could be, and not
@@ -51,10 +52,10 @@ namespace WeatherSurfaces
             float Wide(int k) => CloudMaps.WideRim(half, k, outward);
             double clock = 0, place = 0, usual = 0, now = 0, prepared = 0, drawing = 0, drawingPlace = 0;
             int turn = 0;
-            bool pending = false;
+            bool pending = false, announced = false;
             for (int n = 0; now < 60; n++)
             {
-                double passed = frame(n), dt = clockStands ? 0 : passed * rate, ms = 0, spots = 0;
+                double passed = frame(n), dt = clockStands ? 0 : passed * rate, ms = 0, spots = 0, domes = 0;
                 now += passed;
                 clock += dt;
                 place += speed * passed;
@@ -128,6 +129,7 @@ namespace WeatherSurfaces
                             break;
                         ms += step.Ms;
                         spots += step.Spots;
+                        domes += step.Kind == Kind.Show ? 0 : step.Ms;
                         int level = work.Level;
                         if (step.Kind == Kind.Show)
                         {
@@ -142,6 +144,18 @@ namespace WeatherSurfaces
                             due = work.Next(clock, use, needs, off, out _);
                         }
                     }
+
+                    bool heavy = domes >= CloudMaps.HeavyMs;
+                    if (now > 10)
+                    {
+                        told.Heavy += heavy ? 1 : 0;
+                        told.Missed += heavy && !announced ? 1 : 0;
+                        told.Idle += announced && !heavy ? 1 : 0;
+                        told.MissedMost = Math.Max(told.MissedMost, heavy && !announced ? ms : 0);
+                    }
+
+                    Find();
+                    announced = work.Ahead(clock, use, needs, off, loads, half, Near, Wide) >= CloudMaps.HeavyMs;
                 }
 
                 // (A square gets to its age in the first seconds.)
@@ -180,6 +194,7 @@ namespace WeatherSurfaces
                 new { Name = "120 frames a second", Frame = (Func<int, double>)(n => 1 / 120.0), Rate = 1.0, Speed = 0.0 },
                 new { Name = "60 frames a second", Frame = (Func<int, double>)(n => 1 / 60.0), Rate = 1.0, Speed = 0.0 },
                 new { Name = "30 frames a second", Frame = (Func<int, double>)(n => 1 / 30.0), Rate = 1.0, Speed = 0.0 },
+                new { Name = "80 frames a second, a tenth longer or shorter", Frame = (Func<int, double>)(n => (1 + 0.1 * ((n * 2654435761L % 2001) / 1000.0 - 1)) / 80), Rate = 1.0, Speed = 0.0 },
                 new { Name = "uneven frames of 11 and 30 ms", Frame = Uneven(0.011, 0.030), Rate = 1.0, Speed = 0.0 },
                 new { Name = "90 frames a second, flying at 300 m/s", Frame = (Func<int, double>)(n => 1 / 90.0), Rate = 1.0, Speed = 300.0 },
                 new { Name = "90 frames a second, time speed 10", Frame = (Func<int, double>)(n => 1 / 90.0), Rate = 10.0, Speed = 0.0 },
@@ -188,6 +203,8 @@ namespace WeatherSurfaces
             {
                 Told was = Minute(loads, half, outward, stands, one.Frame, one.Rate, one.Speed, true), now = Minute(loads, half, outward, stands, one.Frame, one.Rate, one.Speed, false);
                 Must(true, one.Name + ", before: " + Says(was));
+                // (Whether a square is begun in the next frame or the one after goes by how long that frame turns out, which nobody knows: some come unannounced. The light then leaves a little less for later, and that is all: the frame's own work is bounded as ever.)
+                Must(now.MissedMost <= Bound, one.Name + ", " + now.Heavy + " of " + now.Frames + " frames have domes to be announced: " + now.Missed + " came unannounced (at most " + now.MissedMost.ToString("0.00", ci) + " ms), " + now.Idle + " were announced for nothing");
                 bool aged = true;
                 // (At play's own speed no square is shown for a moment further off than half its age, with the frames that its pieces take and those that another square is before it.)
                 if (one.Rate <= 1)

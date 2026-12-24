@@ -283,7 +283,7 @@ namespace WeatherSurfaces
         }
 
         /// <summary>From how much on, milliseconds, a frame's domes are announced to the light from all round, which then leaves some of what can wait (TakeLoad).</summary>
-        private const float HeavyMs = 0.3f;
+        internal const float HeavyMs = 0.3f;
 
         // How far into the list of domes a moment is, seconds. (An old one goes on for a quarter of its length past its end.)
         private static float SinceAt(double clock) => (float)MathHelper.Clamp(clock - _shown.From, 0.0, 1.25 * (_shown.To - _shown.From));
