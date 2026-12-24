@@ -137,7 +137,14 @@ namespace WeatherSurfaces
             Vector3 there = Vector3.Normalize(foot + east * (1000f / low));
             while ((Squares[0].Middle - there).Length() * low > 0.04f * _half)
                 if (Frame(1000, time += step, false) == 31u || ++until > 40) throw new Exception("A kilometre on, the innermost square has not come after " + until + " frames");
+            // (In the middle of a square, and all of them out of the clouds that are there, not out of those of the place it left.)
+            for (int n = 0; !(_work.Busy && _work.At > 0); n++)
+                if (n > 60) throw new Exception("No half-drawn square to jump away from");
+                else Frame(1000, time += step, false);
+            int halfDrawn = _work.Level;
             if (Frame(200000, time += step, false) != 31u || _work.Busy) throw new Exception("A jump out of the squares did not draw them all at once");
+            float wrong = (_shown.Of.Foot - Vector3.Normalize(foot + east * (200000 / low))).Length() * low;
+            if (wrong > 1000f || Array.Exists(Shown, x => x.Of != _shown.Number)) throw new Exception("After a jump with square " + halfDrawn + " half drawn the squares are drawn from clouds " + wrong + " m away");
             // The clock goes back, and on by hours: all at once.
             for (int n = 0; n < 31; n++) Frame(200000, time += step, false);
             if (Frame(200000, time -= 5000, false) != 31u) throw new Exception("The clock going back did not draw them all at once");
@@ -151,7 +158,7 @@ namespace WeatherSurfaces
 
             return "  ok     debug, first fallback, 300-frame release, " + domes + " domes; all five squares drawn again in pieces within " + frames + " frames of 30 ms, no frame with more than " +
                 dearest.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " ms of domes by the plan, " + whole.Length + " bytes equal to a whole drawing (squares 0, 2 and 4), nothing half drawn shown; a kilometre on the innermost has come after " +
-                until + " frames (square " + level + " was being drawn); far jumps of place and clock draw all at once; nothing drawn with the clock standing";
+                until + " frames (square " + level + " was being drawn); far jumps of place (square " + halfDrawn + " half drawn) and clock draw all at once, from the clouds that belong there; nothing drawn with the clock standing";
         }
 
         private static void Set(DeviceContext context, DepthStencilState noDepth, SamplerState[] samplers)

@@ -613,8 +613,10 @@ namespace WeatherSurfaces
         // ---- sending ----------------------------------------------------------------------------------------------------
 
         // The domes of a new interval go to the card a part at a time over four frames, so that no frame has ten megabytes to send; until they are all there the last interval goes on a little past its end.
-        private static void SendOn(Device device, DeviceContext context, CloudInterval now, bool atOnce)
+        // `whole`: every square is drawn anew in this very frame (nothing to be read yet, or a leap): then the new list is taken up at once, whatever was half drawn.
+        private static void SendOn(Device device, DeviceContext context, CloudInterval now, bool whole)
         {
+            bool atOnce = whole;
             if (_shown != null && _shown.Number == now.Number && _shown.All)
             {
                 Copy(_shown, now);
@@ -648,7 +650,7 @@ namespace WeatherSurfaces
             if (!_next.All)
                 return;
             // (All of a square is drawn from one list: the new one waits until the last piece is there.)
-            _next.Held = _work.Busy;
+            _next.Held = _work.Busy && !whole;
             if (_next.Held)
                 return;
             Sent was = _shown;
