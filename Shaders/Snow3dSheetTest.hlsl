@@ -150,3 +150,36 @@ float4 PSCornerThings(float4 at : SV_Position) : SV_Target
     float3 p = PlaceAt(at.xy, depth);
     return float4(1.0, 1.0, max(1.0 - 0.95 * ThingShut(p, float3(0, 0, 1)), 0.12), 1.0);
 }
+
+// About what the game's own darkening of corners (HBAO+, by its numbers in Environment.sbc: 2 m, bias 0.2, power 4, with the surfaces' own normals) makes of the sheet (WS_DEEP_GAMECORNERS). What stands round a pixel it
+// knows only from the depths, which are those of flat pieces. Like the game's, not the game's own; without its blur.
+Texture2D<float4> SidesAt : register(t22);
+float4 PSCornerGame(float4 at : SV_Position) : SV_Target
+{
+    int2 a = (int2)at.xy;
+    float depth = DepthAt.Load(int3(a, 0));
+    if (depth <= 0.0) discard;
+    float2 e = SidesAt.Load(int3(a, 0)).xy * 4.0 - 2.0;
+    float f = dot(e, e), g = sqrt(saturate(1.0 - f / 4.0));
+    float3 n = normalize(d_right.xyz * (e.x * g) + d_above.xyz * (e.y * g) - d_ahead.xyz * (1.0 - f / 2.0)), p = PlaceAt(at.xy, depth);
+    float shut = 0.0, wide = 2.0, far = max(dot(p - d_eye.xyz, d_ahead.xyz), 0.1);
+    float2 size;
+    DepthAt.GetDimensions(size.x, size.y);
+    float reach = min(wide / far / d_right.w * 0.5 * size.x, 0.25 * size.x);
+    [loop] for (int k = 0; k < 8; k++)
+    {
+        float2 to;
+        sincos((k + 0.37) * 0.785398, to.y, to.x);
+        float sum = 0.0;
+        [loop] for (int j = 1; j <= 8; j++)
+        {
+            float2 q = clamp(floor(at.xy + to * max(reach * j * j / 64.0, 1.5 * j)) + 0.5, 0.5, size - 0.5);
+            float3 v = PlaceAt(q, DepthAt.Load(int3(q, 0))) - p;
+            float l = max(length(v), 1e-4);
+            sum = max(sum, saturate(dot(n, v) / l - 0.2) * saturate(1.0 - l * l / (wide * wide)));
+        }
+        shut += sum / 8.0;
+    }
+    float ao = saturate(1.0 - shut);
+    return float4(1.0, 1.0, ao * ao * ao * ao, 1.0);
+}

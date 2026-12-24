@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
@@ -162,6 +163,8 @@ namespace WeatherSurfaces
 
                     if (what.Contains("time"))
                         Times(device);
+                    if (what.Contains("steps"))
+                        StepTimes(device);
                     Expect("the card is well", device.DeviceRemovedReason.Success);
                     SnowDeepStubs.LetGo();
                     SnowDeepCarveStubs.LetGo();
@@ -532,6 +535,100 @@ namespace WeatherSurfaces
             }
         }
 
+        // The rover and the walker of the stubs, and more rovers beside the first.
+        private static CarveSet Rovers(Device device, float seconds, float speed, int rovers)
+        {
+            CarveSet set = SnowDeepCarveStubs.Things(device, _frame, seconds, speed);
+            int many = set.Many;
+            for (int r = 1; r < rovers; r++)
+                for (int k = 0; k < many; k++)
+                {
+                    CarveThing one = set.Things[k];
+                    if (one.Whose != 1)
+                        continue;
+                    one.Id += 100 * r;
+                    one.Whose += 100 * r;
+                    one.At.Translation += (Vector3D)(_frame.East * (r % 5 * 3.6f - 16f) + _frame.North * (r / 5 * 9f));
+                    set.Things[set.Many++] = one;
+                }
+
+            return set;
+        }
+
+        // Each step of the carving by itself: the card's clock is read where SnowDeepCarve.TestMark is called. (The steps overlap a little on a card: their sum is near the whole, not the same.)
+        private static void StepTimes(Device device)
+        {
+            DeviceContext c = device.ImmediateContext;
+            int frames = int.TryParse(Environment.GetEnvironmentVariable("WS_CARVE_FRAMES"), out int told) ? told : 150;
+            var clocks = new List<Query>();
+            try
+            {
+                foreach (int rovers in new[] { 1, 10 })
+                {
+                    var took = new Dictionary<string, List<double>>();
+                    var order = new List<string>();
+                    Begin(device, 0.6f, Over(0f, 0f));
+                    for (int n = 0; n < frames; n++)
+                    {
+                        SnowDeepCarve.Give(Rovers(device, n / 60f, 8f, rovers));
+                        _frame = Next(_frame, Over(0f, 0f), 1f / 60f);
+                        if (n == 0)
+                            SnowDeepStubs.Fill(device, c, _frame, "gl");
+                        var names = new List<string>();
+                        void Mark(string name)
+                        {
+                            if (clocks.Count == names.Count)
+                                clocks.Add(new Query(device, new QueryDescription { Type = QueryType.Timestamp }));
+                            c.End(clocks[names.Count]);
+                            names.Add(name);
+                        }
+
+                        QueryDataTimestampDisjoint at;
+                        using (var rate = new Query(device, new QueryDescription { Type = QueryType.TimestampDisjoint }))
+                        {
+                            c.Begin(rate);
+                            Mark("");
+                            SnowDeepCarve.TestMark = Mark;
+                            SnowDeepCarve.Step(device, c, _frame);
+                            SnowDeepCarve.TestMark = null;
+                            c.End(rate);
+                            while (!c.GetData(rate, out at))
+                                System.Threading.Thread.Sleep(0);
+                        }
+
+                        var when = new long[names.Count];
+                        for (int k = 0; k < names.Count; k++)
+                            while (!c.GetData(clocks[k], out when[k]))
+                                System.Threading.Thread.Sleep(0);
+                        if (at.Disjoint || n < frames / 4)
+                            continue;
+                        names.Add("all");
+                        for (int k = 1; k < names.Count; k++)
+                        {
+                            if (!took.TryGetValue(names[k], out List<double> of))
+                            {
+                                took[names[k]] = of = new List<double>();
+                                order.Add(names[k]);
+                            }
+
+                            of.Add((k < when.Length ? when[k] - when[k - 1] : when[k - 1] - when[0]) * 1000.0 / at.Frequency);
+                        }
+                    }
+
+                    foreach (List<double> of in took.Values)
+                        of.Sort();
+                    _say("  the steps with " + rovers + " rover" + (rovers > 1 ? "s" : "") + " and a walker, the card, ms in the middle (one of twenty over): " + string.Join("; ", order.Select(k => k + " " + F(took[k][took[k].Count / 2]) + " (" + F(took[k][took[k].Count * 95 / 100]) + ")")));
+                    Expect("the steps are timed", order.Contains("into the map, banks") && !Faults.SnowCarve.Stopped, order.Count + " of them");
+                }
+            }
+            finally
+            {
+                SnowDeepCarve.TestMark = null;
+                foreach (Query one in clocks)
+                    one.Dispose();
+            }
+        }
+
         private static void Times(Device device)
         {
             DeviceContext c = device.ImmediateContext;
@@ -582,21 +679,7 @@ namespace WeatherSurfaces
                     float s = n / 60f;
                     if (speed > 50f)
                         s = n % 18 / 60f;
-                    CarveSet set = SnowDeepCarveStubs.Things(device, _frame, which == "nobody" && n > 20 ? 20f / 60f : s, speed);
-                    int many = set.Many;
-                    for (int r = 1; r < rovers; r++)
-                        for (int k = 0; k < many; k++)
-                        {
-                            CarveThing one = set.Things[k];
-                            if (one.Whose != 1)
-                                continue;
-                            one.Id += 100 * r;
-                            one.Whose += 100 * r;
-                            one.At.Translation += (Vector3D)(_frame.East * (r % 5 * 3.6f - 16f) + _frame.North * (r / 5 * 9f));
-                            set.Things[set.Many++] = one;
-                        }
-
-                    SnowDeepCarve.Give(set);
+                    SnowDeepCarve.Give(Rovers(device, which == "nobody" && n > 20 ? 20f / 60f : s, speed, rovers));
                     _frame = Next(_frame, Over(0f, 0f), 1f / 60f);
                     if (n == 0)
                         SnowDeepStubs.Fill(device, c, _frame, "gl");

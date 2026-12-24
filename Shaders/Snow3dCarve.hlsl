@@ -115,25 +115,17 @@ float PSBone(Low i) : SV_Target
 }
 
 // ---- how much snow each leaves -----------------------------------------------------------------
-// The sheet does not lie on the ground itself but on the mean of it round about, as far as snow fills it (Snow3dSheet.hlsl, CSSnowTop: these are its lines, and have to stay so). How much snow comes up to
+// The sheet does not lie on the ground itself but on the mean of it round about, as far as snow fills it (SnowBedUnder, as in CSSnowTop of Snow3dSheet.hlsl). How much snow comes up to
 // the height `up` there, metres; so what is left ends where the thing ends, on a hump and in a hollow.
-float Round(float2 p, int k)
-{
-    float2 a = float2(0.42, 0.16), b = float2(-0.16, 0.42), c = float2(0.52, 0.73), d = float2(-0.73, 0.52);
-    return 0.14 * (SnowGroundIn(p + a, k) + SnowGroundIn(p - a, k) + SnowGroundIn(p + b, k) + SnowGroundIn(p - b, k)) + 0.11 * (SnowGroundIn(p + c, k) + SnowGroundIn(p - c, k) + SnowGroundIn(p + d, k) + SnowGroundIn(p - d, k));
-}
 float UpTo(float2 p, float ground, float up)
 {
     float next, more = up - ground;
     int k = SnowGroundSlice(p, 0.9, next);
     [branch] if (k < 0 || more < -0.5 || more > 4.0) return more;
-    float even = Round(p, k), x = more;
-    [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5) even = lerp(even, Round(p, k + 1), next);
+    float even = SnowGroundRound(p, k, ground), x = more;
+    [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5) even = lerp(even, SnowGroundRound(p, k + 1, ground), next);
     [unroll] for (int n = 0; n < 4; n++)
-    {
-        float l = max(x, 0.0), least = ground - 0.65 * l, over = even - least;
-        x = up - lerp(ground, least + 0.5 * (over + sqrt(over * over + 0.16 * l * l)), saturate(l / 0.045));
-    }
+        x = up - SnowBedUnder(ground, even, max(x, 0.0));
     return x;
 }
 [numthreads(8, 8, 1)] void CSUnder(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID)

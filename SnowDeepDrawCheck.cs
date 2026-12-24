@@ -63,7 +63,7 @@ namespace WeatherSurfaces
                 MakeWorld();
                 byte[] block = null, ours = null, now = null, spot = null;
                 var kinds = new[] { ("VSFull", "vs_5_0", ""), ("CSGround", "cs_5_0", ""), ("CSDrift", "cs_5_0", ""), ("CSGiveGround", "cs_5_0", ""), ("VSGround", "vs_5_0", ""), ("VSBlocks", "vs_5_0", ""), ("CSGiveMark", "cs_5_0", ""), ("PSGround", "ps_5_0", ""), ("PSBlocks", "ps_5_0", ""),
-                    ("CSGiveLies", "cs_5_0", ""), ("CSGiveDrift", "cs_5_0", ""), ("PSClear", "ps_5_0", ""), ("PSCorner", "ps_5_0", ""), ("VSModels", "vs_5_0", ""), ("PSModels", "ps_5_0", ""), ("VSThing", "vs_5_0", ""), ("PSThing", "ps_5_0", ""), ("PSClearThings", "ps_5_0", ""), ("PSCornerThings", "ps_5_0", "") };
+                    ("CSGiveLies", "cs_5_0", ""), ("CSGiveDrift", "cs_5_0", ""), ("PSClear", "ps_5_0", ""), ("PSCorner", "ps_5_0", ""), ("VSModels", "vs_5_0", ""), ("PSModels", "ps_5_0", ""), ("VSThing", "vs_5_0", ""), ("PSThing", "ps_5_0", ""), ("PSClearThings", "ps_5_0", ""), ("PSCornerThings", "ps_5_0", ""), ("PSCornerGame", "ps_5_0", "") };
                 var built = new byte[kinds.Length][];
                 Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 6 }, new Action[]
                 {
@@ -81,7 +81,7 @@ namespace WeatherSurfaces
                 ComputeShader CS(int n) => Keep(held, new ComputeShader(device, built[n]));
                 VertexShader vsFull = _vs = VS(0), vsGround = VS(4), vsBlocks = VS(5);
                 ComputeShader csGround = CS(1), csDrift = CS(2), csGive = CS(3), csMark = CS(6), csLies = CS(9), csGiveDrift = CS(10);
-                PixelShader psGround = PS(7), psBlocks = PS(8), psClear = PS(11), psCorner = PS(12), psSpot = Keep(held, new PixelShader(device, spot));
+                PixelShader psGround = PS(7), psBlocks = PS(8), psClear = PS(11), psCorner = PS(12), psCornerGame = PS(19), psSpot = Keep(held, new PixelShader(device, spot));
                 VertexShader vsThing = VS(15);
                 PixelShader psThing = PS(16), psClearThings = PS(17), psCornerThings = PS(18);
                 PixelShader psBlock = Keep(held, new PixelShader(device, block)), psOurs = Keep(held, new PixelShader(device, ours)), litNow = Keep(held, new PixelShader(device, now));
@@ -422,7 +422,8 @@ namespace WeatherSurfaces
                     SnowDeepDraw.TestSun = new Vector4(World(sky.Sun), sky.Moon ? 60f : 95f);
                     SnowDeepDraw.TestLight = new Vector4(sky.Beam, 1f);
                     SnowDeepLies.Most = depth + ownSnow;
-                    SnowDeepLies.EyeHigh = Math.Max(eye.Z - GroundOf(eye.X, eye.Y), 0.3f);
+                    SnowDeepLies.EyeHigh = Math.Max(eye.Z - GroundOf(eye.X, eye.Y), 0.3f) + Asked("WS_DEEP_EYE", 0f);
+                    SnowDeepDraw.TestNear = (int)Asked("WS_DEEP_NEAR", 0f);
                     if (!real && SnowDeepPrints.BinsView == null && !carves)
                         SnowDeepStubs.Fill(device, c, snow, "p");
                     SnowDeepGround.View = given0.From;
@@ -585,6 +586,19 @@ namespace WeatherSurfaces
                             c.PixelShader.Set(psCornerThings);
                             c.PixelShader.SetShaderResource(21, boxFrom);
                             c.Draw(3, 0);
+                        }
+
+                        if (Asked("WS_DEEP_GAMECORNERS", 0f) > 0f)
+                        {
+                            using (var copy = new Texture2D(device, kept[1].Picture.Description))
+                            using (var read = new ShaderResourceView(device, copy))
+                            {
+                                c.CopyResource(kept[1].Picture, copy);
+                                c.PixelShader.SetShaderResource(22, read);
+                                c.PixelShader.Set(psCornerGame);
+                                c.Draw(3, 0);
+                                c.PixelShader.SetShaderResource(22, null);
+                            }
                         }
                     }
 
@@ -899,7 +913,7 @@ namespace WeatherSurfaces
                         continue;
                     }
 
-                    foreach (Stand stand in stands.Split(',').Select(name => DeepStands.Concat(BlockStands).First(one => one.Name == name)))
+                    foreach (Stand stand in stands.Split(',').Select(name => DeepStands.Concat(BlockStands).Concat(NearStands).First(one => one.Name == name)))
                     {
                         Vector3 eye = new Vector3(stand.Eye.X, stand.Eye.Y, GroundOf(stand.Eye.X, stand.Eye.Y) + stand.Eye.Z), to = new Vector3(stand.At.X, stand.At.Y, GroundOf(stand.At.X, stand.At.Y) + stand.At.Z) - eye;
                         float bright = 0f;
@@ -1119,6 +1133,7 @@ namespace WeatherSurfaces
                 highWas.CopyTo(DeepHigh, 0);
                 WeatherSurfaces.SnowDeep.TestNumbers = null;
                 SnowDeepDraw.TestReady = SnowDeepCarve.TestReady = false;
+                SnowDeepDraw.TestNear = 0;
                 SnowDeepCarve.Reset();
                 if (what == "carve" || what == "film")
                     SnowDeepPrints.ReleaseForCheck();

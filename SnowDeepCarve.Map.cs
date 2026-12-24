@@ -88,6 +88,8 @@ namespace WeatherSurfaces
         internal static int GroupsLast, WorkLast, ThingsLast, WaitLast, FilledLast;      // for the status and the checks
         internal static bool TestReady;                                                 // (a check has put maps of its own in the place of the ground and the depth)
 
+        internal static Action<string> TestMark;                                        // (a check times the steps by it: called on the drawing thread when what is named has been handed to the card)
+
         private static bool GroundThere => TestReady || SnowDeepStubs.Squares_ || SnowDeepGround.Ready && SnowDeepLies.Ready;
 
         private static void Carve(Device device, DeviceContext context, SnowFrame frame)
@@ -116,13 +118,16 @@ namespace WeatherSurfaces
                 Anew(context, frame);
             _by = frame;
             Follow(context, frame);
+            TestMark?.Invoke("follow");
             FillUp(context, frame);
             if (Holes.Count > 0)
                 Hollow(context, frame);
+            TestMark?.Invoke("fill");
             List<CarveBody> moved = Moved(frame);
             if (moved.Count > 0)
                 Carved(context, frame, moved);
             KeepQuiet(context, frame);
+            TestMark?.Invoke("keep");
             if (_bound)
             {
                 SnowDeep.Unbind(context.ComputeShader);
@@ -537,6 +542,7 @@ namespace WeatherSurfaces
             if (bones > 0)
                 context.UpdateSubresource(ToBones, _bones, 0, 0, 0, new ResourceRegion(0, 0, 0, bones * 48, 1, 1));
             Drawn(context, bones);
+            TestMark?.Invoke("undersides");
 
             // The lists of the work, by groups of eight cells: over the fields; into the map, the first slice of each, the finer ones of the large, then the coarser.
             Ready(context, frame);
@@ -570,6 +576,7 @@ namespace WeatherSurfaces
             Run(context, _under, fieldsFrom, fieldsMany, 0, 1);
             Run(context, _across, fieldsFrom, fieldsMany, 0, 2);
             Run(context, _along, fieldsFrom, fieldsMany, 0, 1);
+            TestMark?.Invoke("sweep and walls");
             for (int k = 0; k < Slices; k++)
             {
                 int many = from[k + 1] - from[k];
@@ -580,13 +587,16 @@ namespace WeatherSurfaces
                 Run(context, _bank, from[k], many, k, 0);
             }
 
+            TestMark?.Invoke("into the map, banks");
             for (int k = Slices - 1; k >= 0; k--)
                 Run(context, _into, from[Slices + k], from[Slices + k + 1] - from[Slices + k], k, 0);
             for (int k = 1; k < Slices; k++)
                 Run(context, _into, from[2 * Slices + k], from[2 * Slices + k + 1] - from[2 * Slices + k], k, 0);
+            TestMark?.Invoke("other slices");
             foreach (Group one in Groups)
                 SnowDeep.Touched(one.Low - margin, one.High + margin, 0, TellTo);
             AskWent(context, frame, moved);
+            TestMark?.Invoke("what went, asked");
         }
 
         private static int Least(Group one)
