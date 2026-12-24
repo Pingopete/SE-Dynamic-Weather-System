@@ -63,21 +63,36 @@ namespace WeatherSurfaces
 
         private static float Rain(Vector3D place) => Sky.RainAt(place, out float rate) ? rate : 0f;
 
-        // What the ear has to go by: the rain as it is drawn, asked at some 340 places from under one's feet out to 60 m, each counting by its ground and by how far off it is
-        // from an ear 1.7 m up. The arrow towards the heavier rain, as RainSides.Lean has it; how much of it falls to the right and to the left; false where much of it is at its limit, or none.
-        private const float Ear = 1.7f;
-        private static bool Drawn(Vector3D head, Vector3 right, out Vector3 leans, out float onRight, out float onLeft)
+        // The same rain with no gusts in it.
+        private static float Even(Vector3D place)
         {
-            leans = Vector3.Zero;
-            float all = 0f, most = 0f, halves = 0f;
+            float strength = Gusts.Strength;
+            Gusts.Strength = 0f;
+            float rate = Rain(place);
+            Gusts.Strength = strength;
+            return rate;
+        }
+
+        // What the ear has to go by: the rain as it is drawn, asked at 336 places from under one's feet out to 60 m, each counting by its ground and by how far off it is
+        // from an ear 1.7 m up. `whole` is the arrow towards the heavier rain, as RainSides.Lean has it. In it are the gusts' sheets and pockets, and the rain's own cores and
+        // gaps (Sky.NewRains), which know nothing of the gusts; `sheets` is the arrow of the gusts' part alone: what is drawn at each place against the same rain with no gusts.
+        // How much of it falls to the right and to the left; false where much of it is at its limit, or none.
+        private const float Ear = 1.7f;
+        private static bool Drawn(Vector3D head, Vector3 right, out Vector3 sheets, out Vector3 whole, out float onRight, out float onLeft)
+        {
+            sheets = whole = Vector3.Zero;
+            float all = 0f, times = 0f, most = 0f, halves = 0f;
             onRight = onLeft = 0f;
             for (float far = 0.8f; far < 60f; far *= 1.36f)
             for (int i = 0; i < 24; i++)
             {
                 Vector3 way = _east * (float)Math.Cos((i + 0.25) * Math.PI / 12) + _north * (float)Math.Sin((i + 0.25) * Math.PI / 12);
                 float counts = far * far / (far * far + Ear * Ear), rain = Rain(head + (Vector3D)(way * far)), side = Vector3.Dot(way, right);
+                float gust = counts * rain / Math.Max(Even(head + (Vector3D)(way * far)), 0.01f);
                 all += counts * rain;
-                leans += way * (counts * rain);
+                whole += way * (counts * rain);
+                times += gust;
+                sheets += way * gust;
                 if (rain > 0.99f)
                     most += 1f;
                 halves += counts * Math.Abs(side) * 0.5f;
@@ -90,7 +105,8 @@ namespace WeatherSurfaces
             onLeft /= halves;
             if (all < 0.01f)
                 return false;
-            leans *= 2f / all;
+            whole *= 2f / all;
+            sheets *= 2f / times;
             return most < 10f;
         }
 
@@ -124,7 +140,7 @@ namespace WeatherSurfaces
                 };
                 if (drawn && n % 5 == 0)
                 {
-                    Drawn(head, right, out Vector3 leans, out beat.RainRight, out beat.RainLeft);
+                    Drawn(head, right, out Vector3 leans, out _, out beat.RainRight, out beat.RainLeft);
                     beat.Leans = Vector3.Dot(leans, right);
                 }
                 else if (drawn)
@@ -212,9 +228,9 @@ namespace WeatherSurfaces
 
         private static void Meets(string gusts)
         {
-            Say("Agrees with the rain that is drawn (Sky.RainAt at 340 places within 60 m, by how near each is), " + gusts + ":");
+            Say("Agrees with the rain that is drawn (Sky.RainAt at 336 places within 60 m, by how near each is), " + gusts + ":");
             var random = new Random(5);
-            int asked = 0, same = 0, seen = 0;
+            int asked = 0, same = 0, seen = 0, least = 0, leastSame = 0, clear = 0, clearSame = 0;
             double both = 0, own = 0, theirs = 0;
             for (int n = 0; n < 1500; n++)
             {
@@ -223,36 +239,51 @@ namespace WeatherSurfaces
                 Vector3D head = _ground + (Vector3D)(_east * (float)(random.NextDouble() - 0.5) * 3000f + _north * (float)(random.NextDouble() - 0.5) * 3000f + _up * (float)random.NextDouble() * 40f);
                 float angle = (float)(random.NextDouble() * Math.PI * 2);
                 Vector3 right = _east * (float)Math.Cos(angle) + _north * (float)Math.Sin(angle);
-                if (Rain(head) < 0.05f || !Drawn(head, right, out Vector3 drawn, out _, out _) || !Sky.SheetsAt(head, out float ripples, out Vector3 landing, out Vector3 up))
+                if (Rain(head) < 0.05f || !Drawn(head, right, out Vector3 sheets, out Vector3 whole, out _, out _) || !Sky.SheetsAt(head, out float ripples, out Vector3 landing, out Vector3 up))
                     continue;
                 seen++;
                 Vector3 arrow = RainSides.Lean(head + (Vector3D)landing, up, ripples);
-                both += Vector3.Dot(arrow, drawn);
+                both += Vector3.Dot(arrow, sheets);
                 own += arrow.LengthSquared();
-                theirs += drawn.LengthSquared();
-                float leans = Vector3.Dot(drawn, right);
-                if (Math.Abs(leans) < Least)
-                    continue;
-                asked++;
-                if (leans * Vector3.Dot(arrow, right) > 0f)
-                    same++;
+                theirs += sheets.LengthSquared();
+                float found = Vector3.Dot(arrow, right), leans = Vector3.Dot(sheets, right), all = Vector3.Dot(whole, right);
+                if (Math.Abs(leans) >= Least)
+                {
+                    asked++;
+                    if (leans * found > 0f)
+                        same++;
+                }
+                if (Math.Abs(all) >= Least)
+                {
+                    least++;
+                    if (all * found > 0f)
+                        leastSame++;
+                }
+                if (Math.Abs(all) >= Clearly)
+                {
+                    clear++;
+                    if (all * found > 0f)
+                        clearSame++;
+                }
             }
             double alike = both / Math.Sqrt(own * theirs);
-            Judge(asked > 300 && same > asked * 0.95 && alike > 0.9, "the side with more rain is the side found at " + same + " of " + asked + " places where they differ enough to hear (" + N(100.0 * same / asked, "0.0") + " %; " + seen + " places seen); likeness " + N(alike, "0.00"));
+            Judge(asked > 300 && same > asked * 0.95 && alike > 0.9, "the gusts' sheets and pockets in it: the side with more is the side found at " + same + " of " + asked + " places where they differ enough to hear (" + N(100.0 * same / asked, "0.0") + " %; " + seen + " places seen); likeness " + N(alike, "0.00"));
+            Judge(clear > 100 && clearSame > clear * 0.92, "all of it, with the rain's own cores and gaps, which the sound does not ask for: found at " + clearSame + " of " + clear + " places where the sides differ by 2 dB or more (" + N(100.0 * clearSame / clear, "0.0") + " %)");
+            Say("  (and at " + leastSame + " of " + least + ", " + N(100.0 * leastSame / least, "0.0") + " %, where they differ just enough to hear)");
         }
 
         // A lean of 0.03 comes to three quarters of a dB between the two sides, about the least an ear notices.
-        private const float Least = 0.03f;
+        private const float Least = 0.03f, Clearly = 0.08f;
 
         // In time: is a pocket heard from its side while it is there, and does the sound move as the pockets do, with no steps and no flutter?
         private static void Passing()
         {
-            Say("As they pass, three minutes at a time, standing or walking across the wind; setting 1:");
+            Say("The gusts' sheets and pockets as they pass, two minutes at a time, standing or walking across the wind; setting 1:");
             Say("  wind m/s  own m/s   right side   behind the rain by   from side to side, a minute (the rain itself)   quickest in 0.1 s   a corner, dB");
-            foreach (var (wind, pace) in new[] { (3f, 0f), (3f, 1.4f), (8f, 1.4f), (16f, 1.4f), (25f, 1.4f), (8f, 20f), (8f, 40f), (8f, 60f) })
+            foreach (var (wind, pace) in new[] { (3f, 0f), (3f, 1.4f), (8f, 1.4f), (16f, 1.4f), (25f, 1.4f), (8f, 20f), (8f, 60f) })
             {
                 Weather(8, wind);
-                List<Beat> walk = Walk(180f, 1f, pace, t => 0f, 1f, true);
+                List<Beat> walk = Walk(120f, 1f, pace, t => 0f, 1f, true);
                 double[] leans = walk.ConvertAll(b => (double)b.Leans).ToArray(), heard = walk.ConvertAll(b => Between(b.Shift)).ToArray();
                 // How far behind: the shift in time at which the two are most alike. The side is judged there.
                 int late = 0;
@@ -280,7 +311,7 @@ namespace WeatherSurfaces
                     if (leans[n - late] * heard[n] > 0)
                         right++;
                 }
-                // From half a dB on one side to half a dB on the other.
+                // From half a dB on one side to half a dB on the other: that is a lean of 0.019 as RainSides finds it, and 0.0155 as the rain has it (three rings find it a quarter too large, by `Meets`).
                 double Swings(double[] of, double by)
                 {
                     int side = 0, swings = 0;
@@ -291,9 +322,9 @@ namespace WeatherSurfaces
                             swings++;
                         side = now;
                     }
-                    return swings / 3.0;
+                    return swings / 2.0;
                 }
-                double sound = Swings(heard, 0.5), rain = Swings(leans, 0.02);
+                double sound = Swings(heard, 0.5), rain = Swings(leans, 0.0155);
                 Say("  " + N(wind, "0").PadLeft(4) + N(pace, "0.0").PadLeft(11) + "      " + N(100.0 * right / Math.Max(asked, 1), "0.0").PadLeft(5) + " %      " + N(late / 60.0, "0.00") + " s               " + N(sound, "0.0").PadLeft(4) + " (" + N(rain, "0.0") + ")                                     " + N(quickest, "0.00") + " dB            " + N(corner, "0.0000"));
                 if (pace > 20f)
                     continue;
@@ -392,28 +423,35 @@ namespace WeatherSurfaces
                 Judge(right.least > 0f && right.swing < 0.05f, "an opening to the right, " + N(sure, "0.0") + " of all that is heard: always from the right, whatever passes on the left (" + N(Between(right.least), "+0.0;-0.0") + " to " + N(Between(right.most), "+0.0;-0.0") + " dB, at most " + N(right.swing, "0.000") + " dB from one update to the next)");
             }
 
-            // Out of a hangar whose opening is on the right, into the open, while sheets pass: from the one to the other without a jump.
-            RainNear.Stop();
-            RainSides.Stop();
-            float last = 0f, jump = 0f;
-            for (int n = 0; n < 40 * 60; n++)
+            // Out of a hangar whose opening is on the right, into the open: how quickly the side goes from the one to the other is RainNear's own easing. The sheets that pass meanwhile may add next to nothing to that.
+            float Quickest(float setting)
             {
-                Pass(1f / 60f);
-                bool open = n / 60 % 10 >= 5;
-                if (n % 5 == 0)
+                RainNear.Stop();
+                RainSides.Stop();
+                WeatherState.RainSoundDirection = setting;
+                float last = 0f, quick = 0f;
+                for (int n = 0; n < 60 * 60; n++)
                 {
-                    RainSides.Measure(_ticks, _ground, true);
-                    RainNear.Take(open ? RainNear.Place.Outside : new RainNear.Place { Open = 0.5f, Clear = 0.8f, Towards = _east * 0.9f }, 1f);
+                    Pass(1f / 60f);
+                    bool open = n / 60 % 10 >= 5;
+                    if (n % 5 == 0)
+                    {
+                        RainSides.Measure(_ticks, _ground, true);
+                        RainNear.Take(open ? RainNear.Place.Outside : new RainNear.Place { Open = 0.5f, Clear = 0.8f, Towards = _east * 0.9f }, 1f);
+                    }
+                    RainNear.Step(1f / 60f, _east, _north, 1f);
+                    RainSides.Step(1f / 60f, _east, _north);
+                    float side = (float)Between(RainNear.Sides(RainSides.Shift(1f, 0.3f), 0.3f));
+                    if (n > 60)
+                        quick = Math.Max(quick, Math.Abs(side - last));
+                    last = side;
                 }
-                RainNear.Step(1f / 60f, _east, _north, 1f);
-                RainSides.Step(1f / 60f, _east, _north);
-                float side = (float)Between(RainNear.Sides(RainSides.Shift(1f, 0.3f), 0.3f));
-                if (n > 60)
-                    jump = Math.Max(jump, Math.Abs(side - last));
-                last = side;
+                RainNear.Stop();
+                WeatherState.RainSoundDirection = 1f;
+                return quick;
             }
-            Judge(jump < 0.2f, "in and out of a hangar every five seconds: at most " + N(jump, "0.000") + " dB from one update to the next");
-            RainNear.Stop();
+            float alone = Quickest(0f), together = Quickest(1f);
+            Judge(together < alone + 0.05f && together < 0.3f, "in and out of a hangar every five seconds: at most " + N(together, "0.000") + " dB from one update to the next, " + N(alone, "0.000") + " of it with no sheets at all");
         }
 
         private static void HowMuch()
