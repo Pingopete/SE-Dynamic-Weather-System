@@ -208,7 +208,7 @@ namespace WeatherSurfaces
                     if (_begun) return;
                     _begun = true;
                 }
-                new Thread(Write) { IsBackground = true, Name = "Weather Surfaces performance log", Priority = ThreadPriority.BelowNormal }.Start();
+                new Thread(Write) { IsBackground = true, Name = "Weather Surfaces performance log", Priority = Perf.TestClock == null ? ThreadPriority.BelowNormal : ThreadPriority.Normal }.Start();       // (under the game's threads; a check has no game, and waits for it)
             }
 
             internal void Rest(bool rest)

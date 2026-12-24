@@ -204,7 +204,8 @@ namespace WeatherSurfaces
             var said = new List<string>();
             TestFolder = folder;
             PerfPage.Files(folder);
-            void Must(bool good, string what) { if (!good) said.Add(what); }
+            void Must(bool good, string what) { if (!good) Tell(what); }
+            void Tell(string what) { said.Add(what); Console.WriteLine(what); }     // (as it goes: the whole takes minutes on a busy machine)
             string NewestOf(string end)
             {
                 string[] all = Directory.GetFiles(folder, "test-*" + end);
@@ -219,7 +220,7 @@ namespace WeatherSurfaces
             for (int n = 0; n < 500; n++) play.Frame();
             none = GC.GetAllocatedBytesForCurrentThread() - none;
             Must(none == 0 && play.OtherTimers == 0 && play.OtherRows == 0, "with no test: " + none + " bytes made in 500 frames, " + play.OtherTimers + " card timers, " + play.OtherRows + " rows");
-            said.Add("+ no test: 500 frames made " + none + " bytes, asked " + play.OtherTimers + " card timers and wrote " + play.OtherRows + " rows");
+            Tell("+ no test: 500 frames made " + none + " bytes, asked " + play.OtherTimers + " card timers and wrote " + play.OtherRows + " rows");
 
             // ---- 1: the whole course ----
             double from = play.Seconds;
@@ -245,11 +246,11 @@ namespace WeatherSurfaces
             Must(Not() == null, "after the test: " + Not());
             Must(chat != null && chat.StartsWith("Test done: ", StringComparison.Ordinal) && !chat.Contains("||") && !chat.Contains("\n"), "the chat was to get one line: " + chat);
             Must(lines.Count > 100, "the line on the screen counted only " + lines.Count + " seconds down");
-            said.Add("+ the whole course: " + took.ToString("0.0") + " s, " + (course.Trials.Length - 1) + " trials in " + (course.DurationMs / 1000.0).ToString("0.0") + " s. Chat: " + chat);
+            Tell("+ the whole course: " + took.ToString("0.0") + " s, " + (course.Trials.Length - 1) + " trials in " + (course.DurationMs / 1000.0).ToString("0.0") + " s. Chat: " + chat);
 
             Must(play.CleanFrames > 1500 && play.CleanBytes == 0 && play.CleanTimers == 0 && play.CleanRows == 0, "the clean parts: " + play.CleanFrames + " frames made " + play.CleanBytes + " bytes, asked " + play.CleanTimers + " card timers, wrote " + play.CleanRows + " rows");
             Must(play.OtherTimers > 10000 && play.OtherRows > 100000, "the count itself is no good: outside the clean parts only " + play.OtherTimers + " timers and " + play.OtherRows + " rows");
-            said.Add("+ clean parts: " + play.CleanFrames + " frames made " + play.CleanBytes + " bytes, asked " + play.CleanTimers + " card timers and wrote " + play.CleanRows + " rows; the other parts asked " + play.OtherTimers + " and wrote " + play.OtherRows);
+            Tell("+ clean parts: " + play.CleanFrames + " frames made " + play.CleanBytes + " bytes, asked " + play.CleanTimers + " card timers and wrote " + play.CleanRows + " rows; the other parts asked " + play.OtherTimers + " and wrote " + play.OtherRows);
 
             string data = NewestOf(".tsv.gz"), words = NewestOf(".txt");
             Must(data != null && words != null, "the two files are not there");
@@ -306,7 +307,7 @@ namespace WeatherSurfaces
             foreach (FrameTest.Trial t in course.Trials) if (t.Key != null) firstRows.Add(t.Key);
             int again = second.FindAll(t => t.Key != null && firstRows.Contains(t.Key)).Count, waited = PerfPage.Trials().Count - firstRows.Count, all = second.FindAll(t => t.Key != null).Count;
             Must(all > 0 && again <= Math.Max(0, all - waited), "of the rows measured in the second test " + again + " were measured in the first, while others had to wait");
-            said.Add("+ rows of the page: " + firstRows.Count + " in a dry test, " + all + " in rain, " + again + " of them the same");
+            Tell("+ rows of the page: " + firstRows.Count + " in a dry test, " + all + " in rain, " + again + " of them the same");
 
             // ---- 3: ended in the middle, in every way there is ----
             var ends = new List<KeyValuePair<string, Action<Trying>>>
@@ -342,7 +343,7 @@ namespace WeatherSurfaces
                     Must(chat != null && chat.StartsWith("Test ended early (" + one.Key, StringComparison.Ordinal) && text.Contains("The test was not finished: " + one.Key), one.Key + ", in part " + (part + 1) + ": it is not said: " + chat);
                     Must(OneTestReport.FromFile(NewestOf(".tsv.gz")).Text() == text, one.Key + ", in part " + (part + 1) + ": the file does not say what the report says");
                 }
-            said.Add("+ ended in the middle " + where + " times, in " + ends.Count + " ways: everything back on and a report each time");
+            Tell("+ ended in the middle " + where + " times, in " + ends.Count + " ways: everything back on and a report each time");
 
             // ---- 4: what is kept ----
             string[] others = { "flight-20261224-025734-466-ea4410d3.tsv", "test-notes.txt", "test-20200101-000000.txt.bak", "levels-last.txt" };
