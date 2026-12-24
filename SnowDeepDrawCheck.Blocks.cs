@@ -15,7 +15,7 @@ namespace WeatherSurfaces
 
         private static readonly Stand[] BlockStands =
         {
-            new Stand { Name = "blocks", Lens = 68f },
+            new Stand { Name = "blocks", Lens = 76f },
             new Stand { Name = "hallway", Lens = 65f },
         };
 
@@ -33,7 +33,7 @@ namespace WeatherSurfaces
                 }
 
             for (int n = 0; n < 4; n++) BlocksAt[n] = best + new Vector2(4.1f * (n - 1.5f), 0.41f * (n - 1.5f));
-            BlockStands[0].Eye = new Vector3(best + new Vector2(1.2f, -9.4f), 3.6f); BlockStands[0].At = new Vector3(best, 0.4f);
+            BlockStands[0].Eye = new Vector3(best + new Vector2(0.8f, -9.2f), 6.4f); BlockStands[0].At = new Vector3(best + new Vector2(0f, 0f), 0.4f);
             BlockStands[1].Eye = new Vector3(BlocksAt[3] + new Vector2(1.6f, -4.6f), 2.3f); BlockStands[1].At = new Vector3(BlocksAt[3], 0.6f);
         }
 
@@ -47,7 +47,7 @@ namespace WeatherSurfaces
             {
                 Vector3 right = RightOf(n), back = Vector3.Cross(right, Vector3.Backward);      // (east, north, up)
                 var world = MatrixD.CreateWorld(Vector3D.Zero, -(Vector3D)World(back), (Vector3D)Up);
-                world.Translation = of.Out(new Vector3(BlocksAt[n], ground(BlocksAt[n].X, BlocksAt[n].Y) - 0.05f) - 1.25f * (right + back));
+                world.Translation = of.Out(new Vector3(BlocksAt[n], ground(BlocksAt[n].X, BlocksAt[n].Y) + 0.05f) - 1.25f * (right + back));
                 grids[n] = SnowDeepLiesCheck.RealGrid(world, SnowDeepLiesCheck.RealBlocks[n][1]);
             }
 
@@ -74,7 +74,7 @@ namespace WeatherSurfaces
             int box = 0;
             for (int n = 0; n < 4; n++)
             {
-                Vector3 right = RightOf(n), back = Vector3.Cross(right, Vector3.Backward), middle = new Vector3(BlocksAt[n], ground(BlocksAt[n].X, BlocksAt[n].Y) + 1.2f);
+                Vector3 right = RightOf(n), back = Vector3.Cross(right, Vector3.Backward), middle = new Vector3(BlocksAt[n], ground(BlocksAt[n].X, BlocksAt[n].Y) + 1.3f);
                 Vector3 At(Vector3 v) => middle + right * v.X + back * v.Z + Vector3.Backward * v.Y;
                 void Solid(Vector3 low, Vector3 high)
                 {

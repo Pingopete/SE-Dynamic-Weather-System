@@ -102,13 +102,13 @@ float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
             {
                 // Closed off, a hand's breadth in from every edge: no drift reaches in either (SnowShut).
                 float by = 0.0;
-                [unroll] for (int s = 0; s < 4; s++) by += LiesOpen(from + ((s & 1 ? a : -a) + (s & 2 ? b : -b)) * 0.6);
-                if (by <= 0.0 && LiesSince > 0.95) fresh = -1.0;
+                [unroll] for (int s = 0; s < 4; s++) by = max(by, LiesOpen(from + ((s & 1 ? a : -a) + (s & 2 ? b : -b)) * 0.6));
+                if (by < 0.999 && LiesSince > 0.95) fresh = -1.0;
             }
             else
             {
                 // Straight round it. Where all of what is not closed lets only half by it is a grating, and as good as a floor; a rail has open air beside it.
-                float sum = LiesClear(here), all = here, some = 1.0;
+                float sum = LiesClear(here), all = here, some = 1.0, freest = here;
                 [unroll] for (int k = 0; k < 4; k++)
                 {
                     float by = LiesOpen(from + (k < 2 ? a : b) * (k & 1 ? 1.0 : -1.0));
@@ -122,8 +122,10 @@ float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
                         float by = LiesOpen(from + (f < 2 ? a : b) * (f & 1 ? 2.0 : -2.0));
                         all += by;
                         some += by > 0.0 ? 1.0 : 0.0;
+                        freest = max(freest, by);
                     }
                 open = saturate(sum * 0.25 - 0.25) * smoothstep(0.62, 0.80, all / some);
+                if (freest < 0.999 && open <= 0.0 && LiesSince > 0.95) fresh = -1.0;      // (well within a grating: closed off as under a floor)
                 [loop] for (float r = side + 0.25; r * leans < 1.0 && r < 1.2 && t < 1.0; r += 0.25)
                     [unroll] for (int w8 = 0; w8 < 8; w8++)
                     {

@@ -154,6 +154,14 @@ namespace WeatherSurfaces
                 SnowDeepLies.EmptiedTo = null;
                 Expect("carving is told of a hole once, half a second after, and has it alone from then on", asked == 1 && !early && holeSeen && whole == Of(bare, px, py), "asked " + asked + " times; the depth there again " + F(100 * whole) + " cm");
 
+                // ---- held for placing, held for pasting, projected: those never get as far as the list of what stands here
+                Expect("a block or a blueprint that is only held, and a projection, do not count as standing there", RainStops.Stands(true, false, false, false) && !RainStops.Stands(true, true, false, false) && !RainStops.Stands(true, false, true, false) && !RainStops.Stands(false, false, false, false) && !RainStops.Stands(true, false, false, true));
+                Stand(); Frames(24); SnowDeepPrints.PutFilled(2.0); Frames(24);
+                before = Now(); Frames(40);
+                bool held = Equal(Now(), before, out _);
+                Stand(new object[] { new int[1] }, Base(true)); Frames(24);
+                Expect("while it is held nothing changes; pasted, its place is clear", held && Of(before, px, py) > 0.4f && Of(Now(), px, py) == 0f);
+
                 // ---- a roof over it, and away
                 Stand(new object[] { new int[1] }, Base(false, true));
                 first = before = Now();
