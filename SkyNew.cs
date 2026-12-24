@@ -311,6 +311,24 @@ namespace WeatherSurfaces
             public float Low;               // the radius of the planet's low ground, metres
         }
 
+        /// <summary>The weather's wind over a place in the world at the frame's moment, m/s, before the ground holds it back; near the ground as the ground turns it. False where there is no weather to ask.</summary>
+        internal static bool WindOver(Vector3D place, float overGround, out Vector3 wind)
+        {
+            wind = Vector3.Zero;
+            if (!RainPlanet(out Vector3D centre, out _))
+                return false;
+            var way = (Vector3)(place - centre);
+            if (way.LengthSquared() < 1f)
+                return false;
+            float ground = SurfaceShare(0f), here = SurfaceShare(overGround);
+            float up = ground < 0.999f ? MathHelper.Clamp((here - ground) / (1f - ground), 0f, 1f) : 1f, whole = 1f / Math.Max(ground, 0.05f);
+            using (ConditionsView view = Conditions.Take())
+            {
+                wind = view.WindAt(way, up, whole);
+                return view.Weather;
+            }
+        }
+
         private static bool FallsFrom(Resolved use, Vector3D place, out Falling falls)
         {
             using (ConditionsView view = Conditions.Take())
@@ -358,13 +376,72 @@ namespace WeatherSurfaces
             public Vector3 Foot => Gusts.SmallOn ? Vector3.Zero : Sheet;       // where the gust of its curtain of rain is asked for, from the camera: with the smallest gusts on, where the curtain passes it (RainIn)
             public Vector3 Sheet;                       // from the camera, as it was then (`At`), to where the curtain of rain it is in meets the ground, metres
             public Vector3D At;
+            internal long Moment;                       // (of one that is between two answers: the frame's moment it was made for)
             public float Ripple;                        // how strong the gusts' sheets in what falls here are, before how gusty it is
         }
 
-        private static HereNew _newHere;
+        // The newest answer, and what was shown when it came: what is shown goes over from the one to the other (AsShown).
+        private sealed class HereWay
+        {
+            public HereNew From, To;
+            public long Began, Takes;
+            public HereNew Shown;       // the last one made between the two
+        }
 
-        /// <summary>The newest of them. Null: there is no air here, or nothing is known yet.</summary>
-        internal static HereNew NewHere => Volatile.Read(ref _newHere);
+        private static HereWay _newHere;
+
+        /// <summary>What is shown of them in this frame. Null: there is no air here, or nothing is known yet.</summary>
+        internal static HereNew NewHere
+        {
+            get
+            {
+                HereWay way = Volatile.Read(ref _newHere);
+                if (way?.From == null || way.To == null)
+                    return way?.To;
+                float share = AsShown.Share(way.Began, way.Takes);
+                if (share >= 1f)
+                    return way.To;
+                long moment = AsShown.Moment;
+                HereNew shown = Volatile.Read(ref way.Shown);
+                if (shown == null || shown.Moment != moment)
+                {
+                    shown = Between(way.From, way.To, share);
+                    shown.Moment = moment;
+                    Volatile.Write(ref way.Shown, shown);
+                }
+                return shown;
+            }
+        }
+
+        private static HereNew Between(HereNew a, HereNew b, float share)
+        {
+            float L(float from, float to) => from + (to - from) * share;
+            // (The cold air's edge goes by what it blows, so that it turns as a wind does.)
+            Vector3 blows = a.OutflowWay * a.Outflow * (1f - share) + b.OutflowWay * b.Outflow * share;
+            float strong = blows.Length();
+            // (After a jump it is the new place that the old weather is still in for a tenth of a second.)
+            bool far = Jumped(a.At, b.At);
+            return new HereNew
+            {
+                GroundRain = L(a.GroundRain, b.GroundRain), Rising = L(a.Rising, b.Rising), Cover = L(a.Cover, b.Cover),
+                Steady = L(a.Steady, b.Steady), Shower = L(a.Shower, b.Shower), Drizzle = L(a.Drizzle, b.Drizzle), Drops = L(a.Drops, b.Drops),
+                Outflow = L(a.Outflow, b.Outflow), OutflowWay = strong > 1e-4f ? blows / strong : b.OutflowWay,
+                Sheet = far ? b.Sheet : a.Sheet + (b.Sheet - a.Sheet) * share, At = far ? b.At : a.At + (b.At - a.At) * share, Ripple = L(a.Ripple, b.Ripple),
+            };
+        }
+
+        /// <summary>Whether a camera that was at the one place an instant ago has been put to the other, and has not gone there.</summary>
+        internal static bool Jumped(Vector3D was, Vector3D now) => (now - was).LengthSquared() > 200.0 * 200.0;
+
+        /// <summary>The newest answer, for whoever works out the next from it, on the game's thread. Not for showing.</summary>
+        internal static HereNew NewestHere => Volatile.Read(ref _newHere)?.To;
+
+        internal static void TellHere(HereNew now)
+        {
+            HereWay was = Volatile.Read(ref _newHere);
+            long moment = AsShown.Moment;
+            Volatile.Write(ref _newHere, new HereWay { From = now == null ? null : NewHere, To = now, Began = moment, Takes = AsShown.Takes(was?.Began ?? 0L, moment) });
+        }
 
         /// <summary>Game thread, ten times a second: asks the cells about the camera's place.</summary>
         internal static void NoteNewHere(Vector3D camera)
@@ -406,11 +483,11 @@ namespace WeatherSurfaces
                     Plugin.Log("The new weather could not be asked where the camera is. " + Faults.Stop(Faults.NewClouds, ex) + " " + ex);
                 }
 
-            Volatile.Write(ref _newHere, now);
+            TellHere(now);
         }
 
         /// <summary>For the checks: has this be what is known at the camera.</summary>
-        internal static void PretendNewHere(HereNew here) => Volatile.Write(ref _newHere, here);
+        internal static void PretendNewHere(HereNew here) => Volatile.Write(ref _newHere, new HereWay { To = here });
 
         // The cores, the gaps and the edge of what falls out of a cloud: Rains in CloudSky.hlsl, word for word. `on`: the place, from the planet's middle, at its low ground's radius.
         private static float NewRains(Resolved use, CloudHere over, Vector3 on, Vector3 wind, double clock, float snow)

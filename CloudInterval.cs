@@ -153,7 +153,7 @@ namespace WeatherSurfaces
                         if (r < spot)
                             continue;
                         int strip = Math.Min(strips - 1, (int)((x / wide + 1f) * 0.5f * strips));
-                        float split = 0.38f * tops[level], reach = Math.Min(one.Reach + 3f * spot, 1500f), up = ball ? 0f : height + 0.6f * Math.Min(height, r) + 500f;
+                        float split = 0.38f * tops[level], reach = Math.Min((ball ? one.Reach : 0f) + 3f * spot, 1500f), up = ball ? 0f : height + 0.6f * Math.Min(height, r) + 500f;
                         for (int h = 0; h < 2; h++)
                         {
                             if (ball ? h == 0 ? height - r - split > 1.3f * r + reach : height - r - split < -1.3f * r - reach : h == 1 && split > up)
@@ -383,6 +383,8 @@ namespace WeatherSurfaces
                         d.RadiusGrows = ((atB ? b[n].Radius : 0f) - d.Radius) / seconds;
                         d.Height = high;
                         d.HeightGrows = (highThen - high) / seconds;
+                        if (d.Ball < 0.5f)
+                            d.Reach = ((atB ? b[n].Rain : d.Rain) - d.Rain) / seconds;
                         into[made++] = d;
                     }
 
@@ -398,6 +400,8 @@ namespace WeatherSurfaces
                         Dome d = a[n];
                         d.Moves = one.Drift;
                         d.RadiusGrows = -d.Radius / left;
+                        if (d.Ball < 0.5f)
+                            d.Reach = -d.Rain / left;
                         into[made++] = d;
                     }
 
@@ -408,6 +412,11 @@ namespace WeatherSurfaces
                         d.Moves = two.Drift;
                         d.RadiusGrows = d.Radius / lived;
                         d.Radius -= d.RadiusGrows * seconds;
+                        if (d.Ball < 0.5f)
+                        {
+                            d.Reach = d.Rain / lived;
+                            d.Rain -= d.Reach * seconds;
+                        }
                         into[made++] = d;
                     }
                 }

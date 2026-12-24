@@ -122,7 +122,8 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     o.a = float4(way, radius);
     o.b = float4(lean, height);
     o.c = float4(one.ball, one.waist, one.turn, reach);
-    o.d = float4(one.vigour, one.ragged, one.rain, drawn);
+    float rain = ball ? 0.0 : saturate(one.rain + one.reach * since);       // (a column's reach: how fast its rain changes)
+    o.d = float4(one.vigour, one.ragged, rain, drawn);
     float2 middle1 = float2(dot(way, passE1.xyz), dot(way, passN1.xyz)) * R, over = float2(dot(lean, passE1.xyz), dot(lean, passN1.xyz)) * height;
     float out1 = radius * (1.0 + one.waist) + reach;
     // (Drawn with a narrow rim, the outline noise can still push the dome out: by no more than the wide one has room for.)
@@ -169,7 +170,7 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
         {
             float4 z = SliceHeight(SliceFraction(n, 3.0 * SliceLayers(passY.x)));
             o.coreWidth[n] = ProfileWidth(z, radius * bare, height - (1.0 - bare) * rv, one.waist, one.turn);
-            if (one.rain > 0.0)
+            if (rain > 0.0)
                 o.rainWidth[n] = ProfileWidth(z, radius, height, one.waist, one.turn);
         }
     }

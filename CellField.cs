@@ -13,7 +13,7 @@ namespace WeatherSurfaces
         public Vector3 Moves; public float RadiusGrows;     // change of At a second (planet's time); metres a second
         public Vector3 Leans; public float Height;          // metres sideways for each metre up; metres over the cloud base
         public float HeightGrows, Ball, Waist, Turn;        // metres a second; 1 a ball of cloud that stands on others (its Height is that of its top), 0 a column with a round top that stands on the cloud base; how much a column is pinched in and out up its side; a number of its own
-        public float Vigour, Ragged, Rain, Reach;           // 0 to 1 each; Reach: how far outside it a ball still counts, metres (0: as far as the map keeps)
+        public float Vigour, Ragged, Rain, Reach;           // 0 to 1 each; Reach: how far outside it a ball still counts, metres (0: as far as the map keeps). Of a column, which is counted as far as the map keeps, how fast its rain changes, a second (CloudInterval.Join)
     }
 
     /// <summary>One swell of the even sheet, or one anvil, as the graphics card gets it. 96 bytes.</summary>

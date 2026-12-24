@@ -17,7 +17,7 @@ namespace WeatherSurfaces
     /// It sets what it needs of the plugin's state and does not put it back: it is for a process that does nothing else.
     /// Nothing here runs in the game.
     /// </summary>
-    internal static class FallsCheck
+    internal static partial class FallsCheck
     {
         private static CultureInfo Plain => CultureInfo.InvariantCulture;
         private static List<string> _said;
@@ -54,6 +54,7 @@ namespace WeatherSurfaces
                                 Say(Sky.CheckPacing(Middle));
                                 break;
                             case "maps": TheMaps(); break;
+                            case "shown": TheShown(); break;
                             case "resize":
                                 Scene(8, Middle, 0.3f * CellRule.StockDepth);
                                 Say(Sky.CheckRims(Middle, true));
@@ -1094,6 +1095,7 @@ namespace WeatherSurfaces
             Sky.PretendNewHere(here);
             for (int n = 0; n < 200; n++)
                 FollowNewWeather();
+            ShowFrame();
         }
     }
 

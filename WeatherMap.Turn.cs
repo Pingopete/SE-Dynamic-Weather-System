@@ -454,8 +454,13 @@ namespace WeatherSurfaces
             mixed.MaxSheet = Math.Max(one.MaxSheet, other.MaxSheet);
             // (And the height at which the ground freezes: what lies on the ground goes by it, in a glide as well.)
             for (int at = 0; at < FN; at++)
+            {
                 mixed.Frost[at] = one.Frost[at] * keep + other.Frost[at] * share;
+                mixed.GroundE[at] = one.GroundE[at] * keep + other.GroundE[at] * share;
+                mixed.GroundN[at] = one.GroundN[at] * keep + other.GroundN[at] * share;
+            }
             mixed.FrostKnown = one.FrostKnown && other.FrostKnown;
+            mixed.GroundKnown = one.GroundKnown && other.GroundKnown;
             mixed.Broken = mixed.Held = 0;
             mixed.FirstBroken = string.Empty;
             mixed.Packed();

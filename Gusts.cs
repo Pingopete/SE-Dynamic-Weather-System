@@ -126,8 +126,8 @@ namespace WeatherSurfaces
 
         public static void Update(Vector3 wind, Vector3D camera)
         {
-            long now = Stopwatch.GetTimestamp();
-            bool model = Conditions.TryClock(now, out long planet, out double clock);
+            long now = AsShown.Moment;
+            bool model = Conditions.TryClock(out long planet, out double clock);
             double seconds = 0.0;
             if (model && _modelClock && planet == _planet)
                 seconds = Math.Max(0.0, clock - _clock);

@@ -206,6 +206,9 @@ namespace WeatherSurfaces
                 return;
             }
 
+            // Which moment of the weather this frame shows. Everything after this reads that one.
+            AsShown.Frame();
+
             // The build-up records, tuning values and sealed-room maps go through their own buffer.
             ShelterFeed.OnFrame(camera);
 
