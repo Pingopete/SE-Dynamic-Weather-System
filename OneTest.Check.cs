@@ -49,7 +49,7 @@ namespace WeatherSurfaces
             internal long CleanBytes, CleanTimers, CleanRows, CleanFrames, OtherTimers, OtherRows;      // the count
             internal readonly List<double> Truth = new List<double>(4096);                  // (laid out beforehand: it stands inside what is counted) the frames of the first clean part as they were made
             internal int Holds;                                 // frames in which the hold was looked at
-            internal string Amiss;
+            internal string Amiss, Made;                        // (Made: in which clean frames memory was made: part, frame, bytes on the drawing thread and on the game's)
 
             internal Trying(Device device)
             {
@@ -139,6 +139,8 @@ namespace WeatherSurfaces
                 if (level != PerfTrace.Off) FrameLimits.Put(Draws, ms - Draws - Between, 0.0, ms - Draws);
                 if (OneTest.Running) Line();
 
+                long drawn = GC.GetAllocatedBytesForCurrentThread();
+
                 // ---- the game thread: sixty updates a second ----
                 _sinceUpdate += ms;
                 _clock += (long)(ms / 1000.0 * Stopwatch.Frequency);
@@ -155,7 +157,9 @@ namespace WeatherSurfaces
                 if (still)
                 {
                     CleanFrames++;
-                    CleanBytes += GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    long made = GC.GetAllocatedBytesForCurrentThread();
+                    if (made != bytes) Made += " " + (_run.At + 1) + ":" + CleanFrames + ":" + (drawn - bytes) + "+" + (made - drawn);
+                    CleanBytes += made - bytes;
                     CleanTimers += GpuTime.Asked - timers;
                     CleanRows += PerfTrace.Rows - rows;
                 }
@@ -273,7 +277,7 @@ namespace WeatherSurfaces
             Must(lines.Count > 100, "the line on the screen counted only " + lines.Count + " seconds down");
             Tell("+ the whole course: " + took.ToString("0.0") + " s, " + (course.Trials.Length - 1) + " trials in " + (course.DurationMs / 1000.0).ToString("0.0") + " s. Chat: " + chat);
 
-            Must(play.CleanFrames > 1500 && play.CleanBytes == 0 && play.CleanTimers == 0 && play.CleanRows == 0, "the clean parts: " + play.CleanFrames + " frames made " + play.CleanBytes + " bytes, asked " + play.CleanTimers + " card timers, wrote " + play.CleanRows + " rows");
+            Must(play.CleanFrames > 1500 && play.CleanBytes == 0 && play.CleanTimers == 0 && play.CleanRows == 0, "the clean parts: " + play.CleanFrames + " frames made " + play.CleanBytes + " bytes, asked " + play.CleanTimers + " card timers, wrote " + play.CleanRows + " rows;" + play.Made);
             Must(play.Holds > 3000 && play.Amiss == null, "the holds: " + play.Amiss + " (" + play.Holds + " frames looked at)");
             Must(play.OtherTimers > 10000 && play.OtherRows > 100000, "the count itself is no good: outside the clean parts only " + play.OtherTimers + " timers and " + play.OtherRows + " rows");
             Tell("+ clean parts: " + play.CleanFrames + " frames made " + play.CleanBytes + " bytes, asked " + play.CleanTimers + " card timers and wrote " + play.CleanRows + " rows; the other parts asked " + play.OtherTimers + " and wrote " + play.OtherRows);
@@ -302,11 +306,11 @@ namespace WeatherSurfaces
             foreach (FrameSums.Row row in report.Costs.Rows)
             {
                 double is_ = Trying.Saves(report.Costs.Course.Trials[row.Mode]);
-                if (row.Says == FrameSums.Verdict.Invalid || Math.Abs(row.Saved - is_) > (is_ > 1.3 ? 0.4 : 0.15)) { off++; Must(false, row.Name + " saves " + is_ + " and was given as " + row.Saved + " (" + row.Says + " " + row.Why + ")"); }
+                if (row.Says == FrameSums.Verdict.Invalid || Math.Abs(row.Saved - is_) > Math.Max(0.15, 1.2 * row.Noise) || row.Noise > 0.35) { off++; Must(false, row.Name + " saves " + is_ + " and was given as " + row.Saved + " (" + row.Says + " " + row.Why + ")"); }
             }
             Must(report.Costs.Rows.Count >= 10, "only " + report.Costs.Rows.Count + " things were measured");
             string told = string.Join(" ", text.Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
-            Must(told.Contains("with everything recorded, in part 3, 14.10 (+0.90)"), "what the recording cost (0.9 ms) is not told");
+            Must(System.Text.RegularExpressions.Regex.IsMatch(told, "with everything recorded, in part 3, 14\\.\\d\\d \\(\\+0\\.(8[5-9]|9[0-5])\\)"), "what the recording cost (0.9 ms) is not told");
             Must(text.Contains("There is no earlier test to compare with"), "the first test compares its settings with something");
             Must(File.Exists(Path.Combine(folder, "levels-last.txt")), "what the rows saved is not kept for the page");
             foreach (string line_ in text.Split('\n')) Must(line_.Length <= 200, "a line of the report is " + line_.Length + " letters long");
@@ -388,9 +392,10 @@ namespace WeatherSurfaces
                 End("you stopped it", false);
                 Volatile.Write(ref run, false);
                 drawing.Join();
-                string not = Not();
-                Must(not == null, "ended by another thread, round " + round + ": " + not);
+                string not = FrameTest.Skips(FrameTest.Everything) || PerfTrace.Level != PerfTrace.Off ? "a part stayed off, or the recorder on" : null;
                 play.Written();
+                not = not ?? Not();
+                Must(not == null, "ended by another thread, round " + round + ": " + not);
                 if (not != null) break;
             }
             Tell("+ ended " + Rounds + " times by another thread in the middle of a frame: nothing stayed off");

@@ -183,7 +183,8 @@ Expect "a part registered in the store of the first copy, in a made-up world, ha
 Write-Host "`n== 3. hot reload ==" -ForegroundColor Cyan
 $trace = Get-WsType $asm1 "PerfTrace"
 if ($trace) {
-    $trace.GetMethod("Start", $all).Invoke($null, @([string]$work)) | Out-Null
+    $start = $trace.GetMethod("Start", $all)
+    $start.Invoke($null, $(if ($start.GetParameters().Count -eq 2) { [object[]]@([string]$work, $false) } else { [object[]]@([string]$work) })) | Out-Null
     Expect "recording active before swap" ($trace.GetProperty("On", $all).GetValue($null))
 }
 if ($PreviousDll) {
