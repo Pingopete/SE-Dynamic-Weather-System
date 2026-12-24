@@ -10,6 +10,8 @@
 #   The blocks   the sky's own RainStopped on made-up grids: a hall with a roof of panels that is open along one side, a bridge sixty
 #                metres up, a small ship's wings, and a ship going past overhead at a hundred metres a second
 #
+#   Upright      rain dead straight on a grid that stands exactly upright, right on the borders of the parts of its cells
+#
 # Every answer is held against the plain truth: from the place, up the way the rain came, in small steps.
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\shelter-check.ps1 [-Hardware]
@@ -19,6 +21,7 @@ param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PreviousPaths = "",  # optional previous Shaders/FallLeft.hlsl for a full comparison
+    [string]$Only = "",           # upright: that part alone (some seconds)
     [switch]$Hardware, [switch]$Software
 )
 . (Join-Path $PSScriptRoot "on-card.ps1"); $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters
@@ -52,10 +55,10 @@ $type = $plugin.GetType("WeatherSurfaces.ShelterCheck")
 if ($type -eq $null) { Write-Output "SHELTER CHECK FAILED: this build has no ShelterCheck."; exit 1 }
 
 $previous = if ($PreviousPaths) { [IO.File]::ReadAllText((Resolve-Path $PreviousPaths).Path) } else { $null }
-$said = [string]$type.GetMethod("Run", $all).Invoke($null, @([bool]$Hardware, $previous))
+$said = [string]$type.GetMethod("Run", $all).Invoke($null, @([bool]$Hardware, $previous, $Only))
 $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 $passes = @($lines | Where-Object { $_ -match "^\s*ok" }).Count
 # (Forty things or so are looked at. Fewer lines than that means the check stopped part of the way.)
-if ($faults -eq 0 -and $passes -ge 28) { Write-Output "SHELTER CHECK PASSED ($passes things looked at)" } else { Write-Output "SHELTER CHECK FAILED ($faults faults, $passes passed)"; exit 1 }
+if ($faults -eq 0 -and $passes -ge $(if ($Only) { 1 } else { 28 })) { Write-Output "SHELTER CHECK PASSED ($passes things looked at)" } else { Write-Output "SHELTER CHECK FAILED ($faults faults, $passes passed)"; exit 1 }

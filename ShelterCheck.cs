@@ -30,17 +30,24 @@ namespace WeatherSurfaces
 
         private static string N(double value, string form = "0.##") { return value.ToString(form, Plain); }
 
-        public static string Run(bool hardware, string previousPaths = null)
+        public static string Run(bool hardware, string previousPaths = null, string only = "")
         {
             _said = new List<string>();
             var thread = new Thread(() =>
             {
                 try
                 {
+                    if (only == "upright")
+                    {
+                        Upright(hardware);
+                        return;
+                    }
+
                     Ground();
                     Storage();
                     Shapes();
                     Blocks(hardware);
+                    Upright(hardware);
                     Ways();
                     ByHand();
                     Country(hardware);
