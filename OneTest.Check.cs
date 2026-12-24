@@ -321,6 +321,11 @@ namespace WeatherSurfaces
 
             // ---- 2: the clock stands, a setting changed, it rains ----
             Next(folder);
+            // (Two younger tests that a loss of power left half written lie before the whole one: one of nothing but noughts, one that ends in the middle of its settings.)
+            string half = Path.Combine(folder, "test-" + DateTime.Now.AddMinutes(-2).ToString("yyyyMMdd-HHmmss") + ".tsv.gz"), empty = Path.Combine(folder, "test-" + DateTime.Now.AddMinutes(-1).ToString("yyyyMMdd-HHmmss") + ".tsv.gz");
+            File.WriteAllBytes(empty, new byte[4096]);
+            using (var into = new StreamWriter(new System.IO.Compression.GZipStream(new FileStream(half, FileMode.Create), System.IO.Compression.CompressionMode.Compress)))
+                into.Write("elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf\n0\t1\t1\tstart\tcheck\n0\t1\t1\tsetting\tcloudScale=7\n");
             play = new Trying(device) { Slower = 2.0 };
             play.Hands.Speed = 0f;
             play.Hands.Rains = true;

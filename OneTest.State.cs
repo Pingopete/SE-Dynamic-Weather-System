@@ -107,18 +107,22 @@ namespace WeatherSurfaces
             foreach (string line in Changed(now, Before(run.Stem))) put("setting_was", line);
         }
 
-        /// <summary>The settings of the newest test before this one, or null.</summary>
+        /// <summary>The settings of the newest test before this one that can be read, or null.</summary>
         internal static List<string> Before(string stem)
         {
-            try
+            List<string> stems;
+            try { stems = Stems(); }
+            catch (Exception) { return null; }       // (the test goes on without)
+            foreach (string one in stems)
             {
-                List<string> stems = Stems();
-                foreach (string one in stems)
+                if (string.CompareOrdinal(one, stem) >= 0) continue;
+                string path = Path.Combine(Folder, one + ".tsv.gz");
+                // (A file that is broken, the PC having lost power while it was written, tells nothing: the one before it is asked. So too one that ends among its settings: they are not all there.)
+                try
                 {
-                    if (string.CompareOrdinal(one, stem) >= 0) continue;
-                    string path = Path.Combine(Folder, one + ".tsv.gz");
                     if (!File.Exists(path)) continue;
                     var found = new List<string>();
+                    bool whole = false;
                     using (var from = new StreamReader(new GZipStream(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite), CompressionMode.Decompress)))
                     {
                         from.ReadLine();
@@ -127,13 +131,17 @@ namespace WeatherSurfaces
                             string[] at = line.Split('\t');
                             if (at.Length < 5) continue;
                             if (at[3] == "setting") found.Add(at[4]);
-                            else if (at[3] != "start" && at[3] != "test" && at[3] != "say" && at[3] != "trial") break;
+                            else if (at[3] != "start" && at[3] != "test" && at[3] != "say" && at[3] != "trial")
+                            {
+                                whole = true;
+                                break;
+                            }
                         }
                     }
-                    if (found.Count > 0) return found;
+                    if (whole && found.Count > 0) return found;
                 }
+                catch (Exception) { }
             }
-            catch (Exception) { }       // (a file that is broken tells nothing: the test goes on without)
             return null;
         }
 
