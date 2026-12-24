@@ -75,13 +75,19 @@ namespace WeatherSurfaces
         /// <summary>What was being drawn, said with each report: the size of the picture, the settings that set the cost, where the camera is.</summary>
         public static volatile string Note = "";
 
-        private static bool On => Perf.Enabled && !_failed;
+        private static bool On => (Perf.Enabled || PerfTrace.Timed) && !_failed;
+
+        /// <summary>How many timers the card has been asked for since the plugin was loaded: for the check that counts them.</summary>
+        internal static long Asked;
 
         /// <summary>Once a frame, on the drawing thread, before the plugin's own drawing is handed over.</summary>
         public static void NewFrame(Device device = null)
         {
             if (!On)
+            {
+                if (_now >= 0) Rest();
                 return;
+            }
 
             try
             {
@@ -127,6 +133,7 @@ namespace WeatherSurfaces
                     old.PassFrame = PerfTrace.Frame;
                     _now = next;
                     immediate.Begin(old.Whole);
+                    Asked++;
                     Boundary(immediate, "frame start");
 
                     long ticks = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -165,6 +172,20 @@ namespace WeatherSurfaces
             {
                 _failed = true;
                 Plugin.Log("Graphics card timing stopped: " + ex.Message);
+            }
+        }
+
+        // The first frame without timers: the one still open is closed, and no answer is waited for.
+        private static void Rest()
+        {
+            lock (Sync)
+            {
+                if (_now < 0) return;
+                try { _device?.ImmediateContext.End(Ring[_now].Whole); }
+                catch (Exception) { }
+                foreach (Frame frame in Ring)
+                    if (frame != null) frame.Asked = false;
+                _now = -1;
             }
         }
 
@@ -212,7 +233,7 @@ namespace WeatherSurfaces
             // Immediate-context boundaries bracket the game's work too. Never add
             // them to plugin totals. Span missing boundaries with the actual
             // endpoint names, leaving the narrower intervals unknown.
-            if (PerfTrace.On)
+            if (PerfTrace.Timed)
             {
                 ReadStages(frame, whole.Frequency);
                 ReadPasses(immediate, frame, whole.Frequency);
@@ -224,7 +245,7 @@ namespace WeatherSurfaces
                 if (frame.Window[m] != null)
                 {
                     if (frame.StageOnly[m] || times[m] == 0) continue;
-                    if (PerfTrace.On && boundary >= 0)
+                    if (PerfTrace.Timed && boundary >= 0)
                         Record(frame, boundary, m, whole.Frequency, "window", frame.Window[boundary] + " to " + frame.Window[m]);
                     boundary = m;
                     continue;
@@ -260,14 +281,14 @@ namespace WeatherSurfaces
         /// <summary>The start of a run of the plugin's drawing: the time is asked, and nothing is counted up to here.</summary>
         public static void Open(DeviceContext context)
         {
-            Mark(context, null);
+            if (PerfTrace.Level != PerfTrace.Costs) Mark(context, null);        // (the course that switches parts off goes without: it needs the frame's own points alone)
         }
 
         /// <summary>The end of a part: the time since the mark before it is counted against `name`.</summary>
         public static void Close(DeviceContext context, string name)
         {
             Diag.Draw.At(name, true);       // (the drawing thread's trail, for the hang recorder: always, timed or not)
-            Mark(context, name);
+            if (PerfTrace.Level != PerfTrace.Costs) Mark(context, name);
         }
 
         private static void Record(Frame frame, int begin, int end, long frequency, string kind, string name)
@@ -287,7 +308,7 @@ namespace WeatherSurfaces
 
         internal static void Boundary(DeviceContext context, string point)
         {
-            if (PerfTrace.On) Mark(context, null, window: point);
+            if (PerfTrace.Timed) Mark(context, null, window: point);
         }
 
         // Keep the original windows comparable with older recordings. The deferred
@@ -338,6 +359,7 @@ namespace WeatherSurfaces
                         if (queries[k] == null)
                             queries[k] = new Query(_device, new QueryDescription { Type = QueryType.Timestamp });
                     _device.ImmediateContext.End(queries[i * 2]);
+                    Asked += 2;
                     frame.PassNames[i] = name;
                     frame.PassCount++;
                     return 1 + _now * frame.PassNames.Length + i;
@@ -379,7 +401,7 @@ namespace WeatherSurfaces
 
         internal static void Stage(DeviceContext context, string point)
         {
-            if (PerfTrace.On) Mark(context, null, window: point, stageOnly: true);
+            if (PerfTrace.Timed) Mark(context, null, window: point, stageOnly: true);
         }
 
         private static void Mark(DeviceContext context, string name, bool detail = false, string window = null, long source = -1, bool stageOnly = false)
@@ -407,6 +429,7 @@ namespace WeatherSurfaces
                     Query query = window == null ? frame.At[frame.Count] : frame.Stages[frame.StageCount++];
                     frame.Submitted[frame.Count] = query;
                     context.End(query);
+                    Asked++;
                     frame.Count++;
                 }
             }
