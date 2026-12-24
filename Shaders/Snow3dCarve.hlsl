@@ -294,13 +294,12 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
     float free_ = saturate((had.x - lies.x) / 0.06), crumbs = 1.0 + 0.45 * SnowLumps(p / 0.55 + 9.0) + 0.25 * SnowLumps(p / 0.17 + 3.0);
     float y = had.y + sum * lerp(1.9, 1.35, lies.y) * free_ * crumbs, highest = 0.25 + 1.1 * lies.x;
     if (y > 0.6 * highest) y = lerp(had.y, y, saturate((highest - had.y) / (0.4 * highest)));
-    // (Heaped snow slides down where it stands steeper than about 37 degrees outward.)
+    // (It slides down where it stands steep, and evens out as long as something works in it.)
     float2 b0 = Map(cell + int2(1, 0), k), b1 = Map(cell - int2(1, 0), k), b2 = Map(cell + int2(0, 1), k), b3 = Map(cell - int2(0, 1), k);
     float4 by = float4(b0.x < lies.x ? y : b0.y, b1.x < lies.x ? y : b1.y, b2.x < lies.x ? y : b2.y, b3.x < lies.x ? y : b3.y);
-    float over = y - 0.75 * t - min(min(by.x, by.y), min(by.z, by.w));
-    if (over > 0.0) y -= 0.5 * over;
+    y += 0.35 * (0.25 * dot(by, 1.0) - y);
     y = min(y, max(had.x - lies.x, 0.0));
-    if (y > had.y) Write(cell, k, float2(had.x, y));
+    Write(cell, k, float2(had.x, max(y, 0.0)));
 }
 
 // ---- tiles -------------------------------------------------------------------------------------
