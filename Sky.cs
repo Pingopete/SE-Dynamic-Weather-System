@@ -2120,7 +2120,7 @@ void DriftWalk(VOut i, float3 dir, float solid)
                 continue;
 
 #ifdef SNOW_STANDS
-            int parts = (int)clamp(ceil(pace / lerp(10.0, 3.2, LocalWeight(start))), 1.0, 4.0);     // (it pays for looking up the snow's height)
+            int parts = (int)clamp(ceil(pace / lerp(10.0, 3.2, LocalWeight(start))), 1.0, 3.0);     // (it pays for looking up the snow's height)
 #else
             int parts = (int)clamp(ceil(pace / lerp(10.0, 2.2, LocalWeight(start))), 1.0, 4.0);
 #endif

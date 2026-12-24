@@ -1,5 +1,5 @@
 // 3D snow: how high it stands round the camera, as a small picture for the effects that are not the snow's own (SnowDeepStands.cs; read by SnowStands.hlsli). The blown snow asks for a height at some
-// tens of places along each line of sight; here the sums for it are done once a frame, in three squares of 256 x 256 places round the camera, 12.5 cm, 50 cm and 2 m apart. Nothing is kept in it from one frame to the
+// tens of places along each line of sight; here the sums for it are done once a frame, in three squares of 192 x 192 places round the camera, 12.5 cm, 50 cm and 2 m apart. Nothing is kept in it from one frame to the
 // next, so it has the sheet's fading as it is in this frame.
 //   x  how high the snow stands over the camera's own height, metres       y  the sheet's share (SnowStands), 0 to 1
 //   z  how high over the snow the wind goes on that comes over a crest      w  how much stronger the wind is there than over level snow, as a share (added to the terrain's own gain)

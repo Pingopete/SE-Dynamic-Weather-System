@@ -125,6 +125,9 @@ float4 PSStandsTold(VOut i) : SV_Target
                 data.NearAt = new Vector4((Vector3)(snow.Origin - snow.Camera), NearGround.Side * NearGround.Cell * 0.5f);
                 data.NearEast = new Vector4(snow.East, (float)(snow.Origin - snow.Middle).Length());
                 data.NearNorth = new Vector4(snow.North, use.SnowDriftBright);
+                data.FallsSide = new Vector4(snow.East, data.FallsSide.W);
+                data.FallsNorth = new Vector4(snow.North, data.FallsNorth.W);
+                data.FallsUp = new Vector4(snow.Up, data.FallsUp.W);
                 data.TuneC.W = 0f;
                 data.TuneD.Y = turn;
                 data.Drifty.X = 1f;
@@ -259,6 +262,28 @@ float4 PSStandsTold(VOut i) : SV_Target
                 return (Middle(was), Middle(now), Middle(map));
             }
 
+            /// <summary>The map of what falls and blows round the camera (PSRainMap), by both ways, and what it takes on the card.</summary>
+            public (float[] Map, double Took) Flakes(DeviceContext c, bool stands, SnowFrame snow, ShaderResourceView depth, float tanX, float tanY, float near, Vector3 windAlong, float speed, double seconds, float strength, float eyeOver)
+            {
+                Sized(384, 384);
+                PixelShader by = _rainMapShader, made = null;
+                if (stands)
+                    using (ShaderBin.Built built = ShaderBin.Compile(GustStandsText, "PSRainMap", "ps_5_0"))
+                        by = made = new PixelShader(_on, built.Bytecode);
+                Set(c, stands, depth, Numbers(snow, tanX, tanY, near, windAlong, speed, seconds, strength, eyeOver, 0), default);
+                c.OutputMerger.SetBlendState(null);
+                c.OutputMerger.SetRenderTargets(_toldInto);
+                c.Rasterizer.SetViewport(0, 0, 384, 384);
+                c.PixelShader.Set(by);
+                double took = LightCheck.Timed(_on, 200, () => c.Draw(3, 0), null);
+                c.ClearState();
+                float[] map = SmallRead(_on, c, _told);
+                made?.Dispose();
+                return (map, took);
+            }
+
+            public static float FlakesReach => Math.Max(_testData.FallsAt.W, 100f) * 2.5f;
+
             private void Let()
             {
                 foreach (IDisposable one in new IDisposable[] { _sum, _sumInto, _sumFrom, _told, _toldInto, _toldFrom })
@@ -370,6 +395,27 @@ float4 PSStandsTold(VOut i) : SV_Target
                     Of("by the snow's own height", true, null);
                     foreach ((string text, PixelShader by) in test.Tried)
                         Of(text, true, by);
+                }
+                else if (what == "blown-flakes")
+                {
+                    // The flakes seen flying in the blown snow go by a flat map at the camera's height: how high that is over the snow at each place. (The map's own two ways, over the trial's ground.)
+                    var was = test.Flakes(c, false, snow, depthFrom, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver);
+                    var now = test.Flakes(c, true, snow, depthFrom, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver);
+                    float reach = Sky.StandsTest.FlakesReach, near0 = 0f, far0 = 0f, most = 0f;
+                    int here = 0, off = 0, bad = 0;
+                    for (int y = 0; y < 384; y++)
+                        for (int x = 0; x < 384; x++)
+                        {
+                            int n = 4 * (y * 384 + x);
+                            float away = new Vector2((x + 0.5f) / 192f - 1f, (y + 0.5f) / 192f - 1f).Length() * reach, less = was.Map[n + 2] - now.Map[n + 2];
+                            bad += float.IsNaN(now.Map[n + 2]) || float.IsNaN(now.Map[n + 1]) || float.IsNaN(now.Map[n + 3]) ? 1 : 0;
+                            if (away < 20f) { near0 += less; here++; }
+                            if (away > 125f) { most = Math.Max(most, Math.Abs(less)); off++; far0 += now.Map[n + 1]; }
+                        }
+
+                    say("  " + name + ", the map for the flakes: within 20 m the camera's height is " + F(near0 / Math.Max(here, 1), "0.000") + " m less over the snow than it was over the survey's ground; from 125 m on (" + off + " places) it differs by at most " + F(most, "0.0000")
+                        + "; not a number: " + bad + "; it takes " + F(was.Took, "0.0000") + " ms before and " + F(now.Took, "0.0000") + " now");
+                    right &= bad == 0 && most == 0f && near0 / Math.Max(here, 1) > 0.5f * depth;
                 }
                 else if (what == "blown-told")
                 {

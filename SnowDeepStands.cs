@@ -41,7 +41,7 @@ namespace WeatherSurfaces
     internal static class SnowDeepStands
     {
         internal const int Slot = 61, NumbersSlot = 3;
-        private const int Cells = 256, Slices = 3, Asks = 2, Turns = 4;
+        private const int Cells = 192, Slices = 3, Asks = 2, Turns = 4;
         private static float Cell(int k) => 0.125f * (1 << (2 * k));
 
         [StructLayout(LayoutKind.Sequential)]
@@ -194,7 +194,7 @@ namespace WeatherSurfaces
             for (int n = 0; n < Asks; n++)
             {
                 Vector3 at = n == 0 ? frame.Eye : frame.In(feet);
-                bool close = Math.Max(Math.Abs(at.X - frame.Eye.X), Math.Abs(at.Y - frame.Eye.Y)) < 15f;
+                bool close = Math.Max(Math.Abs(at.X - frame.Eye.X), Math.Abs(at.Y - frame.Eye.Y)) < 11.5f;
                 float t = Cell(close ? 0 : 1);
                 Vector4I low = close ? near : wide;
                 int x = MathHelper.Clamp((int)Math.Floor(at.X / t) - low.X, 0, Cells - 1), y = MathHelper.Clamp((int)Math.Floor(at.Y / t) - low.Y, 0, Cells - 1);
