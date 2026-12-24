@@ -46,6 +46,7 @@ moon             | moon-check.ps1           |  | cpu | 6 | 1
 falls-ground     | falls-check.ps1          | -Parts map,ground,flashes | cpu | 270 | 2
 falls-order      | falls-check.ps1          | -Parts often,order,mixed,heard,gusts | cpu | 190 | 2
 falls-maps       | falls-check.ps1          | -Parts maps | cpu | 5 | 1
+falls-shown      | falls-check.ps1          | -Parts shown | cpu | 20 | 1
 ground-sums      | ground-check.ps1         | -Sums | cpu | 280 | 2
 gpu-memory       | gpu-memory-check.ps1     |  | cpu | 23 | 1
 memory-test      | memory-test-check.ps1    |  | cpu | 600 | 2

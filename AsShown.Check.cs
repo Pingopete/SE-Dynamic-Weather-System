@@ -16,7 +16,8 @@ namespace WeatherSurfaces
             public Func<double, bool, float> True;      // by the player's seconds; after the jump or before it
             public Func<float> Shown;
             public bool Steps;                          // told ten times a second; or else read at the frame's moment
-            public float Was, Most, Range, Off;
+            public float Was, Most, Range, Off, Low, High;
+            public bool Rushes;                         // nothing more is asked of it than to lie between the truest extremes
             public double Late, Rate;
         }
 
@@ -101,6 +102,7 @@ namespace WeatherSurfaces
                 return new Vector2(wind.Z * whole + (wind.X - wind.Z * whole) * up, wind.W * whole + (wind.Y - wind.W * whole) * up);
             }
 
+            Vector3 eastThen = Conditions.East((Vector3)Vector3D.Normalize(second - centre));
             Vector3D camera = first, asked = first;
             float cloudWind = 0f;
             double shownClock = 0.0;
@@ -109,7 +111,7 @@ namespace WeatherSurfaces
                 new Reader { Name = "the clock", True = (at, there) => (float)(Clock(at) - from), Shown = () => (float)(shownClock - from) },
                 new Reader { Name = "wind at the cloud", True = (at, there) => WindAtClock(Clock(at)).X, Shown = () => cloudWind },
                 new Reader { Name = "wind here", Steps = true, True = (at, there) => Blows(at).Length() * share, Shown = () => WeatherState.WindSpeedSteady },
-                new Reader { Name = "its way", Steps = true, True = (at, there) => Blows(at).X / Blows(at).Length(), Shown = () => Vector3.Dot(WeatherState.WindDirection, east) },
+                new Reader { Name = "its way", Steps = true, True = (at, there) => Blows(at).X / Blows(at).Length(), Shown = () => Vector3.Dot(WeatherState.WindDirection, camera == first ? east : eastThen) },
                 new Reader { Name = "rain here", Steps = true, True = Rain, Shown = () => WeatherState.RainHere },
                 new Reader { Name = "rain of the cells", Steps = true, True = Rain, Shown = () => Sky.NewHere.GroundRain },
                 new Reader { Name = "cold air", Steps = true, True = Cold, Shown = () => Sky.NewHere.Outflow },
@@ -128,6 +130,13 @@ namespace WeatherSurfaces
                     one.Rate = Math.Max(one.Rate, Math.Abs(b - a) / 0.005);
                 }
                 one.Range = highest - lowest;
+                one.Low = lowest;
+                one.High = highest;
+                // (At the greatest time speed the steps come sixteen a second, and of those that are known only five are kept (Conditions.LineMost): some are left out, before this as now. So the winds, which go by the steps, have no truth to the moment there.)
+                one.Rushes = speed > 100.0 && (one.Name == "wind at the cloud" || one.Name == "wind here" || one.Name == "its way");
+                // (And half way from one wind to another that blows across it there is less wind than in either.)
+                if (one.Rushes && one.Name == "wind here")
+                    one.Low = 0f;
             }
 
             var faults = new List<string>();
@@ -217,7 +226,12 @@ namespace WeatherSurfaces
                             // The shortest time back at which the truth was this, or how far off it is of everything that was true lately.
                             double late = -0.045;
                             float near = float.MaxValue;
-                            for (double back = -0.045; back <= 0.6; back += 0.005)
+                            if (one.Rushes)
+                            {
+                                near = Math.Max(Math.Max(one.Low - value, value - one.High), 0f);
+                                late = 0.0;
+                            }
+                            for (double back = -0.045; back <= 0.6 && !one.Rushes; back += 0.005)
                             {
                                 float a = one.True(at - back, at >= jumpAt + 0.17), b = one.True(at - back - 0.005, at >= jumpAt + 0.17);
                                 float miss = Math.Max(Math.Max(Math.Min(a, b) - value, value - Math.Max(a, b)), 0f);
@@ -261,15 +275,13 @@ namespace WeatherSurfaces
 
             foreach (Reader one in readers)
             {
-                // (At the greatest time speed the steps themselves are gone through in a twentieth of a second: no more is asked of the winds there than to lie between them.)
-                bool rushes = speed > 100.0 && one.Name.Contains("w") && !one.Steps || speed > 100.0 && (one.Name == "wind here" || one.Name == "its way");
                 float steps = one.Steps ? 2.2f : 1.25f;
                 double late = one.Steps ? 0.3 : 0.06;
                 if (one.Most > steps)
                     faults.Add(one.Name + " jumps " + N(one.Most, "0.0") + " frames' worth");
-                if (one.Off > (one.Steps ? rushes ? 0.12f : 0.03f : 0.01f))
+                if (one.Off > (one.Steps ? 0.03f : 0.01f))
                     faults.Add(one.Name + " is " + N(100f * one.Off, "0.0") + " % off anything true");
-                if (!rushes && one.Late > late)
+                if (one.Late > late)
                     faults.Add(one.Name + " is " + N((float)one.Late, "0.00") + " s late");
             }
 
