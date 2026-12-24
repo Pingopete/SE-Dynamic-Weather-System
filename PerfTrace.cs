@@ -201,6 +201,9 @@ namespace WeatherSurfaces
             /// <summary>Everything handed over so far is written, and the writer sleeps until it is woken.</summary>
             internal bool Asleep => !_begun || (_resting && _dry);
 
+            /// <summary>For the check, whose made-up seconds go by faster than the writer looks up: how many rows are still to be written, and the writer is woken for them.</summary>
+            internal int Behind { get { lock (_gate) { if (_count > 0) Monitor.Pulse(_gate); return _count; } } }
+
             internal void Begin()
             {
                 lock (_gate)

@@ -1,4 +1,6 @@
-// Usage: node tools/perf-report.js flight.tsv [candidate.tsv]
+// Usage: node tools/perf-report.js test-....tsv.gz [candidate.tsv.gz]
+// Reads the data file of `/ws test` (its rows are explained at the head of PerfTrace.cs), and recordings made before there was that test (.tsv).
+// The test writes its own report in plain words beside the file; this is the long one, pass by pass, and the only one that holds two files against each other.
 // Read locally. No game, graphics device or third-party packages needed.
 "use strict";
 
@@ -18,8 +20,8 @@ const ledgerOf = new Map([["stage setup and wait for geometry", 0], ["stage lega
     ["stage resolve before lighting", 5], ["window lighting start to shadow start", 6], ["window shadow start to shadow end", 6],
     ["stage game lighting", 7], ["stage remaining resolve", 8], ["stage after resolve to sky", 8],
     ["window sky start to sky end", 9], ["window sky end to next frame", 10]]);
-// The parts of the frame on the card in which each trial of `/ws perf frame` does its work, by the trial's name: its saving is
-// read there (FrameTest.cs, Trials, has the same list and the reasons). `whole`: judged by the whole frame all the same.
+// The parts of the frame on the card in which each trial does its work: its saving is read there. `whole`: judged by the whole frame all the same.
+// A file of `/ws test` says so itself, in its rows "trial". This list is for the recordings made before, by the trial's name.
 const cardParts = new Map([["surface effects on objects", [1, 2]], ["surface effects on terrain", [1, 4]], ["lighting: sun colour by place", [7]],
     ["lighting: sky light by place", [7]], ["lighting: bounce light read", [7]], ["lighting: all of ours", [7]], ["bounce light refresh", [0, 10]],
     ["cloud drawing", [9]], ["cloud maps refresh", [9]], ["air grid", [9]], ["rain in the air", [9]], ["falling rain and snow", [9]],
@@ -65,9 +67,10 @@ function limitLine(l) {
     return line;
 }
 
-// The sums of a `/ws perf frame` recording, as FrameSums.cs does them in the game (the reasons are there). `frames`: those
+// The sums of the second part of a test, as FrameSums.cs does them in the game (the reasons are there). `frames`: those
 // the test said something of, each with its hold, its time and its parts.
-function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
+function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow, told = new Map()) {
+    const cardOf = name => told.has(name) ? told.get(name).card : cardParts.get(name), isWhole = name => told.has(name) ? told.get(name).whole : wholeTrials.has(name);
     const last = 150, fewest = 8, hitchTimes = 1.75, leastTold = 0.3;
     const trials = (holdCount - 1) / 4;
     if (!Number.isInteger(trials) || trials < 1) return null;
@@ -92,13 +95,16 @@ function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
     };
     for (const f of frames)
         if (f.offset >= f.first && f.offset < f.length - last && f.ms > 0 && f.phase < holdCount) holds[f.phase].frames.push(f);
-    const out = { trials, holds: 0, hitches: 0, rows: [], names: [] };
+    const out = { trials, holds: 0, hitches: 0, longKept: 0, rows: [], names: [] };
     const fullMeans = [], full = [];
     for (const hold of holds) {
         if (!hold.frames.length) continue;
         out.holds++;
         const most = middle(hold.frames.map(f => f.ms)) * hitchTimes, before = hold.frames.length;
-        hold.frames = hold.frames.filter(f => !(f.ms > most));
+        // (A few hitches go. Long frames that come again and again are the picture's own cost and stay.)
+        const over = hold.frames.filter(f => f.ms > most).length;
+        if (over <= Math.max(2, Math.floor(before / 20))) hold.frames = hold.frames.filter(f => !(f.ms > most));
+        else out.longKept += over;
         out.hitches += before - hold.frames.length;
         if (hold.frames.length >= fewest) {
             hold.ms = mean(hold.frames.map(f => f.ms));
@@ -159,7 +165,7 @@ function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
         const row = { mode, name: (holds[first].frames[0] || holds[second].frames[0] || frames.find(f => f.mode === mode) || {}).name || "trial " + mode,
             good: 0, onCard: false, saved: NaN, first: NaN, second: NaN, noise: NaN, ms: NaN, waits: NaN, card: NaN, cardNoise: NaN, frame: NaN, frameNoise: NaN,
             draw: NaN, drawNoise: NaN, why: null, parts: ledgerNames.map(() => NaN) };
-        const mine = cardParts.get(row.name), frame = [NaN, NaN], card = [NaN, NaN], draw = [NaN, NaN];
+        const mine = cardOf(row.name), frame = [NaN, NaN], card = [NaN, NaN], draw = [NaN, NaN];
         let ms = 0, waits = 0;
         const parts = ledgerNames.map(() => 0), partsOf = ledgerNames.map(() => 0);
         [first, second].forEach((at, go) => {
@@ -186,7 +192,7 @@ function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
             [row.card, row.cardNoise] = both(card, nullOf(h => on(h, mine)));
             [row.draw, row.drawNoise] = both(draw, out.drawNoise);
             // By the card's time in its own parts, if the card answered for them in every trial that counts; else by the whole frame.
-            row.onCard = !wholeTrials.has(row.name) && !Number.isNaN(row.card) && Number.isNaN(card[0]) === Number.isNaN(frame[0]) && Number.isNaN(card[1]) === Number.isNaN(frame[1]);
+            row.onCard = !isWhole(row.name) && !Number.isNaN(row.card) && Number.isNaN(card[0]) === Number.isNaN(frame[0]) && Number.isNaN(card[1]) === Number.isNaN(frame[1]);
             row.saved = row.onCard ? row.card : row.frame;
             row.noise = row.onCard ? row.cardNoise : row.frameNoise;
         }
@@ -207,11 +213,11 @@ function frameTest(frames, holdCount, refused, updates, capNow, vsyncNow) {
     // Is it really the card (FrameSums.Finish)? Where a cap that the game does not know of holds the frame, what the parts save only leaves the card idle for longer.
     let saved = 0, idle = 0;
     for (const row of out.rows) {
-        const card = cardParts.get(row.name) || [];
+        const card = cardOf(row.name) || [];
         if (row.onCard && !card.includes(0) && !card.includes(10) && row.card > Math.max(row.cardNoise, leastTold)) { saved += row.card; idle += idleOf(row.parts); }
     }
     if (out.limit.startsWith("the card") && saved > 0 && idle > 0.5 * saved) out.limit = capName(out.fullMs, out.waits, out.between, capNow, vsyncNow);
-    else if (out.limit.startsWith("the card")) for (const row of out.rows) if (wholeTrials.has(row.name)) uncap(row);
+    else if (out.limit.startsWith("the card")) for (const row of out.rows) if (isWhole(row.name)) uncap(row);
     return out;
 
     // A trial judged by the whole frame whose frame came up against a cap: the time the card stood idle is time saved (FrameSums.Uncap).
@@ -355,7 +361,7 @@ async function analyse(read) {
     const frames = new Map(), marks = [], groups = [], seen = new Map();
     const material = new Map();
     const shots = new Map(), pixelErrors = new Set();
-    const tests = new Map(), refused = new Set(), updates = [];
+    const tests = new Map(), refused = new Set(), updates = [], told = new Map();
     let testHolds = 0, cap = NaN, vsync = 0;
     const result = { groups, end: null, bad: 0, start: false, unpaired: 0 };
     let lines = 0;
@@ -374,7 +380,7 @@ async function analyse(read) {
             else shots.set(id, {size:[a,numeric(row[6])],bins:new Map()});
         }
         if (kind === "end" && count(a)) result.end = { reason: safe(row[4]), dropped: a };
-        if (kind === "mark") marks.push({ id, name: safe(row[4]) });
+        if (kind === "mark" || kind === "part") marks.push({ id, name: safe(row[4]) });      // (a part of `/ws test` is a section of its own)
         if (kind === "material" && count(a) && a <= 32) {
             const mode = numeric(row[6]), offset = numeric(row[7]);
             const expected = a % 2 === 0 ? 0 : a < 16 ? (a + 1) / 2 : (33 - a) / 2;
@@ -382,6 +388,10 @@ async function analyse(read) {
             // Discard both sides of a transition and the final readback tail.
             else if (offset >= 350 && offset < 1600)
                 material.set(id, { phase: a, mode, name: safe(row[4]), pass: new Map() });
+        }
+        if (kind === "trial") {
+            const at = row[4].split("|"), card = numeric(at[2]);
+            if (at.length >= 5 && count(card)) told.set(safe(at[0]), { card: ledgerNames.map((_, k) => k).filter(k => card & 1 << k), whole: numeric(row[6]) > 0 });
         }
         if (kind === "frame_test") {
             const [mode, offset, first, length, holds] = row.slice(6, 11).map(numeric);
@@ -719,7 +729,7 @@ async function analyse(read) {
         g.frameMs = of("Frame  interval");
         g.pace.limit = limitedBy(g.frameMs, g.pace.draw, g.pace.waits, g.pace.between, g.pace.gameEvery, g.cap, g.vsync, !!g.held);
     }
-    if (tests.size) result.frameTest = frameTest([...tests.values()], testHolds, refused, updates, cap, vsync);
+    if (tests.size) result.frameTest = frameTest([...tests.values()], testHolds, refused, updates, cap, vsync, told);
     if (material.size) result.materials = compareMaterials([...material.values()]);
     if (shots.size || pixelErrors.size || result.end?.reason === "pixels complete")
         result.pixels = rainPixels(shots,pixelErrors);
@@ -1009,7 +1019,10 @@ async function loadFile(path) {
     const fs = require("node:fs"), readline = require("node:readline");
     const start = fs.statSync(path);
     const data = await analyse(async visit => {
-        const stream = fs.createReadStream(path, { encoding: "utf8" });
+        const file = fs.createReadStream(path), packed = path.endsWith(".gz");
+        const stream = packed ? file.pipe(require("node:zlib").createGunzip()) : file;
+        if (packed) file.on("error", error => stream.destroy(error));
+        stream.setEncoding("utf8");
         const input = readline.createInterface({ input: stream, crlfDelay: Infinity });
         try { for await (const line of input) visit(line); }
         finally { input.close(); stream.destroy(); }
@@ -1022,7 +1035,7 @@ async function loadFile(path) {
 
 async function main(args) {
     if (args.length < 1 || args.length > 2)
-        throw Error("Usage - node tools/perf-report.js flight.tsv [candidate.tsv]");
+        throw Error("Usage - node tools/perf-report.js test-....tsv.gz [candidate.tsv.gz]");
     const first = await loadFile(args[0]);
     console.log(args.length === 1 ? format(first) : format(await loadFile(args[1]), first));
 }

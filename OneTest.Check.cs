@@ -37,6 +37,7 @@ namespace WeatherSurfaces
         {
             internal readonly MadeUp Hands = new MadeUp();
             internal readonly Device Device;
+            private readonly DeviceContext _context;
             private long _clock = Stopwatch.Frequency * 1000;
             private int _frame, _seed = 7;
             private double _sinceUpdate;
@@ -47,11 +48,13 @@ namespace WeatherSurfaces
             internal const double Draws = 5.0, Between = 0.2;
             internal long CleanBytes, CleanTimers, CleanRows, CleanFrames, OtherTimers, OtherRows;      // the count
             internal readonly List<double> Truth = new List<double>();                      // the frames of the first clean part as they were made
-            internal double Longest;                            // s, the whole course
+            internal int Holds;                                 // frames in which the hold was looked at
+            internal string Amiss;
 
             internal Trying(Device device)
             {
                 Device = device;
+                _context = device.ImmediateContext;
                 Hands.Card = device;
                 Perf.TestClock = () => _clock;
                 TestHands = Hands;
@@ -83,18 +86,29 @@ namespace WeatherSurfaces
                 Perf.FrameMark();
                 PerfTrace.BeginFrame();
                 GpuTime.NewFrame(Device);
-                DeviceContext c = Device.ImmediateContext;
+                DeviceContext c = _context;
                 GpuTime.Open(c);
                 GpuTime.Close(c, "a made-up pass");
                 GpuTime.Stage(c, "a point of the check's own");
                 if (PerfTrace.On) GpuTime.Detail(c, "a made-up piece");
 
+                int level = PerfTrace.Level;
                 bool maps = _frame % 8 == 5;
                 FrameTest.Trial trial = Now();
                 double ms = 0.0, less = trial == null ? 0.0 : Saves(trial);
+                if (trial != null)
+                {
+                    Holds++;
+                    int held = trial.Held;
+                    for (int bit = 1; bit <= FrameTest.Everything; bit <<= 1)
+                        if (FrameTest.Skips(bit) != ((trial.Skip & bit) != 0)) Amiss = trial.Name + " leaves out other parts than its own";
+                    for (int n = 0; n < PerfPage.All.Length; n++)
+                        if (PerfPage.All[n].On && PerfPage.At(PerfPage.All[n]) != (held == n + 1 ? PerfPage.All[n].Last : Math.Min(Math.Max(PerfPage.All[n].Get(), 0), PerfPage.All[n].Last)))
+                            Amiss = trial.Name + " has the row " + PerfPage.All[n].Key + " at another step";
+                }
+                else if (level != PerfTrace.Off && FrameTest.Skips(FrameTest.Everything)) Amiss = "a part is left out outside the holds";
                 if (trial != null && FrameTest.Skips(FrameTest.Maps)) maps = false;
                 if (trial != null && (trial.Whole || trial.Name == "cloud maps refresh")) less -= Maps / 8.0;
-                int level = PerfTrace.Level;
                 for (int n = 0; n < Cost.Length; n++)
                 {
                     double part = Cost[n] + 0.04 * Chance();
@@ -122,7 +136,7 @@ namespace WeatherSurfaces
                     PerfTrace.Put("cpu", "draw: a made-up job", 0.7 + 0.1 * Chance());
                 }
                 ms += 0.2 * Chance() + (level == PerfTrace.All ? Everything : level == PerfTrace.Costs ? Timers : 0.0) + (_run != null && _run.At >= 3 ? Slower : 0.0);
-                FrameLimits.Put(Draws, ms - Draws - Between, 0.0, ms - Draws);
+                if (level != PerfTrace.Off) FrameLimits.Put(Draws, ms - Draws - Between, 0.0, ms - Draws);
                 if (OneTest.Running) Line();
 
                 // ---- the game thread: sixty updates a second ----
@@ -162,13 +176,16 @@ namespace WeatherSurfaces
             }
 
             // (The made-up seconds go by a hundred times as fast as the writer's own: it is let keep up, or rows would be lost for want of room, which is not what is looked at here.)
-            private int _paced;
             internal void Pace(bool inWorld = true)
             {
                 Frame(inWorld);
-                if (PerfTrace.Level >= PerfTrace.Costs && ++_paced % 100 == 0) Thread.Sleep(1);
-                else if (Running && _run.At == 4 && !_run.Counting) Thread.Sleep(2);
-                else if (Running && _run.At == 5) Thread.Sleep(1);
+                Run run = _run;
+                if (run == null) return;
+                if (PerfTrace.Level >= PerfTrace.Costs)
+                    while (run.Session.Behind > 4000) Thread.Sleep(0);
+                else if (run.At == 4 && !run.Counting)
+                    for (int n = 0; n < 5000 && !run.Session.Asleep; n++) Thread.Sleep(run.Session.Behind > 0 ? 0 : 1);
+                else if (run.At == 5) Thread.Sleep(1);
             }
 
             internal string Say;
@@ -249,6 +266,7 @@ namespace WeatherSurfaces
             Tell("+ the whole course: " + took.ToString("0.0") + " s, " + (course.Trials.Length - 1) + " trials in " + (course.DurationMs / 1000.0).ToString("0.0") + " s. Chat: " + chat);
 
             Must(play.CleanFrames > 1500 && play.CleanBytes == 0 && play.CleanTimers == 0 && play.CleanRows == 0, "the clean parts: " + play.CleanFrames + " frames made " + play.CleanBytes + " bytes, asked " + play.CleanTimers + " card timers, wrote " + play.CleanRows + " rows");
+            Must(play.Holds > 3000 && play.Amiss == null, "the holds: " + play.Amiss + " (" + play.Holds + " frames looked at)");
             Must(play.OtherTimers > 10000 && play.OtherRows > 100000, "the count itself is no good: outside the clean parts only " + play.OtherTimers + " timers and " + play.OtherRows + " rows");
             Tell("+ clean parts: " + play.CleanFrames + " frames made " + play.CleanBytes + " bytes, asked " + play.CleanTimers + " card timers and wrote " + play.CleanRows + " rows; the other parts asked " + play.OtherTimers + " and wrote " + play.OtherRows);
 
@@ -344,6 +362,29 @@ namespace WeatherSurfaces
                     Must(OneTestReport.FromFile(NewestOf(".tsv.gz")).Text() == text, one.Key + ", in part " + (part + 1) + ": the file does not say what the report says");
                 }
             Tell("+ ended in the middle " + where + " times, in " + ends.Count + " ways: everything back on and a report each time");
+
+            // Ended by another thread while the drawing thread is in the middle of saying what a frame goes without, many times over: nothing may stay off.
+            const int Rounds = 60;
+            for (int round = 0; round < Rounds; round++)
+            {
+                Next(folder);
+                play = new Trying(device);
+                Command(null);
+                play.To(1, 1.9);
+                bool run = true;
+                long calls = 0;
+                var drawing = new Thread(() => { while (Volatile.Read(ref run)) { PerfTrace.BeginFrame(); Interlocked.Increment(ref calls); } }) { IsBackground = true };
+                drawing.Start();
+                while (Interlocked.Read(ref calls) < 20) Thread.Sleep(0);
+                End("you stopped it", false);
+                Volatile.Write(ref run, false);
+                drawing.Join();
+                string not = Not();
+                Must(not == null, "ended by another thread, round " + round + ": " + not);
+                play.Written();
+                if (not != null) break;
+            }
+            Tell("+ ended " + Rounds + " times by another thread in the middle of a frame: nothing stayed off");
 
             // ---- 4: what is kept ----
             string[] others = { "flight-20261224-025734-466-ea4410d3.tsv", "test-notes.txt", "test-20200101-000000.txt.bak", "levels-last.txt" };

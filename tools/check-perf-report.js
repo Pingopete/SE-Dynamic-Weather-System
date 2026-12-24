@@ -181,7 +181,7 @@ async function test() {
         shot.filter(s=>!s.includes("legacy")), [...shot,shot[6]], [...shot,row(1,"pixel_bins","legacy",63,4)]])
         check(format(await run(damaged)).includes("No valid masks"), "must reject incomplete or corrupt masks");
 
-    // ---- `/ws perf frame`: made-up tests whose answer is known (tools/frame-test-flight.js) ----
+    // ---- what each part costs: made-up tests whose answer is known (tools/frame-test-flight.js) ----
     const make = require("./frame-test-flight.js");
     const { limitedBy, ledgerNames, ledgerPart, cardParts } = require("./perf-report.js");
     check(make.trialList.every(([name]) => cardParts.has(name)) && cardParts.size === make.trialList.length, "every trial has its parts of the frame");
