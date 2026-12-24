@@ -11,7 +11,7 @@ using VRageMath;
 
 namespace WeatherSurfaces
 {
-    // The four rows of the PERFORMANCE page about rain drops on glass together (DropSim.Size.cs): overlay-check.ps1 -Only drop-rows, with -Hardware on the card. The environment variable WS_DROP_ROWS
+    // The four rows of the PERFORMANCE page about rain drops on glass together (DropSim.Size.cs): overlay-check.ps1 -Only drop-rows, with -Hardware on the card. (And the sizes of drops by set, with sizes in WS_DROP_ROWS.) The environment variable WS_DROP_ROWS
     // names some of the sheets alone (near, far, half, sets, fade, thin, numbers, moves, cost).
     // Panes in the open, 1, 3, 6 and 12 m off, all seen in one picture, and a long wall of windows that is looked along; every step from the same rain, a pixel for a pixel beside one another. In numbers: how much
     // of each set's glass is under water and how strongly it bends the view against full size, how much the picture changes from one frame to the next, and what each step takes of the card and the processor.
@@ -28,7 +28,7 @@ namespace WeatherSurfaces
             public string Name;
             public int Maps, Far, Sets, Fade;
             public bool NearOnly;
-            public float Finer;
+            public float Finer, Near = 1f, Middle = 1f, Outer = 1f, Blend = 0.6f;      // (the sizes of drops by set, on the SURFACE page)
         }
 
         private static void SetRows(Mix mix)
@@ -37,6 +37,10 @@ namespace WeatherSurfaces
             WeatherState.PerfDropFar = mix.Far;
             WeatherState.PerfDropSets = mix.Sets;
             WeatherState.PerfDropFade = mix.Fade;
+            WeatherState.RainDropNear = mix.Near;
+            WeatherState.RainDropMiddle = mix.Middle;
+            WeatherState.RainDropFar = mix.Outer;
+            WeatherState.RainDropBlend = mix.Blend;
             DropSim.TestNearOnly = mix.NearOnly;
             DropSim.TestFiner = mix.Finer;
         }
@@ -45,7 +49,7 @@ namespace WeatherSurfaces
         {
             var said = new StringBuilder();
             Settings.Restore(settings);
-            var was = new Mix { Maps = WeatherState.PerfDropMaps, Far = WeatherState.PerfDropFar, Sets = WeatherState.PerfDropSets, Fade = WeatherState.PerfDropFade };
+            var was = new Mix { Maps = WeatherState.PerfDropMaps, Far = WeatherState.PerfDropFar, Sets = WeatherState.PerfDropSets, Fade = WeatherState.PerfDropFade, Near = WeatherState.RainDropNear, Middle = WeatherState.RainDropMiddle, Outer = WeatherState.RainDropFar, Blend = WeatherState.RainDropBlend };
             PixelShader usual = _psPane;
             string wanted = Environment.GetEnvironmentVariable("WS_DROP_ROWS") ?? "";
             Func<string, bool> asked = name => wanted == "" || wanted.Split(',').Contains(name);
@@ -92,6 +96,20 @@ namespace WeatherSurfaces
                     {
                         new Mix { Name = "full" }, new Mix { Name = "half", Maps = 3 }, new Mix { Name = "a third", Maps = 4 }, new Mix { Name = "a quarter", Maps = 5 }, new Mix { Name = "a sixth", Maps = 6 }, new Mix { Name = "half, distant an eighth", Maps = 3, Far = 7 },
                     });
+                if (wanted.Contains("sizes"))
+                {
+                    // (As the owner plays: two sets, maps at two thirds. The first is as it was before there were these sliders, but that drops shrink over the last fifth of the near set in place of fading.)
+                    Sheet(said, overlay, views, folder, "7 drop sizes, two sets", 1f, new List<Mix>
+                    {
+                        new Mix { Name = "as it was", Maps = 2, Sets = 1, Blend = 0.1f }, new Mix { Name = "blend 0.6", Maps = 2, Sets = 1 }, new Mix { Name = "near 2.5", Maps = 2, Sets = 1, Near = 2.5f }, new Mix { Name = "near 5", Maps = 2, Sets = 1, Near = 5f },
+                        new Mix { Name = "near least", Maps = 2, Sets = 1, Near = 0.5f }, new Mix { Name = "far 2", Maps = 2, Sets = 1, Outer = 2f }, new Mix { Name = "from 5 m", Maps = 2, Sets = 1, Fade = 5 }, new Mix { Name = "from 5 m, far least", Maps = 2, Sets = 1, Fade = 5, Outer = 0.3f },
+                    });
+                    Sheet(said, overlay, views, folder, "8 drop sizes, three sets", 1f, new List<Mix>
+                    {
+                        new Mix { Name = "as it was", Blend = 0.1f }, new Mix { Name = "blend 0.6" }, new Mix { Name = "near 3", Near = 3f }, new Mix { Name = "middle least", Middle = 0.5f }, new Mix { Name = "middle 2", Middle = 2f }, new Mix { Name = "far least", Outer = 0.3f },
+                    });
+                }
+
                 bool ok = !asked("moves") || Moves(said);
                 if (asked("cost") && hardware)
                     Costs(said);

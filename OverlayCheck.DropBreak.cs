@@ -144,8 +144,8 @@ namespace WeatherSurfaces
                 for (int rows = dice.Next(3) + 1; rows > 0; rows--)
                     switch (dice.Next(6))
                     {
-                        case 4: WeatherState.RainDropNear = 0.5f + 4.5f * (float)Math.Pow(dice.NextDouble(), 2.0); break;
-                        case 5: WeatherState.RainDropMiddle = 0.5f + 2.5f * (float)dice.NextDouble(); WeatherState.RainDropFar = 0.3f + 1.7f * (float)dice.NextDouble(); break;
+                        case 4: mix.Near = 0.5f + 4.5f * (float)Math.Pow(dice.NextDouble(), 2.0); break;
+                        case 5: mix.Middle = 0.5f + 2.5f * (float)dice.NextDouble(); mix.Outer = 0.3f + 1.7f * (float)dice.NextDouble(); break;
                         case 0: mix.Maps = dice.Next(PerfPage.DropMaps.Last + 1); break;
                         case 1: mix.Far = dice.Next(PerfPage.DropFar.Last + 1); break;
                         case 2: mix.Sets = dice.Next(PerfPage.DropSets.Last + 1); break;
@@ -154,7 +154,7 @@ namespace WeatherSurfaces
 
                 SetRows(mix);
                 name += " to " + mix.Maps + mix.Far + mix.Sets + mix.Fade;
-                DropSim.Plan plan = DropSim.PlanOf(mix.Maps, mix.Far, mix.Sets, mix.Fade, WeatherState.RainDropNear, WeatherState.RainDropMiddle, WeatherState.RainDropFar);
+                DropSim.Plan plan = DropSim.PlanOf(mix.Maps, mix.Far, mix.Sets, mix.Fade, mix.Near, mix.Middle, mix.Outer);
                 floor.Add(ShownBy(plan));
                 bool whole = go % 4 == 3 || go == goes - 1;
                 int run = whole ? 170 : 1 + dice.Next(45), settled = -1;
@@ -222,11 +222,9 @@ namespace WeatherSurfaces
             said.AppendLine().AppendLine("moved badly (seed " + seed + "): " + all + " settings looked at; " + goes + " moves in " + frames + " frames, " + paused + " of them paused, " + reloads + " loaded anew; at the most " + longest + " frames to get there; the driest any distance was against the settings on either side "
                 + N(driest, "0.00") + ", the most that changed anywhere in a frame " + N(pop, "0.00") + " (of one set " + N(turn, "0.00") + "), the end of the drops " + N(jump, "0.00") + " m");
 
-            // (The sizes of drops are as the last move left them, for the first setting; then as they are by themselves.)
             // What is on the glass after all that, against the same setting from a fresh start.
             for (int go = 0; go < 6; go++)
             {
-                if (go > 0) WeatherState.RainDropNear = WeatherState.RainDropMiddle = WeatherState.RainDropFar = 1f;
                 if (go > 0) mix = new Mix { Maps = dice.Next(7), Far = dice.Next(8), Sets = dice.Next(3), Fade = dice.Next(10) };
                 var wet = new double[2, 3];
                 for (int fresh = 0; fresh < 2; fresh++)
