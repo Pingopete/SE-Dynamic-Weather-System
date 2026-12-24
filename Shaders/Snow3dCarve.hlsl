@@ -226,10 +226,9 @@ float LeftAt(Field f, float2 p, float most, inout uint who, inout float least)
         // (Its walls are written well beyond where they come out of the snow: whoever looks between the cells finds them there, and not the eight metres of nothing.)
         [branch] if (least < min(most + 1.2, SNOW_CARVED_NONE - 1.0) && left < had.x && lies > 0.004)
         {
-            now = float2(left, clamp(left - lies, 0.0, had.y));
+            now.x = left;
             went = max(min(had.x, lies + had.y) - min(left, lies + had.y), 0.0);
-            if (work.w == 1) now.y = min(max(now.y, Map(cell >> 1, k + 1).y), max(left - lies, 0.0));
-            Write(cell, k, now);
+            if (work.w == 1) now.y = max(now.y, Map(cell >> 1, k + 1).y);
         }
         else if (work.w == 1 && k + 1 <= f.to.z)
         {
@@ -237,9 +236,15 @@ float LeftAt(Field f, float2 p, float most, inout uint who, inout float least)
             float2 at = p / (2.0 * t) - 0.5, i = floor(at);
             int2 a = (int2)i;
             float y = Between(Map(a, k + 1), Map(a + int2(1, 0), k + 1), Map(a + int2(0, 1), k + 1), Map(a + 1, k + 1), at - i).y;
-            y = min(y, max(had.x - lies, 0.0));
-            if (y > had.y + 0.002) Write(cell, k, float2(had.x, y));
+            now.y = max(y, had.y);
         }
+        // (A heap goes on for a cell and a half under the wall that cuts it off: whoever looks takes the lower of the two, and finds a clean line there, not the cells. Farther in there is none.)
+        [branch] if (now.y > 0.0 && now.x < lies)
+        {
+            float r = 1.5 * t;
+            if (max(max(LeftAt(f, p + float2(r, 0), most, who, least), LeftAt(f, p - float2(r, 0), most, who, least)), max(LeftAt(f, p + float2(0, r), most, who, least), LeftAt(f, p - float2(0, r), most, who, least))) < lies) now.y = 0.0;
+        }
+        if (any(now != had)) Write(cell, k, now);
         if (first && went > 0.001)
         {
             // (Litres, by sixteenths.)
@@ -291,14 +296,13 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
     float2 p = ((float2)cell + 0.5) * t, had = Map(cell, k), lies = Lies(p);
     if (lies.x < 0.004) return;
     // (Half of the way round is free, so a good half of what went lies there again; the rest is pressed together, in powder more of it. Crumbly: here more and there less.)
-    float free_ = saturate((had.x - lies.x) / 0.06), crumbs = 1.0 + 0.45 * SnowLumps(p / 0.55 + 9.0) + 0.25 * SnowLumps(p / 0.17 + 3.0);
+    float free_ = had.x > lies.x ? 1.0 : 0.0, crumbs = 1.0 + 0.45 * SnowLumps(p / 0.55 + 9.0) + 0.25 * SnowLumps(p / 0.17 + 3.0);
     float y = had.y + sum * lerp(1.9, 1.35, lies.y) * free_ * crumbs, highest = 0.25 + 1.1 * lies.x;
     if (y > 0.6 * highest) y = lerp(had.y, y, saturate((highest - had.y) / (0.4 * highest)));
     // (It slides down where it stands steep, and evens out as long as something works in it.)
     float2 b0 = Map(cell + int2(1, 0), k), b1 = Map(cell - int2(1, 0), k), b2 = Map(cell + int2(0, 1), k), b3 = Map(cell - int2(0, 1), k);
     float4 by = float4(b0.x < lies.x ? y : b0.y, b1.x < lies.x ? y : b1.y, b2.x < lies.x ? y : b2.y, b3.x < lies.x ? y : b3.y);
     y += 0.35 * (0.25 * dot(by, 1.0) - y);
-    y = min(y, max(had.x - lies.x, 0.0));
     Write(cell, k, float2(had.x, max(y, 0.0)));
 }
 
@@ -335,7 +339,8 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
         now.x += more;
         if (some > 0.0) now.x += soft * (dot(x, w) / some - had.x);
         float lies = Lies(((float2)cell + 0.5) * SNOW_CARVED_CELL(k)).x;
-        if (lies > 0.004 && now.x > lies + 0.5) now.x = SNOW_CARVED_NONE;
+        if (had.x < lies - 0.01) had.y = 0.0;
+        if (lies > 0.004 && now.x > lies + 1.0) now.x = SNOW_CARVED_NONE;
     }
     now.y = max(had.y + soft * (0.25 * dot(y, 1.0) - had.y) - 0.6 * more, 0.0);
     Write(cell, k, now);
