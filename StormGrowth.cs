@@ -145,9 +145,9 @@ namespace WeatherSurfaces
             });
         }
 
-        // How fast a small and a medium cloud may change at the most: seconds in which one could come up from nothing to the greatest there is, or go (Seconds, at the stock depth), and never under a fifth of its own life. That
-        // is a little faster than one that lives its ordinary life gets on: some 4 and 8 m/s.
-        private static readonly float[] Seconds = { 180f, 300f };
+        // How fast a small and a medium cloud may change at the most: seconds in which one could come up from nothing to the greatest there is, or go (Seconds, at the stock depth), and never under an eighth of its own life. That
+        // is faster than one that lives its ordinary life gets on, some 5 m/s wider and 8 to 13 higher, so that only what the air does to it is held back. (At 180 and 300, and a fifth, there was a tenth less of them.)
+        private static readonly float[] Seconds = { 120f, 200f };
 
         /// <summary>
         /// The same for the small and the medium clouds, which are looked at from much nearer: what the air asks of one may turn within a step (a storm beside it takes its air away, the sheet it stood in goes), but what stands in the
@@ -184,9 +184,12 @@ namespace WeatherSurfaces
                         old.Spread *= now / was;
                     }
 
-                    float change = seconds / Math.Min(most, 0.2f * (float)(cell.Ends - cell.Born));
+                    float change = seconds / Math.Min(most, 0.125f * (float)(cell.Ends - cell.Born));
                     float asks = Math.Max(Math.Max(Math.Abs(cell.Radius - old.Radius) / wide, Math.Abs(cell.Height - old.Height) / tall), Math.Max(Math.Abs(cell.Spread - old.Spread) / sheet, Math.Abs(cell.Body - old.Body) / tall));
                     asks = Math.Max(Math.Max(asks, Math.Abs(cell.Filled - old.Filled)), (cell.Lean - old.Lean).Length());
+                    // (Its rain and its lightning go at their own pace, and are not held back with a cloud that has a long way to go.)
+                    cell.Rain = Approach(old.Rain, cell.Rain, change);
+                    cell.Charge = Approach(old.Charge, cell.Charge, change);
                     if (asks <= change) continue;
                     float part1 = Math.Min(Math.Max(change / asks, seconds / (float)Math.Max(cell.Ends - next.Clock + seconds, 1e-3)), 1f);
                     cell.Radius = old.Radius + (cell.Radius - old.Radius) * part1;
@@ -197,8 +200,6 @@ namespace WeatherSurfaces
                     cell.Even = old.Even + (cell.Even - old.Even) * part1;
                     cell.Vigour = old.Vigour + (cell.Vigour - old.Vigour) * part1;
                     cell.Ragged = old.Ragged + (cell.Ragged - old.Ragged) * part1;
-                    cell.Rain = old.Rain + (cell.Rain - old.Rain) * part1;
-                    cell.Charge = old.Charge + (cell.Charge - old.Charge) * part1;
                     cell.Lean = old.Lean + (cell.Lean - old.Lean) * part1;
                 }
             });
