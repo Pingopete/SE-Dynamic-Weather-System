@@ -506,6 +506,10 @@ namespace WeatherSurfaces
                     "Recorded rain at your character. Under cover it changes to the interior sound. Zero mutes both.");
                 AddSlider(ref y, "Interior rain (x)", 0f, 2f, 2, () => WeatherState.InteriorRainVolume, v => WeatherState.InteriorRainVolume = v, 1f, null,
                     "Rain heard from under cover: a sealed room, a roof or a sealed cockpit. Times Local rain. 1 is normal.");
+                AddDropdown(ref y, "Interior rain sound", LocalWeatherSound.InsideNames, () => WeatherState.InteriorRainSound, v => WeatherState.InteriorRainSound = v,
+                    "Which recording is heard from under cover. Wet has the echo of a large room. Changes over in half a second.");
+                AddSlider(ref y, "Interior rain in gusts", 0f, 3f, 2, () => WeatherState.InteriorRainGusts, v => WeatherState.InteriorRainGusts = v, 1f, null,
+                    "How much the interior rain swells and sinks as gusts pass over you. 0: even. 1 is normal, 3 is strong.");
                 AddSlider(ref y, "Rain sound direction", 0f, 2f, 2, () => WeatherState.RainSoundDirection, v => WeatherState.RainSoundDirection = v, 1f, null,
                     "A gust's heavier rain is a little louder on the side it is on as it passes. Moves Local rain, and Interior rain half as much. As loud as before. 0: none.");
             }
@@ -607,7 +611,7 @@ namespace WeatherSurfaces
             {
                 AddSection(ref y, "3D snow");
                 AddToggle(ref y, "3D snow", () => WeatherState.Snow3D, v => WeatherState.Snow3D = v,
-                    "Snow on the ground gets real depth: it rises as it falls, takes prints and drifts. Off: painted on, at no cost.", Faults.Snow3D, Faults.SnowPrints, Faults.SnowCarve);
+                    "Snow on the ground gets real depth: it rises as it falls, takes prints, trails and drifts. Off: painted on. What lies is still counted, so it is back at its height at once; marks and drifts are let go of.", Faults.Snow3D, Faults.SnowPrints, Faults.SnowCarve);
                 AddSlider(ref y, "Snow depth (x)", 0f, 3f, 2, () => WeatherState.Snow3DDepth, v => WeatherState.Snow3DDepth = v, 1f, null,
                     "How deep the snow lies for what has fallen. 1: natural.");
                 AddSlider(ref y, "Footprints (x)", 0f, 2f, 2, () => WeatherState.Snow3DPrints, v => WeatherState.Snow3DPrints = v, 1f, null,

@@ -139,7 +139,9 @@ float Of(float much, float most) { return most <= 0.0 ? 0.0 : most * (1.0 - exp(
     // (Near things all of it is told as laid on top: what lies there by the map of the depth has cells of a quarter of a metre, whose edges would be seen through the evened one.)
     float keeps = given > 1e-4 ? min(lies / given, 1.0 - evens) : 1.0 - evens;
     float2 to_ = float2(max(lies - given * keeps, 0.0), keeps);
-    if (u_how.y < 0.5)
+    float shut = SnowShut(p);
+    to_ = lerp(to_, float2(0.0, 1.0), shut);
+    if (u_how.y < 0.5 && shut < 0.5)
     {
         float2 now = SnowDriftAt.Load(int3((u_part.xy + (int2)id.xy) & (SNOW_DRIFT_CELLS - 1), 0));
         to_ = now + clamp(to_ - now, -u_how.zw, u_how.zw);

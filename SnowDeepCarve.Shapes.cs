@@ -132,6 +132,7 @@ namespace WeatherSurfaces
             if (card.Gone)
                 LeaveAll();
             _known = true;
+            Rest();
             _look++;
             if (_look % 30 == 1)
                 Find(frame);
@@ -161,7 +162,7 @@ namespace WeatherSurfaces
                     continue;
                 var grid = what as MyCubeGrid;
                 var who = what as MyCharacter;
-                if (grid != null ? grid.IsPreview : who == null && (what.Physics.IsStatic || what.Model == null) || who != null && !bodies)
+                if (grid != null ? !RainStops.Stands(grid) : who == null && (what.Physics.IsStatic || what.Model == null) || who != null && !bodies)
                     continue;
                 BoundingBox box = what.PositionComp.LocalAABB;
                 float size = box.Size.Length();
@@ -484,6 +485,7 @@ namespace WeatherSurfaces
 
             if (Waiting.Count == 0)
                 return;
+            _workedAt = _look;
             _working = Waiting[0];
             Waiting.RemoveAt(0);
             SkinJob next = _working.Job;
@@ -686,9 +688,11 @@ namespace WeatherSurfaces
             Waiting.Clear();
             Moulds.Clear();
             _working = null;
+            _workedAt = -RestAfter;
+            Rest();
             EndSurvey();
             _skinBytes = 0;
-            _look = 0;
+            _look = _workedAt = 0;
             _anew = true;
             _card = new Card();
             TakesNow(new HashSet<long>());

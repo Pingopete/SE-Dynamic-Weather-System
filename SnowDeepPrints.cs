@@ -76,6 +76,7 @@ namespace WeatherSurfaces
         {
             Wind(frame);
             HandList(device, context, frame);
+            ListAwaited(frame);
             Drifts(device, context, frame, FallShadow.Drawn);
         }
 

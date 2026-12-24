@@ -20,7 +20,9 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Sounds\RainLocal.wav" LogicalName="RainLocal.wav" />
-    <EmbeddedResource Include="Sounds\RainInteriorLoop.wav" LogicalName="RainInteriorLoop.wav" />
+    <EmbeddedResource Include="Sounds\RainInsideWet.wav" LogicalName="RainInsideWet.wav" />
+    <EmbeddedResource Include="Sounds\RainInsideDry.wav" LogicalName="RainInsideDry.wav" />
+    <EmbeddedResource Include="Sounds\RainInsideDry2.wav" LogicalName="RainInsideDry2.wav" />
     <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
     <EmbeddedResource Include="Shaders\SnowDeep.hlsli" LogicalName="SnowDeep.hlsli" />
     <EmbeddedResource Include="Shaders\SnowPressed.hlsli" LogicalName="SnowPressed.hlsli" />
@@ -32,6 +34,8 @@
     <EmbeddedResource Include="Shaders\Snow3dPrints.hlsl" LogicalName="Snow3dPrints.hlsl" />
     <EmbeddedResource Include="Shaders\Snow3dPrintsCheck.hlsl" LogicalName="Snow3dPrintsCheck.hlsl" />
     <EmbeddedResource Include="Shaders\Snow3dSheet.hlsl" LogicalName="Snow3dSheet.hlsl" />
+    <EmbeddedResource Include="Shaders\Snow3dStands.hlsl" LogicalName="Snow3dStands.hlsl" />
+    <EmbeddedResource Include="Shaders\SnowStands.hlsli" LogicalName="SnowStands.hlsli" />
     <EmbeddedResource Include="Shaders\Snow3dStubs.hlsl" LogicalName="Snow3dStubs.hlsl" />
     <EmbeddedResource Include="Shaders\Conditions.hlsl" LogicalName="Conditions.hlsl" />
     <EmbeddedResource Include="Shaders\WorldSun.hlsli" LogicalName="WorldSun.hlsli" />
@@ -73,6 +77,7 @@
     <EmbeddedResource Include="Shaders\CloudDrawLay.hlsl" LogicalName="CloudDrawLay.hlsl" />
     <EmbeddedResource Include="Shaders\CloudDrawMap.hlsl" LogicalName="CloudDrawMap.hlsl" />
     <EmbeddedResource Include="Shaders\CloudDrawMapLine.hlsl" LogicalName="CloudDrawMapLine.hlsl" />
+    <EmbeddedResource Include="Shaders\CloudDrawMapLate.hlsl" LogicalName="CloudDrawMapLate.hlsl" />
     <EmbeddedResource Include="Shaders\RainDrops.hlsl" LogicalName="RainDrops.hlsl" />
     <EmbeddedResource Include="Shaders\EdgeDrips.hlsl" LogicalName="EdgeDrips.hlsl" />
     <EmbeddedResource Include="Shaders\Splashes.hlsl" LogicalName="Splashes.hlsl" />

@@ -35,6 +35,7 @@ namespace WeatherSurfaces
         public Vector3D Middle;         // the planet's centre, in the world
         public Vector3D Origin;         // where the frame of measure begins, in the world, on the level of the ground
         public Vector3 East, North, Up; // its axes, in the world
+        public Vector2 Shift;           // what is added to a place in it for patterns that have to lie as they lay in the frame before (whose axes it goes on with, turned only as far as up has turned)
         public Vector3D Camera;         // in the world
         public Vector3 Eye;             // the same, in frame metres
         public float Seconds;           // since the frame before, 0.1 at most; 0 while the game stands still
@@ -88,6 +89,7 @@ namespace WeatherSurfaces
         private const float HighMost = 160f;        // metres over the ground from which on no shape is seen any more
         private const double KeepSeconds = 30.0;    // the maps are held so long after the last snow
         private const float FadeSeconds = 0.6f;
+        private const float Looks = 1.5f;           // seconds that the blocks near by are given to be seen, before any snow stands
 
         private static readonly object Gate = new object();
         private static SnowFrame _now;              // the frame that is being drawn, or null: nothing of the snow runs
@@ -95,7 +97,7 @@ namespace WeatherSurfaces
         private static bool _drawn;                 // the sheet went into this frame's pictures
         private static long _number, _ticks, _wantedTicks;
         private static int _laid;
-        private static float _fade, _runs;
+        private static float _fade, _runs, _awake;
         private static Buffer _numbers;
         private static Device _device;
         private static Task _building;
@@ -117,7 +119,7 @@ namespace WeatherSurfaces
         private static Func<DepthStencilView> _depth;
         private static Func<RenderTargetView> _lit;
         private static Func<int> _samples;
-        private static bool _hooked;
+        private static bool _hooked, _keeps;
 
         /// <summary>The game's three pictures of surfaces and its depth, to be drawn into (AfterGeometry), and the picture of light (Through).</summary>
         internal static RenderTargetView[] Surfaces => _surfaces?.Invoke();
@@ -144,6 +146,7 @@ namespace WeatherSurfaces
                 if (done == null)
                     throw new MissingMethodException("MyGeometryRenderer", "DoneFrame");
                 harmony.Patch(done, postfix: new HarmonyMethod(typeof(SnowDeep), nameof(AfterGeometry)) { priority = Priority.Low });
+                SnowDeepLies.EmptiedTo = SnowDeepCarve.Emptied;
                 _hooked = true;
             }
             catch (Exception ex)
@@ -158,6 +161,16 @@ namespace WeatherSurfaces
         /// <summary>Once an update, on the game's thread, after the ground record (Plugin.Update).</summary>
         public static void Update()
         {
+            // (Switched off, nothing is kept but how deep the snow lies, which the ground record has: prints, tracks and trails are let go of.)
+            if (_keeps && !WeatherState.Snow3D)
+            {
+                SnowDeepPrints.Reset();
+                SnowDeepCarve.Forget();
+            }
+
+            _keeps = WeatherState.Snow3D;
+            if (!_keeps)
+                SnowDeepCarve.Off();
             if (!WeatherState.Snow3D || !_hooked || Faults.Holds(Faults.Snow3D))
                 return;
             try
@@ -194,6 +207,8 @@ namespace WeatherSurfaces
             _drawn = false;
             if (!WeatherState.Snow3D && !_held)
                 return;
+            if (_held && _device != null)
+                SnowDeepStands.Begin(_device.ImmediateContext);
             long started = Perf.Now();
             try
             {
@@ -205,6 +220,8 @@ namespace WeatherSurfaces
                     return;
                 }
 
+                if (runs)
+                    Faults.Trip(Faults.Snow3D);
                 Device device = ShelterFeed.CurrentDevice();
                 if (device == null)
                     return;
@@ -231,7 +248,6 @@ namespace WeatherSurfaces
 
                 if (!Built() || !Visor.Camera(out Matrix view, out Matrix projection))
                     return;
-                Faults.Trip(Faults.Snow3D);
                 _held = true;
                 float seconds = _ticks == 0 ? 0f : (float)Math.Min((ticks - _ticks) / (double)System.Diagnostics.Stopwatch.Frequency, 0.1);
                 _ticks = ticks;
@@ -295,19 +311,19 @@ namespace WeatherSurfaces
             return planet;
         }
 
-        // This frame's place in the frame of measure. That stands still in the world: it is laid anew only once the camera is so far from its origin that its up is two degrees off, and then only when the
-        // sheet has gone down into the painted snow; after it the sheet comes up again.
+        // This frame's place in the frame of measure. That stands still in the world: it is laid anew only once the camera is so far from its origin that its up is two degrees off. The drawing goes
+        // on with what it has by the old one until all is made for the new (SnowDeepDraw.Keep); after a jump there is nothing to go on with, and the sheet comes up out of the painted snow.
         private static SnowFrame Placed(PlanetFacts planet, Vector3D camera, Matrix view, Matrix projection, float seconds, bool paused)
         {
             SnowFrame had = _now;
-            bool anew = had == null, leaves = planet == null;
+            bool anew = had == null, jumped = anew;
             if (had != null && planet != null)
             {
                 Vector3 eye = had.In(camera);
                 double across = Math.Sqrt((double)eye.X * eye.X + (double)eye.Y * eye.Y), may = Math.Min(FarMost, planet.Radius * (double)TiltMost);
-                bool other = had.Planet != planet.Key;
-                leaves = other || across > may;
-                anew = leaves && (_fade <= 0f || other || across > may * 1.15);
+                // (Laid anew at once: what was laid before goes on being drawn until the new is ready, SnowDeepDraw.Keep.)
+                anew = had.Planet != planet.Key || across > may;
+                jumped = had.Planet != planet.Key || across > may + 300.0;
             }
 
             var frame = new SnowFrame
@@ -318,16 +334,22 @@ namespace WeatherSurfaces
             };
             if (anew && planet != null)
             {
-                Lay(frame, planet.Key, planet.Centre, camera);
-                _fade = 0f;
+                Lay(frame, planet.Key, planet.Centre, camera, jumped ? null : had);
+                if (jumped || _fade <= 0f || !SnowDeepDraw.Keep(_device, _device.ImmediateContext, had))
+                {
+                    SnowDeepDraw.Drop();
+                    _fade = 0f;
+                }
             }
             else
             {
-                frame.Laid = had.Laid; frame.Planet = had.Planet; frame.Middle = had.Middle; frame.Origin = had.Origin; frame.East = had.East; frame.North = had.North; frame.Up = had.Up;
+                frame.Laid = had.Laid; frame.Planet = had.Planet; frame.Middle = had.Middle; frame.Origin = had.Origin; frame.East = had.East; frame.North = had.North; frame.Up = had.Up; frame.Shift = had.Shift;
             }
 
             frame.Eye = frame.In(camera);
-            bool up = planet != null && !(leaves && !anew) && Ready;
+            // (When it has only just begun, what stands about has not been looked at yet: for a moment there would be snow in every room.)
+            _awake += seconds;
+            bool up = planet != null && (Ready && _awake > Looks || SnowDeepDraw.Holds);
             _fade = MathHelper.Clamp(_fade + (up ? seconds : -seconds) / FadeSeconds, 0f, 1f);
             frame.Fade = _fade * _fade * (3f - 2f * _fade);
             _runs = (_runs + frame.Seconds) % 1000f;
@@ -335,9 +357,18 @@ namespace WeatherSurfaces
             return frame;
         }
 
-        /// <summary>The frame of measure with its origin where the camera is: up is away from the planet's middle, north towards its pole. (The planet's own axes are the world's: the game's planets do not turn.)</summary>
-        internal static void Lay(SnowFrame frame, long planet, Vector3D middle, Vector3D camera)
+        /// <summary>The frame of measure with its origin where the camera is: up is away from the planet's middle, north towards its pole. After another (`had`) its axes go on from that one's, so that what is cut by them lies as it did. (The planet's own axes are the world's: the game's planets do not turn.)</summary>
+        internal static void Lay(SnowFrame frame, long planet, Vector3D middle, Vector3D camera, SnowFrame had = null)
         {
+            Vector2 on = Vector2.Zero;
+            if (had != null)
+            {
+                // (By whole cells of the coarsest map: near by every map's cells then lie where they lay, and steep edges look the same.)
+                Vector3 at = had.In(camera);
+                on = new Vector2((float)Math.Round(at.X / 4f), (float)Math.Round(at.Y / 4f)) * 4f;
+                camera = had.Out(new Vector3(on, at.Z));
+            }
+
             Vector3 up = Vector3.Normalize((Vector3)(camera - middle)), pole = Math.Abs(up.Y) > 0.999f ? Vector3.Right : Vector3.Up;
             frame.Laid = ++_laid;
             frame.Planet = planet;
@@ -345,11 +376,22 @@ namespace WeatherSurfaces
             frame.Origin = camera;
             frame.Up = up;
             frame.East = Vector3.Normalize(Vector3.Cross(pole, up));
+            frame.Shift = Vector2.Zero;
+            if (had != null)
+            {
+                frame.East = Vector3.Normalize(had.East - up * Vector3.Dot(had.East, up));
+                frame.Shift = had.Shift + on;
+                // (Many kilometres on a number no longer tells a centimetre: once in a long flight the patterns begin anew.)
+                if (Math.Abs(frame.Shift.X) + Math.Abs(frame.Shift.Y) > 8000f)
+                    frame.Shift = Vector2.Zero;
+            }
+
             frame.North = Vector3.Cross(up, frame.East);
         }
 
         // (All that the sheet cannot be without. Prints and drifts it can: it only waits a little for the first ones, so that none grow before one's eyes.)
-        private static bool Ready => SnowDeepGround.Ready && SnowDeepLies.Ready && SnowDeepDraw.Ready && (SnowDeepPrints.Ready || Faults.Holds(Faults.SnowPrints));
+        private static bool Ready => SnowDeepGround.Ready && SnowDeepLies.Ready && SnowDeepDraw.Ready && PrintsReady;
+        internal static bool PrintsReady => SnowDeepPrints.Ready || Faults.Holds(Faults.SnowPrints);
 
         private static bool Paused()
         {
@@ -375,6 +417,7 @@ namespace WeatherSurfaces
             {
                 try
                 {
+                    Faults.Trip(Faults.SnowPrints);
                     SnowDeepPrints.Step(device, context, frame);
                 }
                 catch (Exception ex)
@@ -411,7 +454,7 @@ namespace WeatherSurfaces
                 Right = new Vector4(right, 1f / Math.Abs(frame.Projection.M11)), Above = new Vector4(above, 1f / Math.Abs(frame.Projection.M22)), Ahead = new Vector4(-back, 1f),
                 East = new Vector4(frame.East, SnowDeepLies.EyeHigh), North = new Vector4(frame.North, 0f), Up = new Vector4(frame.Up, 0f),
                 Screen = new Vector4(frame.Wide, frame.Tall, 1f / Math.Max(frame.Wide, 1), 1f / Math.Max(frame.Tall, 1)),
-                Have = new Vector4(SnowDeepGround.Ready ? 1f : 0f, SnowDeepLies.View != null ? 1f : 0f, SnowDeepPrints.DriftView != null ? 1f : 0f, SnowDeepPrints.BinsView != null && SnowDeepPrints.ListView != null ? 1f : 0f),
+                Have = new Vector4(SnowDeepGround.Ready ? 1f : 0f, SnowDeepLies.View != null ? 1f : 0f, SnowDeepPrints.DriftView != null ? 1f : 0f, SnowDeepPrints.ListOf(frame) ? 1f : 0f),
                 Dials = new Vector4(frame.Prints, frame.Drifts, frame.Light, frame.Far),
                 Fade = new Vector4(frame.Fade, SnowDeepLies.Most, frame.Runs, 0f),
             };
@@ -421,7 +464,21 @@ namespace WeatherSurfaces
             SnowDeepPrints.Fill(ref numbers, frame);
             SnowDeepCarve.Fill(ref numbers, frame);
             SnowDeepDraw.Fill(ref numbers, frame);
-            return numbers;
+            return TestNumbers == null ? numbers : TestNumbers(numbers);
+        }
+
+        /// <summary>For the checks outside the game: puts right what parts that are not there would have said.</summary>
+        internal static Func<SnowNumbers, SnowNumbers> TestNumbers;
+
+        /// <summary>For the check of the drawing (SnowDeepDrawCheck.cs): a frame of it alone, over whatever maps the other parts are said to have.</summary>
+        internal static void StepDrawing(Device device, DeviceContext context, SnowFrame frame)
+        {
+            if (_numbers == null)
+                _numbers = new Buffer(device, new BufferDescription(Marshal.SizeOf(typeof(SnowNumbers)), ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0));
+            Volatile.Write(ref _now, frame);
+            SnowNumbers numbers = Told(frame);
+            context.UpdateSubresource(ref numbers, _numbers);
+            SnowDeepDraw.Step(device, context, frame);
         }
 
         /// <summary>The numbers and every map there is, on one stage: b0, s0, s1, t0 to t5, t13 (carved). (The finished heights, t6, are the drawing's: it binds them itself, since it also writes them.)</summary>
@@ -463,6 +520,7 @@ namespace WeatherSurfaces
                 if (!ReferenceEquals(device, _device) || into == null || depth == null)
                     return;
                 DeviceContext context = device.ImmediateContext;
+                SnowDeepGround.Hold(context, frame);     // (before the sheet covers the ground)
                 GpuTime.Open(context);
                 SnowDeepDraw.Sheet(device, context, frame, into, depth);
                 GpuTime.Close(context, "3D snow: the sheet");
@@ -527,12 +585,13 @@ namespace WeatherSurfaces
         {
             public Vector2 Low, High;
             public int First, Last, Laid;
+            public bool Depth;              // the depth's own word (SnowDeepLies.cs), which it need not hear again
         }
 
         private static readonly List<Touch> Touches = new List<Touch>();
 
         /// <summary>A part's map has changed there (any thread). The drawing makes those heights anew within a frame or two, the nearest first. `last`: 7 for the ground and the depth, 3 for a print (finer than 5 cm).</summary>
-        internal static void Touched(Vector2 low, Vector2 high, int first = 0, int last = 7)
+        internal static void Touched(Vector2 low, Vector2 high, int first = 0, int last = 7, bool depth = false)
         {
             SnowFrame frame = Now;
             if (frame == null || !(low.X <= high.X) || !(low.Y <= high.Y))
@@ -549,10 +608,21 @@ namespace WeatherSurfaces
                     high = new Vector2(1e5f);
                     first = 0;
                     last = 7;
+                    depth = false;
                 }
 
-                Touches.Add(new Touch { Low = low, High = high, First = first, Last = last, Laid = frame.Laid });
+                Touches.Add(new Touch { Low = low, High = high, First = first, Last = last, Laid = frame.Laid, Depth = depth });
             }
+        }
+
+        /// <summary>What has been touched since the drawing last took it, but for the depth's own: for the depth, which goes by how the ground lies too. Nothing is taken.</summary>
+        internal static void SeeTouched(List<Touch> into)
+        {
+            into.Clear();
+            lock (Touches)
+                foreach (Touch one in Touches)
+                    if (!one.Depth)
+                        into.Add(one);
         }
 
         /// <summary>The drawing takes what has been touched since. (Those of a frame of measure that is no more are left out.)</summary>
@@ -571,6 +641,9 @@ namespace WeatherSurfaces
 
         // ---- shaders, letting go -----------------------------------------------------------------------------------
 
+        /// <summary>The picture of the snow's height for the effects over it (Sky.Stands.cs) failed: that stops the snow as any other part of it does.</summary>
+        internal static void StandsStopped(Exception ex) => Stopped(ex, "its height for the effects over it");
+
         /// <summary>Adds the shaders of all parts to the list of those that are built with the plugin (Sky.Shaders).</summary>
         internal static void Shaders(List<string[]> into)
         {
@@ -579,6 +652,8 @@ namespace WeatherSurfaces
             SnowDeepPrints.Shaders(into);
             SnowDeepCarve.Shaders(into);
             SnowDeepDraw.Shaders(into);
+            SnowDeepStands.Shaders(into);
+            Sky.StandsShaders(into);
         }
 
         // (Built or fetched beside the game the first time it is switched on: a frame never waits for the compiler. After that each part finds its own ready made: ShaderBin.Compile.)
@@ -617,8 +692,10 @@ namespace WeatherSurfaces
         {
             Volatile.Write(ref _now, null);
             _held = false;
-            _fade = 0f;
+            _fade = _awake = 0f;
             _ticks = 0;
+            SnowDeepStands.Release();
+            Sky.StandsRelease();
             SnowDeepDraw.Release();
             SnowDeepCarve.Release();
             SnowDeepPrints.Release();
@@ -664,6 +741,13 @@ namespace WeatherSurfaces
         /// <summary>`/ws snow test`: what could not be measured outside the game, into a file; the answer says where. Game thread.</summary>
         public static string Test()
         {
+            string path = System.IO.Path.Combine(ShaderInstaller.DataDir, "snow3d-test.txt");
+            System.IO.File.WriteAllText(path, Tell());
+            return (Now == null ? Status + " " : "") + "Written to " + path + ".";
+        }
+
+        internal static string Tell()
+        {
             var said = new StringBuilder();
             said.AppendLine("3D snow, test in the game, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
             said.AppendLine(Status);
@@ -685,9 +769,13 @@ namespace WeatherSurfaces
                 catch (Exception ex) { said.AppendLine("FAILED: " + ex.Message); }
             }
 
-            string path = System.IO.Path.Combine(ShaderInstaller.DataDir, "snow3d-test.txt");
-            System.IO.File.WriteAllText(path, said.ToString());
-            return (frame == null ? Status + " " : "") + "Written to " + path + ".";
+            if (frame != null)
+            {
+                float over = SnowDeepStands.Over(frame.Camera, out float share, out _, out _);
+                said.AppendLine().AppendLine("== the effects over it").AppendLine(share > 0f ? "told that the eye is " + over.ToString("0.00", CultureInfo.InvariantCulture) + " m over the snow" : "told nothing now (they ask only while snow is blown over the ground)");
+            }
+
+            return said.ToString();
         }
 
         private static string Three(Vector3 v) => v.X.ToString("0.00", CultureInfo.InvariantCulture) + " " + v.Y.ToString("0.00", CultureInfo.InvariantCulture) + " " + v.Z.ToString("0.00", CultureInfo.InvariantCulture);

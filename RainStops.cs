@@ -37,7 +37,7 @@ namespace WeatherSurfaces
     ///
     /// Two threads: the game's does all of the looking at blocks, the drawing one takes a finished picture (Hand).
     /// </summary>
-    internal static class RainStops
+    internal static partial class RainStops
     {
         public const int Most = 6;                      // grids at a time (the shader has room for as many)
         public const int Parts = 4;                     // parts to a cell, each way: 64 to a cell, one bit each
@@ -199,6 +199,10 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>Whether a grid is really there. A block held for placing, a blueprint held for pasting and what a projector shows are grids too, and keep nothing off, clear no snow and leave no print.</summary>
+        internal static bool Stands(MyCubeGrid grid) => Stands(grid.Physics != null, grid.IsPreview, grid.Projector != null, grid.MarkedForClose || grid.Closed);
+        internal static bool Stands(bool solid, bool preview, bool projected, bool gone) => solid && !preview && !projected && !gone;
+
         private static void Find(Vector3D camera)
         {
             TrimParked();
@@ -208,7 +212,7 @@ namespace WeatherSurfaces
             MyGamePruningStructure.GetAllTopMostEntitiesInSphere(ref sphere, Near);
             foreach (MyEntity entity in Near)
             {
-                if (!(entity is MyCubeGrid grid) || grid.Physics == null || grid.MarkedForClose || grid.Closed)
+                if (!(entity is MyCubeGrid grid) || !Stands(grid))
                     continue;
 
                 // Those that take up most of what is over and about the camera: the one it is in, then by how large each is for how far off. (A ship

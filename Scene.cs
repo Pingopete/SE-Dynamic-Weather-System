@@ -921,7 +921,7 @@ namespace WeatherSurfaces
             for (int i = Tracked.Count - 1; i >= 0; i--)
             {
                 MyCubeGrid grid = Tracked[i].Grid;
-                if (grid.Closed || grid.MarkedForClose || grid.Physics == null)
+                if (!RainStops.Stands(grid))
                 {
                     if (ReferenceEquals(Tracked[i], _floodTarget))
                         CancelFlood();
@@ -971,7 +971,7 @@ namespace WeatherSurfaces
 
             foreach (MyEntity entity in Nearby)
             {
-                if (!(entity is MyCubeGrid grid) || grid.Physics == null || grid.MarkedForClose || grid.Closed)
+                if (!(entity is MyCubeGrid grid) || !RainStops.Stands(grid))
                     continue;
 
                 Vector3 local = (Vector3)Vector3D.Transform(cameraPosition, grid.PositionComp.WorldMatrixNormalizedInv);

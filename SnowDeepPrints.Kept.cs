@@ -37,6 +37,9 @@ namespace WeatherSurfaces
         private static int _listedLaid = -1;
         private static float _listedDial = -1f;
 
+        /// <summary>Metres of new and blown snow that have filled whatever was pressed or empty, since the start.</summary>
+        internal static double FilledNow => _filled;
+
         /// <summary>A new print; the answer is its number, for Keep.</summary>
         internal static long Press(in Kept one)
         {
@@ -187,6 +190,7 @@ namespace WeatherSurfaces
             if (old != null)
                 _making = old;
             Squares(frame, all);
+            Volatile.Write(ref _toldLaid, frame.Laid);
         }
 
         // A print and which bins it reaches into, in frame metres. False: too far off, or filled in.
@@ -310,6 +314,29 @@ namespace WeatherSurfaces
         // ---- on the card -------------------------------------------------------------------------------------------
 
         private static Texture2D _bins;
+        private static int _cardLaid = -1, _toldLaid = -1;      // the frame of measure of the list on the card, and of the last one whose places have been told to the drawing
+        private static int _listWaits, _listLaid = -1;          // frames that have gone by without a list by the frame of measure there is now
+
+        /// <summary>Whether the list on the card is by this frame of measure. (By another its prints would be pressed in at places that are none.)</summary>
+        internal static bool ListOf(SnowFrame frame) => ListView != null && BinsView != null && (_bins == null || _cardLaid == frame.Laid);
+
+        // The prints there are lie in the maps by the new frame of measure, and the heights under them have been told; or there are none; or the game's thread takes too long (it may be paused).
+        private static bool ListReady => _listWaits == 0 || _listWaits > 60;
+
+        private static void ListAwaited(SnowFrame frame)
+        {
+            if (_listLaid != frame.Laid)
+            {
+                _listLaid = frame.Laid;
+                _listWaits = 1;
+            }
+
+            if (_many == 0 || _cardLaid == frame.Laid && Volatile.Read(ref _toldLaid) == frame.Laid)
+                _listWaits = 0;
+            else if (_listWaits > 0 && _listWaits <= 60)
+                _listWaits++;
+        }
+
         private static Buffer _list;
 
         internal static unsafe void HandList(Device device, DeviceContext context, SnowFrame frame)
@@ -336,6 +363,7 @@ namespace WeatherSurfaces
             if (now.Many > 0)
                 fixed (Vector4* list = now.List)
                     context.UpdateSubresource(new SharpDX.DataBox((IntPtr)list, 0, 0), _list, 0, new ResourceRegion(0, 0, 0, now.Many * 32, 1, 1));
+            _cardLaid = now.Laid;
             Interlocked.CompareExchange(ref _making, now, null);
         }
 
@@ -348,7 +376,10 @@ namespace WeatherSurfaces
             ListView = BinsView = null;
             _list = null;
             _bins = null;
+            _making = _ready = null;
             _listedLaid = -1;       // (made and handed over anew when it comes back)
+            _cardLaid = _toldLaid = _listLaid = -1;
+            _listWaits = 0;
         }
     }
 }

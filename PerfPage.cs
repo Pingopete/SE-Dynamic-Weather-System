@@ -102,10 +102,10 @@ namespace WeatherSurfaces
             On = true,
             Section = Often,
             Label = "Far cloud refresh",
-            Names = new[] { "full rate", "half rate", "a quarter" },
-            Values = new[] { 1f, 2f, 4f },
-            Hint = "How often each piece of far cloud is drawn again. Saves only while flying. Lower: far clouds are cut off in steps for some seconds as you move. Quality against speed leaves this row at full.",
-            Quality = new[] { 0, 0, 0, 0, 0, 0 },       // (decided 23 December 2026: by day the cuts show at half rate already, for nothing saved standing still)
+            Names = new[] { "full rate", "half rate" },
+            Values = new[] { 1f, 2f },              // (a quarter was offered until 23 December 2026: cloud close overhead was still cut off along straight lines on foot, and it saved 0.1 to 0.3 ms more)
+            Hint = "How often each piece of far cloud is drawn again. Saves in flight and a little on foot, nothing standing still. Lost at the left: edges of cloud a trace softer while you move. Quality against speed leaves this row at full.",
+            Quality = new[] { 0, 0, 0, 0, 0, 0 },       // (decided 23 December 2026, when half rate cut clouds off by day; that is mended since, CloudDrawMapLate.hlsl, and the slider could go to half rate again: the owner decides)
             Card = FrameTest.OurSky,
             CatchUpMs = FrameTest.CatchUp,
             NearFarOnly = true,

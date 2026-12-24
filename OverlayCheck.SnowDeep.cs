@@ -39,6 +39,7 @@ namespace WeatherSurfaces
             new Stand { Name = "prints", Eye = new Vector3(1.05f, 1.0f, 1.25f), At = new Vector3(0.0f, 3.1f, 0.05f), Lens = 50f },
             new Stand { Name = "rims", Eye = new Vector3(0.75f, 2.1f, 0.75f), At = new Vector3(0.12f, 3.5f, 0.05f), Lens = 45f },
             new Stand { Name = "wall", Eye = new Vector3(6.6f, 3.4f, 1.8f), At = new Vector3(4.6f, 13.0f, 0.3f), Lens = 75f },
+            new Stand { Name = "crest", Eye = new Vector3(9.6f, 7.4f, 1.6f), At = new Vector3(3.4f, 12.8f, 0.9f), Lens = 65f },
             new Stand { Name = "ship", Eye = new Vector3(-1.6f, 2.6f, 1.7f), At = new Vector3(-7.2f, 8.8f, 0.1f), Lens = 75f },
             new Stand { Name = "crate", Eye = new Vector3(-0.6f, 1.6f, 1.5f), At = new Vector3(-3.6f, 5.4f, 0.1f), Lens = 60f },
             new Stand { Name = "end", Eye = new Vector3(-20f, 42f, 3.0f), At = new Vector3(-10f, 82f, 0f), Lens = 70f },

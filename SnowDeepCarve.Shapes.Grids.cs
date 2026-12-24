@@ -67,6 +67,24 @@ namespace WeatherSurfaces
             _survey = null;
             _surveying = null;
             _partsHad.Clear();
+            Array.Clear(_blocks, 0, _blocksMany);
+            _blocksMany = 0;
+        }
+
+        private static MySlimBlock[] _blocks = new MySlimBlock[0];      // of the grid that is being read
+        private static int _blocksMany;
+
+        // Whether it is to be read again. While it goes on changing, as when somebody welds: when it has been quiet for a third of a second, or after two seconds. A large one, whose underside is half a second's
+        // work and more: when it has been quiet for three seconds, or after fifteen.
+        private static bool Due(One one)
+        {
+            if (!one.Changed)
+                return false;
+            if (!one.Looked)
+                return true;
+            bool large = one.Grid.BlocksCount > 600;
+            int quiet = _look - one.ChangedTick, since = _look - one.LookedTick;
+            return large ? quiet > 180 && since > 180 || since > 900 : quiet > 20 && since > 30 || since > 120;
         }
 
         private static void Survey(long until)
@@ -89,8 +107,7 @@ namespace WeatherSurfaces
                             Turned(one, frame.Up);
                     }
 
-                    // (While it goes on changing, as when somebody welds: when it has been quiet for a third of a second, or after two seconds.)
-                    if (one.Changed && (!one.Looked || _look - one.ChangedTick > 20 && _look - one.LookedTick > 30 || _look - one.LookedTick > 120))
+                    if (Due(one))
                     {
                         next = one;
                         break;
@@ -99,12 +116,22 @@ namespace WeatherSurfaces
 
                 if (next == null)
                     return;
-                next.Changed = false;
-                next.LookedTick = _look;
-                _surveying = next;
-                _survey = Read(next);
+                Begin(next);
             }
 
+            GoOn();
+        }
+
+        private static void Begin(One one)
+        {
+            one.Changed = false;
+            one.LookedTick = _look;
+            _surveying = one;
+            _survey = Read(one);
+        }
+
+        private static void GoOn()
+        {
             try
             {
                 if (_survey.MoveNext())
@@ -136,7 +163,7 @@ namespace WeatherSurfaces
             one.Side = Vector3.DominantAxisProjection(down);
             one.Side.Normalize();
             one.Changed = true;
-            one.ChangedTick = _look - 30;
+            one.ChangedTick = _look - 1000;
         }
 
         private static IEnumerator<bool> Read(One one)
@@ -145,7 +172,11 @@ namespace WeatherSurfaces
             bool fixed_ = grid.IsStatic;
             if (grid.BlocksCount == 0 || grid.BlocksCount > BlocksMost)
                 yield break;
-            var blocks = new List<MySlimBlock>(grid.GetBlocks());
+            HashSet<MySlimBlock> all = grid.GetBlocks();
+            int many = all.Count;
+            MySlimBlock[] blocks = Bench.Room(ref _blocks, many);
+            _blocksMany = many;
+            all.CopyTo(blocks);
             var parts = new List<Thing>();
             _partsHad.Clear();
             foreach (Thing had in one.Parts)
@@ -153,7 +184,7 @@ namespace WeatherSurfaces
             bool Late() => Stopwatch.GetTimestamp() >= _until;
 
             // A wheel, the head of a rotor: one block, shared with all of its kind, and it turns.
-            if (blocks.Count == 1 && blocks[0].FatBlock is MyCubeBlock only && !blocks[0].ShowParts)
+            if (many == 1 && blocks[0].FatBlock is MyCubeBlock only && !blocks[0].ShowParts)
             {
                 if (!fixed_)
                 {
@@ -192,9 +223,10 @@ namespace WeatherSurfaces
             int Full(int at) => full[at >> 3] >> (at & 7) & 1;
             int n = 0;
             if (full != null)
-                foreach (MySlimBlock block in blocks)
+                for (; n < many; n++)
                 {
-                    if ((++n & 63) == 0 && Late())
+                    MySlimBlock block = blocks[n];
+                    if ((n & 63) == 63 && Late())
                         yield return true;
                     if (block.ShowParts && block.BlockDefinition.CubeDefinition?.CubeTopology == MyCubeTopology.Box)
                     {
@@ -212,22 +244,20 @@ namespace WeatherSurfaces
                 return Full(at - 1) + Full(at + 1) + Full(at - dims.X) + Full(at + dims.X) + Full(at - dims.X * dims.Y) + Full(at + dims.X * dims.Y) == 6;
             }
 
-            var models = new Dictionary<MyModel, SkinModel>();
             SkinModel Of(MyModel model)
             {
-                if (!models.TryGetValue(model, out SkinModel has))
-                    models.Add(model, has = new SkinModel(model));
+                if (!Models.TryGetValue(model, out SkinModel has))
+                    Models.Add(model, has = new SkinModel(model));
                 return has;
             }
 
-            const int chunk = 512;
             var pieces = new List<SkinPiece[]>();
-            int last = chunk;
+            int last = Chunk;
             void Piece(in SkinPiece piece)
             {
-                if (last == chunk)
+                if (last == Chunk)
                 {
-                    pieces.Add(new SkinPiece[chunk]);
+                    pieces.Add(ChunkOf());
                     last = 0;
                 }
 
@@ -236,10 +266,11 @@ namespace WeatherSurfaces
 
             long print = 17;
             void Print(MyModel model, in Matrix at) => print = unchecked((print * 1000003 ^ model.UniqueId) * 1000003 ^ at.GetHashCode());
-            foreach (MySlimBlock block in blocks)
+            for (n = 0; n < many; n++)
             {
                 if (Late())
                     yield return true;
+                MySlimBlock block = blocks[n];
                 if (block.FatBlock is MyCubeBlock fat)
                 {
                     if (fat.Closed)
@@ -356,7 +387,7 @@ namespace WeatherSurfaces
             }
 
             Waiting.Clear();
-            pieces = (one.Coming.Job.Read.Count - 1) * 512 + one.Coming.Job.Last;
+            pieces = (one.Coming.Job.Read.Count - 1) * Chunk + one.Coming.Job.Last;
             return one.Coming.Job;
         }
     }

@@ -278,7 +278,7 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 | Haze depth | 96, 64, 48 sheets | 0.10, 0.20, 0.25 of 0.41 | haze a trace brighter, shafts near the camera a little softer: 1 to 2 steps of 255 |
 | Haze detail | 240, 160, 120 across | 0.06, 0.09, 0.10 of 0.41; it is there for the memory | narrow shafts a little softer: 1 step of 255 |
 | Sky light updates | half rate, a quarter, an eighth | 0.14, 0.21, 0.25 (e) | the light follows drifting cloud in small steps |
-| Far cloud refresh | half rate, a quarter | 0.35, 0.5 in flight (e); nothing standing still | far clouds are cut off in steps for some seconds as you move, plain to see by day; so "Quality against speed" leaves this row at full |
+| Far cloud refresh | half rate | at 100 m/s over a field of heaps 0.8; among heaps 0.6; low under a storm 0.5; low under heaps 0.2; on foot 0.2; nothing standing still | edges of cloud a trace softer while you move, seen only enlarged. "Quality against speed" leaves this row at full |
 | Grids with own light | 4, 3, 2 grids | 0.11, 0.19, 0.28; a third of that with bounce and sky light at a quarter | ships left out are lit as if in the open: rooms too bright |
 | Cloud coarseness | coarse | 0.2 to 0.4 | small steps at the rims of cloud, most against a bright sky |
 
@@ -376,8 +376,10 @@ Measured by Windows' own count, what is said to be saved is saved.
 what is only refreshed less often comes first ("high", "good"), soft light
 for a quarter of the pixels from "medium" on, most rows at or near their
 lowest at "low", cloud coarseness and grids with own light at their
-lowest only at "fastest". Far cloud refresh stays at full at every step: it
-cuts far clouds off in steps by day. Set it by hand if you want it. The savings do not
+lowest only at "fastest". Far cloud refresh stays at full at every step: until
+23 December 2026 it cut far clouds off in steps by day. That is mended, so half
+rate can be set by hand; the quarter, still cut in straight lines close
+overhead, is no longer offered (a setting saved there counts as half). The savings do not
 quite add up: where fewer pixels read the light, fewer grids in it save less.
 
 At full quality the same picture has become cheaper as well. All pixels now

@@ -69,14 +69,14 @@ namespace WeatherSurfaces
                 Points = points;
                 Corners = corners;
                 Any = true;
-                Bounds();
+                Bounds(points);
             }
 
             internal int Triangles => Corners.Length / 3;
 
             internal void Ready()
             {
-                if (Points != null)
+                if (Volatile.Read(ref Points) != null)
                     return;
                 var points = new Vector3[_points.Length];
                 for (int n = 0; n < points.Length; n++)
@@ -95,20 +95,23 @@ namespace WeatherSurfaces
                         corners[at++] = c.I2;
                     }
 
-                Points = points;
+                // (The points last: a job that was called off may still be at the same model on another thread, and goes by them.)
                 Corners = corners;
-                Bounds();
+                Bounds(points);
+                Volatile.Write(ref Points, points);
             }
 
-            private void Bounds()
+            private void Bounds(Vector3[] points)
             {
-                Low = new Vector3(1e9f);
-                High = new Vector3(-1e9f);
+                Vector3 low = new Vector3(1e9f), high = new Vector3(-1e9f);
                 foreach (int c in Corners)
                 {
-                    Low = Vector3.Min(Low, Points[c]);
-                    High = Vector3.Max(High, Points[c]);
+                    low = Vector3.Min(low, points[c]);
+                    high = Vector3.Max(high, points[c]);
                 }
+
+                Low = low;
+                High = high;
             }
 
             /// <summary>Where its points are, in the metres of what it is a part of; dented as the game's shader dents a tile (VertexTemplateBase.hlsli), if it is.</summary>
@@ -181,6 +184,48 @@ namespace WeatherSurfaces
             public float Joined;                    // metres, in the end
         }
 
+        // What the worker works in, kept from one underside to the next: each of a 120 m ship passed 96 MB through the runtime's hands otherwise, and the game stands still while that is cleared away. Let go of
+        // once nothing has been made for a minute (Rest).
+        internal sealed class Bench
+        {
+            public float[] Heights = new float[0], Most = new float[0], Keys = new float[0];
+            public int[] Which = new int[0], Order = new int[0], Firsts = new int[0];
+            public Vector3[] Seen = new Vector3[0], Placed = new Vector3[0], Lows = new Vector3[0], Highs = new Vector3[0];
+            public bool[] Kept = new bool[0];
+            public SkinPiece[] Pieces = new SkinPiece[0];
+            public readonly List<Vector3> Points = new List<Vector3>();
+            public readonly List<int> Corners = new List<int>();
+            public readonly Dictionary<long, int> At = new Dictionary<long, int>();
+            public readonly HashSet<(int, int, int)> Had = new HashSet<(int, int, int)>();
+
+            /// <summary>One that holds so many at least: the same as long as it does. What was in it is no longer good.</summary>
+            public static T[] Room<T>(ref T[] has, int many) => has.Length >= many ? has : has = new T[many + many / 4];
+        }
+
+        private const int Chunk = 512;                  // pieces handed over in one array
+        private const int RestAfter = 3600;             // updates
+        private static Bench _bench;                    // when nobody works with it
+        private static readonly Stack<SkinPiece[]> Chunks = new Stack<SkinPiece[]>();
+        private static readonly Dictionary<MyModel, SkinModel> Models = new Dictionary<MyModel, SkinModel>();   // read already (game thread)
+        private static int _workedAt;
+
+        private static SkinPiece[] ChunkOf()
+        {
+            lock (Chunks)
+                return Chunks.Count > 0 ? Chunks.Pop() : new SkinPiece[Chunk];
+        }
+
+        // Game thread.
+        private static void Rest(bool now = false)
+        {
+            if (!now && (_look - _workedAt < RestAfter || _working != null || Waiting.Count > 0 || _surveying != null) || _bench == null && Models.Count == 0)
+                return;
+            Volatile.Write(ref _bench, null);
+            Models.Clear();
+            lock (Chunks)
+                Chunks.Clear();
+        }
+
         /// <summary>A tile of armour as the game has it.</summary>
         internal static SkinPiece Tile(SkinModel model, in MyCubeInstanceData tile)
         {
@@ -234,10 +279,11 @@ namespace WeatherSurfaces
             public readonly float[] High;
             public readonly int[] Which;
             private readonly float[] _most;             // the highest of a tile's cells: what begins over that is hidden there
-            private Vector3[] _seen = new Vector3[0];
+            private readonly Bench _in;
 
-            public FromBelow(Vector3 down, Vector3 low, Vector3 high, float cell, int cellsMost, float[] heights = null, int[] which = null)
+            public FromBelow(Vector3 down, Vector3 low, Vector3 high, float cell, int cellsMost, Bench bench = null)
             {
+                _in = bench ?? new Bench();
                 Up = -down;
                 X = Vector3.CalculatePerpendicularVector(Up);
                 Y = Vector3.Cross(Up, X);
@@ -249,8 +295,8 @@ namespace WeatherSurfaces
                 Left = x - rx - Cell;
                 Front = y - ry - Cell;
                 int many = Wide * Deep;
-                High = heights != null && heights.Length >= many ? heights : new float[many];
-                Which = which != null && which.Length >= many ? which : new int[many];
+                High = Bench.Room(ref _in.Heights, many);
+                Which = Bench.Room(ref _in.Which, many);
                 for (int n = 0; n < many; n++)
                 {
                     High[n] = float.MaxValue;
@@ -258,8 +304,9 @@ namespace WeatherSurfaces
                 }
 
                 Tiles = (Wide + Tile - 1) / Tile;
-                _most = new float[Tiles * ((Deep + Tile - 1) / Tile)];
-                for (int n = 0; n < _most.Length; n++)
+                int tiles = Tiles * ((Deep + Tile - 1) / Tile);
+                _most = Bench.Room(ref _in.Most, tiles);
+                for (int n = 0; n < tiles; n++)
                     _most[n] = float.MaxValue;
             }
 
@@ -284,8 +331,7 @@ namespace WeatherSurfaces
             {
                 if (!Shows(low, high, out int x0, out int y0, out int x1, out int y1) && !whole)
                     return;
-                if (_seen.Length < pointsMany)
-                    _seen = new Vector3[Math.Max(pointsMany, _seen.Length * 2)];
+                Vector3[] _seen = Bench.Room(ref _in.Seen, pointsMany);
                 float per = 1f / Cell;
                 for (int n = 0; n < pointsMany; n++)
                 {
@@ -351,15 +397,35 @@ namespace WeatherSurfaces
         /// <summary>The worker's work, whole.</summary>
         internal static void Make(SkinJob job)
         {
+            Bench bench = Interlocked.Exchange(ref _bench, null) ?? new Bench();
+            try
+            {
+                Make(job, bench);
+            }
+            finally
+            {
+                Array.Clear(bench.Pieces, 0, bench.Pieces.Length);      // (they name models)
+                Volatile.Write(ref _bench, bench);
+            }
+        }
+
+        private static void Make(SkinJob job, Bench bench)
+        {
             long started = Stopwatch.GetTimestamp();
-            List<SkinPiece> pieces = job.Pieces ?? new List<SkinPiece>();
+            int many = job.Pieces?.Count ?? (job.Read.Count - 1) * Chunk + job.Last, most = 0;
+            SkinPiece[] pieces = Bench.Room(ref bench.Pieces, many);
+            job.Pieces?.CopyTo(pieces);
             for (int n = 0; job.Read != null && n < job.Read.Count; n++)
-                pieces.AddRange(n + 1 < job.Read.Count ? job.Read[n] : new ArraySegment<SkinPiece>(job.Read[n], 0, job.Last));
+            {
+                Array.Copy(job.Read[n], 0, pieces, n * Chunk, n + 1 < job.Read.Count ? Chunk : job.Last);
+                lock (Chunks)
+                    Chunks.Push(job.Read[n]);
+            }
+
             job.Read = null;
-            int many = pieces.Count, most = 0;
-            var lows = new Vector3[many];
-            var highs = new Vector3[many];
-            var firsts = new int[many + 1];
+            Vector3[] lows = Bench.Room(ref bench.Lows, many), highs = Bench.Room(ref bench.Highs, many);
+            int[] firsts = Bench.Room(ref bench.Firsts, many + 1);
+            firsts[0] = 0;
             Vector3 low = new Vector3(1e9f), high = new Vector3(-1e9f);
             for (int n = 0; n < many; n++)
             {
@@ -377,20 +443,18 @@ namespace WeatherSurfaces
             }
 
             job.Of = firsts[many];
-            var kept = new bool[job.Of];
-            var placed = new Vector3[most];
-            var order = new int[many];
-            var keys = new float[many];
-            float[] heights = null;
-            int[] which = null;
+            bool[] kept = Bench.Room(ref bench.Kept, job.Of);
+            Array.Clear(kept, 0, job.Of);
+            Vector3[] placed = Bench.Room(ref bench.Placed, most);
+            int[] order = Bench.Room(ref bench.Order, many);
+            float[] keys = Bench.Room(ref bench.Keys, many);
             job.Pieces = null;
             foreach (Vector3 down in Ways(job.Down))
             {
                 if (job.Cancelled)
                     return;
-                var picture = new FromBelow(down, low, high, job.Cell, CellsLooked, heights, which);
-                heights = picture.High;
-                which = picture.Which;
+                var picture = new FromBelow(down, low, high, job.Cell, CellsLooked, bench);
+                int[] which = picture.Which;
                 // The lowest first: what is over them is then seen to be hidden without a look at its triangles.
                 for (int n = 0; n < many; n++)
                 {
@@ -398,9 +462,10 @@ namespace WeatherSurfaces
                     keys[n] = Vector3.Dot((lows[n] + highs[n]) * 0.5f, picture.Up) - Vector3.Dot((highs[n] - lows[n]) * 0.5f, Vector3.Abs(picture.Up));
                 }
 
-                Array.Sort(keys, order);
-                foreach (int n in order)
+                Array.Sort(keys, order, 0, many);
+                for (int o = 0; o < many; o++)
                 {
+                    int n = order[o];
                     SkinPiece piece = pieces[n];
                     piece.Model.Placed(piece, placed);
                     picture.Add(placed, piece.Model.Points.Length, piece.Model.Corners, piece.Model.Corners.Length, firsts[n], lows[n], highs[n]);
@@ -426,13 +491,15 @@ namespace WeatherSurfaces
             {
                 if (job.Cancelled)
                     return;
-                Join(job, pieces, firsts, kept, placed, join, low, ways, floors);
+                Join(job, bench, many, firsts, kept, placed, join, low, ways, floors);
                 job.Joined = join;
-                if (job.Corners.Length <= job.Most * 3 || join * 1.5f > job.JoinMost)
+                if (bench.Corners.Count <= job.Most * 3 || join * 1.5f > job.JoinMost)
                     break;
                 join *= 1.5f;
             }
 
+            job.Points = bench.Points.ToArray();
+            job.Corners = bench.Corners.ToArray();
             job.Low = new Vector3(1e9f);
             job.High = new Vector3(-1e9f);
             foreach (Vector3 p in job.Points)
@@ -444,17 +511,21 @@ namespace WeatherSurfaces
             job.Ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
         }
 
-        private static void Join(SkinJob job, List<SkinPiece> pieces, int[] firsts, bool[] kept, Vector3[] placed, float join, Vector3 low, Vector3[] ways, float[] floors)
+        private static void Join(SkinJob job, Bench bench, int many, int[] firsts, bool[] kept, Vector3[] placed, float join, Vector3 low, Vector3[] ways, float[] floors)
         {
-            var points = new List<Vector3>();
-            var corners = new List<int>();
-            var at = new Dictionary<long, int>();
-            var had = new HashSet<(int, int, int)>();
+            List<Vector3> points = bench.Points;
+            List<int> corners = bench.Corners;
+            Dictionary<long, int> at = bench.At;
+            HashSet<(int, int, int)> had = bench.Had;
+            points.Clear();
+            corners.Clear();
+            at.Clear();
+            had.Clear();
             float per = 1f / join, perFine = 1f / Math.Min(join, job.Join * 1.5f);
             bool alike = per == perFine;
-            for (int n = 0; n < pieces.Count; n++)
+            for (int n = 0; n < many; n++)
             {
-                SkinPiece piece = pieces[n];
+                SkinPiece piece = bench.Pieces[n];
                 bool ready = false;
                 int[] from = piece.Model.Corners;
                 for (int t = 0; t < piece.Model.Triangles; t++)
@@ -476,9 +547,6 @@ namespace WeatherSurfaces
                     corners.Add(c);
                 }
             }
-
-            job.Points = points.ToArray();
-            job.Corners = corners.ToArray();
 
             int One(Vector3 p)
             {

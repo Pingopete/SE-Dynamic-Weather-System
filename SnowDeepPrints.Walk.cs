@@ -258,7 +258,7 @@ namespace WeatherSurfaces
                 }
                 else if (entity is MyCubeGrid grid)
                 {
-                    if (grid.IsPreview || grid.IsStatic)
+                    if (grid.IsStatic || !RainStops.Stands(grid))
                         continue;
                     MyWheel wheel = null;
                     if (grid.BlocksCount == 1)

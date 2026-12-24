@@ -11,8 +11,10 @@ float SnowPrints(float2 p, float t, float lies, float wades)
     if (many == 0u) return 0.0;
     // Powder gives way further than snow that has settled.
     float fresh = SnowLies(p).y, down = 0.0, rim = 0.0, deepest = 0.0, floor_ = 0.0;
+    // (By the place as the patterns go: s_spare[1] in Snow3dSheet.hlsl. The crumbs lie as they lay when the frame of measure is laid anew.)
+    float2 lie = p + s_spare[1].yz;
     // (It crumbles at the edge: no outline is a clean line. In centimetres.)
-    float crumbs = t < 0.03 ? 0.9 * SnowLumps(p / 0.05) + 0.6 * SnowLumps(p / 0.022 + 5.0) * saturate(0.016 / t - 1.0) : 0.0;
+    float crumbs = t < 0.03 ? 0.9 * SnowLumps(lie / 0.05) + 0.6 * SnowLumps(lie / 0.022 + 5.0) * saturate(0.016 / t - 1.0) : 0.0;
     [loop] for (uint n = 0; n < many; n++)
     {
         SnowPrint one = SnowPrintList[first + n];
@@ -45,7 +47,7 @@ float SnowPrints(float2 p, float t, float lies, float wades)
         }
     }
     // What was pressed away stands round about as a crumbly rim, here more and there less.
-    float heap = saturate(0.6 + 0.9 * SnowLumps(p / 0.16 + 9.0)) * (t < 0.03 ? 1.0 + 0.6 * SnowLumps(p / 0.05 + 3.0) + 0.45 * SnowLumps(p / 0.022) * saturate(0.016 / t - 1.0) : 1.0);
+    float heap = saturate(0.6 + 0.9 * SnowLumps(lie / 0.16 + 9.0)) * (t < 0.03 ? 1.0 + 0.6 * SnowLumps(lie / 0.05 + 3.0) + 0.45 * SnowLumps(lie / 0.022) * saturate(0.016 / t - 1.0) : 1.0);
     return min(deepest, 0.12) * 0.24 * max(rim * heap, 0.0) * (1.0 - down) - max(deepest * down * down * (3.0 - 2.0 * down) - floor_ * down * down, 0.0);
 }
 

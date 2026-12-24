@@ -70,6 +70,7 @@ namespace WeatherSurfaces
                 _part = Keep(new Buffer(device, new BufferDescription(16 + 12 * 16, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)));
                 if (parts.Contains("g"))
                 {
+                    SnowDeepGround.MadeUp = true;
                     SnowDeepGround.View = Map(device, GroundCells, GroundSlices, Format.R32_Float, true, out _groundInto);
                     SnowDeepGround.MarkView = Map(device, GroundCells, GroundSlices, Format.R8G8_UNorm, true, out _markInto);
                 }
@@ -193,6 +194,7 @@ namespace WeatherSurfaces
             foreach (IDisposable one in Held)
                 one.Dispose();
             Held.Clear();
+            SnowDeepGround.MadeUp = false;
             SnowDeepGround.View = SnowDeepGround.MarkView = SnowDeepLies.View = SnowDeepPrints.DriftView = SnowDeepPrints.BinsView = SnowDeepPrints.ListView = null;
             _groundInto = _markInto = _liesInto = _driftInto = null;
         }

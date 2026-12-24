@@ -32,9 +32,10 @@ namespace WeatherSurfaces
         // ---- made-up walkers and wheels ----------------------------------------------------------------------------
 
         /// <summary>Somebody who walks a line: each foot stands for three fifths of its round and swings past the other in the rest.</summary>
-        private sealed class MadeWalker
+        internal sealed class MadeWalker
         {
             public Func<double, Vector2> Goes;      // where it is after so many metres
+            public Func<Vector2, float> High = p => 0f;     // how high the ground stands there
             public float Pace = 1.4f, Stride = 0.68f, Slides;
             public double Gone;
             public SnowDeepPrints.FootDown L, R;
@@ -66,7 +67,7 @@ namespace WeatherSurfaces
                     }
 
                     Vector3 way = frame.East * toes.X + frame.North * toes.Y;
-                    Vector3D ankle = frame.Out(new Vector3(foot, 0.187f + lift));
+                    Vector3D ankle = frame.Out(new Vector3(foot, High(foot) + 0.187f + lift));
                     ref SnowDeepPrints.FootDown it = ref side == 0 ? ref L : ref R;
                     if (SnowDeepPrints.Stepped(ref it, ankle, way, lift, Pace, seconds, frame.Up, out Vector3D at, out Vector3 points))
                     {
@@ -79,7 +80,7 @@ namespace WeatherSurfaces
 
         // ---- made-up grids -----------------------------------------------------------------------------------------
 
-        private sealed class MadeGrid
+        internal sealed class MadeGrid
         {
             public MatrixD World;
             public double Size;
@@ -100,7 +101,7 @@ namespace WeatherSurfaces
         }
 
         // Its lowest corner at a place of the frame, turned about the upright.
-        private static MatrixD Stands(SnowFrame frame, Vector3 at, float degrees)
+        internal static MatrixD Stands(SnowFrame frame, Vector3 at, float degrees)
         {
             double a = degrees * Math.PI / 180.0;
             Vector3 x = frame.East * (float)Math.Cos(a) + frame.North * (float)Math.Sin(a);
@@ -109,7 +110,7 @@ namespace WeatherSurfaces
             return world;
         }
 
-        private static FallShadow.State StateOf(Vector3D camera, params MadeGrid[] grids)
+        internal static FallShadow.State StateOf(Vector3D camera, params MadeGrid[] grids)
         {
             int wide = 0, tall = 1, deep = 1;
             foreach (MadeGrid g in grids) { wide += g.Dims.X; tall = Math.Max(tall, g.Dims.Y); deep = Math.Max(deep, g.Dims.Z); }
@@ -299,6 +300,9 @@ namespace WeatherSurfaces
             using (_device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             {
                 _c = _device.ImmediateContext;
+                // (The drawing part goes along in SnowDeep.Step; the game's crust picture is not to be had here.)
+                using (var plain = new Texture2D(_device, new Texture2DDescription { Width = 1, Height = 1, ArraySize = 1, MipLevels = 1, Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource }))
+                    SnowDeepDraw.TestCrust = new ShaderResourceView(_device, plain);
                 Make(All("film") && !All("pictures") ? 1280 : 1600, All("film") && !All("pictures") ? 720 : 900);
                 if (All("numbers") || All("pictures"))
                     Scenes(All("pictures"), folder);
@@ -308,6 +312,9 @@ namespace WeatherSurfaces
                     Film(folder);
                 say("  card    " + (_device.DeviceRemovedReason.Success ? "well" : _device.DeviceRemovedReason.ToString()));
                 SnowDeepPrints.Release();
+                SnowDeepDraw.Release();
+                SnowDeepDraw.TestCrust.Dispose();
+                SnowDeepDraw.TestCrust = null;
                 SnowDeepStubs.LetGo();
             }
 
@@ -449,7 +456,7 @@ namespace WeatherSurfaces
                 Go(frame, grids);
             }
             while ((SnowDeepPrints.DriftsWait || n < 3) && ++n < most);
-            _say("  (settled after " + n + " frames, " + SnowDeepPrints.DriftsDone + " tiles in all)");
+            _say("  (settled after " + n + " frames, " + SnowDeepPrints.DriftsDone + " tiles in all; " + SnowDeepPrints.DriftStatus + (Faults.SnowPrints.Stopped ? "; " + Faults.Says(Faults.SnowPrints) : "") + ")");
         }
 
         private static void Put(SnowFrame frame)

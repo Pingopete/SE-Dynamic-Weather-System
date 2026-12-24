@@ -16,15 +16,19 @@ namespace WeatherSurfaces
         private static readonly object Own = new object();      // what is kept: the drawing thread for its turn in a frame, the game's thread at a save and when it is let go of
         private static KeptTile[] _brought;                     // read from the save, until the drawing thread takes them
         private static bool _forget;
-        private static object _savedWith;
+        private static readonly WeakReference SavedWith = new WeakReference(null), OffIn = new WeakReference(null);     // the visit to a world (weak: one that has been left is not held on to)
 
         /// <summary>Each update, game thread: a world just come to gives back its trails, and has them from now on whenever it is saved.</summary>
         private static void KeepWithWorld()
         {
             object world = Sandbox.Game.World.MySession.Static;
-            if (world == null || ReferenceEquals(world, _savedWith))
+            if (world == null || ReferenceEquals(world, SavedWith.Target))
                 return;
-            _savedWith = world;
+            // (Another world, or the same one loaded again: what was gone through before belongs to that visit. The first world after a start has nothing to let go of.)
+            if (_visited)
+                Forget();
+            _visited = true;
+            SavedWith.Target = world;
             WorldStore.Register(SaveName, SaveLayout, CopyOut, (state, to) => Write((Saved)state, to), (from, version) => Read(from));
         }
 
@@ -40,9 +44,21 @@ namespace WeatherSurfaces
                     _forget = true;
             }
 
-            _savedWith = null;
+            SavedWith.Target = null;
             if (!WeatherState.Snow3D)
                 WorldStore.Forget(SaveName);
+        }
+
+        private static bool _visited;
+
+        /// <summary>Each update while 3D snow is off, game thread. A world come to with it off: the trails that were saved with it are thrown away too, or they would be there again, and not filled, when it is switched on much later.</summary>
+        internal static void Off()
+        {
+            object world = Sandbox.Game.World.MySession.Static;
+            if (world == null || ReferenceEquals(world, OffIn.Target))
+                return;
+            OffIn.Target = world;
+            WorldStore.Forget(SaveName);
         }
 
         internal sealed class Saved

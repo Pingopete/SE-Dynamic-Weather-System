@@ -137,7 +137,14 @@ float2 SnowLies(float2 p)
             lies = lerp(lies, SnowLiesAt.SampleLevel(SnowRound, float3(p / (SNOW_LIES_CELLS * SNOW_LIES_CELL(k + 1)), k + 1), 0), next);
         break;
     }
+    lies.y = max(lies.y, 0.0);
     return lies;
+}
+
+// How far a place is closed off by what stands on or over it, a hand's breadth or more in from its edge: there lies nothing, and no drift reaches in. (The depth's map says it by a freshness of -1.)
+float SnowShut(float2 p)
+{
+    return s_have.y < 0.5 || SnowOut(p, SNOW_LIES_CELLS, SNOW_LIES_CELL(0)) >= 0.97 ? 0.0 : saturate(-1.6 * SnowLiesAt.SampleLevel(SnowRound, float3(p / (SNOW_LIES_CELLS * SNOW_LIES_CELL(0)), 0), 0).y);
 }
 
 // What wind and what stands about lay on top of it (x, metres) and take from it (y, times). Past its reach: nothing.
@@ -152,14 +159,23 @@ float2 SnowDrift(float2 p)
     float2 lo = (i - 1.0 + w1 / a) / SNOW_DRIFT_CELLS, hi = (i + 1.0 + w3 / b) / SNOW_DRIFT_CELLS;
     float2 laid = (SnowDriftAt.SampleLevel(SnowRound, lo, 0) * a.x + SnowDriftAt.SampleLevel(SnowRound, float2(hi.x, lo.y), 0) * b.x) * a.y
         + (SnowDriftAt.SampleLevel(SnowRound, float2(lo.x, hi.y), 0) * a.x + SnowDriftAt.SampleLevel(SnowRound, hi, 0) * b.x) * b.y;
-    return lerp(float2(0.0, 1.0), laid, saturate((1.0 - out_) / 0.1));
+    return lerp(float2(0.0, 1.0), laid, saturate((1.0 - out_) / 0.1) * (1.0 - SnowShut(p)));
 }
 
-// The finished height of the snow, in the slice asked for (a fraction: between two).
+// The finished height of the snow, in the slice asked for (a whole number: with a fraction it looks in the wrong place).
 float SnowTopIn(float2 p, float slice)
 {
     return SnowTopAt.SampleLevel(SnowRound, float3(p / (SNOW_TOP_CELLS * SNOW_FINEST * exp2(slice)), slice), 0);
 }
+
+// What the depth remembers of each of its cells (SnowDeepLies.StandsView, R32_UINT, laid out as t2 is): how much stands there without the dial, metres, and how. For whoever binds it: the carving.
+#define SNOW_STANDS_OPEN 1u         // open to the sky: as much as the weather has laid
+#define SNOW_STANDS_COVERED 2u      // under cover, wholly or in part
+#define SNOW_STANDS_HOLE 3u         // what covered it is gone: so much was left, and it fills with new and blown snow only
+#define SNOW_STANDS_MOST 4.0        // metres
+uint SnowStandsPut(float metres, uint how) { return (uint)(saturate(metres / SNOW_STANDS_MOST) * 16777215.0 + 0.5) | how << 24; }
+float SnowStandsHigh(uint v) { return (v & 0xFFFFFFu) * (SNOW_STANDS_MOST / 16777215.0); }
+uint SnowStandsHow(uint v) { return v >> 24; }
 
 // ---- small things ------------------------------------------------------------------------------
 // Bumps, about -1 to 1, a unit apart; the same at the same place for ever.
@@ -179,3 +195,31 @@ float SnowLumps(float2 p)
 float3 SnowWorldWay(float3 v) { return v.x * s_east.xyz + v.y * s_north.xyz + v.z * s_up.xyz; }
 float3 SnowFromCamera(float3 p) { return SnowWorldWay(p - s_eye.xyz); }
 float3 SnowFrameWay(float3 v) { return float3(dot(v, s_east.xyz), dot(v, s_north.xyz), dot(v, s_up.xyz)); }
+
+// ---- how high the snow stands, for everything else that goes by a height ------------------------
+// The one answer for all effects that have to follow the snow (docs-research/refactor/snow3d/EFFECTS.md): in the frame's own shaders by SnowStands below, in all others by the picture that
+// Snow3dStands.hlsl makes of it (SnowStands.hlsli reads it), on the processor by SnowDeepStands.Over. It has the sheet's own fading in it: `share` is 1 where the sheet stands as high as the snow
+// lies, and goes to 0 as the sheet goes down into the painted snow with distance, near ground that is not known, and while it comes or goes. Whoever asks goes by its own height for the rest.
+#ifdef SNOW_TOP_READ
+// How far off a place counts as (Far and EndAt of Snow3dSheet.hlsl, line for line).
+float SnowOff(float2 p) { float2 d = p - s_eye.xy; return sqrt(dot(d, d) + max(s_east.w, 0.3) * max(s_east.w, 0.3)); }
+float SnowUp(float2 p) { return 1.0 - max(smoothstep(s_ends.x, s_ends.y, SnowOff(p)), 1.0 - s_fade.x); }
+// The finest square that is sure to be filled in there, no finer than `least`.
+float SnowTopSlice(float2 p, float least)
+{
+    float2 d = abs(p - s_eye.xy);
+    return min(max(floor(log2(max(max(d.x, d.y) / s_ends.w, 0.5))) + 1.0, max(least, ceil(s_spare[1].x))), SNOW_TOP_SLICES - 1.0);
+}
+float SnowTopHere(float2 p, float least) { return SnowTopIn(p, SnowTopSlice(p, least)); }
+float SnowStands(float2 p, float least, out float share)
+{
+    share = SnowUp(p);
+    [branch] if (share > 0.0)
+    {
+        float sure;
+        SnowGround(p, sure);
+        share *= sure;
+    }
+    return SnowTopHere(p, least);
+}
+#endif

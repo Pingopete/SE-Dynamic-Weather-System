@@ -143,6 +143,8 @@ namespace WeatherSurfaces
         /// is 3: metres without the dial in the rest). True: it is carved in this very frame, with walls as a trail has them, and is the carved map's from the next one on: snow that falls and blows in fills it.
         /// False: not now (nothing is carved, or the ground is not known yet). Drawing thread, inside SnowDeep.Step, before the carving's own turn. It costs something in this one frame only.
         /// </summary>
+        internal static bool Emptied(Vector2 low, Vector2 high) => Emptied(low, high, SnowDeepLies.StandsView);
+
         internal static bool Emptied(Vector2 low, Vector2 high, ShaderResourceView stands)
         {
             if (stands == null || !On && !TestReady && !SnowDeepStubs.Squares_ || !GroundThere)

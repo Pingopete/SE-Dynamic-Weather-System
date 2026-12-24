@@ -334,7 +334,8 @@ namespace WeatherSurfaces
             lock (Own)
                 ResetMap();
             _brought = null;
-            _savedWith = null;
+            SavedWith.Target = null;
+            _visited = false;
             ResetShapes();
             _given = _spare = _set = null;
             _takes = new HashSet<long>();
