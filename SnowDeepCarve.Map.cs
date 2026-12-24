@@ -26,7 +26,8 @@ namespace WeatherSurfaces
         private const int Tiles = Cells / TileCells;
         private const float Walls = 0.24f, Bank = 0.55f;    // metres that a wall leans at the most, and that what is pushed away spreads (Snow3dCarve.hlsl: BANK)
         private const int FieldMost = 720;                  // cells of a field each way: larger things have wider cells
-        private const int WorkMost = 24576, LooksMost = 2048;
+        private const int LotsMost = Cells * Cells / 64;    // lots of 8 by 8 cells in the picture of the fields, and in one slice
+        private const int WorkMost = (1 + Slices) * LotsMost, LooksMost = 2048;     // (what one group alone can come to: a ship over the camera covers the fields and all four slices)
         private const int FillEach = 48;                    // tiles a frame
 
         // A tile of 32 by 32 cells of one slice. One that has nothing in it is nothing on the card everywhere: so nothing has to be cleared where nobody has been.
@@ -477,7 +478,7 @@ namespace WeatherSurfaces
             Groups.Sort((a, b) => Least(a).CompareTo(Least(b)));
             var fields = new Shelf();
             var skins = new Shelf();
-            int things = 0, bones = 0, laid = 0;
+            int things = 0, bones = 0, laid = 0, work = 0;
             _drawnMany = 0;
             for (int g = 0; g < Groups.Count; g++)
             {
@@ -504,7 +505,8 @@ namespace WeatherSurfaces
                 size.Y = Math.Min(size.Y, Cells);
                 Shelf skinsWere = skins, fieldsWere = fields;
                 int thingsWere = things, bonesWere = bones, drawnWere = _drawnMany;
-                bool room = one.Of.Count + things <= ThingsMost && fields.Take(size, out Vector2I corner);
+                int lots = LotsOf(one, size);
+                bool room = one.Of.Count + things <= ThingsMost && work + lots <= WorkMost && fields.Take(size, out Vector2I corner);
                 corner = room ? fields.Last : Vector2I.Zero;
                 if (room)
                     foreach (int n in one.Of)
@@ -526,6 +528,7 @@ namespace WeatherSurfaces
                     continue;
                 }
 
+                work += lots;
                 one.At = new Vector4I(corner.X, corner.Y, size.X, size.Y);
                 ToFields[laid++] = new OneField { At = one.At, First = new Vector4I(one.First.X, one.First.Y, thingsWere, things - thingsWere), How = new Vector4(u, (float)Math.Ceiling(Walls / u), 0f, 0f), To = new Vector4I(one.Into.X, one.Into.Y, k, 0) };
                 foreach (int n in one.Of)
@@ -544,13 +547,13 @@ namespace WeatherSurfaces
             Drawn(context, bones);
             TestMark?.Invoke("undersides");
 
-            // The lists of the work, by groups of eight cells: over the fields; into the map, the first slice of each, the finer ones of the large, then the coarser.
+            // The lists of the work, by lots of eight by eight cells (there is room for them all: counted above, and what had none waits): over the fields; into the map, the first slice of each, the finer ones of the large, then the coarser.
             Ready(context, frame);
-            int fieldsFrom = _workMany, room_ = WorkMost;
+            int fieldsFrom = _workMany;
             for (int g = 0; g < Groups.Count; g++)
                 for (int y = 0; y < Groups[g].At.W; y += 8)
                     for (int x = 0; x < Groups[g].At.Z; x += 8)
-                        if (_workMany < room_)
+                        if (_workMany < WorkMost)
                             ToWork[_workMany++] = new Vector4I(g, x, y, 0);
             int fieldsMany = _workMany - fieldsFrom;
             var from = new int[Slices * 3 + 1];
@@ -561,14 +564,12 @@ namespace WeatherSurfaces
                     for (int g = 0; g < Groups.Count; g++)
                     {
                         Group one = Groups[g];
-                        if (pass == 0 ? k == one.To : pass == 1 ? k < one.To : k > one.To)
+                        if (pass == PassOf(one, k))
                             Into(g, one, k, pass);
                     }
                 }
 
             from[Slices * 3] = _workMany;
-            if (_workMany >= room_)
-                throw new InvalidOperationException("more work than there is room for");     // (cannot be: the fields are no larger than the picture)
             context.UpdateSubresource(ToWork, _work, 0, 0, 0, new ResourceRegion(0, 0, 0, _workMany * 16, 1, 1));
             context.ClearUnorderedAccessView(_wentInto, new SharpDX.Mathematics.Interop.RawInt4(0, 0, 0, 0));
             ComputeShaderStage card = context.ComputeShader;
@@ -623,13 +624,18 @@ namespace WeatherSurfaces
             return high.X > Window[k].X * wide && high.Y > Window[k].Y * wide && low.X < (Window[k].X + Tiles) * wide && low.Y < (Window[k].Y + Tiles) * wide;
         }
 
-        // The part of a slice that a group changes: into the list, and its tiles are told that something is in them.
-        private static void Into(int g, Group one, int k, int pass)
+        // What a slice is to a group: 0 the one it goes to first, 1 a finer one, 2 a coarser one.
+        private static int PassOf(Group one, int k) => k == one.To ? 0 : k < one.To ? 1 : 2;
+
+        // The part of a slice that a group changes, cells of the world. False: none of it.
+        private static bool PartOf(Group one, int k, int pass, out Vector2I low, out Vector2I high)
         {
+            low = high = Vector2I.Zero;
             if (!Meets(k, one.Low, one.High))
-                return;
+                return false;
             float t = Cell(k), rim = Walls + Bank;
-            Vector2I low = pass == 0 ? one.Into : new Vector2I((int)Math.Floor((one.Low.X - rim) / t), (int)Math.Floor((one.Low.Y - rim) / t)), high = new Vector2I((int)Math.Ceiling((one.High.X + rim) / t), (int)Math.Ceiling((one.High.Y + rim) / t));
+            low = pass == 0 ? one.Into : new Vector2I((int)Math.Floor((one.Low.X - rim) / t), (int)Math.Floor((one.Low.Y - rim) / t));
+            high = new Vector2I((int)Math.Ceiling((one.High.X + rim) / t), (int)Math.Ceiling((one.High.Y + rim) / t));
             if (pass != 0)
             {
                 // (In whole groups of the window, no more.)
@@ -637,6 +643,24 @@ namespace WeatherSurfaces
                 high = Vector2I.Min(high, new Vector2I(Window[k].X + Tiles, Window[k].Y + Tiles) * TileCells);
             }
 
+            return high.X > low.X && high.Y > low.Y;
+        }
+
+        // How many lots of work a group comes to: over its field, whose size that is, and into each slice.
+        private static int LotsOf(Group one, Vector2I size)
+        {
+            int lots = (size.X + 7 >> 3) * (size.Y + 7 >> 3);
+            for (int k = 0; k < Slices; k++)
+                if (PartOf(one, k, PassOf(one, k), out Vector2I low, out Vector2I high))
+                    lots += (high.X - low.X + 7 >> 3) * (high.Y - low.Y + 7 >> 3);
+            return lots;
+        }
+
+        // Into the list, and its tiles are told that something is in them.
+        private static void Into(int g, Group one, int k, int pass)
+        {
+            if (!PartOf(one, k, pass, out Vector2I low, out Vector2I high))
+                return;
             for (int y = low.Y; y < high.Y; y += 8)
                 for (int x = low.X; x < high.X; x += 8)
                     if (_workMany < WorkMost)
