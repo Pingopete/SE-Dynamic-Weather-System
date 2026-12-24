@@ -36,7 +36,7 @@ namespace WeatherSurfaces
         private const float Deep = 0.0135f;         // how much of what is under it it hides from straight above, in the hardest rain
         private const float Fills = 0.7f;           // a taller layer has more in it, by this power of its height: with as much in it at any height it was only the thinner for being tall, and hardly to be seen higher up
         private const float FadesFrom = 130f, GoneBy = 240f;    // metres: from there on the sheets of rain in the air hide the ground's own haze
-        private const float InGusts = 0.75f;        // how much more there is of it in a full gust, times how gusty it is, beside what the rain map has of the gusts already
+        internal const float InGusts = 0.75f;        // how much more there is of it in a full gust, times how gusty it is, beside what the rain map has of the gusts already
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Frame
@@ -413,8 +413,94 @@ namespace WeatherSurfaces
         }
     }
 
+    /// <summary>
+    /// Whether the haze of splashes goes away while it rains hard near by, for how long and by what: a line in the log when it has come back. (The owner saw it go, and the far rain with it, and come back a while later. By the
+    /// log of that day a lull of the gusts went over him, and the settings leave nothing in one; but no line said so.) Two looks a second, some thirty sums each, and not a word while nothing is amiss.
+    /// </summary>
+    internal sealed class SprayWatch
+    {
+        private const double Every = 0.5, Least = 1.5, Apart = 20.0;        // seconds: from look to look; it has to be gone for so long; from line to line
+        private double _next, _since = -1.0, _said = -1e9;
+        private string _why;
+        private int _more;
+        private float _lowest;
+
+        /// <summary>`now`: seconds, of any clock; `rain`: how hard it rains at the most round the camera, 0 to 1. `share`: how much of the haze the gusts leave over the ground round about, 1: as much as without any. `why`: what else keeps it from being drawn, or null. A line for the log, or null.</summary>
+        internal string Look(double now, float rain, float share, string why)
+        {
+            if (now < _next)
+                return null;
+            _next = now + Every;
+            why = why ?? (share < 0.15f ? "a lull of the gusts" : null);
+            if (rain > 0.4f && why != null)
+            {
+                if (_since < 0.0)
+                {
+                    _since = now;
+                    _lowest = 1f;
+                }
+                _why = why;
+                _lowest = Math.Min(_lowest, share);
+                return null;
+            }
+
+            double gone = now - _since;
+            bool was = _since >= 0.0 && gone >= Least;
+            _since = -1.0;
+            if (!was || rain <= 0.4f)
+                return null;
+            if (now - _said < Apart)
+            {
+                _more++;
+                return null;
+            }
+
+            string line = string.Format(System.Globalization.CultureInfo.InvariantCulture, "The haze of splashes was gone for {0:0} s in rain of {1:0.00}: {2} (the gusts left {3:0.00} of it at the least){4}.",
+                gone, rain, _why, _lowest, _more > 0 ? "; and " + _more + " times before, since the last such line" : "");
+            _said = now;
+            _more = 0;
+            return line;
+        }
+
+        /// <summary>How much of the haze is left over the ground round the camera, between forty and a hundred and fifty metres off, by the gusts there: 1 is as much as without them.</summary>
+        internal static float Left(Vector3 at, Vector3 east, Vector3 north, float inRain, float inHaze, float least)
+        {
+            float sum = 0f;
+            for (int n = 0; n < 15; n++)
+            {
+                double turn = n * 2.399963;       // (evenly round about)
+                float away = 40f + 110f * n / 14f, gust = Gusts.Signal(Gusts.Wrapped((Vector3D)(at + (east * (float)Math.Cos(turn) + north * (float)Math.Sin(turn)) * away), Gusts.Wrap));
+                sum += (float)Math.Pow(MathHelper.Clamp(1f + inRain * gust, 0f, 1.5f), 2.25) * Math.Max(1f + inHaze * gust, least);
+            }
+
+            return sum / 15f;
+        }
+    }
+
     internal static unsafe partial class Sky
     {
+        private static readonly SprayWatch SprayGone = new SprayWatch();
+        private static int _sprayLookedAt;
+
+        // (Drawing thread, each frame there might be any.)
+        private static void SprayLooks(Device device, in RainDrops.Wanted rain, in Constants data, FallShadow.State state)
+        {
+            try
+            {
+                if (WeatherState.SplashHaze <= 0.001f || _flakes > 0.5f || !Planets.AirHere)
+                    return;
+                float gusts = MathHelper.Clamp(WeatherState.SplashHazeGusts, 0f, 4f);
+                float left = SprayWatch.Left(new Vector3(data.HerePos.X - data.Gusty.X, data.HerePos.Y - data.Gusty.Y, data.HerePos.Z - data.Gusty.Z), rain.East, rain.North, data.Gusty.W * data.Lasts.Z * 1.6f, Spray.InGusts * data.Gusty.W * gusts, 0.1f * MathHelper.Clamp(2f - gusts, 0f, 1f));
+                string why = Spray.Many(_falls.W, _flakes) <= 0f ? "no falling drops were to be drawn (amount " + _falls.W.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ")"
+                    : Faults.Spray.Stopped ? "an error had stopped it" : !RainDrops.HasLight(device) ? "the light of the drops was not there"
+                    : state == null || state.Grounds[FallShadow.Straight * 2 + 1] == null && Planets.Now != null ? "the map of the ground round the camera was not there" : null;
+                string line = SprayGone.Look(System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency, _hereAround, left, why);
+                if (line != null)
+                    Plugin.Log(line);
+            }
+            catch { }        // (a look at it must not harm it)
+        }
+
         private static int _sprayRuns;      // (how many times it has been run, for the checks)
 
         // The haze of splashes, over the finished picture: after the cloud, the rain and the air have been laid over the world and before the copy of it that the drops bend and wet surfaces mirror. What the sky's own last pass

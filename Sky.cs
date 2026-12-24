@@ -5884,6 +5884,8 @@ float4 PSVolumeCopy(VOut i) : SV_Target
 
                 // The haze that hard rain throws up along the ground (Spray.cs).
                 Spray.TrimIdle(Spray.Many(_falls.W, _flakes) > 0f, now);
+                if (_hereAround > 0.002f && (++_sprayLookedAt & 31) == 0)
+                    SprayLooks(device, DropsNow(data, width, height, -1, false), data, FallShadow.Said);
                 if (Spray.Many(_falls.W, _flakes) > 0f && !FrameTest.Skips(FrameTest.Falls))
                 {
                     ShelterFeed.SceneSurfaces(out ShaderResourceView lies, out _);
