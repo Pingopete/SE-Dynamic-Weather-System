@@ -116,6 +116,65 @@ namespace WeatherSurfaces
             }
         }
 
+        /// <summary>How much the domes come to on each square of the maps, in the middle of the interval: what the drawing of the maps is shared out by (MapWork).</summary>
+        internal readonly MapLoads Loads = new MapLoads();
+
+        internal void Weigh(CellRule rule, float half)
+        {
+            Loads.Clear();
+            Vector3 east = Conditions.East(Foot), north = Vector3.Cross(east, Foot);
+            float middle = 0.5f * (float)(To - From), radius = rule.Radius;
+            int levels = MapLoads.Levels, strips = MapLoads.Strips;
+            var tops = new float[levels];
+            // (Twice: the slices of a square go up to the highest of its domes, and which half of them a dome is in goes by that.)
+            for (int pass = 0; pass < 2; pass++)
+                for (int n = 0; n < DomeCount; n++)
+                {
+                    ref Dome one = ref Domes[n];
+                    float r = one.Radius + one.RadiusGrows * middle, height = one.Height + one.HeightGrows * middle;
+                    if (r < 3f || height < 5f)
+                        continue;
+                    Vector3 way = one.At + one.Moves * middle;
+                    float x = Vector3.Dot(way, east) * radius, y = Vector3.Dot(way, north) * radius, out1 = Math.Max(Math.Abs(x), Math.Abs(y));
+                    bool ball = one.Ball > 0.5f;
+                    if (Vector3.Dot(way, Foot) < 0.02f)
+                        continue;
+                    for (int level = levels - 1; level >= 0; level--)
+                    {
+                        float wide = half * (1 << level), spot = 2f * wide / MapWork.Texels;
+                        if (out1 >= wide)
+                            break;
+                        if (pass == 0)
+                        {
+                            tops[level] = Math.Max(tops[level], height);
+                            continue;
+                        }
+
+                        // (What the spots cannot hold is not drawn: VSDomes.)
+                        if (r < spot)
+                            continue;
+                        int strip = Math.Min(strips - 1, (int)((x / wide + 1f) * 0.5f * strips));
+                        float split = 0.38f * tops[level], reach = Math.Min((ball ? one.Reach : 0f) + 3f * spot, 1500f), up = ball ? 0f : height + 0.6f * Math.Min(height, r) + 500f;
+                        for (int h = 0; h < 2; h++)
+                        {
+                            if (ball ? h == 0 ? height - r - split > 1.3f * r + reach : height - r - split < -1.3f * r - reach : h == 1 && split > up)
+                                continue;
+                            int at = (level * MapLoads.Halves + h) * strips + strip;
+                            if (ball)
+                            {
+                                Loads.Balls[at] += 4f * (r + reach) * (r + reach);
+                                continue;
+                            }
+
+                            float across = 2f * r * (1f + one.Waist) + one.Leans.Length() * height;
+                            Loads.Count[at] += 1f;
+                            Loads.Wide[at] += across;
+                            Loads.Wide2[at] += across * across;
+                        }
+                    }
+                }
+        }
+
         /// <summary>Works out Tops: how high the slices of each square have to reach. `half`: half the width of the innermost square, metres.</summary>
         public void Reaches(CellRule rule, float half, int levels)
         {
@@ -325,6 +384,8 @@ namespace WeatherSurfaces
                         d.RadiusGrows = ((atB ? b[n].Radius : 0f) - d.Radius) / seconds;
                         d.Height = high;
                         d.HeightGrows = (highThen - high) / seconds;
+                        if (d.Ball < 0.5f)
+                            d.Reach = ((atB ? b[n].Rain : d.Rain) - d.Rain) / seconds;
                         into[made++] = d;
                     }
 
@@ -340,6 +401,8 @@ namespace WeatherSurfaces
                         Dome d = a[n];
                         d.Moves = one.Drift;
                         d.RadiusGrows = -d.Radius / left;
+                        if (d.Ball < 0.5f)
+                            d.Reach = -d.Rain / left;
                         into[made++] = d;
                     }
 
@@ -350,6 +413,11 @@ namespace WeatherSurfaces
                         d.Moves = two.Drift;
                         d.RadiusGrows = d.Radius / lived;
                         d.Radius -= d.RadiusGrows * seconds;
+                        if (d.Ball < 0.5f)
+                        {
+                            d.Reach = d.Rain / lived;
+                            d.Rain -= d.Reach * seconds;
+                        }
                         into[made++] = d;
                     }
                 }

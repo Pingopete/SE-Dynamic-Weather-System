@@ -492,6 +492,9 @@ namespace WeatherSurfaces
                 into.Frost[at] = Math.Max(air.Region[at], 0f) + air.Ts[at] * degree;
             Conditions.Even(into.Frost);
             into.FrostKnown = true;
+            Array.Copy(air.GroundE, into.GroundE, FN);
+            Array.Copy(air.GroundN, into.GroundN, FN);
+            into.GroundKnown = true;
         }
 
         // Only the visible high sheet has inertia. Keep this per planet and out of

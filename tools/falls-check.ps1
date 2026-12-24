@@ -3,6 +3,11 @@
 #
 #   pacing    a deferred context, complete vs split maps, camera motion, fallback and debug transitions
 #   forecast  a heavy frame is announced to the light from all round when, and only when, domes of a fine square are drawn in it
+#   maps      how the drawing of the cloud maps is shared out over the frames, for a minute at several frame rates and time speeds, before 23 December 2026 and now (nothing is drawn)
+#   rims      the maps with the domes' wide rim out of a coarse drawing against the same drawn whole, spot by spot; give the settings to try (-SettingsFile), with the built-in ones there is one rim only
+#   resize    over a small planet: all squares change their size at once, the innermost drawn a frame ahead
+#   shown     what every reader of the weather gets at one spot, frame by frame, at several frame rates and time speeds, with a hitch, a stall and a jump of the camera: no step, nothing past the truth
+#             (and that no source reads round the door: AsShown.cs)
 #   card      the processor finds the same rain as the shaders draw, at 200 places in each of six made-up weathers, out of the
 #             cloud and near the ground; and the showers stand where they are drawn
 #   map       the showers of the whole planet come to what the day count reckons of them, in three weathers
@@ -15,7 +20,7 @@
 #   heard     how large the drops are and how loud the rain sounds under drizzle, steady rain and showers
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\falls-check.ps1 [-Parts card,map,...] [-SettingsFile <file>] [-Hardware]
-#         card, pacing and forecast draw: on the graphics card inside a turn on it (tools\on-card.ps1) or with -Hardware, otherwise in software, as with -Software.
+#         card, pacing, forecast, rims and resize draw: on the graphics card inside a turn on it (tools\on-card.ps1) or with -Hardware, otherwise in software, as with -Software.
 # The last line is FALLS CHECK PASSED or FALLS CHECK FAILED.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -24,7 +29,7 @@ param(
     [string]$SettingsFile = "",     # the settings to run with (a copy of settings.txt); the built-in ones if not given. It is only read.
     [switch]$Hardware, [switch]$Software
 )
-. (Join-Path $PSScriptRoot "on-card.ps1"); if ($Parts -match "card|pacing|forecast") { $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters }     # (the other parts draw nothing)
+. (Join-Path $PSScriptRoot "on-card.ps1"); if ($Parts -match "card|pacing|forecast|rims|resize") { $Hardware = Use-Card $Hardware $Software $PSCommandPath $PSBoundParameters }     # (the other parts draw nothing)
 
 $ErrorActionPreference = "Stop"
 Add-Type -Namespace WsCheck -Name Quiet -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint mode);'
@@ -69,6 +74,21 @@ $plugin.GetType("WeatherSurfaces.Sky").GetField("TestHardware", $all).SetValue($
 $said = [string]$type.GetMethod("Run", $all).Invoke($null, @([string]$Parts))
 $lines = @($said -split "`n" | Where-Object { $_ })
 $lines | ForEach-Object { Write-Output $_ }
+if ($Parts -match "shown") {
+    # Whoever draws reads the weather at the frame's moment, and what was told last on its way to the next: never the model's newest step, the newest answer, or a time of his own (AsShown.cs).
+    $round = [ordered]@{
+        "HereWind"                    = "^(WeatherMap|WeatherState)\."
+        "\bNewestHere\b|\b_newHere\b" = "^(SkyNew|WeatherState)\."
+        "Conditions\.Take\(\s*[^)\s]" = "^(Conditions|CloudCells|WeatherMap)\."          # (the cells are made ahead of the clock, and the model keeps its own)
+        "Conditions\.Stands\("        = "^(Conditions|WeatherMap)\."
+    }
+    $scanned = @(Get-ChildItem (Join-Path $PSScriptRoot "..") -Filter *.cs -File | Where-Object { $_.Name -notmatch "Check|Test|^AsShown|^NoAir" })
+    $found = @(foreach ($what in $round.Keys) {
+        $scanned | Where-Object { $_.Name -notmatch $round[$what] } | Select-String -Pattern $what | Where-Object { $_.Line -notmatch "^\s*//" } | ForEach-Object { "$($_.Filename):$($_.LineNumber) $($_.Line.Trim())" }
+    })
+    $lines += if ($found.Count -or $scanned.Count -lt 50) { @("  FAULT  read round the door (AsShown.cs), in $($scanned.Count) sources:") + $found } else { "  ok     none of $($scanned.Count) sources reads the weather round the door" }
+    $lines[-(1 + $found.Count)..-1] | ForEach-Object { Write-Output $_ }
+}
 $faults = @($lines | Where-Object { $_ -match "^\s*FAULT" }).Count
 if ($faults -gt 0 -or $lines.Count -eq 0) { Write-Output "FALLS CHECK FAILED: $faults"; exit 1 }
 Write-Output "FALLS CHECK PASSED"

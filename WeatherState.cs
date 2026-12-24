@@ -275,10 +275,10 @@ namespace WeatherSurfaces
         // The edge of a storm's cold air going over, as a wind of its own along the ground, m/s: it comes and goes over three seconds.
         private static Vector3 _coldAir;
 
-        // Ten times a second, after the cells have been asked about this place: the size of the drops and the cold air.
-        private static void FollowNewWeather()
+        // Ten times a second, after the cells have been asked about this place: the size of the drops and the cold air. (`jumped`: the camera has been put somewhere else. There nothing comes little by little.)
+        private static void FollowNewWeather(bool jumped = false)
         {
-            Sky.HereNew here = Sky.NewHere;
+            Sky.HereNew here = Sky.NewestHere;
             if (here == null)
             {
                 _coldAir = Vector3.Zero;
@@ -286,10 +286,10 @@ namespace WeatherSurfaces
             }
 
             if (here.Drops > 0f)
-                DropKind += (here.Drops - DropKind) * 0.05f;
+                ToldKind.Tell(jumped || !ToldKind.Known ? here.Drops : ToldKind.Last + (here.Drops - ToldKind.Last) * 0.05f);
             // (Eight metres a second under a storm of the stock planet's, and by the root of how high they get elsewhere: it has fallen that far. It lies along the ground, a few hundred metres deep.)
             float depth = Resolved.Now.Planet.AirDepth, over = MathHelper.Clamp(1.5f - _overGround / (570f * depth), 0f, 1f);
-            _coldAir += (here.OutflowWay * (here.Outflow * over * 8f * (float)Math.Sqrt(depth)) - _coldAir) * 0.033f;
+            _coldAir += (here.OutflowWay * (here.Outflow * over * 8f * (float)Math.Sqrt(depth)) - _coldAir) * (jumped ? 1f : 0.033f);
         }
 
         /// <summary>How a material goes past anything standing still: wind plus its fall, world axes, m/s. (<see cref="GroundFlow"/> is this for the material in use.)</summary>
@@ -626,7 +626,68 @@ namespace WeatherSurfaces
         /// it has been set by hand. (Intensity itself is the setting, or what the model has put in its place: it is only shown
         /// and set.)
         /// </summary>
-        public static float StrengthHere => Planets.AirHere ? Intensity : 0f;
+        public static float StrengthHere => Planets.AirHere ? _rainDriving && AsShown.Runs && ToldStrength.Known ? ToldStrength.Now : Intensity : 0f;
+
+        // ---- as it is shown ----
+        // What UpdateFromGame finds out ten times a second. The drawing gets it from the fields of the same names, which ShowFrame sets anew for every frame, on the way from one answer to the next: AsShown.
+        private static readonly Told ToldWay = new Told(true), ToldSteady = new Told(), ToldGain = new Told(), ToldLand = new Told(), ToldFall = new Told(),
+            ToldOvercast = new Told(), ToldRain = new Told(), ToldStrength = new Told(), ToldKind = new Told(), ToldDrops = new Told();
+
+        /// <summary>The render thread, at the beginning of a frame (AsShown.Frame): the wind, the rain and the light of the sky here as they are at the moment it shows.</summary>
+        internal static void ShowFrame()
+        {
+            if (ToldWay.Known)
+            {
+                WindDirection = ToldWay.NowWay;
+                WindSpeedSteady = ToldSteady.Now;
+                WindGain = ToldGain.Now;
+                _windLand = ToldLand.Now;
+                FallSpeedNow = ToldFall.Now;
+                // (The wind just here is the steady wind made gusty: faster as a gust passes, slacker in the lull after it (see Gusts). Everything near the camera goes by the gusty one.)
+                WindSpeedNow = Gusts.Speed(WindSpeedLocal, Gusts.Here);
+                GroundFlow = WindDirection * WindSpeedNow - Up * FallSpeedNow;
+            }
+
+            if (ToldRain.Known)
+                RainHere = ToldRain.Now;
+            if (ToldKind.Known)
+                DropKind = ToldKind.Now;
+            if (ToldDrops.Known)
+                RainDropAmountNow = ToldDrops.Now;
+            if (ToldOvercast.Known)
+            {
+                Overcast = ToldOvercast.Now;
+                AmbientDim = 1f - 0.85f * MathHelper.Clamp(CloudOvercast, 0f, 1f) * Overcast;
+            }
+        }
+
+        // The game's thread: what blows here has been found out.
+        internal static void TellWind(Vector3 way, float steady, float land, float gain, float falls)
+        {
+            ToldWay.Tell(way);
+            ToldSteady.Tell(steady);
+            ToldLand.Tell(land);
+            ToldGain.Tell(gain);
+            ToldFall.Tell(falls);
+        }
+
+        /// <summary>And how hard it rains, how hard the storm acts, and how overcast it is.</summary>
+        internal static void TellRain(float rain, float strength, float overcast)
+        {
+            ToldRain.Tell(rain);
+            ToldStrength.Tell(strength);
+            ToldOvercast.Tell(overcast);
+        }
+
+        /// <summary>For the checks: nothing has been told.</summary>
+        internal static void ForgetTold()
+        {
+            foreach (Told one in new[] { ToldWay, ToldSteady, ToldGain, ToldLand, ToldFall, ToldOvercast, ToldRain, ToldStrength, ToldKind, ToldDrops })
+                one.Forget();
+        }
+
+        private static Vector3D _updateAt;
+        private static long _updateOn;
 
         /// <summary>How hard the storm is acting here: its strength, less where the air is thin, nothing in vacuum.</summary>
         public static float StormHere => StrengthHere * AirPressure;
@@ -651,9 +712,10 @@ namespace WeatherSurfaces
 
                 // (With the new weather: the cloud that is overhead and the rain that falls here, as they are drawn. In the first
                 // seconds of every start, and while the cloud stands stopped, the cells have nothing to say: then the conditions here.)
-                Sky.HereNew here = Sky.NewHere;
+                Sky.HereNew here = Sky.NewestHere;
+                float rain = AsShown.Runs && ToldRain.Known ? ToldRain.Last : RainHere;
                 float cover = here != null ? here.Cover : WeatherMap.HereLow;
-                float overhead = Math.Max(MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f), MathHelper.Clamp((here != null ? RainHere : WeatherMap.HereRain) * 3f, 0f, 1f));
+                float overhead = Math.Max(MathHelper.Clamp((cover - 0.3f) / 0.5f, 0f, 1f), MathHelper.Clamp((here != null ? rain : WeatherMap.HereRain) * 3f, 0f, 1f));
                 return overhead * MathHelper.Clamp(WeatherAir * 4f, 0f, 1f);
             }
         }
@@ -741,7 +803,7 @@ namespace WeatherSurfaces
 
         // The drop amount the weather here calls for. Thin air holds fewer drops; vacuum none. The amount is what falls, so
         // drops go one by one and shrink as they go, instead of all fading together.
-        internal static float DropAmountWanted => (RainDropAmountAuto ? AutoDropAmount(StrengthHere) : RainDropAmount) * WeatherAir;
+        internal static float DropAmountWanted => (RainDropAmountAuto ? AutoDropAmount(Planets.AirHere ? Intensity : 0f) : RainDropAmount) * WeatherAir;
 
         // Called ten times a second. The automatic amount follows the intensity over a few
         // seconds instead of jumping with it.
@@ -749,7 +811,7 @@ namespace WeatherSurfaces
         {
             if (!RainDropAmountAuto)
             {
-                RainDropAmountNow = DropAmountWanted;
+                ToldDrops.Tell(DropAmountWanted);
                 _dropAmountStarted = false;
                 return;
             }
@@ -757,12 +819,12 @@ namespace WeatherSurfaces
             float target = DropAmountWanted;
             if (!_dropAmountStarted)
             {
-                RainDropAmountNow = target;
+                ToldDrops.Tell(target);
                 _dropAmountStarted = true;
                 return;
             }
 
-            RainDropAmountNow += MathHelper.Clamp(target - RainDropAmountNow, -0.25f, 0.25f);
+            ToldDrops.Tell(ToldDrops.Last + MathHelper.Clamp(target - ToldDrops.Last, -0.25f, 0.25f));
         }
 
         // How hard it rains here when the drawn rain cannot be asked: none. Rain comes out of a cloud, and there is none yet.
@@ -777,16 +839,28 @@ namespace WeatherSurfaces
             PerfTrace.Leg(ref step, "weather: audio");
             WeatherSurfaces.Lightning.Update(ShelterFeed.CameraNow);
             PerfTrace.Leg(ref step, "weather: lightning");
-            if (++_tick % 6 != 0)
-                return;
-
-            UpdateDropAmount();
-
             var camera = MySector.MainCamera;
-            if (camera == null || MySession.Static == null)
+            bool there = camera != null && MySession.Static != null;
+            Vector3D position = there ? camera.Position : Vector3D.Zero;
+            // (Put to another place, by a jump drive, a spectator's camera or a tour: asked there at once, and not when the turn comes.)
+            long on = Planets.Now.Sky?.Key ?? 0L;
+            bool jumped = there && (Sky.Jumped(_updateAt, position) || on != _updateOn);
+            if (there)
+            {
+                _updateAt = position;
+                _updateOn = on;
+            }
+            if (jumped)
+                _tick = 0;
+            else if (++_tick % 6 != 0)
                 return;
 
-            Vector3D position = camera.Position;
+            if (!there)
+            {
+                UpdateDropAmount();
+                return;
+            }
+
             Vector3 gravity = MyGravityProviderSystem.CalculateNaturalGravityInPoint(position);
             if (gravity.LengthSquared() > 1e-6f)
                 Up = -Vector3.Normalize(gravity);
@@ -797,8 +871,7 @@ namespace WeatherSurfaces
             PerfTrace.Leg(ref step, "weather: drops, gravity and air");
             Sky.NoteNewHere(position);
             PerfTrace.Leg(ref step, "weather: cloud pair including wait");
-            FollowNewWeather();
-            FallSpeedNow = FallOf(Materials.Now);
+            FollowNewWeather(jumped);
 
             UpdateFrame();
 
@@ -820,10 +893,9 @@ namespace WeatherSurfaces
                 Type = Materials.Now.At(WeatherMap.HereWarmth).Number;
 
             bool raining = driving && IntensityAuto;
-            if (!driving)
-                RainHere = 0f;
-            else if (!raining)
-                RainHere = Sky.RainAt(position, out float seen) ? seen : RainUnknown;
+            float rainHere = 0f;
+            if (driving && !raining)
+                rainHere = Sky.RainAt(position, out float seen) ? seen : RainUnknown;
             if (raining)
             {
                 if (!_rainDriving)
@@ -833,13 +905,13 @@ namespace WeatherSurfaces
                 // the way down), so a sheet of rain seen coming is felt when it arrives. Only if
                 // that cannot be had, the model's rain for the whole cell.
                 float falling = Sky.RainAt(position, out float drawn) ? drawn : RainUnknown;
-                RainHere = falling;
+                rainHere = falling;
                 // (And snow the wind is throwing about at ground level, where you are standing in it: it lands on you and on
                 // what is round you as falling snow does, in bursts as each gust comes through. On top of what is falling.)
                 float lands = Materials.Now.BlownLands;
                 if (lands > 0f)
                     falling = MathHelper.Clamp(falling + lands * Sky.DriftHere, 0f, 1f);
-                Intensity += (falling - Intensity) * 0.12f;     // ten times a second: eases over a second or so
+                Intensity += (falling - Intensity) * (jumped ? 1f : 0.12f);     // ten times a second: eases over a second or so
                 if (Intensity < 0.002f && falling <= 0f)
                     Intensity = 0f;
             }
@@ -853,19 +925,24 @@ namespace WeatherSurfaces
             _driving = driving;
 
             // Thick cloud overhead takes the light of the sky down with it, for everything near the camera.
-            Overcast += (OverheadHere - Overcast) * 0.05f;
-            AmbientDim = 1f - 0.85f * MathHelper.Clamp(CloudOvercast, 0f, 1f) * Overcast;
-            OvercastStatus = "Overhead: the model has " + (Sky.NewHere != null ? Sky.NewHere.Cover : WeatherMap.HereValid ? WeatherMap.HereCloud : 0f).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+            float overcast = ToldOvercast.Known ? ToldOvercast.Last : Overcast;
+            TellRain(rainHere, Intensity, overcast + (OverheadHere - overcast) * (jumped ? 1f : 0.05f));
+            if (jumped)
+                _dropAmountStarted = false;
+            UpdateDropAmount();
+            OvercastStatus = "Overhead: the model has " + (Sky.NewestHere != null ? Sky.NewestHere.Cover : WeatherMap.HereValid ? WeatherMap.HereCloud : 0f).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                 + " cloud here, counted as " + (Overcast * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture)
                 + "% overcast; the light of the sky is at " + (AmbientDim * 100f).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%.";
 
-            HeightOverGround(position);
+            HeightOverGround(position, out float gain);
             PerfTrace.Leg(ref step, "weather: overcast and ground");
             float angle = WindAngle;
             float speed = WindSpeed, onLand = speed;
             if (driving)
             {
-                Vector3 wind = WeatherMap.HereWind;
+                // (At the moment that is shown. WeatherMap.HereWind is of the model's newest step, which is some way ahead, and is there for as long as nothing is shown yet.)
+                if (!Sky.WindOver(position, OverGround, out Vector3 wind))
+                    wind = WeatherMap.HereWind;
                 wind -= Up * Vector3.Dot(wind, Up);
                 float length = wind.Length();
                 if (WindDirectionAuto && length > 0.05f)
@@ -903,15 +980,11 @@ namespace WeatherSurfaces
             }
 
             speed = Blows(speed);
-
-            // The wind just here is the steady wind made gusty: faster as a gust passes, slacker
-            // in the lull after it (see Gusts). Everything near the camera goes by the gusty one.
             WindAngleNow = angle;
-            WindSpeedSteady = Math.Max(0f, speed);
-            _windLand = Math.Max(0f, Blows(onLand));
-            WindSpeedNow = Gusts.Speed(WindSpeedLocal, Gusts.Here);
-            WindDirection = DirectionFromAngle(angle);
-            GroundFlow = WindDirection * WindSpeedNow - Up * FallSpeedNow;
+            TellWind(DirectionFromAngle(angle), Math.Max(0f, speed), Math.Max(0f, Blows(onLand)), gain, FallOf(Materials.Now));
+            // (While nothing is being drawn nobody else sets them out.)
+            if (!AsShown.Runs)
+                ShowFrame();
             DustAir.Update(position, OverGround, 6f / 60f);     // (every sixth update of the game)
             PerfTrace.Leg(ref step, "weather: gusts and dust");
         }
@@ -947,9 +1020,9 @@ namespace WeatherSurfaces
         public static float WindHighGround = 3000f;
 
         // How high the camera is over the ground under it, metres.
-        private static float HeightOverGround(Vector3D position)
+        private static float HeightOverGround(Vector3D position, out float gain)
         {
-            float gain = 0f;
+            gain = 0f;
             try
             {
                 // (On the body this update's record has the camera standing on; out of all gravity, on the sky planet;
@@ -970,7 +1043,6 @@ namespace WeatherSurfaces
             {
             }
 
-            WindGain = gain;
             return _overGround;
         }
 

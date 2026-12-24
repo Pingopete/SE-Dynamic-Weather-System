@@ -889,21 +889,28 @@ single duration in milliseconds for a named timing.
 - **shadow** gives the mask width and height, volume use, sharp shadow
   request, eye altitude in metres and whether flat far clouds are off.
 - **map_policy**, when present, records the saved flat cloud scale, whether
-  the distance fade is disabled, whether the nearest map skipped its scheduled
-  rebuild, and the age of its weather in seconds. The optional fifth value
-  `split_half` is 1 for preparation, 2 for publication and 0 otherwise.
-  The nearest map is drawn again on its own turn once its weather is older
-  than 0.175 s (`CloudMaps.FineAge`; on turn zero already when it would be so
-  by turn two), when its square moves (a thirty-second of its half width) or
-  when its inputs change. Until then it keeps, at any frame rate and speed.
-  On turns seven, three and five the first half of the nearest domes is drawn
-  into a 30 MiB scratch texture a frame ahead, when a frame is no more than
-  0.1 s of the weather. The next turn finishes the other half or falls back
-  to a whole refresh if inputs changed.
-  Map age counts from preparation. Only publication sets bit zero of
-  `level_mask` for a split. Count both frames when comparing GPU cost.
-  Use `tools/dome-compare.ps1 -Before <old> -After <new> -SplitAcrossFrames`
-  to compare the two scissored halves against a whole draw on WARP.
+  the distance fade is disabled, whether the nearest map was left as it is in
+  this frame, and how many seconds of the weather lie between now and the
+  moment it was drawn for. The optional fifth value `split_half` is 2 when it
+  was brought over, 1 when pieces of it were drawn and 0 otherwise.
+  Since 23 December 2026 one map at a time is drawn again, in pieces over
+  several frames and off to the side, and brought over whole
+  (`CloudMapWork.cs`, `CloudMaps.Jobs.cs`). The nearest is begun again when it
+  has got 0.175 s old on the weather's clock (`MapWork.FineAge`), each wider
+  one at twice the age of the one inside it. Only the frame that brings a map
+  over sets its bit in `level_mask`; the frames before it carry the work.
+- **weather_shown** has the weather as this frame shows it at the camera
+  (`AsShown.cs`): how far the moment it shows is behind the one at which the
+  frame was begun, in milliseconds (never over 40, and under nothing where it
+  is ahead of it), the steady wind and its heading, how strong the gusts are,
+  the edge of a storm's cold air and the rain. All of it is to change by
+  little from frame to frame.
+- **map_pieces** has the pieces left of the map in work, what this frame's
+  domes should have cost by the plan and what it was allowed, whether the
+  weather's clock stands, and how wide the rims of the nearest map's domes
+  are: the wide one, drawn coarsely, and the narrow one. With the clock
+  standing no domes are drawn at all: never compare such a recording's cloud
+  maps with one in which the weather runs.
 - **rays** reports lines, samples and lines at the sample limit for near and far.
   The first ray batch contains both. Edge noise and sky fill run inside the
   rays. Compare marked intervals at the same view to estimate their cost.

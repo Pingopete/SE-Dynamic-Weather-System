@@ -157,6 +157,10 @@ namespace WeatherSurfaces
         public readonly float[] Frost;
         public bool FrostKnown;
 
+        /// <summary>The wind at the ground over each cell, m/s towards the east and towards the north: the ground has turned it as well as held it back. Beside Condition and told of in the same way (ConditionsView.WindAt).</summary>
+        public readonly float[] GroundE, GroundN;
+        public bool GroundKnown;
+
         /// <summary>The lowest cloud base and the highest top of anything, over the whole planet (metres over the low ground). Worked out by Publish.</summary>
         public float Floor, Ceiling, MaxSheet;
 
@@ -177,6 +181,8 @@ namespace WeatherSurfaces
         {
             Cells = cells;
             Frost = cells != null ? new float[Count] : null;
+            GroundE = cells != null ? new float[Count] : null;
+            GroundN = cells != null ? new float[Count] : null;
         }
 
         /// <summary>What a planet with no weather has.</summary>
@@ -289,7 +295,7 @@ namespace WeatherSurfaces
             Standing now;
             lock (Gate)
             {
-                if (!Stand(Stopwatch.GetTimestamp(), out now))
+                if (!StandShown(out now))
                     return Condition.None;
                 now.Old._holds++;
                 now.New._holds++;
@@ -315,7 +321,7 @@ namespace WeatherSurfaces
             Standing now;
             lock (Gate)
             {
-                if (!Stand(Stopwatch.GetTimestamp(), out now))
+                if (!StandShown(out now))
                     return false;
                 now.Old._holds++;
                 now.New._holds++;
@@ -339,7 +345,12 @@ namespace WeatherSurfaces
 
         private float FrostOn(ref Spot at)
         {
-            float Row(int y, float a0, float a1, float a2, in Spot spot) => Frost[y + spot.X0] * a0 + Frost[y + spot.X1] * a1 + Frost[y + spot.X2] * a2;
+            return Beside(Frost, at);
+        }
+
+        internal static float Beside(float[] field, in Spot at)
+        {
+            float Row(int y, float a0, float a1, float a2, in Spot spot) => field[y + spot.X0] * a0 + field[y + spot.X1] * a1 + field[y + spot.X2] * a2;
             return Row(at.Y0, at.A0, at.A1, at.A2, at) * at.B0 + Row(at.Y1, at.A0, at.A1, at.A2, at) * at.B1 + Row(at.Y2, at.A0, at.A1, at.A2, at) * at.B2;
         }
 
@@ -360,23 +371,26 @@ namespace WeatherSurfaces
             return sum;
         }
 
-        /// <summary>The weather as it stands at this moment, to be read at as many places as are wanted. Give it back when done (using).</summary>
+        /// <summary>The weather at the moment that the frame shows (AsShown), to be read at as many places as are wanted. Give it back when done (using).</summary>
         public static ConditionsView Take()
         {
-            return Take(Stopwatch.GetTimestamp());
+            lock (Gate)
+                return StandShown(out Standing now) ? View(now) : new ConditionsView(None, None, 0f, 0.0, 0.0);
+        }
+
+        // (Holding Gate.)
+        private static ConditionsView View(in Standing now)
+        {
+            now.Old._holds++;
+            now.New._holds++;
+            return new ConditionsView(now.Old, now.New, now.Share, now.Clock, now.Rate);
         }
 
         // (For the checks, which keep their own time.)
         internal static ConditionsView Take(long ticks)
         {
             lock (Gate)
-            {
-                if (!Stand(ticks, out Standing now))
-                    return new ConditionsView(None, None, 0f, 0.0, 0.0);
-                now.Old._holds++;
-                now.New._holds++;
-                return new ConditionsView(now.Old, now.New, now.Share, now.Clock, now.Rate);
-            }
+                return Stand(ticks, out Standing now) ? View(now) : new ConditionsView(None, None, 0f, 0.0, 0.0);
         }
 
         // ---- the steps, and how one goes over into the next ---------------------------------------------------------
@@ -433,12 +447,13 @@ namespace WeatherSurfaces
             }
         }
 
-        private static double Shown(long ticks, out double rate)
+        // (`before`: also for a moment a little before the last thing that was told, as a frame's may be. The clock ran on evenly there.)
+        private static double Shown(long ticks, out double rate, bool before = false)
         {
             rate = 0.0;
             if (_pace >= 0.0)
             {
-                double at = _from + _pace * Math.Max((ticks - _began) / (double)Stopwatch.Frequency, 0.0);
+                double at = _from + _pace * Math.Max((ticks - _began) / (double)Stopwatch.Frequency, before ? -0.1 : 0.0);
                 if (at >= _to)
                     return _to;
                 rate = _pace;
@@ -482,13 +497,44 @@ namespace WeatherSurfaces
             }
         }
 
+        // The clock of the frame that is shown last: every reader in a frame gets this one, also if the model gives out a step or is told another pace meanwhile.
+        private static double _frameClock, _frameRate;
+        private static long _frameMoment, _frameKey, _frameEra = -1L;
+        private static ulong _frameSeed;
+
+        // (Holding Gate.) Where things stand at the moment that the frame shows.
+        private static bool StandShown(out Standing now)
+        {
+            long moment = AsShown.Moment;
+            if (_clockHeld || Line.Count == 0 || !AsShown.Runs)
+                return Stand(moment, out now);
+
+            Conditions last = Line[Line.Count - 1];
+            bool same = _frameEra == _eras && _frameKey == last.Key && _frameSeed == last.Seed;
+            if (!same || moment != _frameMoment)
+            {
+                double clock = Shown(moment, out double rate, true);
+                // (It never goes back: where it would by a little, because it is told to run slower, it waits. By much, it is another time.)
+                if (same && clock < _frameClock && _frameClock - clock <= 0.1 * Math.Max(rate, _frameRate) + 0.1)
+                    clock = Math.Min(_frameClock, last.Clock);
+                _frameClock = clock;
+                _frameRate = rate;
+                _frameMoment = moment;
+                _frameKey = last.Key;
+                _frameSeed = last.Seed;
+                _frameEra = _eras;
+            }
+
+            return StandAt(Math.Min(_frameClock, last.Clock), _frameRate, out now);
+        }
+
         // Render-time advection only needs the displayed time. Avoid allocating
         // and holding a ConditionsView for each frame.
-        internal static bool TryClock(long ticks, out long key, out double clock)
+        internal static bool TryClock(out long key, out double clock)
         {
             lock (Gate)
             {
-                if (Stand(ticks, out Standing now) && now.Old.Weather)
+                if (StandShown(out Standing now) && now.Old.Weather)
                 {
                     key = now.Old.Key;
                     clock = now.Clock;
@@ -503,17 +549,18 @@ namespace WeatherSurfaces
         // Where things stand at a moment. (Holding Gate.) False if there is no weather.
         private static bool Stand(long ticks, out Standing now)
         {
+            double clock = Shown(ticks, out double rate);
+            return StandAt(_clockHeld ? _heldClock : clock, _clockHeld ? _heldRate : rate, out now);
+        }
+
+        private static bool StandAt(double clock, double rate, out Standing now)
+        {
             now = new Standing();
             if (Line.Count == 0)
                 return false;
 
-            now.Clock = Shown(ticks, out now.Rate);
-            if (_clockHeld)
-            {
-                now.Clock = _heldClock;
-                now.Rate = _heldRate;
-            }
-
+            now.Clock = clock;
+            now.Rate = rate;
             int n = 0;
             while (n < Line.Count - 2 && Line[n + 1].Clock <= now.Clock)
                 n++;
@@ -574,7 +621,7 @@ namespace WeatherSurfaces
             blank._era = era;
             blank._holds = 0;
             blank._packedGood = false;
-            blank.FrostKnown = false;
+            blank.FrostKnown = blank.GroundKnown = false;
             blank.Number = 0L;
             return blank;
         }
@@ -661,6 +708,9 @@ namespace WeatherSurfaces
 
                 // A step the clock is already past is needed no longer. (If steps come so fast that there are too many still
                 // to come, one of those is left out: never one of the two the clock stands between, which would show.)
+                // (Nor while the frame that is shown is still before it.)
+                if (AsShown.Runs && _frameEra == _eras && _frameKey == made.Key && _frameSeed == made.Seed)
+                    shown = Math.Min(shown, _frameClock);
                 while (Line.Count > 2 && Line[1].Clock <= shown)
                 {
                     LetGo(Line[0]);
@@ -1197,6 +1247,34 @@ namespace WeatherSurfaces
         public Condition At(Vector3 way)
         {
             return Weather ? Conditions.Mixed(Old, New, Share, way) : Condition.None;
+        }
+
+        /// <summary>
+        /// The wind over a place, a way in the world, m/s, before the ground holds it back (Sky.SurfaceShare does that): at the cloud the
+        /// weather's own, at the ground as the ground turns it, between them by `up`, 0 at the ground to 1 at the cloud. `whole`: by how much the ground's
+        /// is to be raised to be of the same measure.
+        /// </summary>
+        public Vector3 WindAt(Vector3 way, float up, float whole)
+        {
+            if (!Weather)
+                return Vector3.Zero;
+            Condition air = At(way);
+            float east = air.WindE, north = air.WindN;
+            if (Old.GroundKnown && New.GroundKnown)
+            {
+                Conditions.Spot at = Conditions.Find(way);
+                float e = Conditions.Beside(Old.GroundE, at), n = Conditions.Beside(Old.GroundN, at);
+                if (Share > 0f && !ReferenceEquals(Old, New))
+                {
+                    e += (Conditions.Beside(New.GroundE, at) - e) * Share;
+                    n += (Conditions.Beside(New.GroundN, at) - n) * Share;
+                }
+                e *= whole;
+                n *= whole;
+                east = e + (east - e) * up;
+                north = n + (north - n) * up;
+            }
+            return Conditions.Along(Vector3.Normalize(way), east, north);
         }
 
         public void Dispose()

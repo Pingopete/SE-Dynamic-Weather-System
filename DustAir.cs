@@ -23,8 +23,9 @@ namespace WeatherSurfaces
         private const float Least = 0.002f;
 
         /// <summary>How much dust there is in the air where the camera is, 0 to 1, as drawn (the setting on it), less the higher the camera is over the ground. Any thread.</summary>
-        public static float Here => _here;
-        private static volatile float _here;
+        public static float Here => Shown.Now;
+        private static float _here;
+        private static readonly Told Shown = new Told();
 
         /// <summary>The most dust in the air anywhere on the planet, 0 to 1, as the weather has it now (before the setting). Any thread.</summary>
         public static float Most => _most;
@@ -67,6 +68,7 @@ namespace WeatherSurfaces
             if (float.IsNaN(now))
                 now = 0f;
             _here += (now - _here) * Math.Min(1f, Math.Max(seconds, 0f) * 2f);
+            Shown.Tell(_here);
         }
 
         /// <summary>How high the haze stands on this planet, metres: the stock planet's, by the depth of its weather and the setting.</summary>

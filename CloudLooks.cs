@@ -311,8 +311,8 @@ namespace WeatherSurfaces
         /// <summary>How far an underside can hang down from the bare one at the most, metres. (PutBounded works it out.)</summary>
         internal static float Hangs { get; private set; }
 
-        // The undersides as they are set; gives `most`, made as large as their own noise needs.
-        private static float WorkUnders(bool on, float big, float root, float sheet, float most)
+        // The undersides as they are set; gives `most`, made as large as their own noise needs, and `stands` with it for the looks that stand by themselves.
+        private static float WorkUnders(bool on, float big, float root, float sheet, float most, ref float stands)
         {
             _share = Vector4.Zero;
             float hangs = 0f, needs = most;
@@ -350,6 +350,8 @@ namespace WeatherSurfaces
                     }
                     hangs = Math.Max(hangs, k == 4 ? 0.12f * down : down);
                     needs = Math.Max(needs, Math.Max(up, down));
+                    if (k > 0)
+                        stands = Math.Max(stands, Math.Max(up, down));
                     Unders[k] = own;
                 }
                 // (And with that at 0 none at all: a level underside.)
@@ -377,11 +379,14 @@ namespace WeatherSurfaces
             return PutBounded(into, at, depth, float.MaxValue);
         }
 
+        /// <summary>The same for the looks of what stands by itself, heaps and towers: their edges are looked for all round every dome. The even sheet's own can be set far wider, and are held to a third of its thickness (CloudAt).</summary>
+        internal static float Stands { get; private set; }
+
         internal static float PutBounded(Vector4[] into, int at, float depth, float sheet)
         {
             bool on = On;
             Work(on);
-            float big = depth / CellRule.StockDepth, root = (float)Math.Sqrt(big), fine = Math.Min(root, 1f), most = 0f;
+            float big = depth / CellRule.StockDepth, root = (float)Math.Sqrt(big), fine = Math.Min(root, 1f), most = 0f, stands = 0f;
             for (int k = 0; k < BodyLooks; k++)
             {
                 float[] v = Now[k];
@@ -400,10 +405,14 @@ namespace WeatherSurfaces
                         reach = Math.Min(reach, SheetReach(big, sheet));
                     most = Math.Max(most, reach);
                     Reaches[k] = reach;
+                    if (k > 0)
+                        stands = Math.Max(stands, reach);
                 }
             }
 
-            return WorkUnders(on, big, root, sheet, most);
+            most = WorkUnders(on, big, root, sheet, most, ref stands);
+            Stands = stands;
+            return most;
         }
     }
 }

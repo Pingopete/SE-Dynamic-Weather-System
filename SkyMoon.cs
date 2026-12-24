@@ -124,7 +124,7 @@ namespace WeatherSurfaces
             long at = System.Diagnostics.Stopwatch.GetTimestamp();
             var way = new Vector3(data.Sun.X, data.Sun.Y, data.Sun.Z);
             var planet = new Vector3(data.Planet.X, data.Planet.Y, data.Planet.Z);
-            double clock = Conditions.TryClock(at, out _, out double told) ? told : 0.0;
+            double clock = Conditions.TryClock(out _, out double told) ? told : 0.0;
             Vector3 went = _moonCloudPlanet - planet;
             bool kept = _moonCloudKept && hills == _moonCloudHills && TestMoonCloudWhole < 0.5f
                 && (at - _moonCloudAt) / (double)System.Diagnostics.Stopwatch.Frequency < MoonCloudOld
