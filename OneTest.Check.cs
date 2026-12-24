@@ -385,6 +385,40 @@ namespace WeatherSurfaces
                 }
             Tell("+ ended in the middle " + where + " times, in " + ends.Count + " ways: everything back on and a report each time");
 
+            // The file breaks off, in two ways: it cannot be written (one of its name lies there already), and it is as large as it may be. The test ends by itself, what there is gets written, and a new one can begin.
+            foreach (bool full in new[] { false, true })
+            {
+                Next(folder);
+                play = new Trying(device);
+                Command(null);
+                if (full) PerfTrace.Session.TestLimit = 1;
+                else File.WriteAllText(Path.Combine(folder, _run.Stem + ".tsv.gz"), "in the way");
+                play.To(1, 1.0);
+                for (int n = 0; n < 3000 && Running; n++) { play.Frame(); Thread.Sleep(1); }
+                string how = full ? "the data file reached its limit" : "the data file broke off";
+                Must(!Running, "it goes on after: " + how);
+                if (Running) End("check", false);
+                play.Frame();
+                var waits = Stopwatch.StartNew();
+                while (_writing && waits.Elapsed.TotalSeconds < 5) Thread.Sleep(5);
+                Must(!_writing, how + ": the next test is told for ever that this one is still being written");
+                _writing = false;
+                chat = play.Written();
+                string not = Not(), file = NewestOf(".txt");
+                Must(not == null, how + ": " + not);
+                Must(chat != null && chat.StartsWith("Test ended early (" + how, StringComparison.Ordinal) && file != null && File.ReadAllText(file).Contains("The test was not finished: " + how), how + ": it is not said: " + chat);
+                Tell("+ " + how + ". Chat: " + chat);
+                PerfTrace.Session.TestLimit = 0;
+                Next(folder);
+                play = new Trying(device);
+                begins = Command(null);
+                Must(begins.StartsWith("The test has begun", StringComparison.Ordinal), how + ", and then no new one can begin: " + begins);
+                play.To(0, 1.0);
+                if (Running) End("check", false);
+                play.Frame();
+                play.Written();
+            }
+
             // Ended by another thread while the drawing thread is in the middle of saying what a frame goes without, many times over: nothing may stay off.
             const int Rounds = 30;
             for (int round = 0; round < Rounds; round++)

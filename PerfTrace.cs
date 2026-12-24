@@ -186,16 +186,36 @@ namespace WeatherSurfaces
             private bool _begun, _resting;
             private volatile bool _dry = true;
             private string _end;
+            private volatile string _broke;
             private Action<Writes> _last;
             internal int Dropped;
             private const string Columns = "elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf";
             private const long Limit = 512L * 1024 * 1024;
+
+            /// <summary>For the check: a smaller one. 0: none.</summary>
+            internal static long TestLimit;
 
             internal Session(string path, bool packed)
             {
                 Path = path;
                 Name = System.IO.Path.GetFileName(path);
                 _packed = packed;
+            }
+
+            /// <summary>Why nothing more can be written, or null. The test that this is of ends by it (OneTest.Why), and the writer waits for that: what the test says at its end belongs in the report too.</summary>
+            internal string Broke => _broke;
+
+            // The writer's thread. Gives why the test ended. (What is handed over meanwhile is lost.)
+            private string Over(string why)
+            {
+                lock (_gate)
+                {
+                    _broke = why;
+                    Dropped += _count;
+                    _count = 0;
+                    while (_end == null) Monitor.Wait(_gate);
+                    return _end;
+                }
             }
 
             /// <summary>Everything handed over so far is written, and the writer sleeps until it is woken.</summary>
@@ -230,7 +250,7 @@ namespace WeatherSurfaces
                 Interlocked.Increment(ref _rows);
                 lock (_gate)
                 {
-                    if (_end != null) return;
+                    if (_end != null || _broke != null) return;
                     if (_count == _pending.Length) { Dropped++; return; }
                     row.Tick = Perf.Tick();
                     row.Thread = Thread.CurrentThread.ManagedThreadId;
@@ -276,6 +296,34 @@ namespace WeatherSurfaces
             private void Write()
             {
                 string end = null, wrong = null;
+                TextWriter to = TextWriter.Null;
+                bool headed = false, lasted = false;
+                Writes own = (kind, name, a, b, c, d, e, f, frame) =>
+                {
+                    var row = new Entry { Tick = Perf.Tick(), Frame = frame > 0 ? frame : Frame, Kind = kind, Name = Plain(name), A = a, B = b, C = c, D = d, E = e, F = f };
+                    try { Line(to, in row); }
+                    catch (IOException ex) when (lasted && wrong == null)
+                    {
+                        // (It broke off among the last rows: the report still gets them all.)
+                        wrong = ex.Message;
+                        to = TextWriter.Null;
+                        Line(to, in row);
+                    }
+                };
+                void First()
+                {
+                    headed = true;
+                    own("start", Plugin.BuildStamp ?? "offline", Plugin.LoadGeneration);
+                    Head?.Invoke(own);
+                }
+
+                void Last()
+                {
+                    lasted = true;
+                    _last?.Invoke(own);
+                    own("end", end, Dropped);
+                }
+
                 try
                 {
                     Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path) ?? ".");
@@ -283,12 +331,10 @@ namespace WeatherSurfaces
                     using (Stream into = _packed ? new GZipStream(output, CompressionLevel.Fastest) : (Stream)output)
                     using (var w = new StreamWriter(into, new UTF8Encoding(false), 32768))
                     {
-                        Writes own = (kind, name, a, b, c, d, e, f, frame) =>
-                            Line(w, new Entry { Tick = Perf.Tick(), Frame = frame > 0 ? frame : Frame, Kind = kind, Name = Plain(name), A = a, B = b, C = c, D = d, E = e, F = f });
+                        to = w;
                         w.Write(Columns);
                         w.Write('\n');
-                        own("start", Plugin.BuildStamp ?? "offline", Plugin.LoadGeneration);
-                        Head?.Invoke(own);
+                        First();
                         long lastMemory = 0;
                         while (true)
                         {
@@ -317,14 +363,15 @@ namespace WeatherSurfaces
                             }
                             if (n > 0) w.Flush();
                             if (rests && n == 0) _dry = true;
-                            if (end == null && output.Position < Limit) continue;
-                            if (end == null)
+                            if (end == null && output.Position < (TestLimit > 0 ? TestLimit : Limit)) continue;
+                            if (end == null && Done != null)
+                                end = Over("the data file reached its limit of " + (Limit >> 20) + " MB");
+                            else if (end == null)
                             {
                                 end = "size limit";
                                 lock (_gate) { _end = end; Dropped += _count; }
                             }
-                            _last?.Invoke(own);
-                            own("end", end, Dropped);
+                            Last();
                             break;
                         }
                     }
@@ -332,6 +379,18 @@ namespace WeatherSurfaces
                 catch (Exception ex)
                 {
                     wrong = ex.Message;
+                }
+                if (wrong != null && Done != null)
+                {
+                    end = Over("the data file broke off");
+                    // (Nothing goes into the file any more, but the report is made of what the reader is told.)
+                    to = TextWriter.Null;
+                    try
+                    {
+                        if (!headed) First();
+                        if (!lasted) Last();
+                    }
+                    catch (Exception) { }
                 }
                 string result = wrong != null ? "Recording failed: " + wrong : "Saved " + Name + " (" + end + ", dropped " + Dropped + ").";
                 // (A plain recording whose file broke lets go by itself. The test sees to its own end.)

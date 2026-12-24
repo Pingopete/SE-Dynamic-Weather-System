@@ -358,6 +358,7 @@ namespace WeatherSurfaces
         private static string Why(Run run, bool inWorld)
         {
             if (!inWorld) return "you left the world";
+            if (run.Session.Broke is string broke) return broke;
             Hands hands = run.Hands;
             if (hands.Dead) return "you died";
             // (The chat it was asked for in, or our own menu, may still be closing.)
