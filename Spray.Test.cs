@@ -20,6 +20,8 @@ namespace WeatherSurfaces
         public static float TestSpray = 0f;             // over 0: Sky.Picture is of this country, from the place of this number (SprayViews, from 1)
         public static string TestSprayWhat = "", TestSpraySaid = "", TestSprayOut = "";
         public static float TestSprayUp = 0f;           // a camera so much higher than the place says, metres
+        public static float TestSprayDown = 0f, TestSprayTurned = 0f;       // and one that looks so much further down, and is turned so much further round, degrees
+        public static float TestSprayGrass = 1f;        // the grass so many times as high (1: a foot at the most)
         private static bool SprayOn => TestSpray > 0.5f;
 
         private struct SprayView
@@ -314,7 +316,7 @@ namespace WeatherSurfaces
                     if (grows > 0f)
                     {
                         // (Grass: a blade stands a little before the ground, at another place in every pixel.)
-                        float blade = SprayNoise(x * 23f, z * 23f, 3f), tuft = SprayNoise(x * 2.1f, z * 2.1f, 9f), high = 0.28f * MathHelper.Clamp(grows * 3f, 0f, 1f) * (0.4f + 0.6f * tuft) * blade;
+                        float blade = SprayNoise(x * 23f, z * 23f, 3f), tuft = SprayNoise(x * 2.1f, z * 2.1f, 9f), high = 0.28f * TestSprayGrass * MathHelper.Clamp(grows * 3f, 0f, 1f) * (0.4f + 0.6f * tuft) * blade;
                         if (blade > 0.34f || grows > 0.12f)
                         {
                             hit.Kind = SprayKind.Grass;
@@ -365,8 +367,8 @@ namespace WeatherSurfaces
         {
             SprayView view = SprayFrom;
             Vector3 east = Vector3.Normalize(Vector3.Cross(up, north));     // (to the left of who looks north: the made-up planet's own way round)
-            Vector3 level = north * (float)Math.Cos(MathHelper.ToRadians(view.Turned)) + east * (float)Math.Sin(MathHelper.ToRadians(view.Turned));
-            return level * (float)Math.Cos(MathHelper.ToRadians(view.Down)) - up * (float)Math.Sin(MathHelper.ToRadians(view.Down));
+            Vector3 level = north * (float)Math.Cos(MathHelper.ToRadians(view.Turned + TestSprayTurned)) + east * (float)Math.Sin(MathHelper.ToRadians(view.Turned + TestSprayTurned));
+            return level * (float)Math.Cos(MathHelper.ToRadians(view.Down + TestSprayDown)) - up * (float)Math.Sin(MathHelper.ToRadians(view.Down + TestSprayDown));
         }
 
         private sealed class SprayPicture : IDisposable
@@ -472,7 +474,7 @@ namespace WeatherSurfaces
         // ---- what keeps the rain off it ------------------------------------------------------------------------------------------------
 
         private static FallShadow.Blocks _sprayBlocks;
-        private static readonly FallShadow.Ground[] SprayMaps = new FallShadow.Ground[2];
+        private static readonly FallShadow.Ground[] SprayMaps = new FallShadow.Ground[4];      // (as the rain falls, and straight down; the fine one and the coarse one of each)
         private static uint[] _sprayPaths;
         private static int[] _sprayFull;
         private static int _sprayDirections = 1;        // 0: the rain is followed through the blocks along each line; 1: by the maps of it that the game has for its grids
@@ -506,22 +508,25 @@ namespace WeatherSurfaces
                 _sprayPaths = paths.Ready;
             }
 
-            for (int m = 0; m < 2; m++)
-                if (SprayMaps[m] == null || SprayMaps[m].Lean.X != lean || SprayMaps[m].East != _sprayEast || Math.Abs(SprayMaps[m].FirstX - SprayCorner(m, true)) > 20 || Math.Abs(SprayMaps[m].FirstY - SprayCorner(m, false)) > 20)
+            for (int m = 0; m < 4; m++)
+            {
+                float leans = m < 2 ? lean : 0f;
+                if (SprayMaps[m] == null || SprayMaps[m].Lean.X != leans || SprayMaps[m].East != _sprayEast || Math.Abs(SprayMaps[m].FirstX - SprayCorner(m, true)) > 20 || Math.Abs(SprayMaps[m].FirstY - SprayCorner(m, false)) > 20)
                 {
                     // (As RainTops makes them, from half a metre under the ground: a metre to a place, and four.)
-                    float place = m == 0 ? 1f : 4f;
+                    float place = (m & 1) == 0 ? 1f : 4f;
                     int x0 = SprayCorner(m, true), y0 = SprayCorner(m, false);
                     var high = new float[RainTops.Side * RainTops.Side];
                     Parallel.For(0, high.Length, n =>
                     {
                         float e = (n % RainTops.Side + x0 + 0.5f) * place, z = (n / RainTops.Side + y0 + 0.5f) * place, h = 0f;
                         for (int k = 0; k < 8; k++)
-                            h = SprayGround(e - lean * h, z);
+                            h = SprayGround(e - leans * h, z);
                         high[n] = h - 0.5f * place;
                     });
-                    SprayMaps[m] = new FallShadow.Ground { High = high, Place = place, At = SprayAt, East = _sprayEast, North = _sprayNorth, Up = _sprayUp, Lean = new Vector2(lean, 0f), FirstX = x0, FirstY = y0 };
+                    SprayMaps[m] = new FallShadow.Ground { High = high, Place = place, At = SprayAt, East = _sprayEast, North = _sprayNorth, Up = _sprayUp, Lean = new Vector2(leans, 0f), FirstX = x0, FirstY = y0 };
                 }
+            }
 
             Vector3D camera = SprayAt + (Vector3D)SprayWorld(_sprayEyeNow);
             var state = new FallShadow.State { Camera = camera, CameraThen = camera };
@@ -539,6 +544,8 @@ namespace WeatherSurfaces
             state.Grids[0] = new FallShadow.Grid { Id = 7, WorldInv = into, Size = 2.5, Dims = SprayDims, Occupied = _sprayFull, Paths = _sprayPaths };
             state.Grounds[0] = SprayMaps[0];
             state.Grounds[1] = SprayMaps[1];
+            state.Grounds[FallShadow.Straight * 2] = SprayMaps[2];
+            state.Grounds[FallShadow.Straight * 2 + 1] = SprayMaps[3];
             if (_spraySails)
             {
                 // (The deck aloft: a grid of its own under way, all of it solid, as one cell high. It shares the picture of the cells with the base, and lies after it.)
@@ -559,7 +566,7 @@ namespace WeatherSurfaces
 
         private static int SprayCorner(int m, bool east)
         {
-            float place = m == 0 ? 1f : 4f;
+            float place = (m & 1) == 0 ? 1f : 4f;
             return (int)Math.Round((east ? _sprayEyeNow.X : _sprayEyeNow.Z) / place / 8f) * 8 - RainTops.Side / 2;
         }
 
