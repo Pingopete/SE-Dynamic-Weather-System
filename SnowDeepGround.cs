@@ -58,6 +58,7 @@ namespace WeatherSurfaces
                 return;
             bool whole = SnowBed.Whole;
             SnowBed.Update(device, context, frame.Camera, frame.Middle);
+            UnderEye(device, context, frame);
             View = SnowBed.High;
             MarkView = SnowBed.Mark;
             if (whole)
@@ -98,12 +99,13 @@ namespace WeatherSurfaces
         }
 
         /// <summary>For `/ws snow test` (game thread): lines of its own.</summary>
-        internal static void Test(StringBuilder into) => into.Append(SnowBed.Tell());
+        internal static void Test(StringBuilder into) => into.Append(SnowBed.Tell()).AppendLine(EyeTell());
 
         /// <summary>All of it on the card is let go of. May be called when there is nothing.</summary>
         internal static void Release()
         {
             SnowBed.Rest();
+            EyeRest();
             View = MarkView = null;
             _laid = 0;
             _own = 0;

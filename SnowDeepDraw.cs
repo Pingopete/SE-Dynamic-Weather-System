@@ -139,7 +139,7 @@ namespace WeatherSurfaces
         internal static void Shaders(List<string[]> into)
         {
             string text = ShaderText.Get("Snow3dSheet.hlsl");
-            foreach (string[] one in new[] { new[] { "CSSnowTop", "cs_5_0" }, new[] { "VSSheet", "vs_5_0" }, new[] { "PSSheet", "ps_5_0" }, new[] { "VSFull", "vs_5_0" }, new[] { "PSShade", "ps_5_0" }, new[] { "PSLay", "ps_5_0" }, new[] { "PSThrough", "ps_5_0" } })
+            foreach (string[] one in new[] { new[] { "CSSnowTop", "cs_5_0" }, new[] { "VSSheet", "vs_5_0" }, new[] { "PSSheet", "ps_5_0" }, new[] { "PSNear", "ps_5_0" }, new[] { "VSFull", "vs_5_0" }, new[] { "PSShade", "ps_5_0" }, new[] { "PSLay", "ps_5_0" }, new[] { "PSThrough", "ps_5_0" } })
                 into.Add(new[] { text, one[0], one[1] });
         }
 
@@ -340,7 +340,7 @@ namespace WeatherSurfaces
             card.Set(_heights);
 
             var eye = new Vector2(frame.Eye.X, frame.Eye.Y);
-            float over = Math.Max(SnowDeepLies.EyeHigh, 0.3f);
+            float over = Math.Max(SnowDeepGround.EyeOver, 0.3f);
             int wanted = (int)Level(over);
             // What somebody has changed first, the finest first; what is left over waits for the next frame.
             Pending.AddRange(Touched);
@@ -523,13 +523,14 @@ namespace WeatherSurfaces
         private static void Patches(DeviceContext context, SnowFrame frame)
         {
             Vector3 eye = frame.Eye;
-            float over = Math.Max(SnowDeepLies.EyeHigh, 0.3f), end = Math.Min(EndTo * frame.Far, EndMost), ground = eye.Z - SnowDeepLies.EyeHigh, deep = 4f + 3f * SnowDeepLies.Most;
+            float over = Math.Max(SnowDeepGround.EyeOver, 0.3f), end = Math.Min(EndTo * frame.Far, EndMost), ground = eye.Z - SnowDeepGround.EyeOver, deep = 4f + 3f * SnowDeepLies.Most;
             VRageMath.Matrix v = frame.View;
             Vector3 right = frame.WayIn(new Vector3(v.M11, v.M21, v.M31)), above = frame.WayIn(new Vector3(v.M12, v.M22, v.M32)), ahead = -frame.WayIn(new Vector3(v.M13, v.M23, v.M33));
             float tx = 1f / Math.Abs(frame.Projection.M11), ty = 1f / Math.Abs(frame.Projection.M22);
             Vector3 s0 = ahead * tx + right, s1 = ahead * tx - right, s2 = ahead * ty + above, s3 = ahead * ty - above;
             const float quad = Finest * Cells / (Quads * 16);
-            int count = 0;
+            int count = 0, plain = 0;
+            Look(frame);
 
             bool Out(in Vector3 side, float x, float y, float size, float lowest, float highest)
                 => ((side.X > 0f ? x + size : x) - eye.X) * side.X + ((side.Y > 0f ? y + size : y) - eye.Y) * side.Y + ((side.Z > 0f ? highest : lowest) - eye.Z) * side.Z < 0f;
@@ -538,7 +539,7 @@ namespace WeatherSurfaces
             {
                 float size = quad * Quads * (1 << level), px = x * size, py = y * size;
                 float dx = Math.Max(Math.Max(px - eye.X, eye.X - px - size), 0f), dy = Math.Max(Math.Max(py - eye.Y, eye.Y - py - size), 0f), far = (float)Math.Sqrt(dx * dx + dy * dy + over * over);
-                if (far > end || count >= MostPatches)
+                if (far > end || count + plain >= MostPatches)
                     return;
                 // (How the ground lies is not known here: no steeper than snow holds on, on the whole; but from the edge of a cliff one looks down on what lies far under it.)
                 float across = (float)Math.Sqrt(dx * dx + dy * dy) + 1.5f * size, lowest = ground - 3f * across - deep, highest = ground + 1.5f * across + deep;
@@ -551,7 +552,11 @@ namespace WeatherSurfaces
                     return;
                 }
 
-                Given[count++] = new Vector4(px, py, quad * (1 << level), level);
+                var one = new Vector4(px, py, quad * (1 << level), level);
+                if (level < 4 && Pressed(px, py, size))
+                    Given[count++] = one;
+                else
+                    Plain[plain++] = one;
             }
 
             float top = quad * Quads * (1 << (Slices - 1));
@@ -564,7 +569,10 @@ namespace WeatherSurfaces
                             Visit(Slices - 1, cx + x, cy + y);
             if (count > 0)
                 context.UpdateSubresource(Given, _patchBuffer, 0, 0, 0, new ResourceRegion(0, 0, 0, count * 16, 1, 1));
-            _count = count;
+            if (plain > 0)
+                context.UpdateSubresource(Plain, _patchBuffer, 0, 0, 0, new ResourceRegion(MostPatches * 16, 0, 0, (MostPatches + plain) * 16, 1, 1));
+            _near = count;
+            _count = count + plain;
         }
 
         // ---- into the game's pictures ------------------------------------------------------------------------------
@@ -572,7 +580,7 @@ namespace WeatherSurfaces
         /// <summary>The sheet into the game's three pictures of surfaces and its depth. Drawing thread, immediate context, whose state must be left as it was (a list of its own, played with the state restored: as Sky.Shadow does).</summary>
         internal static void Sheet(Device device, DeviceContext context, SnowFrame frame, RenderTargetView[] into, DepthStencilView depth)
         {
-            int many = _count;
+            int many = _count, near = _near;
             Laying from = _drawn;
             if (many == 0 || from == null || _own == null || into.Length < 3 || _crust == null && TestCrust == null)
                 return;
@@ -592,12 +600,24 @@ namespace WeatherSurfaces
                 c.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                 c.InputAssembler.SetIndexBuffer(_indices, Format.R16_UInt, 0);
                 Bind(c.VertexShader, from);
-                c.VertexShader.SetShaderResource(7, _patchesView);
                 c.VertexShader.Set(_sheetVertex);
                 Bind(c.PixelShader, from);
                 c.PixelShader.SetShaderResource(12, TestCrust ?? _crust);
-                c.PixelShader.Set(_sheetPixel);
-                c.DrawIndexedInstanced(Quads * Quads * 6, many, 0, 0, 0);
+                // (Where something has pressed or carved it, and all the rest: each its own half of the list.)
+                if (near > 0)
+                {
+                    c.VertexShader.SetShaderResource(7, _nearView);
+                    c.PixelShader.Set(_nearPixel);
+                    c.DrawIndexedInstanced(Quads * Quads * 6, near, 0, 0, 0);
+                }
+
+                if (many > near)
+                {
+                    c.VertexShader.SetShaderResource(7, _patchesView);
+                    c.PixelShader.Set(_sheetPixel);
+                    c.DrawIndexedInstanced(Quads * Quads * 6, many - near, 0, 0, 0);
+                }
+
                 c.ClearState();
                 using (CommandList commands = c.FinishCommandList(false))
                     context.ExecuteCommandList(commands, true);
@@ -769,14 +789,17 @@ namespace WeatherSurfaces
             using (ShaderBin.Built one = ShaderBin.Compile(text, "VSFull", "vs_5_0")) _full = new VertexShader(device, one.Bytecode);
             PixelShader Pixel(string name) { using (ShaderBin.Built one = ShaderBin.Compile(text, name, "ps_5_0")) return new PixelShader(device, one.Bytecode); }
             _sheetPixel = Pixel("PSSheet");
+            _nearPixel = Pixel("PSNear");
             _shadePixel = Pixel("PSShade");
             _layPixel = Pixel("PSLay");
             _throughPixel = Pixel("PSThrough");
             _own = new DeviceContext(device);
             _lights = new DeviceContext(device);
             _part = GpuMemory.Made(new Buffer(device, new BufferDescription(32, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)), "SnowDeep.part");
-            _patchBuffer = GpuMemory.Made(new Buffer(device, new BufferDescription(MostPatches * 16, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16)), "SnowDeep.patches");
-            _patchesView = new ShaderResourceView(device, _patchBuffer);
+            _patchBuffer = GpuMemory.Made(new Buffer(device, new BufferDescription(2 * MostPatches * 16, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16)), "SnowDeep.patches");
+            ShaderResourceView Half(int from) => new ShaderResourceView(device, _patchBuffer, new ShaderResourceViewDescription { Format = Format.Unknown, Dimension = ShaderResourceViewDimension.Buffer, Buffer = new ShaderResourceViewDescription.BufferResource { FirstElement = from, ElementCount = MostPatches } });
+            _nearView = Half(0);
+            _patchesView = Half(MostPatches);
             var index = new ushort[Quads * Quads * 6];
             int at = 0;
             for (int y = 0; y < Quads; y++)
@@ -927,6 +950,7 @@ namespace WeatherSurfaces
             Utilities.Dispose(ref _tops);
             Utilities.Dispose(ref _crust);
             Utilities.Dispose(ref _patchesView);
+            Utilities.Dispose(ref _nearView);
             Utilities.Dispose(ref _patchBuffer);
             Utilities.Dispose(ref _part);
             Utilities.Dispose(ref _indices);
@@ -934,6 +958,7 @@ namespace WeatherSurfaces
             Utilities.Dispose(ref _sheetVertex);
             Utilities.Dispose(ref _full);
             Utilities.Dispose(ref _sheetPixel);
+            Utilities.Dispose(ref _nearPixel);
             Utilities.Dispose(ref _shadePixel);
             Utilities.Dispose(ref _layPixel);
             Utilities.Dispose(ref _throughPixel);

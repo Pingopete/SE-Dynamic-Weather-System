@@ -6,6 +6,8 @@
 #   -What change     the frame of measure laid anew under a camera that stands still: how much the picture changes.
 # Views: eye, prints, rims, wall, ship, crate, end, far. Skies: morning, noon, low-sun-ahead, low-sun-behind, evening, dusk, overcast, moonlight, lamp and the others of OverlayCheck.Snow.cs.
 # $env:WS_DEEP_WIND (0 to 1), WS_DEEP_WAY (degrees, where to), WS_DEEP_THROUGH (light through snow), WS_DEEP_FAR (the distance dial), WS_DEEP_FADE (how far the sheet has come up).
+# The walls of prints: views print15, print30, print60 (from so far, in decimetres). $env:WS_DEEP_EYE (metres the eye is taken to be too high), WS_DEEP_NEAR (1: no pixel put on the heights, 2: all near by),
+# WS_DEEP_GAMECORNERS=1 (corners darkened by the depth alone, about as the game does it over the sheet).
 # -Hardware only through docs-research/tools/night/card.ps1.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

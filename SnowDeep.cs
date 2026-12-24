@@ -452,7 +452,7 @@ namespace WeatherSurfaces
                 Clip = turned * frame.Projection,
                 Eye = new Vector4(frame.Eye, frame.Seconds),
                 Right = new Vector4(right, 1f / Math.Abs(frame.Projection.M11)), Above = new Vector4(above, 1f / Math.Abs(frame.Projection.M22)), Ahead = new Vector4(-back, 1f),
-                East = new Vector4(frame.East, SnowDeepLies.EyeHigh), North = new Vector4(frame.North, 0f), Up = new Vector4(frame.Up, 0f),
+                East = new Vector4(frame.East, SnowDeepGround.EyeOver), North = new Vector4(frame.North, 0f), Up = new Vector4(frame.Up, 0f),
                 Screen = new Vector4(frame.Wide, frame.Tall, 1f / Math.Max(frame.Wide, 1), 1f / Math.Max(frame.Tall, 1)),
                 Have = new Vector4(SnowDeepGround.Ready ? 1f : 0f, SnowDeepLies.View != null ? 1f : 0f, SnowDeepPrints.DriftView != null ? 1f : 0f, SnowDeepPrints.ListOf(frame) ? 1f : 0f),
                 Dials = new Vector4(frame.Prints, frame.Drifts, frame.Light, frame.Far),

@@ -3,6 +3,7 @@
 //               wrap round, so only the strips that come into sight, and what somebody has touched (SnowDeep.Touched), have to be worked out.
 //   VSSheet     the sheet: patches of a grid, finer near by, each size melting into the next before it ends (after Strugar's CDLOD), so that there are no steps and no gaps.
 //   PSSheet     its surface, straight into the game's three pictures of surfaces.
+//   PSNear      the same where something has pressed or carved it near by: each pixel is moved along its line of sight on to the heights themselves, and says how far off that is.
 //   PSShade     its own shadow, and how much snow the light has to come through: for one pixel in four, into a picture of half the size.
 //   PSLay       that shadow, spread to every pixel by its depth, multiplied into the picture of where the sun (or the moon) reaches.
 //   PSThrough   the light through the snow, spread likewise, added to what is lit.
@@ -116,7 +117,7 @@ float Far(float2 p) { float2 d = p - s_eye.xy; return sqrt(dot(d, d) + max(s_eas
 
 // ---- drawn ------------------------------------------------------------------------------------
 struct Drawn { float4 at : SV_Position; float3 p : PLACE; };
-struct Cut { Drawn it; float cut : SV_ClipDistance0; };
+struct Cut { Drawn it; float cut : SV_ClipDistance0; float fits : FITS; };      // (fits: 1 where the sheet stands as high as the heights say, 0 where it was put elsewhere)
 float Top(float2 p, float level) { return SnowTopIn(p, level); }
 
 Cut VSSheet(uint id : SV_VertexID, uint which : SV_InstanceID)
@@ -130,6 +131,7 @@ Cut VSSheet(uint id : SV_VertexID, uint which : SV_InstanceID)
     float high = lerp(Top(p, finer), Top(p, finer + 1.0), level - finer), far = Far(p), ends = EndAt(far), sure = 0.0, ground = 0.0;
     [branch] if (ends > 0.0) ground = SnowGroundHigh(p, sure);
     high = lerp(high, ground, ends * sure) - 0.06 * smoothstep(0.7, 1.0, ends);
+    float fits = saturate(1.0 - 8.0 * ends);
     // (An eye that lies in the snow has a hollow about it, or it would look at the sheet from beneath: down to the ground at the most. One in a cave under the snow is not in it, nor one before a slope.)
     float off = length(p - s_eye.xy), hollow = s_eye.z - 0.12 + 0.4 * off;
     [branch] if (off < 4.0 && high > hollow)
@@ -137,11 +139,13 @@ Cut VSSheet(uint id : SV_VertexID, uint which : SV_InstanceID)
         float under, there, bed = SnowGroundHigh(s_eye.xy, under), here = SnowGroundHigh(p, there);
         float lies = min(under, there) * step(bed - 0.1, s_eye.z) * smoothstep(0.35, 0.2, s_eye.z - Top(s_eye.xy, finer)) * smoothstep(4.0, 2.5, off);
         high = lerp(high, max(min(high, hollow), min(high, here - 0.03)), lies);
+        fits *= saturate(1.0 - 20.0 * lies);
     }
     Cut o;
     o.it.p = float3(p, high);
     o.it.at = mul(float4(o.it.p - s_eye.xyz, 1.0), s_clip);
     o.cut = high < s_eye.z - 2000.0 ? -1.0 : 1.0;
+    o.fits = fits;
     return o;
 }
 
@@ -164,10 +168,10 @@ float3 SnowWay(float2 p, float far, float2 dx, float2 dy)
 }
 
 struct Kept { float4 a : SV_Target0, b : SV_Target1, c : SV_Target2; };
-Kept PSSheet(Drawn i)
+Kept Surface(Drawn i, float4 along)
 {
     float far = Far(i.p.xy);
-    float3 n = SnowWay(i.p.xy, far, ddx(i.p.xy), ddy(i.p.xy));
+    float3 n = SnowWay(i.p.xy, far, along.xy, along.zw);
     // (Where it ends the painted snow goes on, which lies as the ground does.)
     float ends = EndAt(far);
     [branch] if (ends > 0.0)
@@ -211,6 +215,55 @@ Kept PSSheet(Drawn i)
     o.a = float4(s_look.rgb, 0.0);
     o.b = float4(v.xy / sqrt(v.z * 8.0 + 8.0) + 0.5, ao, 1.0);
     o.c = float4(0.0, s_look.a, 0.0, 15.0 / 255.0);
+    return o;
+}
+
+Kept PSSheet(Drawn i) { return Surface(i, float4(ddx(i.p.xy), ddy(i.p.xy))); }
+
+// Where a line of sight really meets the snow, begun from where it met the sheet. The sheet is flat pieces, 1 cm wide near by and more farther off: a steep wall in it goes in teeth as wide as they are, which no light on it
+// can hide, since the game darkens corners by how far off each pixel is. The heights are finer and even. A few steps along the line, held between a place over the snow and one under it.
+float HighAt(float2 p, float whole, float next)
+{
+    float high = Top(p, whole);
+    [branch] if (next > 0.0) high = lerp(high, Top(p, whole + 1.0), next);
+    return high;
+}
+bool Settle(inout float3 p, float weight)
+{
+    float level = LevelAt(Far(p.xy)), whole = floor(level), next = level - whole;
+    weight *= saturate(4.0 - level);
+    float over = p.z - HighAt(p.xy, whole, next), off = length(p - s_eye.xyz);
+    // (Nothing to be seen of so little; and a metre is no fold in a flat piece but the edge of what is known.)
+    [branch] if (weight <= 0.0 || abs(over) < 0.0003 + 0.0004 * off || abs(over) > 1.0) return false;
+    float3 way = (p - s_eye.xyz) / off;
+    float most = 0.025 * exp2(ceil(level)), a = 0.0, overA = over, b = 0.0, overB = 0.0, best = 0.0, least = abs(over);
+    float s = sign(over) * clamp(abs(over) / max(-way.z, 0.25), 0.1 * most, most);
+    bool held = false;
+    [unroll] for (int n = 0; n < 4; n++)
+    {
+        float3 q = p + way * s;
+        float now = q.z - HighAt(q.xy, whole, next);
+        if (abs(now) < least) { least = abs(now); best = s; }
+        if (now * over < 0.0) { b = s; overB = now; held = true; } else { a = s; overA = now; }
+        s = held ? a + (b - a) * clamp(overA / (overA - overB), 0.1, 0.9) : clamp(2.2 * s, -most, most);
+    }
+    p += way * (best * weight);
+    return true;
+}
+struct KeptAt { float4 a : SV_Target0, b : SV_Target1, c : SV_Target2; float depth : SV_Depth; };
+KeptAt PSNear(Cut i)
+{
+    float4 along = float4(ddx(i.it.p.xy), ddy(i.it.p.xy));
+    Drawn it = i.it;
+    KeptAt o;
+    o.depth = it.at.z;
+    [branch] if (Settle(it.p, i.fits))
+    {
+        float4 at = mul(float4(it.p - s_eye.xyz, 1.0), s_clip);
+        o.depth = at.z / at.w;
+    }
+    Kept k = Surface(it, along);
+    o.a = k.a; o.b = k.b; o.c = k.c;
     return o;
 }
 
