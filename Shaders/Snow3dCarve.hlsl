@@ -329,14 +329,16 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
     if (sum < 0.00005) return;
     float2 p = ((float2)cell + 0.5) * t, had = Map(cell, k), lies = Lies(p);
     if (lies.x < 0.004) return;
+    // (Not where it has been carved, but for the first cell under the wall, as in CSMap.)
+    float2 b0 = Map(cell + int2(1, 0), k), b1 = Map(cell - int2(1, 0), k), b2 = Map(cell + int2(0, 1), k), b3 = Map(cell - int2(0, 1), k);
+    bool4 open = float4(b0.x, b1.x, b2.x, b3.x) > lies.x;
+    if (had.x <= lies.x && !any(open)) return;
     // (Half of the way round is free, so a good half of what went lies there again; the rest is pressed together, in powder more of it. Crumbly: here more and there less.)
-    float free_ = had.x > lies.x ? 1.0 : 0.0, crumbs = 1.0 + 0.4 * SnowLumps(p / 0.6 + 9.0) + 0.15 * SnowLumps(p / 0.19 + 3.0);
-    float y = had.y + sum * lerp(1.2, 0.85, lies.y) * free_ * crumbs, highest = 0.15 + 0.9 * lies.x;
+    float crumbs = 1.0 + 0.4 * SnowLumps(p / 0.6 + 9.0) + 0.15 * SnowLumps(p / 0.19 + 3.0);
+    float y = had.y + sum * lerp(1.2, 0.85, lies.y) * crumbs, highest = 0.15 + 0.9 * lies.x;
     if (y > 0.6 * highest) y = lerp(had.y, y, saturate((highest - had.y) / (0.4 * highest)));
     // (It slides down where it stands steep, and evens out as long as something works in it.)
-    float2 b0 = Map(cell + int2(1, 0), k), b1 = Map(cell - int2(1, 0), k), b2 = Map(cell + int2(0, 1), k), b3 = Map(cell - int2(0, 1), k);
-    float4 by = float4(b0.x < lies.x ? y : b0.y, b1.x < lies.x ? y : b1.y, b2.x < lies.x ? y : b2.y, b3.x < lies.x ? y : b3.y);
-    y += 0.35 * (0.25 * dot(by, 1.0) - y);
+    y += 0.35 * (0.25 * dot(open ? float4(b0.y, b1.y, b2.y, b3.y) : y, 1.0) - y);
     Write(cell, k, float2(had.x, max(y, 0.0)));
 }
 
