@@ -209,9 +209,14 @@ namespace WeatherSurfaces
         // The camera has gone on: what leaves is kept, what comes in is laid from what was kept, or from the coarser slice, or is cleared if something else was in its place.
         private static void Follow(DeviceContext context, SnowFrame frame)
         {
-            bool went = false;
+            bool went = false, wide_ = _keptWait;
             for (int k = 0; k < Slices; k++)
-                went |= WindowAt(frame, k) != Window[k];
+                if (WindowAt(frame, k) != Window[k])
+                {
+                    went = true;
+                    wide_ |= k > 0;
+                }
+
             if (!went && !_keptWait)
                 return;
             ToClear.Clear();
@@ -257,7 +262,9 @@ namespace WeatherSurfaces
             if (ToClear.Count > 0)
                 RunTiles(context, frame, _clear, ToClear);
             // (Those that are kept, whole, before the finer ones are taken from the coarser. Where one is laid the coarser slice has nothing to say: it is the same, only wider.)
-            LayKept(context, frame);
+            // (The finest slice has none of its own: when only that has gone on there is nothing to look for.)
+            if (wide_)
+                LayKept(context, frame);
             for (int k = 2; k >= 0; k--)
             {
                 List<Vector4I> tiles = ToFiner[k];

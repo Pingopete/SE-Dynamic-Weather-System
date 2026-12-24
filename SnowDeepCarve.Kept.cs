@@ -25,7 +25,7 @@ namespace WeatherSurfaces
             public int Laid;
         }
 
-        private sealed class KeptTile
+        private struct KeptTile
         {
             public ushort[] Cells;          // x: ten bits to 3 m, all of them set: nothing there; y: six bits, its square root to 1 m
             public Axes By;
@@ -46,7 +46,8 @@ namespace WeatherSurfaces
             public readonly Tile[] Of = new Tile[ShotTiles];
         }
 
-        private static readonly List<KeptTile> KeptAll = new List<KeptTile>();     // the oldest first
+        private static KeptTile[] KeptAll = new KeptTile[256];     // the oldest first (in one piece: all are gone through whenever the camera has gone on)
+        private static int _keptMany;
         private static readonly Stack<ushort[]> Loose = new Stack<ushort[]>();
         private static readonly Shot[] Taken = { new Shot(), new Shot(), new Shot(), new Shot(), new Shot(), new Shot() };
         private static Axes _axes;
@@ -55,9 +56,16 @@ namespace WeatherSurfaces
         private static double _quietNext;
         private static Buffer _keptCells, _keptTiles;
         private static ShaderResourceView _keptCellsFrom, _keptTilesFrom;
-        internal static int KeptMany => KeptAll.Count;
+        internal static int KeptMany => _keptMany;
         internal static int LaidAgain => _laidAgain;
-        private static string KeptStatus => KeptAll.Count.ToString(CultureInfo.InvariantCulture) + " kept (" + (KeptAll.Count / 512.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB)" + (_lost > 0 ? ", " + _lost.ToString(CultureInfo.InvariantCulture) + " lost" : "");
+        private static string KeptStatus => _keptMany.ToString(CultureInfo.InvariantCulture) + " kept (" + (_keptMany / 512.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB)" + (_lost > 0 ? ", " + _lost.ToString(CultureInfo.InvariantCulture) + " lost" : "");
+
+        private static void Add(in KeptTile one)
+        {
+            if (_keptMany == KeptAll.Length)
+                Array.Resize(ref KeptAll, 2 * _keptMany);
+            KeptAll[_keptMany++] = one;
+        }
 
         private static Axes AxesOf(SnowFrame frame)
         {
@@ -144,7 +152,7 @@ namespace WeatherSurfaces
                 bool here = _by != null && shot.By.Laid == _by.Laid;
                 Replaced.Clear();
                 Vector2I low = new Vector2I(int.MaxValue), high = new Vector2I(int.MinValue);
-                int first = KeptAll.Count;
+                int first = _keptMany;
                 for (int n = 0; n < shot.Many; n++)
                 {
                     Tile one = shot.Of[n];
@@ -155,10 +163,9 @@ namespace WeatherSurfaces
                         uint* row = (uint*)(box.DataPointer + (n / 8 * TileCells + y) * box.RowPitch) + n % 8 * TileCells;
                         for (int x = 0; x < TileCells; x++)
                         {
-                            float left = Half(row[x] & 0xFFFF), heap = Half(row[x] >> 16);
-                            int a = left > 3f ? 1023 : MathHelper.Clamp((int)(left * (1022f / 3f) + 0.5f), 0, 1022), b = MathHelper.Clamp((int)(Math.Sqrt(Math.Max(heap, 0f)) * 63.0 + 0.5), 0, 63);
-                            some |= a != 1023 || b != 0;
-                            cells[y * TileCells + x] = (ushort)(a | b << 10);
+                            int packed = PackedLeft[row[x] & 0xFFFF] | PackedHeap[row[x] >> 16];
+                            some |= packed != 1023;
+                            cells[y * TileCells + x] = (ushort)packed;
                         }
                     }
 
@@ -186,16 +193,16 @@ namespace WeatherSurfaces
                     for (int k = 1; k < Slices; k++)
                         if (InWindow(k, TileOf(k, kept.Middle)))
                             kept.In |= 1 << k;
-                    KeptAll.Add(kept);
+                    Add(kept);
                 }
 
                 context.UnmapSubresource(shot.Back, 0);
                 shot.Many = 0;
                 // What was kept of the same places before is out of date. (One cut by other axes lies over several: those beside it have to be kept by the new ones as well then.)
                 int to = 0;
-                for (int n = 0; n < KeptAll.Count; n++)
+                for (int n = 0; n < _keptMany; n++)
                 {
-                    KeptTile one = KeptAll[n];
+                    ref KeptTile one = ref KeptAll[n];
                     Vector2I at = n < first && one.Middle.X >= low.X * TileWide && one.Middle.X <= (high.X + 1) * TileWide ? TileOf(1, one.Middle) : low - 1;
                     if (n < first && Replaced.Contains(Name(at)))
                     {
@@ -211,18 +218,42 @@ namespace WeatherSurfaces
                         continue;
                     }
 
-                    KeptAll[to++] = one;
+                    if (to != n)
+                        KeptAll[to] = one;
+                    to++;
                 }
 
-                KeptAll.RemoveRange(to, KeptAll.Count - to);
-                int over = KeptAll.Count - KeptMost;
+                Array.Clear(KeptAll, to, _keptMany - to);
+                _keptMany = to;
+                int over = _keptMany - KeptMost;
                 if (over > 0)
                 {
                     for (int n = 0; n < over; n++)
                         Loose.Push(KeptAll[n].Cells);
-                    KeptAll.RemoveRange(0, over);
+                    Array.Copy(KeptAll, over, KeptAll, 0, KeptMost);
+                    Array.Clear(KeptAll, KeptMost, over);
+                    _keptMany = KeptMost;
                 }
             }
+        }
+
+        // (Every half there is, as it is kept: a table, or packing a picture would take half a millisecond.)
+        private static ushort[] PackedLeft, PackedHeap;
+        private static void MakePacked()
+        {
+            if (PackedHeap != null)
+                return;
+            var left = new ushort[65536];
+            var heap = new ushort[65536];
+            for (int v = 0; v < 65536; v++)
+            {
+                float is_ = Half((uint)v);
+                left[v] = (ushort)(is_ > 3f ? 1023 : MathHelper.Clamp((int)(is_ * (1022f / 3f) + 0.5f), 0, 1022));
+                heap[v] = (ushort)(MathHelper.Clamp((int)(Math.Sqrt(is_) * 63.0 + 0.5), 0, 63) << 10);
+            }
+
+            PackedLeft = left;
+            PackedHeap = heap;
         }
 
         // (A half; what is less than nothing or no number counts as nothing.)
@@ -239,8 +270,9 @@ namespace WeatherSurfaces
 
         private static void KeptAnew(SnowFrame frame, bool none)
         {
-            foreach (KeptTile one in KeptAll)
+            for (int n = 0; n < _keptMany; n++)
             {
+                ref KeptTile one = ref KeptAll[n];
                 one.Middle = frame.In(Out(one.By, new Vector3((one.At.X + 0.5f) * TileWide, (one.At.Y + 0.5f) * TileWide, one.High)));
                 if (none)
                     one.In = 0;
@@ -263,9 +295,9 @@ namespace WeatherSurfaces
             KeptNear.Clear();
             int many = 0, work = 0;
             float reach = Cell(3) * TileCells * (Tiles / 2 + 1);
-            for (int n = 0; n < KeptAll.Count; n++)
+            for (int n = 0; n < _keptMany; n++)
             {
-                KeptTile one = KeptAll[n];
+                ref KeptTile one = ref KeptAll[n];
                 // (Most lie far from here.)
                 if (one.In == 0 && (Math.Abs(one.Middle.X - frame.Eye.X) > reach || Math.Abs(one.Middle.Y - frame.Eye.Y) > reach))
                     continue;
@@ -341,15 +373,16 @@ namespace WeatherSurfaces
         internal static void KeepMany(SnowFrame frame)
         {
             var cells = new ushort[TileCells * TileCells];
-            for (int n = KeptAll.Count; n < KeptMost; n++)
+            for (int n = _keptMany; n < KeptMost; n++)
             {
                 var at = new Vector2I(200 + n % 128, 200 + n / 128);
-                KeptAll.Add(new KeptTile { Cells = (ushort[])cells.Clone(), By = AxesOf(frame), At = at, Middle = new Vector3((at.X + 0.5f) * TileWide, (at.Y + 0.5f) * TileWide, 0f) });
+                Add(new KeptTile { Cells = (ushort[])cells.Clone(), By = AxesOf(frame), At = at, Middle = new Vector3((at.X + 0.5f) * TileWide, (at.Y + 0.5f) * TileWide, 0f) });
             }
         }
 
         private static void MakeKept(Device device)
         {
+            MakePacked();
             _keptCells = GpuMemory.Made(new Buffer(device, new BufferDescription(LayEach * 2048, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 4)), "SnowDeepCarve.keptCells");
             _keptTiles = GpuMemory.Made(new Buffer(device, new BufferDescription(LayEach * 48, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 48)), "SnowDeepCarve.keptTiles");
             _keptCellsFrom = new ShaderResourceView(device, _keptCells);
@@ -370,15 +403,16 @@ namespace WeatherSurfaces
                 shot.Open = false;
             }
 
-            foreach (KeptTile one in KeptAll)
-                one.In = 0;
+            for (int n = 0; n < _keptMany; n++)
+                KeptAll[n].In = 0;
             _axes = null;
-            _keptWait = KeptAll.Count > 0;
+            _keptWait = _keptMany > 0;
         }
 
         private static void ResetKept()
         {
-            KeptAll.Clear();
+            KeptAll = new KeptTile[256];
+            _keptMany = 0;
             Loose.Clear();
             KeptNear.Clear();
             _keptWait = false;
