@@ -326,6 +326,15 @@ namespace WeatherSurfaces
                     }
 
                 Expect("the next coarser cells say the same", off / looked < 0.012, F(100 * off / looked, "0.00") + " cm off on the mean");
+                if (hardware)
+                    foreach (float own in new[] { 0f, 6f, 25f })
+                    {
+                        Lie(own, 0.1f, 1f);
+                        _say("  with " + F(own, "0") + " cm on the planet's own snow (up to 6: what it took before):");
+                        Time(device, c, frame);
+                        Anew(device, c, frame);
+                    }
+
                 Expect("the card is well", device.DeviceRemovedReason.Success);
                 SnowDeepLies.Release();
                 SnowDeepStubs.LetGo();
