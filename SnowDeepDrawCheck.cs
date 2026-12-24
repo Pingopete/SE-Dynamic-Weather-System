@@ -312,6 +312,18 @@ namespace WeatherSurfaces
                     var table = new GroundRecord.DeepTable { Frame = of, FirstX = -20, FirstY = -20, FirstZ = 10, StepUp = 35f, LowRadius = 59500f, Changed = 1 + (int)(depth * 1000f), Lies = new Vector4[41 * 41 * 16] };
                     for (int n = 0; n < table.Lies.Length; n++)
                         table.Lies[n] = new Vector4(depth, 1f, 0.8f, depth);
+                    // (What a weather has left on its surface, by the ground record's own rule; 0: even.)
+                    int weather = (int)Asked("WS_SNOW_WEATHER", 0f);
+                    if (weather > 0)
+                    {
+                        Vector4 left = GroundRecord.Weathered(weather, bearing);
+                        for (int n = 0; n < table.Works.Length; n++)
+                            table.Works[n] = new Vector4(left.X, left.Y, left.Z, 0f);
+                        for (int n = 0; n < table.Lies.Length; n++)
+                            table.Lies[n].Z = left.W;
+                        say("  the surface after weather " + weather + ": worked by the wind " + F(new Vector2(left.X, left.Y).Length(), "0.00") + ", thawed " + F(left.Z, "0.00") + ", fresh " + F(left.W, "0.00"));
+                    }
+
                     SnowDeepLies.TestHand(table);
                     SnowDeepPrintsCheck.MadeGrid Grid(int first, int last, bool mobile)
                     {
@@ -402,7 +414,7 @@ namespace WeatherSurfaces
                     snow = new SnowFrame
                     {
                         Number = ++count, Laid = laid, Planet = 1, Middle = _base.Translation - (Vector3D)Up * 60000.0, Origin = _base.Translation, East = East, North = North, Up = Up, Camera = view.Camera, Eye = eye, Seconds = 1f / 90f, Runs = 1f,
-                        View = Matrix.CreateLookAt(Vector3.Zero, view.Ahead, view.Above), Sun = World(sky.Sun), Wide = wide, Tall = high, Fade = fade, Depth = 1f, Prints = 1f, Drifts = Asked("WS_DEEP_DRIFTS", 1f), Light = strong, Far = farDial,
+                        View = Matrix.CreateLookAt(Vector3.Zero, view.Ahead, view.Above), Sun = World(sky.Sun), Wide = wide, Tall = high, Fade = fade, Depth = 1f, Prints = 1f, Drifts = Asked("WS_DEEP_DRIFTS", 1f), Light = strong, Far = farDial, Relief = Asked("WS_SNOW_RELIEF", 1f),
                         Projection = new Matrix(1f / view.TanX, 0f, 0f, 0f, 0f, 1f / view.TanY, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, near, 0f),
                     };
                     SnowDeepDraw.TestDepth = depthFrom;
