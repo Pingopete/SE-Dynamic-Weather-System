@@ -450,10 +450,10 @@ namespace WeatherSurfaces
         /// nothing is heard: rain that begins over a roof begins as the interior sound.
         /// </summary>
         internal static void RainMix(ref float level, ref float mix, float rate, float air, int place, float dt, out float local, out float interior) =>
-            RainMix(ref level, ref mix, rate, air, place, 1f, dt, out local, out interior);
+            RainMixTo(ref level, ref mix, rate, air, place, 1f, dt, out local, out interior);
 
         /// <summary>The same; under: how far over to the interior voice it goes under cover, 1 all the way (RainNear: less of it in the mouth of an opening).</summary>
-        internal static void RainMix(ref float level, ref float mix, float rate, float air, int place, float under, float dt, out float local, out float interior)
+        internal static void RainMixTo(ref float level, ref float mix, float rate, float air, int place, float under, float dt, out float local, out float interior)
         {
             bool silent = level <= 0.00001f;
             level = Follow(level, RainGain(rate, air, place != 0), dt);
@@ -510,7 +510,7 @@ namespace WeatherSurfaces
                 MatrixD view = camera.WorldMatrix;
                 RainNear.Work(Head(person));
                 RainNear.Step(dt, (Vector3)view.Right, (Vector3)view.Forward, WeatherState.RainSoundDirection);
-                RainMix(ref _level, ref _mix, _rain, _air, _place, RainNear.Under, dt, out float local, out float interior);
+                RainMixTo(ref _level, ref _mix, _rain, _air, _place, RainNear.Under, dt, out float local, out float interior);
                 interior = InsideGain(Head(person), dt);
                 if (RainNear.On)
                 {

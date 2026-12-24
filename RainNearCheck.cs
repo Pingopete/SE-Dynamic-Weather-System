@@ -143,7 +143,7 @@ namespace WeatherSurfaces
                     ready = true;
                 RainNear.Step(Frame, right, forward, 1f);
                 float air = LocalWeatherSoundLeaves(dull);
-                LocalWeatherSound.RainMix(ref level, ref mix, rate, air, where, RainNear.Under, Frame, out float local, out float inside);
+                LocalWeatherSound.RainMixTo(ref level, ref mix, rate, air, where, RainNear.Under, Frame, out float local, out float inside);
                 if (RainNear.On)
                 {
                     local *= RainNear.Gain;
@@ -326,7 +326,7 @@ namespace WeatherSurfaces
             RainNear.Place posts = Stand(Posts(), new Vector3(8.5f, 2.2f, 8.5f), out RainNearSearch s4), edge = Stand(Posts(), new Vector3(12.3f, 2.2f, 8.5f), out RainNearSearch s5);
             Tell("roof on posts, in the middle", posts, s4);
             Tell("roof on posts, 0.5 m from the +x edge", edge, s5);
-            Judge(posts.Towards.Length() < 0.15f && posts.Open > 0.4f && edge.Towards.X > 0.2f && edge.Open > posts.Open, "open all round: no side in the middle, its own side at the edge");
+            Judge(Math.Abs(posts.Towards.X) + Math.Abs(posts.Towards.Z) < 0.05f && posts.Open > 0.4f && edge.Towards.X > 0.2f && edge.Open > posts.Open, "open all round: no side in the middle, its own side at the edge");
 
             House doors = TwoDoors();
             RainNear.Place mid = Stand(doors, new Vector3(8.5f, 2.2f, 6), out RainNearSearch s6), one = Stand(doors, new Vector3(4.6f, 2.2f, 6), out RainNearSearch s7);
