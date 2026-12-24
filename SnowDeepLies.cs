@@ -30,7 +30,11 @@ namespace WeatherSurfaces
         private const int Cells = SnowDeepStubs.LiesCells, Slices = SnowDeepStubs.LiesSlices, Piece = 16, Pieces = Cells / Piece;
         private const int AtOnce = 32;                  // pieces in a frame at the most (of 768): 8192 cells
         private const int EachRest = 4, RestEvery = 4;  // and with nothing to do so many every so many frames, all of them in some twelve seconds
-        internal const float OnOwn = 0.06f;             // metres of snow on the planet's own snow
+        private const float OwnRound = 4f;              // metres round a place that the layer on the planet's own snow goes by (OWN_ROUND of Snow3dLies.hlsl)
+        private const float OwnThin = 0.06f, OwnWhole = 0.15f;      // metres of that layer up to which it goes by the ground alone, and from which its border is all its own
+
+        /// <summary>Metres of snow on the planet's own snow, under what falls there; without the depth dial.</summary>
+        internal static float OnOwn => 0.01f * MathHelper.Clamp(WeatherState.Snow3DOwn, 0f, 60f);
 
         /// <summary>SnowLiesAt (Shaders\SnowDeep.hlsli has its shape), or null.</summary>
         internal static ShaderResourceView View;
@@ -103,8 +107,9 @@ namespace WeatherSurfaces
                 for (int x = -2; x <= 2; x++)
                     if (reader.Read(Vector3.Normalize(up + (east * x + north * y) * (200f / Math.Max(ask.LowRadius, 1f))), under - 120f, 120f, 3, Few, 0))
                         most = Math.Max(most, Math.Max(Few[0].W, Math.Max(Few[1].W, Few[2].W)));
-            if (reader.OwnSnow(up))
-                most = Math.Max(most, OnOwn);
+            // (What falls lies on top of that. And where any lies, the survey may have missed a patch of the planet's own.)
+            if (most >= 0.004f || reader.OwnSnow(up))
+                most += OnOwn;
             _most = most;
             _mostOf = store.Key;
 
@@ -260,7 +265,7 @@ namespace WeatherSurfaces
         private static readonly List<Vector4> Jobs = new List<Vector4>();
         private static readonly long[] MadeIn = new long[Slices * Pieces * Pieces];     // in which frame a piece was last made
         private static int _made, _rest, _waiting;
-        private static float _dial;
+        private static float _dial, _ownDial, _own;     // the depth dial, and the layer on the planet's own snow, that the map was last made by; and that layer now
         private static Vector4 _groundLast;
 
         private static long Key(int x, int y) => ((long)(x + 0x40000000) << 32) | (uint)(y + 0x40000000);
@@ -345,6 +350,7 @@ namespace WeatherSurfaces
             if (_relief != frame.Relief && _relief >= 0f)
                 SnowDeep.Touched(new Vector2(-1e5f), new Vector2(1e5f), 0, 6);
             _relief = frame.Relief;
+            _own = OnOwn;
             if (!_whole || (frame.Number & 7) == 0)
                 SeeGrids(frame);
             if (_whole)
@@ -379,8 +385,9 @@ namespace WeatherSurfaces
             Job[1] = new Vector4((float)(radius - table.LowRadius), (float)(1.0 / radius), _grain.X, _grain.Y);
             Job[3] = new Vector4(east.X, east.Y, north.X, north.Y);
             Job[4] = new Vector4(_grainEast, _grainNorth.X, _grainNorth.Y);
-            Job[2] = new Vector4(frame.Depth, OnOwn * frame.Depth, Materials.Snow.SlopeNone, 1f / Math.Max(Materials.Snow.SlopeFull - Materials.Snow.SlopeNone, 0.01f));
+            Job[2] = new Vector4(frame.Depth, _own * frame.Depth, Materials.Snow.SlopeNone, 1f / Math.Max(Materials.Snow.SlopeFull - Materials.Snow.SlopeNone, 0.01f));
             Tell();
+            Job[6].Z = MathHelper.Clamp((_own - OwnThin) / (OwnWhole - OwnThin), 0f, 1f);
             context.UpdateSubresource(ref numbers, _numbers);
             ComputeShaderStage card = context.ComputeShader;
             SnowDeep.Unbind(card);
@@ -456,22 +463,25 @@ namespace WeatherSurfaces
         {
             if (_whole)
             {
-                if (_sent == null || _sent.Changed != table.Changed || _dial != frame.Depth)
+                if (_sent == null || _sent.Changed != table.Changed || _dial != frame.Depth || _ownDial != _own)
                     if (_waiting == 0)      // (one time through after another: what is under way is not begun again in the middle)
                     {
                         MarkAll(Other);
                         _dial = frame.Depth;
+                        _ownDial = _own;
                     }
                     else if (_sent != null)
                         table = _sent;
                 SnowDeep.SeeTouched(Touches);
+                float round = _own > OwnThin ? OwnRound + 1f : 1f;
                 foreach (SnowDeep.Touch one in Touches)
                     if (one.Last == 7 && one.Laid == frame.Laid)
-                        Mark(one.Low - 1f, one.High + 1f, Other);
+                        Mark(one.Low - round, one.High + round, Other);
             }
             else
             {
                 _dial = frame.Depth;
+                _ownDial = _own;
                 if (_sent != null && _sent.Frame.Laid == frame.Laid)
                     table = _sent;
             }
@@ -563,7 +573,7 @@ namespace WeatherSurfaces
 
         private static bool In(in Vector4 square, float x, float y, float wide)
         {
-            const float Rim = 3f;
+            const float Rim = OwnRound + 1f;
             return square.W > 0.5f && x - Rim > square.X * square.Z && y - Rim > square.Y * square.Z && x + wide + Rim < (square.X + SnowDeepStubs.GroundCells) * square.Z && y + wide + Rim < (square.Y + SnowDeepStubs.GroundCells) * square.Z;
         }
 

@@ -132,6 +132,8 @@ namespace WeatherSurfaces
                 var given2 = Map(256, 3, Format.R16G16_Float);
                 var given3 = Map(512, 1, Format.R16G16_Float);
                 UnorderedAccessView Many(ShaderResourceView of, bool array) { using (SharpDX.Direct3D11.Resource from = of.Resource) return Keep(held, new UnorderedAccessView(device, from)); }
+                float ownSnow = Asked("WS_SNOW_OWN", 0f) / 100f;     // (metres of snow on the planet's own snow, of which there is some then, by WS_SNOW_REAL=1; what falls, -Depths, may be next to nothing: 0.0001)
+                WeatherState.Snow3DOwn = 100f * ownSnow;
                 float strong = Asked("WS_DEEP_THROUGH", 1f), blows = Asked("WS_DEEP_WIND", 0.8f), bearing = Asked("WS_DEEP_WAY", 55.2f), farDial = Asked("WS_DEEP_FAR", 1f), fade = Asked("WS_DEEP_FADE", 1f);
                 ShaderResourceView Still<T>(T[] from, int w, int h, Format format, int bytes) where T : struct
                 {
@@ -263,7 +265,7 @@ namespace WeatherSurfaces
                     Put(12, blocks ? Vector3.Cross(BlocksRight, Vector3.Backward) : Enu((Vector3)_base.Backward), 0f);
                     Put(13, East, 0f);
                     Put(14, North, 0f);
-                    Put(15, Up, 0f);
+                    Put(15, Up, ownSnow > 0f ? 1f : 0f);
                     for (int k = 0; k < 8; k++)
                     {
                         Put(16 + k, DeepLow[k], 0f);
@@ -333,14 +335,14 @@ namespace WeatherSurfaces
                     if (trail)
                     {
                         SnowDeepPrintsCheck.MadeWalker who = Walker(s => new Vector2(0.35f - 0.02f * (float)(s * s), 1f + (float)s));
-                        while (who.Gone < 12.2) who.Tick(of, 1f / 60f, depth, stepped);
+                        while (who.Gone < 12.2) who.Tick(of, 1f / 60f, depth + ownSnow, stepped);
                     }
 
                     foreach (float x in new[] { 2.4f, 4.1f })
                     {
                         var track = new SnowDeepPrints.Track();
                         for (float y = 0.5f; y < 14f; y += 0.13f)
-                            SnowDeepPrints.Rolled(ref track, of.Out(new Vector3(x, y, GroundOf(x, y))), North, 0.18f, 0.5f, depth, Up);
+                            SnowDeepPrints.Rolled(ref track, of.Out(new Vector3(x, y, GroundOf(x, y))), North, 0.18f, 0.5f, depth + ownSnow, Up);
                     }
 
                     for (int k = 3; k < 7; k++)
@@ -407,7 +409,7 @@ namespace WeatherSurfaces
                     SnowDeepDraw.TestCrust = crust;
                     SnowDeepDraw.TestSun = new Vector4(World(sky.Sun), sky.Moon ? 60f : 95f);
                     SnowDeepDraw.TestLight = new Vector4(sky.Beam, 1f);
-                    SnowDeepLies.Most = depth;
+                    SnowDeepLies.Most = depth + ownSnow;
                     SnowDeepLies.EyeHigh = Math.Max(eye.Z - GroundOf(eye.X, eye.Y), 0.3f);
                     if (!real && SnowDeepPrints.BinsView == null && !carves)
                         SnowDeepStubs.Fill(device, c, snow, "p");
@@ -678,6 +680,12 @@ namespace WeatherSurfaces
                 }
 
                 float[] asked = depths.Split(',').Select(v => float.Parse(v, plain)).ToArray();
+                if (ownSnow > 0f && asked.All(v => v < 0.01f))
+                {
+                    fallen.Snow = fallen.LandSnow = 0f;       // (bare ground beside it; how snow looks has been taken by now)
+                    SetWeather(fallen);
+                }
+
                 foreach (Snowy sky in skies.Split(',').Select(name => DrawSkies.Concat(DeepSkies).Concat(Skies).First(one => one.Name == name)))
                 {
                     skyCells = Still(SnowSkyCells(sky), 8, 8, Format.R32G32B32A32_Float, 16);
@@ -894,12 +902,12 @@ namespace WeatherSurfaces
                                 Vector3[] seen = LightCheck.Read(device, lit.Picture, wide, high);
                                 float[] deepAt = ReadFloats(depthPicture, wide, high, Format.R32_Typeless);
                                 if (bright == 0f)
-                                    bright = Exposure(seen, deepAt, sky.Key);
+                                    bright = Asked("WS_DEEP_BRIGHT", 0f) > 0f ? Asked("WS_DEEP_BRIGHT", 0f) : Exposure(seen, deepAt, sky.Key);
                                 int broken = seen.Count(v => !v.IsValid() || v.Min() < 0f);
                                 right &= broken == 0;
                                 string name = Path.Combine(folder, stand.Name + "-" + sky.Name + "-" + F(100f * depth, "0") + "cm.png");
                                 Shown(seen, deepAt, sky, look, view, near, bright, wide, high, name);
-                                say("  " + name + ": " + SnowDeepDraw.PatchCount + " patches, " + broken + " out of range");
+                                say("  " + name + ": " + SnowDeepDraw.PatchCount + " patches, " + broken + " out of range, brought to the eye by " + F(bright, "0.00"));
                             }
                         else if (what.StartsWith("blown-", StringComparison.Ordinal))
                             // Snow blown over it (SnowDeepStands.Test.cs).
