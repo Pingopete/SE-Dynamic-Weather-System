@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -293,6 +294,89 @@ namespace WeatherSurfaces
             }
 
             said.AppendLine().AppendLine("films drawn");
+        }
+
+        // Walking up to the row of windows, from 10 m to 1 m in nine seconds (always by the same share of what is left, so that the glass grows evenly in the picture) and a second standing there; the middle half of a
+        // 3840 x 2160 picture at half its size, 60 a second, one film for each of WS_WALK: name:near:blend, "was" for the overlay compared with. Pictures at full size on the way, and in numbers how much the picture changes in
+        // a frame. WS_WALK_WAY = back: away from them; in: 3 m to 0.4 m.
+        private static void Walk(StringBuilder said, Overlay overlay, Overlay was, View view, string folder)
+        {
+            var plain = System.Globalization.CultureInfo.InvariantCulture;
+            var test = new Case { Falls = 1f, Wet = 1f, LandWet = 0.5f };
+            SetWeather(test);
+            MakeRecord(test);
+            string way = Environment.GetEnvironmentVariable("WS_WALK_WAY") ?? "";
+            float from = way == "in" ? 3f : 10f, to = way == "in" ? 0.4f : 1f;
+            const int Goes = 540, Frames = 600;
+            Func<int, float> off = frame =>
+            {
+                float share = Math.Min(1f, frame / (float)Goes);
+                return from * (float)Math.Pow(to / from, way == "back" ? 1f - share : share);
+            };
+            foreach (string one in (Environment.GetEnvironmentVariable("WS_WALK") ?? "was:1:0.1,new:1:0.6,new:2.5:0.6").Split(','))
+            {
+                string[] parts = one.Split(':');
+                bool before = parts[0] == "was" && was != null;
+                SetWeather(test);
+                DropSim.Reset();
+                SetRows(new Mix { Maps = 2, Sets = 1, Near = float.Parse(parts[1], plain), Blend = float.Parse(parts[2], plain) });
+                Func<int, Vector3> eye = frame => new Vector3(-13.6f - off(frame), 5.5f, -5.75f);
+                _rainEye = eye(0);
+                if (!Rain(1f, 14f)) throw new InvalidOperationException("The drop simulation failed.");
+                string name = Path.Combine(folder, "walk" + way + "-" + parts[0] + "-near" + parts[1] + "-blend" + parts[2]);
+                var changes = new List<string>();
+                byte[] last = null, small = new byte[960 * 1080 * 4];
+                var shots = new List<float>(new[] { 10f, 7f, 5f, 4f, 3f, 2.5f, 2.2f, 2f, 1.9f, 1.8f, 1.7f, 1.6f, 1.5f, 1.4f, 1.2f, 1.01f, 0.8f, 0.6f, 0.42f });
+                shots.RemoveAll(m => m > from || m < to);
+                if (way == "back") shots.Reverse();
+                var start = new ProcessStartInfo("ffmpeg", "-y -v error -f rawvideo -pix_fmt bgra -s 960x1080 -r 60 -i - -c:v libx264 -preset medium -crf 8 -pix_fmt yuv420p \"" + name + ".mp4\"") { UseShellExecute = false, RedirectStandardInput = true };
+                using (Process film = Process.Start(start))
+                {
+                    for (int frame = 0; frame < Frames; frame++)
+                    {
+                        _rainEye = eye(frame);
+                        Rain(1f, 1.01f / 60f);
+                        DropSim.Fit(_device);
+                        Look(view, eye(frame), eye(frame) + new Vector3(10f, 0f, 0f));
+                        DrawScene(view);
+                        byte[] shown = DrawOnly(before ? was : overlay, test, view);
+                        System.Threading.Tasks.Parallel.For(0, 1080, y =>
+                        {
+                            for (int x = 0; x < 960; x++)
+                                for (int c = 0; c < 4; c++)
+                                {
+                                    int at = (y * 2 * Wide + Wide / 4 + x * 2) * 4 + c;
+                                    small[(y * 960 + x) * 4 + c] = (byte)((shown[at] + shown[at + 4] + shown[at + Wide * 4] + shown[at + Wide * 4 + 4] + 2) / 4);
+                                }
+                        });
+                        film.StandardInput.BaseStream.Write(small, 0, small.Length);
+                        if (last != null)
+                        {
+                            double sum = 0, light = 0;
+                            for (int n = 1; n < small.Length; n += 4) { sum += Math.Abs(small[n] - last[n]); light += small[n]; }
+                            changes.Add(frame + "\t" + off(frame).ToString("0.000", plain) + "\t" + (sum / (960 * 1080)).ToString("0.000", plain) + "\t" + (light / (960 * 1080)).ToString("0.00", plain));
+                        }
+
+                        last = (byte[])small.Clone();
+                        if (shots.Count > 0 && (way == "back" ? off(frame) >= shots[0] - 0.001f : off(frame) <= shots[0] + 0.001f))
+                        {
+                            using (Bitmap picture = PictureOf(shown))
+                                picture.Save(name + "-at" + shots[0].ToString("0.00", plain) + "m.png", System.Drawing.Imaging.ImageFormat.Png);
+                            shots.RemoveAt(0);
+                        }
+                    }
+
+                    film.StandardInput.Close();
+                    film.WaitForExit();
+                }
+
+                File.WriteAllLines(name + ".tsv", changes);
+                said.AppendLine("  walked: " + one);
+            }
+
+            _rainEye = RowEye;
+            Look(view, RowEye, RowEye + new Vector3(10f, 0f, 0f));
+            DrawScene(view);
         }
 
         // Three ways the glass can be other than upright in steady rain, at some of the steps: the wind of a flight, eight seconds after the rain has stopped, and the slanted pane of the cabin. And how much changes from one frame to the next.

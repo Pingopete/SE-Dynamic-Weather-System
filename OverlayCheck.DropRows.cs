@@ -119,6 +119,8 @@ namespace WeatherSurfaces
                     ok &= Breaks(said);
                 if (wanted.Contains("film") && folder != null)
                     Film(said, overlay, views[1], folder);
+                if (wanted.Contains("walk") && folder != null)
+                    Walk(said, overlay, was_, views[0], folder);
                 if (wanted.Contains("odd") && folder != null)
                 {
                     _psPane = usual;
