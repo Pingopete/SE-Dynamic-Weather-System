@@ -170,7 +170,9 @@ namespace WeatherSurfaces
             // whole third lifetime. This matters at high rates and short lives.
             double length = Math.Min(0.75 * rule.Life[0], Math.Max(10.0, Math.Min(Math.Max(0.5, 5.0 * _took) * rate, 400.0)));
             // (Where the weather has just been brought round to a moved control and what is shown glides over to it, no longer than to the end of the glide, which is no straight line.)
-            _turned = WeatherTurned.Number;
+            long turned = WeatherTurned.Number;
+            bool loose = _turned != turned || WeatherTurned.Glides(clock, rate);
+            _turned = turned;
             length = WeatherTurned.Within(clock, length);
             into.Number = ++_numbers;
             _making = into;
@@ -210,7 +212,7 @@ namespace WeatherSurfaces
                         }
                     }
 
-                    into.MakeFollowing(rule, _from, _to, foot, reach, above, previous);
+                    into.MakeFollowing(rule, _from, _to, foot, reach, above, previous, loose);
                 }
 
                 _took = 0.7 * _took + 0.3 * (Stopwatch.GetTimestamp() - began) / Stopwatch.Frequency;

@@ -13,7 +13,7 @@ namespace WeatherSurfaces
         // The three sizes of patch: small, medium, large. Shares of the weather's depth, and seconds at the stock planet's depth.
         private static readonly float[] SpacingShare = { 0.16f, 0.45f, 1.1f }, LifeStock = { 900f, 1800f, 3600f };
         private static readonly float[] Middling = { 0.5f, 0.85f, 0.95f }, Uneven = { 0.95f, 0.6f, 0.6f };
-        private static readonly float[] Tallest = { 1.7f, 2.2f, 2.4f };     // how many times as high as half its widest a cell can get
+        internal static readonly float[] Tallest = { 1.7f, 2.2f, 2.4f };     // how many times as high as half its widest a cell can get
         public const float StockDepth = 5700f;
 
         // The weakest rising air that cells are sized by. Where the air hardly rises at all there is cloud too, low flat heaps and sheets of them: with no rising air
@@ -226,7 +226,7 @@ namespace WeatherSurfaces
         // The age at which a large cell first has rain (Shape: Rain from 0.3 on, Pool from 0.32).
         internal const float RainsAt = 0.3f;
 
-        internal void FindForInterval(CellField air, Vector3 foot, float[] reach, CellSet into, CloudInterval previous, CellSet start)
+        internal void FindForInterval(CellField air, Vector3 foot, float[] reach, CellSet into, CloudInterval previous, CellSet start, bool loose = false)
         {
             double clock = air.Clock;
             into.Clock = clock;
@@ -247,6 +247,7 @@ namespace WeatherSurfaces
                     for (int n = (int)((long)count * part / Threads); n < (int)((long)count * (part + 1) / Threads); n++)
                         Put(air, clock, ref cells[n]);
                 });
+                StormGrowth.Rides(this, air, into, previous, start, kind);
                 into.Of(kind).Fill(cells, count, Radius, Spacing[kind] * (kind == 1 ? 1.5f : 1.25f));
                 into.Asks?.Invoke(cells, count);
                 // (The large ones are done first: the rest ask how strong the large ones near them are.)
@@ -265,7 +266,9 @@ namespace WeatherSurfaces
                 });
                 // Smaller cells and the sky queries must see the same large storms.
                 if (kind == 2)
-                    StormGrowth.Continue(this, into, previous, start);
+                    StormGrowth.Continue(this, into, previous, start, loose);
+                else if (!loose)
+                    StormGrowth.Keeps(this, into, previous, start, kind);
                 if (into.Asks != null)
                     return;         // (the storms' work wants the large ones alone)
             }

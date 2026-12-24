@@ -77,6 +77,8 @@ namespace WeatherSurfaces
         public static float NightKept = 0.6f;                       // share of the ground's cooling at night that the air a storm feeds on does not have: only what lies on the ground cools so far, and the day's air keeps over it
         public static float StirsLag = 0.8f, StirsDeep = 3.3f;      // how much of the rising air over sunny ground goes by how high the air is stirred by now (1/StirsDeep of the depth for all of it): so heaps are strongest some hours after noon
         public static float CellRides = 1f;                         // ordinary lives: how far from the middle of its life a cell's way with the wind is reckoned at the most (CellRule.Rides)
+        public static float CellsHome = 1.5f;                      // m/s: how fast a cloud in the sky is brought from where the wind has carried it to where the rule has it by the wind of the moment (StormGrowth.Rides). 0: at once
+        public static float CellsKeep = 1f;                         // how slowly a small or a medium cloud in the sky takes on what the air asks of it (StormGrowth.Keeps). 0: at once
         public static float FlashFrom = 0.5f, FlashTo = 0.68f;      // share of a storm's life at which its lightning begins to go, and is gone: its rain has choked what rose into it
         // the water of the air higher up
         public static float TryHighGo = 0.6f;                       // share of the wind up there that carries that air

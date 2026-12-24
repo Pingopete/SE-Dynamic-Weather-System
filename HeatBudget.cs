@@ -108,7 +108,7 @@ namespace WeatherSurfaces
             // storms: on a front's line, in a low, on mountains, within one large patch and two hours of where another storm began
             double onFront = 0, inLow = 0, onHigh = 0, storms = 0, again = 0, begun = 0;
             var starts = new List<KeyValuePair<double, Vector3>>();
-            var known = new HashSet<long>(); var equator = new double[2, 3]; var begins = new StringBuilder("clock,x,y,z,kind,patch,round,radius,gust\n");
+            var known = new HashSet<long>(); var equator = new double[2, 3]; var bare = new double[18, 2, 3]; var begins = new StringBuilder("clock,x,y,z,kind,patch,round,radius,gust\n");
             double budgetTime = 0;
             var daily = new List<double>();     // thunder heard at 0-10 day by day
             double lowCount = 0;
@@ -145,7 +145,7 @@ namespace WeatherSurfaces
                     dayLooks++;
                     for (int i = 0; i < Globe.N; i++) { int ci = (i / Globe.W >> 2) * Globe.CW + (i % Globe.W >> 2); dayMean[ci] += told[i].Low; dayMean[Globe.CN + ci] += told[i].High; dayMean[2 * Globe.CN + ci] += told[i].Low > 0.5f && told[i].Layered > 0.5f || told[i].Low > 0.875f ? 1f : 0f; }
                     if (looks % 3 == 0) SatFields(air, told, places, count, sunNow);
-                    if (looks % 3 == 0) for (int i = 0; i < Globe.N; i++) { double la = Math.Abs(Globe.Lat[i / Globe.W]) * 57.29578; if (la >= 10) continue; double a = Globe.Cos[i / Globe.W]; int k = air.Arid[i] < 0.2f ? 0 : 1; equator[k, 0] += a; equator[k, 1] += a * (1.0 - (1.0 - told[i].Low) * (1.0 - told[i].High)); equator[k, 2] += a * told[i].Low; }
+                    if (looks % 3 == 0) for (int i = 0; i < Globe.N; i++) { double la = Math.Abs(Globe.Lat[i / Globe.W]) * 57.29578; double a = Globe.Cos[i / Globe.W]; int k = air.Arid[i] < 0.2f ? 0 : 1, band = Math.Min((int)(la / 5), 17); bare[band, k, 0] += a; bare[band, k, 1] += a * (1.0 - (1.0 - told[i].Low) * (1.0 - told[i].High)); bare[band, k, 2] += a * told[i].Low; if (la >= 10) continue; equator[k, 0] += a; equator[k, 1] += a * (1.0 - (1.0 - told[i].Low) * (1.0 - told[i].High)); equator[k, 2] += a * told[i].Low; }
                     field.Make(view, air.Clock);
                     rule.Find(field, Vector3.Up, reach, set);
                     SatCellsOf(air, told, set, places, count, scale, sunNow);
@@ -217,6 +217,7 @@ namespace WeatherSurfaces
             Both("lightning lasts min", flashing.Life(one => true) / 60.0);
             Both("storms on fronts %", 100 * onFront / storms); Both("storms in lows %", 100 * inLow / storms); Both("storms on mountains %", 100 * onHigh / storms);
             Both("storms begun within 9 km and an hour of another %", 100 * again / Math.Max(begun, 1)); Both("chance of that %", 100 * chance / Math.Max(chances, 1)); Both("any cloud at 0-10 off the desert %", 100 * equator[0, 1] / equator[0, 0]); Both("any cloud at 0-10 over desert %", 100 * equator[1, 1] / Math.Max(equator[1, 0], 1e-9)); Both("low cloud at 0-10 off the desert %", 100 * equator[0, 2] / equator[0, 0]); Both("desert at 0-10 %", 100 * equator[1, 0] / (equator[0, 0] + equator[1, 0]));
+            for (int band = 0; band < 18; band++) { Put("lat " + 5 * band, "desert %", 100 * bare[band, 1, 0] / (bare[band, 0, 0] + bare[band, 1, 0])); Put("lat " + 5 * band, "any cloud off the desert %", 100 * bare[band, 0, 1] / Math.Max(bare[band, 0, 0], 1e-9)); Put("lat " + 5 * band, "any cloud over desert %", 100 * bare[band, 1, 1] / Math.Max(bare[band, 1, 0], 1e-9)); Put("lat " + 5 * band, "low cloud off the desert %", 100 * bare[band, 0, 2] / Math.Max(bare[band, 0, 0], 1e-9)); }
             Both("storms begun a day", begun / days); Both("lows at a time", lowCount / looks);
             text.Append("storms at a time by hour: ").Append(string.Join(" ", hs.Select(v => (v / looks).ToString("0.00", c)))).Append('\n');
             for (int h = 0; h < 24; h++) Put("hour " + h, "storms at a time", hs[h] / looks);
