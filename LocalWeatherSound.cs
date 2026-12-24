@@ -429,8 +429,8 @@ namespace WeatherSurfaces
             _rsp = Listener.Read(now, ref _air, ref _tone);
         }
 
-        /// <summary>What the game's two rain loops (RainSound) are to be multiplied by under cover, for how near the open is. RSP turns those down itself, by all it muffles.</summary>
-        internal static float LoopsNear => RainNear.On && _place == 2 ? RainNear.Rest(RainNear.Gain, 1f - Listener.Dull) : 1f;
+        /// <summary>What the game's two rain loops (RainSound) are to be multiplied by for how near the open is, 1 in the open. RSP turns those down itself, by all it muffles.</summary>
+        internal static float LoopsNear => RainNear.On ? RainNear.Rest(RainNear.Gain, 1f - Listener.Dull) : 1f;
 
         /// <summary>1/Q for the interior voice's low-pass: 1 wide open, where that is what the voice begins with, and soft (1.41) from some 5 kHz down.</summary>
         internal static float InsideOneOverQ(float frequency) =>
@@ -513,7 +513,11 @@ namespace WeatherSurfaces
                 RainMix(ref _level, ref _mix, _rain, _air, _place, RainNear.Under, dt, out float local, out float interior);
                 interior = InsideGain(Head(person), dt);
                 if (RainNear.On)
-                    interior *= RainNear.Rest(RainNear.Gain, Listener.Leaves(Listener.Dull));
+                {
+                    // (The local voice too: in the open that is 1, and on the way out of a small door it comes up with it, not at once.)
+                    local *= RainNear.Gain;
+                    interior *= RainNear.InPlaceOf(Listener.Leaves(Listener.Dull));
+                }
                 bool sounding = _level > 0f || _within > 0f;
                 // (All the rain voices together under one ceiling: the sound guard allows what is set.)
                 SoundGuard.Local(ref local, ref interior);

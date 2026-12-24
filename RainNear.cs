@@ -15,8 +15,10 @@ namespace WeatherSurfaces
     /// One slider (WeatherState.IndoorRainNear): 0 is off, nothing is worked out and every sound is exactly as without this;
     /// at 1 the figures below hold, at 2 the fall in decibels, the dulling and the side are twice as much.
     ///
-    /// It only ever turns the interior rain down from what it is without this, never up. Realistic Sound Plus already turns
-    /// our rain down under cover (LocalWeatherSound.Listener): whichever of the two is the lower holds, not both at once.
+    /// Realistic Sound Plus already turns our rain down under cover (LocalWeatherSound.Listener), by how much of the sky is
+    /// covered: about the same everywhere under a roof, the mouth of a hangar as well. The two are never put on top of each
+    /// other. For our own interior voice this one takes the place of that, all of it at slider 1. The game's two rain loops
+    /// RSP turns down itself, where we cannot take it back: for those the lower of the two holds.
     ///
     /// The game's thread alone.
     /// </summary>
@@ -65,7 +67,11 @@ namespace WeatherSurfaces
         /// <summary>How much of the power goes to the right (or left, below 0) for the opening's side.</summary>
         internal static float Lean { get; private set; }
 
-        internal static float Lands => _lands;
+        /// <summary>The share of the power that is the rain landing outside.</summary>
+        internal static float Lands => _lands * Math.Min(_dial, 1f);
+
+        /// <summary>What the interior voice is to be multiplied by, where Realistic Sound Plus's muffling has already left `leaves` of it: that is given back as far as the slider is up.</summary>
+        internal static float InPlaceOf(float leaves) => Gain * (float)Math.Pow(MathHelper.Clamp(leaves, 0.1f, 1f), -Math.Min(_dial, 1f));
 
         /// <summary>Of two that turn the same sound down for the same walls, only the lower holds: what is left to do for this one where the other has already done `done`.</summary>
         internal static float Rest(float gain, float done) => done >= 1f ? gain : Math.Min(gain / Math.Max(done, 0.001f), 1f);
@@ -124,7 +130,7 @@ namespace WeatherSurfaces
             float behind = Math.Max(-Vector3.Dot(_towards, forward), 0f);
             Cutoff = Dullest * (float)Math.Pow(Clearest / Dullest, Math.Pow(MathHelper.Clamp(_clear, 0f, 1f), _dial)) * (1f - RainSides.Dulled * Math.Min(_dial, 1f) * behind);
             Lean = Vector3.Dot(_towards, right) * SideMost * _dial * MathHelper.Clamp(sides, 0f, 1f);
-            Under = (float)(Math.Acos(Math.Sqrt(MathHelper.Clamp(_lands * Math.Min(_dial, 1f), 0f, 1f))) * 2.0 / Math.PI);
+            Under = (float)(Math.Acos(Math.Sqrt(MathHelper.Clamp(Lands, 0f, 1f))) * 2.0 / Math.PI);
         }
 
         private static void Rests()

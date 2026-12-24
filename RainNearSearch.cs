@@ -22,7 +22,8 @@ namespace WeatherSurfaces
     /// </summary>
     internal sealed class RainNearSearch
     {
-        internal const float Far = 30f;             // metres of way that are looked along
+        internal const float Far = 36f;             // metres of way that are looked along
+        private const float Fades = 10f;            // metres before that over which an opening is let go of, so that none drops out at a step
         internal const float Echo = 20f;            // metres after which what the walls throw back is as loud as what comes straight
         internal const float Corner = 0.5f;         // of the power, left after a corner
         internal const float CornerClear = 0.55f;   // and of the clearness
@@ -34,7 +35,7 @@ namespace WeatherSurfaces
         {
             public Vector3 At, Leaves;      // cells of the map, counted from the middle of the cell at the box's low corner
             public float Rest;              // cells, from Leaves on to the face
-            public byte Axis, Bends;
+            public byte Way, Bends;         // which of Ways one goes out by
         }
 
         // What each cell keeps of its search. Counted from the start, in a box of 32 cells a side.
@@ -262,7 +263,7 @@ namespace WeatherSurfaces
             _found[_faceCount++] = new Face
             {
                 At = (Vector3)_start + face, Leaves = (Vector3)_start + leaves, Rest = straight ? 0f : Math.Max(path - leaves.Length(), 0f),
-                Axis = (byte)(way >> 1), Bends = _bends[at]
+                Way = (byte)way, Bends = _bends[at]
             };
         }
 
@@ -304,12 +305,20 @@ namespace WeatherSurfaces
                 ref Face face = ref _faces[i];
                 Vector3 to = face.Leaves - head;
                 float straight = to.Length(), path = straight + face.Rest, weight, clears;
-                if (face.Bends == 0)
-                    weight = straight < 2.5f ? Square(to, face.Axis) : Math.Abs(face.Axis == 0 ? to.X : face.Axis == 1 ? to.Y : to.Z) / (straight * straight * straight);
-                else
+                int axis = face.Way >> 1;
+                if (face.Bends != 0)
                     weight = 0.5f / Math.Max(path * path, 0.25f);
+                else if (straight < 2.5f)
+                {
+                    // (Near by it is no point: it fills as much of the sky as it does, and its middle is the way through it.)
+                    weight = Square(to, axis);
+                    to += (Vector3)Ways[face.Way] * 0.5f;
+                    straight = to.Length() * (1f + weight / MathHelper.TwoPi);
+                }
+                else
+                    weight = Math.Abs(axis == 0 ? to.X : axis == 1 ? to.Y : to.Z) / (straight * straight * straight);
                 float metres = path * _cell;
-                weight *= 1f + metres / Echo;
+                weight *= (1f + metres / Echo) * MathHelper.Clamp((Far - metres) / Fades, 0f, 1f);
                 clears = (float)Math.Exp(-metres / ClearFar);
                 for (int n = 0; n < face.Bends; n++)
                 {
