@@ -13,7 +13,7 @@ namespace WeatherSurfaces
 
         // Both sets are ordered by patch. The worker reads only the immutable
         // endpoints of the published interval. No history grows with flight time.
-        public static void Continue(CellRule rule, CellSet next, CloudInterval previous, CellSet start)
+        public static void Continue(CellRule rule, CellSet next, CloudInterval previous, CellSet start, bool loose = false)
         {
             if (previous == null && start == null) return;
             bool first = start == null;
@@ -77,7 +77,7 @@ namespace WeatherSurfaces
                     cell.Ragged = Math.Max(cell.Ragged, 1f - cell.Radius / old.Radius);
                 // (It falls in by 19 m/s of height and 9 of width at the most, and swells by 27 and 12, which is as fast as the strongest towers get on; faster only where it would not be gone in time. Held to 19 and 9 on its way
                 // up as well, the storms of a quick front came too late for a fifth of their rain.)
-                bool keeps = AirRules.CellsKeep > 0f;
+                bool keeps = AirRules.CellsKeep > 0f && !loose;
                 float grows = keeps ? 0.7f : 1f, goes = keeps ? 0.5f : 1f, last = keeps ? Math.Min(seconds / (float)Math.Max(cell.Ends - next.Clock + seconds, 1e-3), 1f) : 0f;
                 cell.Height = Approach(old.Height, cell.Height, cell.Height > old.Height ? grows * height : Math.Max(goes * height, last * (old.Height - cell.Height)));
                 cell.Radius = Approach(old.Radius, cell.Radius, cell.Radius > old.Radius ? grows * width : Math.Max(goes * width, last * (old.Radius - cell.Radius)));
@@ -154,7 +154,7 @@ namespace WeatherSurfaces
         /// <summary>
         /// The same for the small and the medium clouds, which are looked at from much nearer: what the air asks of one may turn within a step (a storm beside it takes its air away, the sheet it stood in goes), but what stands in the
         /// sky comes and goes no faster than air rises. All of its shape goes the same part of the way at once, so that none is left tall and thin; and it is where the rule has it when its time is up.
-        /// (Without this one medium cloud in a hundred grew or shrank by 20 to 30 m/s, and the worst by 150.)
+        /// (Without this one medium cloud in a hundred grew or shrank by 30 to 70 m/s, and the worst by 140.) Not while a moved control is being shown (WeatherTurned.Glides).
         /// </summary>
         public static void Keeps(CellRule rule, CellSet next, CloudInterval previous, CellSet start, int kind)
         {

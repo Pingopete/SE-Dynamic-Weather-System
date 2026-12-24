@@ -69,14 +69,15 @@ namespace WeatherSurfaces
             MakeFollowing(rule, from, to, foot, reach, above, null);
         }
 
-        internal void MakeFollowing(CellRule rule, CellField from, CellField to, Vector3 foot, float[] reach, float above, CloudInterval previous)
+        // `loose`: a control has just been moved, and the clouds are to come round to it as fast as the weather does.
+        internal void MakeFollowing(CellRule rule, CellField from, CellField to, Vector3 foot, float[] reach, float above, CloudInterval previous, bool loose = false)
         {
             if (previous != null && (previous.Rule != rule || previous.To <= previous.From ||
                 from.Clock < previous.From || from.Clock > previous.To + 0.25 * (previous.To - previous.From)))
                 previous = null;
             Rule = rule;
-            rule.FindForInterval(from, foot, reach, A, previous, null);
-            rule.FindForInterval(to, foot, reach, B, null, A);
+            rule.FindForInterval(from, foot, reach, A, previous, null, loose);
+            rule.FindForInterval(to, foot, reach, B, null, A, loose);
             From = from.Clock;
             To = to.Clock;
             Foot = foot;

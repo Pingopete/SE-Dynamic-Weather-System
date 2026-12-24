@@ -226,7 +226,7 @@ namespace WeatherSurfaces
         // The age at which a large cell first has rain (Shape: Rain from 0.3 on, Pool from 0.32).
         internal const float RainsAt = 0.3f;
 
-        internal void FindForInterval(CellField air, Vector3 foot, float[] reach, CellSet into, CloudInterval previous, CellSet start)
+        internal void FindForInterval(CellField air, Vector3 foot, float[] reach, CellSet into, CloudInterval previous, CellSet start, bool loose = false)
         {
             double clock = air.Clock;
             into.Clock = clock;
@@ -266,8 +266,8 @@ namespace WeatherSurfaces
                 });
                 // Smaller cells and the sky queries must see the same large storms.
                 if (kind == 2)
-                    StormGrowth.Continue(this, into, previous, start);
-                else
+                    StormGrowth.Continue(this, into, previous, start, loose);
+                else if (!loose)
                     StormGrowth.Keeps(this, into, previous, start, kind);
                 if (into.Asks != null)
                     return;         // (the storms' work wants the large ones alone)

@@ -528,6 +528,9 @@ namespace WeatherSurfaces
             Interlocked.Increment(ref _number);
         }
 
+        /// <summary>Whether what is shown is still gliding over at this clock: then clouds change as fast as the control has them, and are not held to the pace of rising air (StormGrowth.Keeps).</summary>
+        public static bool Glides(double clock) => clock < Volatile.Read(ref _ends);
+
         /// <summary>How long a stretch of the weather's time that begins at this clock may be (`length`, as a rule): it ends where the glide does, if that is a good part of it away.</summary>
         public static double Within(double clock, double length)
         {
