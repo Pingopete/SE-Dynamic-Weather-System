@@ -307,7 +307,8 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
         int x = in_.x + n;
         if (x >= 0 && x < f.at.z) sum += w * asfloat(First[f.at.xy + int2(x, in_.y)]);
     }
-    SecondTo[f.at.xy + in_] = asuint(sum / all_);
+    // (Beside what the walls left there, which the finer slices still go by: over whose it was, which nobody asks any more.)
+    SecondTo[f.at.xy + in_] = SecondTo[f.at.xy + in_] & 0xFFFFu | f32tof16(sum / all_) << 16;
 }
 [numthreads(8, 8, 1)] void CSBank(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID)
 {
@@ -323,7 +324,7 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
         float w = Spreads(n, t);
         all_ += w;
         int y = in_.y + n;
-        if (y >= 0 && y < f.at.w) { uint2 v = Second[f.at.xy + int2(in_.x, y)]; sum += w * asfloat(v.x | v.y << 16); }
+        if (y >= 0 && y < f.at.w) sum += w * f16tof32(Second[f.at.xy + int2(in_.x, y)].y);
     }
     sum /= all_;
     if (sum < 0.00005) return;
