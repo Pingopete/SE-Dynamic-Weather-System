@@ -1190,7 +1190,7 @@ namespace WeatherSurfaces
             Add(frames);
             _readouts.Add(new ReadoutBinding(frames, () => Sky.FrameStatus));
             y += 0.03f;
-            const string testHint = "Measures the frame rate, what each part of the plugin costs and what is wrong, in about two minutes, and writes a short report. The menu closes; a line at the top of the screen says when to stand still and when to walk. Your settings are not touched. The same button, or /ws test stop, ends it.";
+            const string testHint = "Measures the frame rate, what each part of the plugin costs and what is wrong, in about two minutes, and writes a short report. The menu closes; a line at the top of the screen says when to stand still and when to walk. Your settings are not touched. Opening any menu, this one too, ends it, and so does /ws test stop.";
             MyGuiControlLabel testLabel = Label("Test the game's speed", new Vector2(Left, y), 0.56f, "White");
             SetHint(testLabel, testHint);
             Add(testLabel);
