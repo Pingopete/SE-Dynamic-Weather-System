@@ -245,10 +245,17 @@ float LeftAt(Field f, float2 p, float most, inout uint who, inout float least)
     {
         // (The mean of what is seen of the four under it: so a trail is as wide and as deep from far off as from near by.)
         float2 a = Map(cell * 2, k - 1), b = Map(cell * 2 + int2(1, 0), k - 1), c = Map(cell * 2 + int2(0, 1), k - 1), d = Map(cell * 2 + 1, k - 1), now = float2(SNOW_CARVED_NONE, 0.0);
-        if (min(min(a.x, b.x), min(c.x, d.x)) < SNOW_CARVED_NONE - 1.0 || a.y + b.y + c.y + d.y > 0.0)
+        // (A cell beside a trail holds what lies there and a lip's height, not the eight metres of nothing: the edge is then where the share of its neighbour puts it, and goes in no steps when it runs aslant.)
+        float near_ = SNOW_CARVED_NONE;
+        [unroll] for (int n = 0; n < 16; n++)
+        {
+            int2 at = cell * 2 + int2(n & 3, n >> 2) - 1;
+            if (Holds(at, k - 1)) near_ = min(near_, Map(at, k - 1).x);
+        }
+        [branch] if (near_ < SNOW_CARVED_NONE - 1.0 || a.y + b.y + c.y + d.y > 0.0)
         {
             float lies = Lies(p).x, mean = 0.25 * (min(a.x, lies + a.y) + min(b.x, lies + b.y) + min(c.x, lies + c.y) + min(d.x, lies + d.y));
-            now = mean < lies - 0.002 ? float2(mean, 0.0) : float2(SNOW_CARVED_NONE, mean - lies);
+            now = mean < lies - 0.002 ? float2(mean, 0.0) : float2(near_ < SNOW_CARVED_NONE - 1.0 ? mean + min(0.08, 0.4 * lies) : SNOW_CARVED_NONE, mean - lies);
         }
         Write(cell, k, max(now, 0.0));
     }
