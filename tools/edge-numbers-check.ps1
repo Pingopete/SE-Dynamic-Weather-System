@@ -4,10 +4,15 @@
 #
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\edge-numbers-check.ps1 -PluginDll <the build>
 # The last line is EDGE NUMBERS CHECK PASSED or EDGE NUMBERS CHECK FAILED.
+#
+#         ... -Convert <settings file from before> -Into <new file>     writes that file as this build understands it. The tools that hand a file to Settings.Apply a line at a time (storm-check -Live and others)
+#         cannot work the old sliders into the new ones, which needs the whole file: give them the new one.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
-    [int]$Random = 3000
+    [int]$Random = 3000,
+    [string]$Convert = "",
+    [string]$Into = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -163,6 +168,14 @@ public static class WsEdgeNumbers
             Was.CellRule.StockDepth = (float)plugin.GetType("WeatherSurfaces.CellRule", true).GetField("StockDepth", WsEdgeNumbers.All).GetValue(null);
             _builtIn = (string)_snapshot.Invoke(null, null);
 
+            if (args[2] == "convert")
+            {
+                Read(File.ReadAllText(args[3]).Replace("\r", ""));
+                File.WriteAllText(args[4], (string)_snapshot.Invoke(null, null));
+                Console.WriteLine("written: " + args[4]);
+                return;
+            }
+
             // ---- files
             int numbers = 0, files = 0;
             var texts = new List<string> { "", "wxEdges=0", "wxEdgeIceSize=0.5\nwxEdgeIceStrength=0.75\nwxEdgeIceSoft=2\nwxEdgeIceLong=1.5" };
@@ -308,7 +321,8 @@ Copy-Item (Join-Path $GameBin "VRage.Math.dll") $work
 $program = Join-Path $work "edge-numbers-check.exe"
 Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAssemblies System, System.Core, System.Xml, (Join-Path $GameBin "VRage.Math.dll"), (Join-Path $GameBin "VRage.Library.dll"), ([Reflection.Assembly]::Load("netstandard, Version=2.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51").Location) -TypeDefinition $driver.Replace("//@WAS", $was)
 $env:WS_EDGE_RANDOM = "$Random"
-& $program (Resolve-Path $PluginDll).Path $GameBin @files
+if ($Convert) { & $program (Resolve-Path $PluginDll).Path $GameBin convert (Resolve-Path $Convert).Path ([IO.Path]::GetFullPath($Into)) }
+else { & $program (Resolve-Path $PluginDll).Path $GameBin @files }
 $code = $LASTEXITCODE
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 exit $code
