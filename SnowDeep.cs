@@ -749,6 +749,12 @@ namespace WeatherSurfaces
                 catch (Exception ex) { said.AppendLine("FAILED: " + ex.Message); }
             }
 
+            if (frame != null)
+            {
+                float over = SnowDeepStands.Over(frame.Camera, out float share, out _, out _);
+                said.AppendLine().AppendLine("== the effects over it").AppendLine(share > 0f ? "told that the eye is " + over.ToString("0.00", CultureInfo.InvariantCulture) + " m over the snow" : "told nothing now (they ask only while snow is blown over the ground)");
+            }
+
             return said.ToString();
         }
 

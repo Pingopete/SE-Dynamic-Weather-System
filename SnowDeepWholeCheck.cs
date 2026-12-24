@@ -89,8 +89,18 @@ namespace WeatherSurfaces
             SnowDeepPrints.PutListed(frame);
             long begun = Stopwatch.GetTimestamp();
             SnowDeep.Step(_device, _c, frame);
-            return (Stopwatch.GetTimestamp() - begun) * 1000.0 / Stopwatch.Frequency;
+            double ms = (Stopwatch.GetTimestamp() - begun) * 1000.0 / Stopwatch.Frequency;
+            if (_blown)
+            {
+                // (What draws blown snow asks for the picture of the snow's height, later in the frame.)
+                SnowDeepStands.Begin(_c);
+                SnowDeepStands.Run(_device, _c);
+            }
+
+            return ms;
         }
+
+        private static bool _blown;             // there is snow in the air over the ground
 
         private static bool Ready => SnowDeepGround.Ready && SnowDeepLies.Ready && SnowDeepDraw.Ready && SnowDeepPrints.Ready;
 
@@ -216,6 +226,28 @@ namespace WeatherSurfaces
             Seen("in it", ref frame, new Vector3(3f, 8f, High(3f, 8f) + 0.1f), 200f, 5f);
             Settle(ref frame, eye, 0f, 10f);
 
+            // ---- what the effects over it are told ----
+            bool was = WeatherState.Snow3D;
+            WeatherState.Snow3D = _blown = true;
+            Vector3D asked = _first.Out(new Vector3(2.5f, -6f, High(2.5f, -6f)));
+            for (int n = 0; n < 30; n++)
+            {
+                SnowDeepStands.Feet(asked);
+                frame = At(eye, 0f, 10f, frame);
+                Go(frame);
+                _c.Flush();
+                System.Threading.Thread.Sleep(2);
+            }
+
+            tops = Tops(K);
+            float told = -SnowDeepStands.Over(asked, out float share, out _, out _), there0 = Over(tops, frame, 2.5f, -6f);
+            float toldEye = SnowDeepStands.Over(frame.Camera, out float shareEye, out _, out _), thereEye = eye.Z - High(eye.X, eye.Y) - Over(tops, frame, eye.X, eye.Y);
+            Expect("the effects over it are told how high it stands", share > 0.95f && shareEye > 0.95f && Math.Abs(told - there0) < 0.06f && Math.Abs(toldEye - thereEye) < 0.06f, "at the feet " + F(told) + " m of snow (the map has " + F(there0) + "), the eye " + F(toldEye) + " m over it (" + F(thereEye) + ")");
+            _say("---- what /ws snow test would write here ----");
+            foreach (string line in SnowDeep.Tell().Split('\n'))
+                _say("        " + line.TrimEnd());
+            _say("----");
+
             // ---- the frame of measure laid anew ----
             tops = Tops(K);
             var before = new List<float>();
@@ -313,6 +345,8 @@ namespace WeatherSurfaces
                     Expect("switched on and off twelve times, nothing is left on the card and nothing adds up", alive <= things, "things of the card's alive after each: " + string.Join(" ", left));
             }
 
+            _blown = false;
+            WeatherState.Snow3D = was;
             FallShadow.Made = null;
             FallShadow.Release();
             SnowDeepDraw.TestCrust.Dispose();
