@@ -49,6 +49,7 @@ float4 PSStandsTold(VOut i) : SV_Target
         internal sealed class StandsTest : IDisposable
         {
             private readonly Device _on;
+            public IEnumerable<(string Name, PixelShader With)> Tried => _tried;
             private readonly List<(string Name, PixelShader With)> _tried = new List<(string, PixelShader)>();
             private readonly PixelShader _was, _is, _toldWas, _toldIs, _overIt;
             private readonly Buffer _light;
@@ -170,7 +171,7 @@ float4 PSStandsTold(VOut i) : SV_Target
             }
 
             /// <summary>The blown snow laid over a picture. `goes`: over how many turns of its dice it is brought to its mean, as the frames of the game do it.</summary>
-            public void Over(DeviceContext c, bool stands, SnowFrame snow, ShaderResourceView depth, RenderTargetView into, int w, int h, float tanX, float tanY, float near, Vector3 windAlong, float speed, double seconds, float strength, float eyeOver, Vector3 beam, Vector3 round, int goes)
+            public void Over(DeviceContext c, bool stands, SnowFrame snow, ShaderResourceView depth, RenderTargetView into, int w, int h, float tanX, float tanY, float near, Vector3 windAlong, float speed, double seconds, float strength, float eyeOver, Vector3 beam, Vector3 round, int goes, PixelShader by = null)
             {
                 Sized(w, h);
                 c.ClearRenderTargetView(_sumInto, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 0f));
@@ -181,7 +182,7 @@ float4 PSStandsTold(VOut i) : SV_Target
                     c.OutputMerger.SetRenderTargets(_sumInto);
                     c.OutputMerger.SetBlendState(_adds);
                     c.Rasterizer.SetViewport(0, 0, w, h);
-                    c.PixelShader.Set(stands ? _is : _was);
+                    c.PixelShader.Set(by ?? (stands ? _is : _was));
                     c.Draw(3, 0);
                 }
 
@@ -337,13 +338,6 @@ float4 PSStandsTold(VOut i) : SV_Target
                         }
 
                         right &= broken == 0;
-                        // (One turn of the dice against the mean of them: how restless one frame is.)
-                        test.Over(c, stands, snow, depthFrom, null, wide, high, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver, sky.Beam, round, 1);
-                        float[] one = test.Sum(c);
-                        double off = 0.0;
-                        for (int n = 3; n < sum.Length; n += 4)
-                            off += (one[n] - sum[n]) * (one[n] - sum[n]);
-                        say("  " + name + (stands ? ", by the snow's own height" : ", by the survey") + ": one frame's rays are off the mean by " + F(100.0 * Math.Sqrt(4.0 * off / sum.Length), "0.000") + " % of white (root of the mean square), of a mean of " + F(400.0 * hides / sum.Length, "0.00"));
                         var grey = new byte[wide * high * 4];
                         for (int n = 0; n < sum.Length; n++)
                             grey[n] = (byte)(255f * MathHelper.Clamp(sum[n | 3], 0f, 1f));
@@ -351,6 +345,31 @@ float4 PSStandsTold(VOut i) : SV_Target
                         Shown(LightCheck.Read(device, lit.Picture, wide, high), depths, sky, look, view, near, bright, wide, high, Path.Combine(folder, name + (stands ? "-2-now.png" : "-1-before.png")));
                         say("  " + name + (stands ? ", by the snow's own height" : ", by the survey") + ": hides " + F(400.0 * hides / sum.Length, "0.00") + " % of the picture; " + broken + " places out of range");
                     }
+                }
+                else if (what == "blown-unrest")
+                {
+                    // How restless one frame's rays are: one turn of the dice against the mean of thirty-two, for the walk as it was, as it is, and the other texts asked for.
+                    void Of(string text, bool stands, PixelShader by)
+                    {
+                        void Take(int goes) => test.Over(c, stands, snow, depthFrom, null, wide, high, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver, sky.Beam, round, goes, by);
+                        Take(32);
+                        float[] sum = test.Sum(c);
+                        Take(1);
+                        float[] one = test.Sum(c);
+                        double off = 0.0, mean = 0.0;
+                        for (int n = 3; n < sum.Length; n += 4)
+                        {
+                            off += (one[n] - sum[n]) * (one[n] - sum[n]);
+                            mean += sum[n];
+                        }
+
+                        say("  " + name + ", " + text + ": off the mean by " + F(100.0 * Math.Sqrt(4.0 * off / sum.Length), "0.000") + " % of white (root of the mean square), of a mean of " + F(400.0 * mean / sum.Length, "0.00"));
+                    }
+
+                    Of("by the survey", false, null);
+                    Of("by the snow's own height", true, null);
+                    foreach ((string text, PixelShader by) in test.Tried)
+                        Of(text, true, by);
                 }
                 else if (what == "blown-told")
                 {

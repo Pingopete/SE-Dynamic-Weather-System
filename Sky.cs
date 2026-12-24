@@ -2144,15 +2144,16 @@ void DriftWalk(VOut i, float3 dir, float solid)
     if (fine > 0.0)
     {
 #ifdef SNOW_STANDS
-        int count = (int)clamp(ceil(0.6 * fine / lerp(8.0, 2.0, LocalWeight(last))), 4.0, 7.0);     // (fewer do as well, where they stand closer together towards the surface)
+        int count = (int)clamp(ceil(0.6 * fine / lerp(8.0, 2.0, LocalWeight(last))), 5.0, 8.0);     // (fewer do as well, where they stand closer together towards the surface)
 #else
         int count = (int)clamp(ceil(fine / lerp(8.0, 2.0, LocalWeight(last))), 5.0, 12.0);
 #endif
         [loop] for (int n = 0; n < count && through > 0.005; n++)
         {
 #ifdef SNOW_STANDS
-            // (Closer together towards the surface, where the lowest streamers are.)
-            float left = 1.0 - (n + 0.05 + 0.9 * frac(grain + n * 0.61803399)) / count;
+            // (Closer together towards the surface, where the lowest streamers are.
+            // And all off by the same share of a step: what the walk adds up runs smoothly from nothing to nothing here, and its steps then make up for each other.)
+            float left = 1.0 - (n + 0.02 + 0.96 * grain) / count;
             float t = last + fine * (1.0 - left * left), pace = 2.0 * left * fine / count;
             standsDice = frac(grain + n * 0.41421356);
             standsSpan = pace * steep;
