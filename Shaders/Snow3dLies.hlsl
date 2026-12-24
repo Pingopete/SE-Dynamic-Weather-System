@@ -38,7 +38,13 @@ float LiesOpen(float3 from)
         {
             float3 up = FallTurned(e, s_up.xyz);
             up /= max(max(abs(up.x), max(abs(up.y), abs(up.z))), 1e-6);
-            float shut = FallSolidOnLine(e, FallInCells(e, from), up, 0.0, 1e5);
+            // (Of a grid that stands upright, or nearly, the line runs along the parts of its cells. Right on the border between two of them it found neither the one nor the other, and a lone heap lay
+            // under a sound roof: it goes straight then, and a little beside the border.)
+            float3 cell = FallInCells(e, from);
+            bool3 straight = abs(up) < 0.002;
+            cell = straight ? (floor(cell * 4.0) + clamp(frac(cell * 4.0), 0.01, 0.99)) * 0.25 : cell;
+            up = straight ? 0.0 : up;
+            float shut = FallSolidOnLine(e, cell, up, 0.0, 1e5);
             open *= 1.0 - shut;
             if (shut > 0.0) LiesSince = max(LiesSince, fallStands[e].w);
         }

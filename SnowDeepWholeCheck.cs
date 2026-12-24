@@ -21,7 +21,7 @@ namespace WeatherSurfaces
     internal static class SnowDeepWholeCheck
     {
         private static Action<string> _say;
-        private static bool _right;
+        private static bool _right, _card;
         private static Device _device;
         private static DeviceContext _c;
         private static Vector3D _middle;
@@ -44,6 +44,7 @@ namespace WeatherSurfaces
         {
             _say = say;
             _right = true;
+            _card = card;
             SharpDX.Configuration.EnableObjectTracking = true;
             return SnowBedCheck.InWorld(content, card, folder, say, Whole) && _right;
         }
@@ -118,6 +119,17 @@ namespace WeatherSurfaces
             }
 
             return up;
+        }
+
+        // Until the card has done all it was given.
+        private static void Finish()
+        {
+            using (var done = new Query(_device, new QueryDescription { Type = QueryType.Event }))
+            {
+                _c.End(done);
+                while (!_c.GetData(done, AsynchronousFlags.None, out int there) || there == 0)
+                    System.Threading.Thread.Sleep(1);
+            }
         }
 
         // The finished heights in a slice, as they are on the card.
@@ -225,18 +237,56 @@ namespace WeatherSurfaces
                 return (V(i, j) * (1 - u + i) + V(i + 1, j) * (u - i)) * (1 - w + j) + (V(i, j + 1) * (1 - u + i) + V(i + 1, j + 1) * (u - i)) * (w - j);
             }
 
-            double InHut(float r) { double most = -9; for (float v = -r; v <= r; v += 0.2f) for (float u = -r; u <= r; u += 0.2f) { float x = hutX + 3.7f + u, y = hutY - 2.5f + v; most = Math.Max(most, Over(tops, frame, x, y) + High(x, y) - Bed(x, y)); } return most; }
-            double within = InHut(1f), behind = 0;
+            double within = -9, behind = 0;
+            var highest = Vector2.Zero;
+            for (float v = -1f; v <= 1f; v += 0.2f)
+                for (float u = -1f; u <= 1f; u += 0.2f)
+                {
+                    float x = hutX + 3.7f + u, y = hutY - 2.5f + v;
+                    double stands = Over(tops, frame, x, y) + High(x, y) - Bed(x, y);
+                    if (stands <= within)
+                        continue;
+                    within = stands;
+                    highest = new Vector2(x, y);
+                }
+
+            // (What the depth has there: metres that lie, in cells of 25 cm.)
+            Vector3 hutAt = frame.In(_first.Out(new Vector3(highest, 0f)));
+            float lies = SnowDeepLiesCheck.Of(SnowDeepLiesCheck.LiesAll(_device, _c), hutAt.X, hutAt.Y);
             for (float s = 3.5f; s < 7f; s += 0.3f) behind = Math.Max(behind, Over(tops, frame, hutX + 3.7f + 0.8f * s, hutY - 2.5f + 0.6f * s));
-            Expect("none in the hut, more of it in its lee", within < 0.02 && behind > Deep + 0.05, F(within) + " m at the most within, up to " + F(behind) + " behind it");
+            Expect("none in the hut, more of it in its lee", within < 0.02 && behind > Deep + 0.05, F(within) + " m at the most within (at " + F(highest.X - hutX - 3.7f, "0.0") + " " + F(highest.Y - hutY + 2.5f, "0.0") + " from its middle, where the depth has " + F(lies) + " m lying; the bed there " + F(Bed(highest.X, highest.Y) - High(highest.X, highest.Y)) + " m over the made ground), up to " + F(behind) + " behind it");
             var steps = who.Stood.Where(p => p.Y < 5.5f).Select(p => (double)(In(p.X, p.Y, 0f) - Math.Max(Over(tops, frame, p.X + 0.45f, p.Y), Over(tops, frame, p.X - 0.45f, p.Y)))).OrderBy(v => v).ToList();
             Expect("each step has gone into it", steps[steps.Count * 9 / 10] < -0.04, steps.Count + " steps, " + F(-steps[steps.Count / 2]) + " m deep in the middle, the shallowest " + F(-steps[steps.Count - 1]));
 
+            // (WS_WHOLE_BRIEF=1: no further than the hut, the steps and what the effects are told.)
+            bool brief = Environment.GetEnvironmentVariable("WS_WHOLE_BRIEF") == "1";
+            if (brief)
+            {
+                _say("  the hut, 9 by 7 m about its middle, every half a metre, north up: centimetres that lie by the depth's map / that stand over the bed");
+                float[] all = SnowDeepLiesCheck.LiesAll(_device, _c);
+                for (float v = 3.5f; v >= -3.5f; v -= 0.5f)
+                {
+                    string row = "   ";
+                    for (float u = -4.5f; u <= 4.5f; u += 0.5f)
+                    {
+                        float x = hutX + 3.7f + u, y = hutY - 2.5f + v;
+                        Vector3 p = frame.In(_first.Out(new Vector3(x, y, 0f)));
+                        row += (F(100f * SnowDeepLiesCheck.Of(all, p.X, p.Y), "0") + "/" + F(100.0 * (Over(tops, frame, x, y) + High(x, y) - Bed(x, y)), "0")).PadLeft(8);
+                    }
+
+                    _say(row);
+                }
+            }
+
             // ---- what is seen of it, from the open, from a cave, from under a slope ----
+            if (!brief)
+            {
             Seen("in the open", ref frame, eye, 0f, 12f);
             Seen("in a cave", ref frame, new Vector3(-8f, -6f, High(-8f, -6f) - 5.2f), 40f, 0f);
             Seen("with the head hardly over it", ref frame, new Vector3(3f, 8f, High(3f, 8f) + 0.35f), 200f, 5f);
             Seen("in it", ref frame, new Vector3(3f, 8f, High(3f, 8f) + 0.1f), 200f, 5f);
+            }
+
             Settle(ref frame, eye, 0f, 10f);
 
             // ---- what the effects over it are told ----
@@ -250,12 +300,17 @@ namespace WeatherSurfaces
                 Go(frame);
                 _c.Flush();
                 System.Threading.Thread.Sleep(2);
+                // (In software a frame takes longer than all of these together, and an answer over a second old counts for nothing: there each of the last frames is waited for.)
+                if (!_card && n >= 20)
+                    Finish();
             }
 
+            float told = -SnowDeepStands.Over(asked, out float share, out _, out _), toldEye = SnowDeepStands.Over(frame.Camera, out float shareEye, out _, out _);
             tops = Tops(K);
-            float told = -SnowDeepStands.Over(asked, out float share, out _, out _), there0 = Over(tops, frame, 2.5f, -6f);
-            float toldEye = SnowDeepStands.Over(frame.Camera, out float shareEye, out _, out _), thereEye = eye.Z - High(eye.X, eye.Y) - Over(tops, frame, eye.X, eye.Y);
+            float there0 = Over(tops, frame, 2.5f, -6f), thereEye = eye.Z - High(eye.X, eye.Y) - Over(tops, frame, eye.X, eye.Y);
             Expect("the effects over it are told how high it stands", share > 0.95f && shareEye > 0.95f && Math.Abs(told - there0) < 0.06f && Math.Abs(toldEye - thereEye) < 0.06f, "at the feet " + F(told) + " m of snow (the map has " + F(there0) + "), the eye " + F(toldEye) + " m over it (" + F(thereEye) + ")");
+            if (brief)
+                return Ended();
             _say("---- what /ws snow test would write here ----");
             foreach (string line in SnowDeep.Tell().Split('\n'))
                 _say("        " + line.TrimEnd());
@@ -358,15 +413,21 @@ namespace WeatherSurfaces
                     Expect("switched on and off twelve times, nothing is left on the card and nothing adds up", alive <= things, "things of the card's alive after each: " + string.Join(" ", left));
             }
 
-            _blown = false;
-            WeatherState.Snow3D = was;
-            FallShadow.Made = null;
-            FallShadow.Release();
-            SnowDeepDraw.TestCrust.Dispose();
-            SnowDeepDraw.TestCrust = null;
-            SnowDeepDraw.TestSun = Vector4.Zero;
-            Expect("the card is well", _device.DeviceRemovedReason.Success);
-            return _right;
+            return Ended();
+
+            bool Ended()
+            {
+                SnowDeep.Reset();
+                _blown = false;
+                WeatherState.Snow3D = was;
+                FallShadow.Made = null;
+                FallShadow.Release();
+                SnowDeepDraw.TestCrust.Dispose();
+                SnowDeepDraw.TestCrust = null;
+                SnowDeepDraw.TestSun = Vector4.Zero;
+                Expect("the card is well", _device.DeviceRemovedReason.Success);
+                return _right;
+            }
         }
 
         // The sheet alone drawn from there: every point of it that is seen has to lie on the ground, or no higher over it than snow can.
