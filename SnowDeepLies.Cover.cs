@@ -31,6 +31,35 @@ namespace WeatherSurfaces
         /// </summary>
         internal static Func<Vector2, Vector2, bool> EmptiedTo;
 
+        // How bare the painted snow is to be (Shaders\Snow3dLies.hlsl, SnowBareTo; Overlay.hlsli, WS_Bare): laid out as the others.
+        internal const int BareSlot = 50;
+        private static ShaderResourceView _bareView, _bareWasView;
+        private static Texture2D _bare, _bareWas;
+        private static UnorderedAccessView _bareInto;
+        private static bool _covers;                               // something covers the snow near by or has done so since the maps were made
+
+        /// <summary>For the painted snow on the ground, which is bare where this has the snow cleared: three rows into the plugin's numbers (ws_landAt2). Drawing thread, after Step. All nought with no 3D snow, or with nothing that has covered any.</summary>
+        internal static unsafe void Paint(float* rows)
+        {
+            for (int n = 0; n < 12; n++)
+                rows[n] = 0f;
+            SnowFrame frame = SnowDeep.Now;
+            if (_bareView == null || !_covers || !_whole || frame == null || frame.Fade <= 0f)
+                return;
+            // (As far as the sheet stands at its full height: where that goes down the paint is all there is to be seen.)
+            rows[0] = frame.Eye.X; rows[1] = frame.Eye.Y; rows[2] = 1f / Math.Min(SnowDeepDraw.Whole(frame), 110f); rows[3] = frame.Fade;
+            rows[4] = frame.East.X; rows[5] = frame.East.Y; rows[6] = frame.East.Z;
+            rows[8] = frame.North.X; rows[9] = frame.North.Y; rows[10] = frame.North.Z;
+        }
+
+        /// <summary>The picture for it, on whatever draws the ground.</summary>
+        internal static void BindPaint(PixelShaderStage stage)
+        {
+            ShaderResourceView bare = _bareView;
+            if (bare != null && _covers)
+                stage.SetShaderResource(BareSlot, bare);
+        }
+
         private static Texture2D _stands, _stood;
         private static UnorderedAccessView _standsInto;
         private static ShaderResourceView _stoodView;
@@ -338,6 +367,14 @@ namespace WeatherSurfaces
             form.BindFlags = BindFlags.ShaderResource;
             _stood = GpuMemory.Made(new Texture2D(device, form), "SnowDeepLies.stood");
             _stoodView = new ShaderResourceView(device, _stood);
+            form.Format = Format.R32_Float;
+            _bareWas = GpuMemory.Made(new Texture2D(device, form), "SnowDeepLies.bareWas");
+            _bareWasView = new ShaderResourceView(device, _bareWas);
+            form.BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess;
+            _bare = GpuMemory.Made(new Texture2D(device, form), "SnowDeepLies.bare");
+            _bareInto = new UnorderedAccessView(device, _bare);
+            _bareView = new ShaderResourceView(device, _bare);
+            _covers = false;
             Array.Clear(FilledAt, 0, FilledAt.Length);
             Array.Clear(Carved, 0, Carved.Length);
             Array.Clear(MadeIn, 0, MadeIn.Length);
@@ -357,6 +394,7 @@ namespace WeatherSurfaces
             }
 
             context.CopyResource(_stands, _stood);
+            context.CopyResource(_bare, _bareWas);
             Vector3 at = had.In(frame.Origin), east = had.WayIn(frame.East), north = had.WayIn(frame.North);
             _was = new Vector4(at.X, at.Y, 0f, 1f);
             _wasWays = new Vector4(east.X, east.Y, north.X, north.Y);
@@ -381,17 +419,22 @@ namespace WeatherSurfaces
             for (int n = 0; state != null && n < state.Count; n++)
                 here |= Grids.ContainsKey(state.Grids[n].Id) ? 1 << n : 0;
             Job[5] = new Vector4(here, 0f, 0f, 0f);
+            _covers |= here != 0;
             Job[6] = _was;
             Job[7] = _wasWays;
         }
 
         private static void ReleaseStands()
         {
-            foreach (IDisposable one in new IDisposable[] { StandsView, _standsInto, _stands, _stoodView, _stood })
+            foreach (IDisposable one in new IDisposable[] { StandsView, _standsInto, _stands, _stoodView, _stood, _bareView, _bareInto, _bare, _bareWasView, _bareWas })
                 one?.Dispose();
             StandsView = _stoodView = null;
             _standsInto = null;
             _stands = _stood = null;
+            _bareView = _bareWasView = null;
+            _bareInto = null;
+            _bare = _bareWas = null;
+            _covers = false;
             Holes.Clear();
             Grids.Clear();
             Coming.Clear();

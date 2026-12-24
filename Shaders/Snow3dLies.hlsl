@@ -19,6 +19,11 @@ Texture3D<float4> SnowTable : register(t7);         // x = metres of snow, y = h
 Texture2DArray<uint> SnowStoodAt : register(t9);    // what stood where by the frame of measure before
 RWTexture2DArray<float2> SnowLiesTo : register(u0);
 RWTexture2DArray<uint> SnowStandsTo : register(u1); // SNOW_STANDS_* (SnowDeep.hlsli)
+Texture2DArray<float> SnowBareWas : register(t10);  // the next one by the frame of measure before
+RWTexture2DArray<float> SnowBareTo : register(u3);  // how bare the painted snow of the ground is to be here (WS_Bare, Overlay.hlsli), 0 to 1: under cover, and where that is gone until new snow has come
+
+// Metres of new or blown snow that hide the ground again.
+#define LIES_HIDES 0.01
 
 #define LIES_ACROSS 41.0
 #define LIES_UP 16.0
@@ -62,6 +67,7 @@ float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
         // (How high and how steep it is nobody knows: no snow with a shape.)
         SnowLiesTo[to] = 0.0;
         SnowStandsTo[to] = 0u;
+        SnowBareTo[to] = 0.0;
         return;
     }
 
@@ -81,6 +87,18 @@ float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
     float own = l_much.y * smoothstep(0.6, 1.0, SnowOwn(p)) * holds * smoothstep(0.78, 0.88, holds);
     fresh = own > depth ? lerp(0.3, fresh, depth / own) : fresh;
     depth = max(depth, own);
+
+    // How bare it was, and how much of that has been snowed over since. (Of the coarser slice only what is open: how far a cover reaches is better seen from here.)
+    float bare = how & 9u ? 0.0 : saturate(SnowBareTo[to] - piece.w / LIES_HIDES), covered = 0.0;
+    [branch] if (how & 2u)
+    {
+        [branch] if (l_was.w > 0.5) { if (SnowOut(p, SNOW_LIES_CELLS, t) < 0.97) bare = SnowBareWas.Load(int4((int2)floor((l_was.xy + p.x * l_wasWays.xy + p.y * l_wasWays.zw) / t) & (SNOW_LIES_CELLS - 1), slice, 0)); }
+        else if (slice < SNOW_LIES_SLICES - 1)
+        {
+            int3 over_ = int3((int2)floor(p / SNOW_LIES_CELL(slice + 1)) & (SNOW_LIES_CELLS - 1), slice + 1);
+            if (SnowStandsHow(SnowStandsTo[over_]) != SNOW_STANDS_COVERED) bare = SnowBareTo[over_];
+        }
+    }
 
     [branch] if (depth > 0.0005)
     {
@@ -136,6 +154,7 @@ float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
             }
 
             open = lerp(1.0, open, LiesSince);
+            covered = 1.0 - saturate(open * max(depth / LIES_HIDES, 1.0));
         }
 
         // What stood here until now, if anybody knows: this map, that of the frame of measure before, or roughly the coarser slice.
@@ -161,7 +180,15 @@ float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
         stood = SnowStandsPut(stands, stands >= whole ? SNOW_STANDS_OPEN : open < 0.999 ? SNOW_STANDS_COVERED : SNOW_STANDS_HOLE);
         lies = float2(stands * dial, fresh);
     }
+    else [branch] if (fallHead.x > 0.5 && table.y > 0.002)
+    {
+        // (Too little for a shape, and yet to be seen.)
+        LiesSince = 0.0;
+        covered = 1.0 - LiesOpen(SnowFromCamera(float3(p, high + 0.12)));
+        covered *= LiesSince;
+    }
 
     SnowStandsTo[to] = stood;
+    SnowBareTo[to] = max(bare, covered);
     SnowLiesTo[to] = lies;
 }

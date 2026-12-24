@@ -363,6 +363,8 @@ namespace WeatherSurfaces
             FallShadow.Bind(card);
             card.SetUnorderedAccessView(0, _into);
             card.SetUnorderedAccessView(1, _standsInto);
+            card.SetShaderResource(10, _bareWasView);
+            card.SetUnorderedAccessView(3, _bareInto);
             for (int first = 0; first < Jobs.Count; first += JobPieces)
             {
                 int count = Math.Min(Jobs.Count - first, JobPieces);

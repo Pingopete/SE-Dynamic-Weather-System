@@ -79,7 +79,7 @@ namespace WeatherSurfaces
         //     a shader built from an older text does, for the moments after a hot reload: nought in the first one's w tells it
         //     that there are none. Between the two, the two vectors of wet settings, which are in use.
         internal const int SquareSide = 32;                  // cells across one
-        internal const int Land2Index = WetIndex + 8;        // the far square, after the two vectors of wet settings: its place, east, north, then its cells
+        internal const int Land2Index = WetIndex + 8;        // (after the two vectors of wet settings) three rows of where the 3D snow has the ground bare (SnowDeepLies.Paint); the cells after them are not used
         private const int LandVectors = 3 + SquareSide * SquareSide / 4 + 2 + 3 + SquareSide * SquareSide / 4;     // (and two more after the cells of the first: how far off wet ground shines, and how much of it stands in puddles)
         internal const int WetIndex = LandIndex + 12 + SquareSide * SquareSide;
         private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors + 1 + GroundRecord.FillVectors + 1 + 3 + PuddleShore.Vectors + 1;
@@ -414,6 +414,7 @@ namespace WeatherSurfaces
                     trial = RainFaces.Frame(device, trial);
                 data.Data[LandIndex] = RainDirections.Frame(device, trial);
                 WetKept.Frame(device, data.Data, Frame, camera);
+                SnowDeepLies.Paint(data.Data + Land2Index);
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
             catch (Exception ex)
@@ -1288,6 +1289,7 @@ namespace WeatherSurfaces
             // and only while the view is on: for a while after it goes off the slot is emptied again, and then left alone.
             context.PixelShader.SetShaderResource(RecordSlot, GroundRecord.View);
             context.PixelShader.SetShaderResource(NearSlot, GroundRecord.NearView);
+            SnowDeepLies.BindPaint(context.PixelShader);
             ShaderResourceView coming = GroundRecord.ComingView;
             if (coming != null)
             {

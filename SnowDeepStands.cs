@@ -23,6 +23,9 @@ namespace WeatherSurfaces
             return frame != null && frame.Fade > 0f && numbers != null && tops != null && ground != null && marks != null;
         }
 
+        /// <summary>Up to where the sheet stands as high as the snow lies, metres.</summary>
+        internal static float Whole(SnowFrame frame) => Ends(frame) * (EndFrom / EndTo);
+
         /// <summary>From where the sheet is wholly down again, metres.</summary>
         internal static float Ends(SnowFrame frame) => Math.Min(EndTo * frame.Far, EndMost);
     }

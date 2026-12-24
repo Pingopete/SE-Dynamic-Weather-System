@@ -98,8 +98,8 @@ cbuffer WS_Extra : register(b12)
     float4 ws_land[256];        // (the first 27: where a place was in the last frame's picture, three rows for each thing it can be on (WS_HadWet). The rest is not used.)
     float4 ws_wet;              // x = how far off wet ground still shines (metres; 0 = any distance), y = how much of flat wet ground stands in puddles (0 = none), z = how much of the light from all round is left to what is indoors, w = 1 when the sky's light is in use
     float4 ws_wet2;             // x = how big puddles are (1 = hollows of some three metres), y = how much of flat ground they can come to cover (0 to 1), z = how glossy wet ground and wet surfaces get short of a puddle (0 to 1), w = over a half when set, and then how bright snow on the ground is (1 = as it is)
-    float4 ws_landAt2;          // (And the same for a second, wider square.)
-    float4 ws_landEast2;
+    float4 ws_landAt2;          // where the 3D snow clears a place the painted snow goes too (WS_Bare): xy = where the camera is in its map, metres; z = 1 / the metres from which on it no longer does; w = how much of it, 0 = not at all (no 3D snow, or nothing that covers any)
+    float4 ws_landEast2;        // that map's two ways, in the world
     float4 ws_landNorth2;
     float4 ws_land2[256];
     float4 ws_wetOn[18];        // how wet each thing is: a pair of vectors (its +X +Y +Z sides, then its -X -Y -Z ones) for the ground where the camera is, and then for each entry in turn
@@ -172,6 +172,10 @@ Texture2D<float4> WS_Falling : register(t43);
 // own lines, and each is kept at its number on them, going round again after 128: so when the square moves on with the camera
 // the cells stay where they are. After the last of them come as many slices again, for what is coming down on them.
 Texture2DArray<float4> WS_RecordNear : register(t44);
+
+// Where the 3D snow has the ground bare, 0 to 1 (Snow3dLies.hlsl, SnowBareTo): three squares of 256 x 256 cells of 25 cm, 1 m and 4 m, each cell kept at its number, going round again.
+// Bound, and asked, only while there is 3D snow and something near by that covers it or has covered it.
+Texture2DArray<float> WS_BareAt : register(t50);
 #define WS_NEAR_SIDE 128
 #define WS_NEAR_MOST 4              // as many levels as the constants have room for (there are two: GroundRecord.NearMost)
 #define WS_NEAR_WHOLE 44.0          // so many of its cells from the camera a level still counts whole,
@@ -492,6 +496,26 @@ float3 WS_Landed(float3 camRel)
 float2 WS_Holds(float3 camRel, float3 geomN)
 {
     return saturate((dot(geomN, WS_UpAt(camRel)) - ws_slopes.xz) * ws_slopes.yw);
+}
+
+// How much of the painted snow is missing at a place of the ground because of what stands over it, or stood there until lately: as much as the 3D snow there has none of its depth. Where a roof or a block
+// has been taken away the ground is bare until new snow has fallen or blown in, for the 3D snow and the paint alike.
+float WS_Bare(float3 camRel)
+{
+    float bare = 0.0, counts = saturate(3.0 - 3.0 * length(camRel) * ws_landAt2.z) * ws_landAt2.w;
+    [branch]
+    if (counts > 0.0)
+    {
+        float2 off = float2(dot(camRel, ws_landEast2.xyz), dot(camRel, ws_landNorth2.xyz)), away = abs(off);
+        int slice = max(away.x, away.y) < 29.0 ? 0 : 1;
+        float2 at = (off + ws_landAt2.xy) * (slice == 0 ? 4.0 : 1.0) - 0.5, part = frac(at);
+        int2 low = (int2)floor(at);
+        float4 four = float4(WS_BareAt.Load(int4(low & 255, slice, 0)), WS_BareAt.Load(int4((low + int2(1, 0)) & 255, slice, 0)), WS_BareAt.Load(int4((low + int2(0, 1)) & 255, slice, 0)), WS_BareAt.Load(int4((low + 1) & 255, slice, 0)));
+        float2 across = lerp(four.xz, four.yw, part.x);
+        bare = lerp(across.x, across.y, part.y) * counts;
+    }
+
+    return bare;
 }
 
 float3 WS_Lookup(float3 camRel, float3 n, float3 geomN, float probe, bool terrain, bool shelterOn, out float3 shelter, out float3 most, out bool owned)
@@ -2108,7 +2132,13 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
         // blown against a wall.)
         float2 lies = laid.yz;
         if (mapped)
-            lies = loose = WS_landNow.yz * WS_Holds(camRel, geomN);
+        {
+            lies = WS_landNow.yz * WS_Holds(camRel, geomN);
+            [branch]
+            if (ws_landAt2.w > 0.0 && lies.x > 0.002)
+                lies.x *= 1.0 - WS_Bare(camRel);
+            loose = lies;
+        }
 
         [branch]
         if ((terrain || !WS_TEST_LAYERS) && (max(lies.x + lies.y, loose.x + loose.y) > 0.002 || (WS_DebugView() && !mapped)))
