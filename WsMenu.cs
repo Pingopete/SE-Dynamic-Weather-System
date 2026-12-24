@@ -510,6 +510,8 @@ namespace WeatherSurfaces
                     "Which recording is heard from under cover. Wet has the echo of a large room. Changes over in half a second.");
                 AddSlider(ref y, "Interior rain in gusts", 0f, 3f, 2, () => WeatherState.InteriorRainGusts, v => WeatherState.InteriorRainGusts = v, 1f, null,
                     "How much the interior rain swells and sinks as gusts pass over you. 0: even. 1 is normal, 3 is strong.");
+                AddSlider(ref y, "Indoor rain by distance", 0f, 2f, 2, () => WeatherState.IndoorRainNear, v => WeatherState.IndoorRainNear = v, 0f, null,
+                    "Under cover the rain grows quieter and duller the further you are from the open, and is heard from the side the opening is on. 0: the same everywhere under cover. 1 is normal.");
                 AddSlider(ref y, "Rain sound direction", 0f, 2f, 2, () => WeatherState.RainSoundDirection, v => WeatherState.RainSoundDirection = v, 1f, null,
                     "A gust's heavier rain is a little louder on the side it is on as it passes. Moves Local rain, and Interior rain half as much. As loud as before. 0: none.");
             }
