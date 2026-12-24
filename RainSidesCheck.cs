@@ -31,16 +31,16 @@ namespace WeatherSurfaces
             public float Time, Head, RainRight, RainLeft, Right, Behind, Shift, Tone, Level, Turn;
         }
 
-        private static Vector3 _up, _north, _east;
-        private static Vector3D _ground;
+        internal static Vector3 _up, _north, _east;
+        internal static Vector3D _ground;
         private static double _clock;
-        private static float _swell;
+        internal static float _swell;
         private static long _ticks;      // the player's own time, as Stopwatch has it
 
-        private static void Weather(int scene, float wind)
+        internal static void Weather(int scene, float wind)
         {
             FallsCheck.Scene(scene, FallsCheck.Middle, CellRule.StockDepth);
-            _up = FallsCheck.Middle;
+            WeatherState.Up = _up = FallsCheck.Middle;
             _east = Conditions.East(_up);
             _north = Vector3.Normalize(Vector3.Cross(_up, _east));
             _clock = Sky.TestSceneClock;
@@ -53,7 +53,7 @@ namespace WeatherSurfaces
             Gusts.Update(_east * wind, _ground);
         }
 
-        private static void Pass(float dt, float speed = 1f)
+        internal static void Pass(float dt, float speed = 1f)
         {
             _ticks += (long)(dt * System.Diagnostics.Stopwatch.Frequency);
             _clock += dt * speed;
