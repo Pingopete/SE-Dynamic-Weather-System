@@ -89,6 +89,9 @@ namespace WeatherSurfaces
             return (long)((last == 0L || apart > Stall || apart < 0.0 ? 0.1 : Math.Max(apart, 0.05)) * Stopwatch.Frequency);
         }
 
+        /// <summary>For the recorder: how far the moment that is shown is behind the one at which the frame was begun, ms.</summary>
+        internal static double BehindMs => (Volatile.Read(ref _true) - Volatile.Read(ref _moment)) * 1000.0 / Stopwatch.Frequency;
+
         internal static void Forget()
         {
             _true = _moment = 0L;

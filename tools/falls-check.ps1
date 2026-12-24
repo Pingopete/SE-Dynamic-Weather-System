@@ -79,7 +79,7 @@ if ($Parts -match "shown") {
     $round = [ordered]@{
         "HereWind"                    = "^(WeatherMap|WeatherState)\."
         "\bNewestHere\b|\b_newHere\b" = "^(SkyNew|WeatherState)\."
-        "Conditions\.Take\(\s*[^)\s]" = "^Conditions\."
+        "Conditions\.Take\(\s*[^)\s]" = "^(Conditions|CloudCells)\."          # (the cells are made ahead of the clock)
         "Conditions\.Stands\("        = "^(Conditions|WeatherMap)\."
     }
     $scanned = @(Get-ChildItem (Join-Path $PSScriptRoot "..") -Filter *.cs -File | Where-Object { $_.Name -notmatch "Check|Test|^AsShown|^NoAir" })

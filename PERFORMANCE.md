@@ -899,6 +899,12 @@ single duration in milliseconds for a named timing.
   has got 0.175 s old on the weather's clock (`MapWork.FineAge`), each wider
   one at twice the age of the one inside it. Only the frame that brings a map
   over sets its bit in `level_mask`; the frames before it carry the work.
+- **weather_shown** has the weather as this frame shows it at the camera
+  (`AsShown.cs`): how far the moment it shows is behind the one at which the
+  frame was begun, in milliseconds (never over 40, and under nothing where it
+  is ahead of it), the steady wind and its heading, how strong the gusts are,
+  the edge of a storm's cold air and the rain. All of it is to change by
+  little from frame to frame.
 - **map_pieces** has the pieces left of the map in work, what this frame's
   domes should have cost by the plan and what it was allowed, whether the
   weather's clock stands, and how wide the rims of the nearest map's domes
