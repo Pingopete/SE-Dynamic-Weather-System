@@ -54,6 +54,10 @@ namespace WeatherSurfaces
                                 Say(Sky.CheckPacing(Middle));
                                 break;
                             case "maps": TheMaps(); break;
+                            case "resize":
+                                Scene(8, Middle, 0.3f * CellRule.StockDepth);
+                                Say(Sky.CheckRims(Middle, true));
+                                break;
                             case "rims":
                                 Scene(3, Middle, CellRule.StockDepth);
                                 Say(Sky.CheckRims(Middle));

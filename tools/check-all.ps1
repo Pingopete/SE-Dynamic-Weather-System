@@ -45,6 +45,7 @@ window           | window-check.ps1         |  | cpu | 137 | 1
 moon             | moon-check.ps1           |  | cpu | 6 | 1
 falls-ground     | falls-check.ps1          | -Parts map,ground,flashes | cpu | 270 | 2
 falls-order      | falls-check.ps1          | -Parts often,order,mixed,heard,gusts | cpu | 190 | 2
+falls-maps       | falls-check.ps1          | -Parts maps | cpu | 5 | 1
 ground-sums      | ground-check.ps1         | -Sums | cpu | 280 | 2
 gpu-memory       | gpu-memory-check.ps1     |  | cpu | 23 | 1
 memory-test      | memory-test-check.ps1    |  | cpu | 600 | 2
@@ -69,7 +70,8 @@ moon-near        | moon-check.ps1           | -What near | draw | 10 | 1
 light-record     | light-record-check.ps1   |  | draw | 18 | 2
 meets            | meets-check.ps1          |  | draw | 30 | 2
 sim              | sim-check.ps1            |  | draw | 30 | 2
-falls-drawn      | falls-check.ps1          | -Parts card,pacing,forecast | draw | 40 | 2
+falls-drawn      | falls-check.ps1          | -Parts card,pacing,forecast,resize | draw | 60 | 2
+falls-rims       | falls-check.ps1          | -Parts rims -SettingsFile tools\cloud-edges-wide.settings.txt | draw | 20 | 2
 splash           | splash-check.ps1         | -Out {out} | draw | 57 | 3
 ground-drawn     | ground-check.ps1         | -Drawn | draw | 20 | 3
 shelter          | shelter-check.ps1        |  | draw | 129 | 3

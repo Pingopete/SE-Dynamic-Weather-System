@@ -118,7 +118,7 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     }
 
     way = normalize(way);
-    float drawn = min(reach, passN.x);
+    float drawn = passN.x > 0.0 ? min(reach, passN.x) : reach;       // (tools\dome-compare.ps1 gives none)
     o.a = float4(way, radius);
     o.b = float4(lean, height);
     o.c = float4(one.ball, one.waist, one.turn, reach);

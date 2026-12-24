@@ -10,7 +10,7 @@ namespace WeatherSurfaces
     // Offline only. tools/falls-check.ps1 -Parts pacing,rims
     internal static unsafe partial class Sky
     {
-        internal static string CheckRims(Vector3 foot)
+        internal static string CheckRims(Vector3 foot, bool resize = false)
         {
             using (var device = new Device(Sky.TestHardware > 0.5f ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
             using (var round = Sampler(device, Filter.MinMagMipLinear, TextureAddressMode.Wrap, TextureAddressMode.Clamp))
@@ -19,7 +19,8 @@ namespace WeatherSurfaces
             using (var smooth = Sampler(device, Filter.MinMagMipLinear, TextureAddressMode.Clamp, TextureAddressMode.Clamp))
                 try
                 {
-                    return CloudMaps.CheckRims(device, device.ImmediateContext, foot, new[] { round, exact, tile, smooth });
+                    var samplers = new[] { round, exact, tile, smooth };
+                    return resize ? CloudMaps.CheckResize(device, device.ImmediateContext, foot, samplers) : CloudMaps.CheckRims(device, device.ImmediateContext, foot, samplers);
                 }
                 finally
                 {
@@ -185,6 +186,53 @@ namespace WeatherSurfaces
             }
 
             Send(device, context);
+        }
+
+        // Offline only (tools\falls-check.ps1 -Parts resize). Over a small planet, climbing until the squares have changed their size twice: each time the innermost of the new size is drawn a frame ahead while the
+        // old ones go on being shown, and then all five are there at once, that one as it would be drawn whole.
+        internal static string CheckResize(Device device, DeviceContext context, Vector3 foot, SamplerState[] samplers)
+        {
+            Release();
+            float low = Planets.Now.LowGround;
+            var depth = DepthStencilStateDescription.Default();
+            depth.IsDepthEnabled = false;
+            depth.DepthWriteMask = DepthWriteMask.Zero;
+            using var noDepth = new DepthStencilState(device, depth);
+            double clock = Sky.TestSceneClock + 0.5;
+            float high = 1000f;
+            int changes = 0, ahead = 0, frames = 0;
+            bool Frame(bool all)
+            {
+                Conditions.HoldClock(clock += 0.0125, 1.0);
+                Set(context, noDepth, samplers);
+                bool good = Run(device, context, foot, low + high, null, 1f, 0.02f, Sky.PuffBlock(), all);
+                Send(device, context);
+                return good;
+            }
+
+            Frame(true);
+            while (changes < 2)
+            {
+                if (++frames > 600) throw new Exception("After 600 frames the squares have changed their size " + changes + " times (half of the innermost " + _half + " m)");
+                float was = _half;
+                bool staged = _resizeHalf > 0f;
+                double drawn = Squares[0].Drawn;
+                high += 0.02f * _half;
+                Frame(false);
+                if (_resizeHalf > 0f && (_half != was || Squares[0].Drawn != drawn)) throw new Exception("The square drawn ahead is shown before the others of its size");
+                if (_half == was) continue;
+                changes++;
+                ahead += staged ? 1 : 0;
+                for (int k = 0; k < Levels; k++)
+                    if (DomesDrawn[k].Half != _half || !Squares[k].Good) throw new Exception("Square " + k + " is still of the old size");
+                byte[] shown = ReadSquare(device, 0);
+                Again(device, context, noDepth, samplers, 0);
+                CompareFine(shown, ReadSquare(device, 0), "the innermost square of the new size is not what it is in one");
+            }
+
+            if (ahead == 0) throw new Exception("None was drawn ahead");
+            return "  ok     over a planet of " + Big.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " times the usual depth of weather: " + changes + " changes of size in " + frames + " frames, " + ahead +
+                " with the innermost drawn a frame ahead, all five shown at once, the innermost to the bit as in one drawing";
         }
 
         // Offline only (tools\falls-check.ps1 -Parts rims). The squares with their wide rim out of the coarse drawing against the same drawn whole with it, spot by spot, with the settings given.
