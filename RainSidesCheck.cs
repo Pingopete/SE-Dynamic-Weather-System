@@ -28,7 +28,7 @@ namespace WeatherSurfaces
 
         private struct Beat
         {
-            public float Time, Head, RainRight, RainLeft, Right, Behind, Shift, Tone, Level, Turn;
+            public float Time, Head, RainRight, RainLeft, Leans, Right, Behind, Shift, Tone, Level, Turn;
         }
 
         private static Vector3 _up, _north, _east;
@@ -40,7 +40,7 @@ namespace WeatherSurfaces
         private static void Weather(int scene, float wind)
         {
             FallsCheck.Scene(scene, FallsCheck.Middle, CellRule.StockDepth);
-            _up = FallsCheck.Middle;
+            WeatherState.Up = _up = FallsCheck.Middle;
             _east = Conditions.East(_up);
             _north = Vector3.Normalize(Vector3.Cross(_up, _east));
             _clock = Sky.TestSceneClock;
@@ -63,8 +63,55 @@ namespace WeatherSurfaces
 
         private static float Rain(Vector3D place) => Sky.RainAt(place, out float rate) ? rate : 0f;
 
+        // The same rain with no gusts in it.
+        private static float Even(Vector3D place)
+        {
+            float strength = Gusts.Strength;
+            Gusts.Strength = 0f;
+            float rate = Rain(place);
+            Gusts.Strength = strength;
+            return rate;
+        }
+
+        // What the ear has to go by: the rain as it is drawn, asked at 336 places from under one's feet out to 60 m, each counting by its ground and by how far off it is
+        // from an ear 1.7 m up. `whole` is the arrow towards the heavier rain, as RainSides.Lean has it. In it are the gusts' sheets and pockets, and the rain's own cores and
+        // gaps (Sky.NewRains), which know nothing of the gusts; `sheets` is the arrow of the gusts' part alone: what is drawn at each place against the same rain with no gusts.
+        // How much of it falls to the right and to the left; false where much of it is at its limit, or none.
+        private const float Ear = 1.7f;
+        private static bool Drawn(Vector3D head, Vector3 right, out Vector3 sheets, out Vector3 whole, out float onRight, out float onLeft)
+        {
+            sheets = whole = Vector3.Zero;
+            float all = 0f, times = 0f, most = 0f, halves = 0f;
+            onRight = onLeft = 0f;
+            for (float far = 0.8f; far < 60f; far *= 1.36f)
+            for (int i = 0; i < 24; i++)
+            {
+                Vector3 way = _east * (float)Math.Cos((i + 0.25) * Math.PI / 12) + _north * (float)Math.Sin((i + 0.25) * Math.PI / 12);
+                float counts = far * far / (far * far + Ear * Ear), rain = Rain(head + (Vector3D)(way * far)), side = Vector3.Dot(way, right);
+                float gust = counts * rain / Math.Max(Even(head + (Vector3D)(way * far)), 0.01f);
+                all += counts * rain;
+                whole += way * (counts * rain);
+                times += gust;
+                sheets += way * gust;
+                if (rain > 0.99f)
+                    most += 1f;
+                halves += counts * Math.Abs(side) * 0.5f;
+                if (side > 0f)
+                    onRight += counts * rain * side;
+                else
+                    onLeft -= counts * rain * side;
+            }
+            onRight /= halves;
+            onLeft /= halves;
+            if (all < 0.01f)
+                return false;
+            whole *= 2f / all;
+            sheets *= 2f / times;
+            return most < 10f;
+        }
+
         // One walk, sixty updates a second. turn(t): the way the walker looks, in degrees from north (across the wind, which comes from the west, their left).
-        private static List<Beat> Walk(float seconds, float setting, float pace, Func<float, float> turn, float speed = 1f)
+        private static List<Beat> Walk(float seconds, float setting, float pace, Func<float, float> turn, float speed = 1f, bool drawn = false)
         {
             WeatherState.RainSoundDirection = setting;
             RainSides.Stop();
@@ -91,15 +138,16 @@ namespace WeatherSurfaces
                     Time = n * dt, Head = rate, Right = RainSides.Right, Behind = RainSides.Behind, Level = local, Turn = turn(n * dt),
                     Shift = RainSides.Shift(1f, local * SoundGuard.LocalLevel), Tone = RainSides.Tone
                 };
-                if (n % 5 == 0)
+                if (drawn && n % 5 == 0)
                 {
-                    beat.RainRight = Rain(head + (Vector3D)(right * RainSides.Reach));
-                    beat.RainLeft = Rain(head - (Vector3D)(right * RainSides.Reach));
+                    Drawn(head, right, out Vector3 leans, out _, out beat.RainRight, out beat.RainLeft);
+                    beat.Leans = Vector3.Dot(leans, right);
                 }
-                else
+                else if (drawn)
                 {
                     beat.RainRight = beats[n - 1].RainRight;
                     beat.RainLeft = beats[n - 1].RainLeft;
+                    beat.Leans = beats[n - 1].Leans;
                 }
                 beats.Add(beat);
             }
@@ -122,9 +170,17 @@ namespace WeatherSurfaces
                 Weather(8, 8f);
                 Say("Weather: " + ConditionScenes.Names[8] + ", wind 8 m/s from the west, rain here " + N(Rain(_ground), "0.00") + ", gusts " + N(Gusts.Strength, "0.00") + ".");
                 Nothing();
-                Meets();
+                WeatherState.SmallGusts = 0f;
+                Weather(8, 8f);
+                Meets("without the smallest gusts");
+                WeatherState.SmallGusts = 1f;
+                Weather(8, 8f);
+                Meets("with them");
+                Passing();
+                Weather(8, 8f);
                 Turning();
                 Loud();
+                Inside();
                 HowMuch();
                 Cost();
                 Listen(folder);
@@ -170,34 +226,111 @@ namespace WeatherSurfaces
             Judge(Walk(20f, 1f, 1.4f, t => t * 9f).Exists(Moved), "and with all of them there it does move");
         }
 
-        private static void Meets()
+        private static void Meets(string gusts)
         {
-            Say("Agrees with the rain that is drawn (Sky.RainAt, 20 m to either side):");
+            Say("Agrees with the rain that is drawn (Sky.RainAt at 336 places within 60 m, by how near each is), " + gusts + ":");
             var random = new Random(5);
-            int asked = 0, same = 0;
+            int asked = 0, same = 0, seen = 0, least = 0, leastSame = 0, clear = 0, clearSame = 0;
             double both = 0, own = 0, theirs = 0;
-            for (int n = 0; n < 4000; n++)
+            for (int n = 0; n < 1500; n++)
             {
-                if (n % 40 == 0)
+                if (n % 15 == 0)
                     Pass(7f);
                 Vector3D head = _ground + (Vector3D)(_east * (float)(random.NextDouble() - 0.5) * 3000f + _north * (float)(random.NextDouble() - 0.5) * 3000f + _up * (float)random.NextDouble() * 40f);
                 float angle = (float)(random.NextDouble() * Math.PI * 2);
                 Vector3 right = _east * (float)Math.Cos(angle) + _north * (float)Math.Sin(angle);
-                float a = Rain(head + (Vector3D)(right * RainSides.Reach)), b = Rain(head - (Vector3D)(right * RainSides.Reach));
-                if (a + b < 0.05f || a > 0.99f || b > 0.99f || !Sky.SheetsAt(head, out float ripples, out Vector3 landing, out Vector3 up))
+                if (Rain(head) < 0.05f || !Drawn(head, right, out Vector3 sheets, out Vector3 whole, out _, out _) || !Sky.SheetsAt(head, out float ripples, out Vector3 landing, out Vector3 up))
                     continue;
-                float leans = (a - b) / (a + b), found = Vector3.Dot(RainSides.Lean(head + (Vector3D)landing, up, ripples), right);
-                both += leans * found;
-                own += found * found;
-                theirs += leans * leans;
-                if (Math.Abs(leans) < 0.1f)
-                    continue;
-                asked++;
-                if (leans * found > 0f)
-                    same++;
+                seen++;
+                Vector3 arrow = RainSides.Lean(head + (Vector3D)landing, up, ripples);
+                both += Vector3.Dot(arrow, sheets);
+                own += arrow.LengthSquared();
+                theirs += sheets.LengthSquared();
+                float found = Vector3.Dot(arrow, right), leans = Vector3.Dot(sheets, right), all = Vector3.Dot(whole, right);
+                if (Math.Abs(leans) >= Least)
+                {
+                    asked++;
+                    if (leans * found > 0f)
+                        same++;
+                }
+                if (Math.Abs(all) >= Least)
+                {
+                    least++;
+                    if (all * found > 0f)
+                        leastSame++;
+                }
+                if (Math.Abs(all) >= Clearly)
+                {
+                    clear++;
+                    if (all * found > 0f)
+                        clearSame++;
+                }
             }
             double alike = both / Math.Sqrt(own * theirs);
-            Judge(asked > 300 && same > asked * 0.95 && alike > 0.8, "the side with more rain is the side found at " + same + " of " + asked + " places where they differ by a tenth or more; likeness " + N(alike, "0.00"));
+            Judge(asked > 300 && same > asked * 0.95 && alike > 0.9, "the gusts' sheets and pockets in it: the side with more is the side found at " + same + " of " + asked + " places where they differ enough to hear (" + N(100.0 * same / asked, "0.0") + " %; " + seen + " places seen); likeness " + N(alike, "0.00"));
+            Judge(clear > 100 && clearSame > clear * 0.92, "all of it, with the rain's own cores and gaps, which the sound does not ask for: found at " + clearSame + " of " + clear + " places where the sides differ by 2 dB or more (" + N(100.0 * clearSame / clear, "0.0") + " %)");
+            Say("  (and at " + leastSame + " of " + least + ", " + N(100.0 * leastSame / least, "0.0") + " %, where they differ just enough to hear)");
+        }
+
+        // A lean of 0.03 comes to three quarters of a dB between the two sides, about the least an ear notices.
+        private const float Least = 0.03f, Clearly = 0.08f;
+
+        // In time: is a pocket heard from its side while it is there, and does the sound move as the pockets do, with no steps and no flutter?
+        private static void Passing()
+        {
+            Say("The gusts' sheets and pockets as they pass, two minutes at a time, standing or walking across the wind; setting 1:");
+            Say("  wind m/s  own m/s   right side   behind the rain by   from side to side, a minute (the rain itself)   quickest in 0.1 s   a corner, dB");
+            foreach (var (wind, pace) in new[] { (3f, 0f), (3f, 1.4f), (8f, 1.4f), (16f, 1.4f), (25f, 1.4f), (8f, 20f), (8f, 60f) })
+            {
+                Weather(8, wind);
+                List<Beat> walk = Walk(120f, 1f, pace, t => 0f, 1f, true);
+                double[] leans = walk.ConvertAll(b => (double)b.Leans).ToArray(), heard = walk.ConvertAll(b => Between(b.Shift)).ToArray();
+                // How far behind: the shift in time at which the two are most alike. The side is judged there.
+                int late = 0;
+                double most = double.MinValue;
+                for (int shift = 0; shift <= 90; shift += 3)
+                {
+                    double sum = 0;
+                    for (int n = 120; n < heard.Length; n++)
+                        sum += heard[n] * leans[n - shift];
+                    if (sum > most)
+                    {
+                        most = sum;
+                        late = shift;
+                    }
+                }
+                int asked = 0, right = 0;
+                double quickest = 0, corner = 0;
+                for (int n = 120; n < heard.Length; n++)
+                {
+                    quickest = Math.Max(quickest, Math.Abs(heard[n] - heard[n - 6]));
+                    corner = Math.Max(corner, Math.Abs(heard[n] - 2 * heard[n - 1] + heard[n - 2]));
+                    if (Math.Abs(leans[n - late]) < Least)
+                        continue;
+                    asked++;
+                    if (leans[n - late] * heard[n] > 0)
+                        right++;
+                }
+                // From half a dB on one side to half a dB on the other: that is a lean of 0.019 as RainSides finds it, and 0.0155 as the rain has it (three rings find it a quarter too large, by `Meets`).
+                double Swings(double[] of, double by)
+                {
+                    int side = 0, swings = 0;
+                    for (int n = 120; n < of.Length; n++)
+                    {
+                        int now = of[n] > by ? 1 : of[n] < -by ? -1 : side;
+                        if (side != 0 && now != side)
+                            swings++;
+                        side = now;
+                    }
+                    return swings / 2.0;
+                }
+                double sound = Swings(heard, 0.5), rain = Swings(leans, 0.0155);
+                Say("  " + N(wind, "0").PadLeft(4) + N(pace, "0.0").PadLeft(11) + "      " + N(100.0 * right / Math.Max(asked, 1), "0.0").PadLeft(5) + " %      " + N(late / 60.0, "0.00") + " s               " + N(sound, "0.0").PadLeft(4) + " (" + N(rain, "0.0") + ")                                     " + N(quickest, "0.00") + " dB            " + N(corner, "0.0000"));
+                if (pace > 20f)
+                    continue;
+                Judge(asked > 600 && right > asked * 0.95, "heard from the side it is on");
+                Judge(sound <= rain * 1.2 + 1.0 && quickest < 0.9 && corner < 0.02, "moves no oftener from side to side than the rain does, and without a jump");
+            }
         }
 
         private static void Turning()
@@ -242,6 +375,83 @@ namespace WeatherSurfaces
                 under &= Math.Max(left, right) * n / 100f <= SoundGuard.Ceiling + 1e-4f;
             }
             Judge(under, "the louder side stays under the sound guard's ceiling however loud the rain is");
+        }
+
+        // Under cover the gusts' side and the opening's (RainNear) are one figure.
+        private static void Inside()
+        {
+            Say("With the indoor rain by distance:");
+            WeatherState.RainSoundDirection = 1f;
+            (float worst, float least, float most, float swing) Under(Vector3 towards, float dial)
+            {
+                RainNear.Stop();
+                RainSides.Stop();
+                float off = 0f, least = 1f, most = -1f, before = 0f, quick = 0f;
+                for (int n = 0; n < 180 * 60; n++)
+                {
+                    Pass(1f / 60f);
+                    if (n % 5 == 0)
+                    {
+                        RainSides.Measure(_ticks, _ground, true);
+                        if (dial > 0f)
+                            RainNear.Take(new RainNear.Place { Open = 1f, Clear = 1f, Towards = towards }, dial);
+                    }
+                    RainNear.Step(1f / 60f, _east, _north, 1f);
+                    RainSides.Step(1f / 60f, _east, _north);
+                    float sheets = RainSides.Shift(RainSides.Under, 0.3f), side = RainNear.Sides(sheets, 0.3f);
+                    if (n < 300)
+                        continue;
+                    off = Math.Max(off, Math.Abs(side - sheets));
+                    least = Math.Min(least, side);
+                    most = Math.Max(most, side);
+                    if (n > 300)
+                        quick = Math.Max(quick, Math.Abs((float)(Between(side) - Between(before))));
+                    before = side;
+                }
+                RainNear.Stop();
+                return (off, least, most, quick);
+            }
+            var none = Under(Vector3.Zero, 0f);
+            Judge(none.worst == 0f && none.most > 0.05f && none.least < -0.05f, "the slider at 0: the sheets' side alone, bit for bit (" + N(Between(none.least), "+0.0;-0.0") + " to " + N(Between(none.most), "+0.0;-0.0") + " dB)");
+            var round = Under(Vector3.Zero, 1f);
+            Judge(round.worst == 0f, "open on every side alike: the same");
+            var ahead = Under(_north * 0.8f, 1f);
+            Judge(ahead.worst > 0.01f && ahead.most < none.most * 0.5f && ahead.least > none.least * 0.5f, "one opening straight ahead: the sheets draw the rain aside by less (" + N(Between(ahead.least), "+0.0;-0.0") + " to " + N(Between(ahead.most), "+0.0;-0.0") + " dB)");
+            foreach (float sure in new[] { 0.3f, 0.6f, 1f })
+            {
+                var right = Under(_east * sure, 1f);
+                Judge(right.least > 0f && right.swing < 0.05f, "an opening to the right, " + N(sure, "0.0") + " of all that is heard: always from the right, whatever passes on the left (" + N(Between(right.least), "+0.0;-0.0") + " to " + N(Between(right.most), "+0.0;-0.0") + " dB, at most " + N(right.swing, "0.000") + " dB from one update to the next)");
+            }
+
+            // Out of a hangar whose opening is on the right, into the open: how quickly the side goes from the one to the other is RainNear's own easing. The sheets that pass meanwhile may add next to nothing to that.
+            float Quickest(float setting)
+            {
+                RainNear.Stop();
+                RainSides.Stop();
+                WeatherState.RainSoundDirection = setting;
+                float last = 0f, quick = 0f;
+                for (int n = 0; n < 60 * 60; n++)
+                {
+                    Pass(1f / 60f);
+                    bool open = n / 60 % 10 >= 5;
+                    if (n % 5 == 0)
+                    {
+                        RainSides.Measure(_ticks, _ground, true);
+                        RainNear.Take(open ? RainNear.Place.Outside : new RainNear.Place { Open = 0.5f, Clear = 0.8f, Towards = _east * 0.9f }, 1f);
+                    }
+                    RainNear.Step(1f / 60f, _east, _north, 1f);
+                    RainSides.Step(1f / 60f, _east, _north);
+                    float side = (float)Between(RainNear.Sides(RainSides.Shift(1f, 0.3f), 0.3f));
+                    if (n > 60)
+                        quick = Math.Max(quick, Math.Abs(side - last));
+                    last = side;
+                }
+                RainNear.Stop();
+                WeatherState.RainSoundDirection = 1f;
+                return quick;
+            }
+            float alone = Quickest(0f), together = Quickest(1f);
+            Judge(together < alone + 0.05f && together < 0.3f, "in and out of a hangar every five seconds: at most " + N(together, "0.000") + " dB from one update to the next, " + N(alone, "0.000") + " of it with no sheets at all");
         }
 
         private static void HowMuch()
@@ -337,8 +547,8 @@ namespace WeatherSurfaces
             Say("To look at and to listen to, in " + folder + ":");
             Weather(8, 8f);
             float Turn(float t) => 180f * MathHelper.SmoothStep(0f, 1f, MathHelper.Clamp((t - 40f) / 1.5f, 0f, 1f));
-            List<Beat> walk = Walk(80f, 1f, 1.4f, Turn);
-            var text = new StringBuilder("time s,rain at the head,rain 20 m to the right,rain 20 m to the left,left dB,right dB,low-pass Hz,looks towards degrees\r\n");
+            List<Beat> walk = Walk(80f, 1f, 1.4f, Turn, 1f, true);
+            var text = new StringBuilder("time s,rain at the head,rain to the right,rain to the left,left dB,right dB,low-pass Hz,looks towards degrees\r\n");
             for (int n = 0; n < walk.Count; n += 6)
             {
                 Beat b = walk[n];
@@ -443,7 +653,7 @@ namespace WeatherSurfaces
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
                 g.DrawString("Sheets of rain passing a walker, and the balance of the rain sound (setting 1)", title, ink, 20, 14);
-                g.DrawString("Made-up rain, wind 8 m/s from the walker's left. At 40 s the walker turns round: the wind then comes from the right.", small, soft, 20, 42);
+                g.DrawString("Made-up rain, wind 8 m/s from the walker's left. To the left and right: all the rain drawn within 60 m on that side, the nearer the more it counts. At 40 s the walker turns round: the wind then comes from the right.", small, soft, 20, 42);
 
                 void Panel(int top, int high, string name, float least, float most, float step, string format, params (string Name, System.Drawing.Color Colour, Func<Beat, float> Value)[] lines)
                 {
@@ -474,7 +684,7 @@ namespace WeatherSurfaces
                     }
                 }
 
-                Panel(105, 210, "How hard it rains, 0 to 1", 0f, 1f, 0.25f, "0.00", ("20 m left", Blue, b => b.RainLeft), ("20 m right", Orange, b => b.RainRight), ("at the head", Aqua, b => b.Head));
+                Panel(105, 210, "How hard it rains, 0 to 1", 0f, 1f, 0.25f, "0.00", ("on the left", Blue, b => b.RainLeft), ("on the right", Orange, b => b.RainRight), ("at the head", Aqua, b => b.Head));
                 Panel(385, 210, "The two sides of the local rain sound against today's, dB", -3f, 3f, 1f, "+0;-0;0", ("left side", Blue, b => (float)Decibels(1 - b.Shift)), ("right side", Orange, b => (float)Decibels(1 + b.Shift)));
                 Panel(665, 180, "Low-pass on the local rain, kHz (lower: a sheet behind, less treble)", 5f, 9f, 1f, "0", ("cutoff", Blue, b => b.Tone * 8f));
                 picture.Save(file, System.Drawing.Imaging.ImageFormat.Png);

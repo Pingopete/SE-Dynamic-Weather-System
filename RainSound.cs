@@ -107,7 +107,7 @@ namespace WeatherSurfaces
 
         /// <summary>How hard it is raining for the ear, 0 to 1: nothing where the storm does not act (StormHere), which is wherever there is no air; near freezing, the rain's share of what falls.</summary>
         internal static float Heard => WeatherState.RainVolume > 0.001f
-            ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * WeatherState.ShareWhere(LoopsFor) * (WeatherState.IndoorsHere || LocalWeatherSound.InSealedSeat ? 0.45f : 1f) : 0f;
+            ? MathHelper.Clamp(WeatherState.StormHere, 0f, 1f) * WeatherState.ShareWhere(LoopsFor) * (WeatherState.IndoorsHere || LocalWeatherSound.InSealedSeat ? RainNear.On ? MathHelper.Lerp(0.45f, 1f, RainNear.Lands) : 0.45f : 1f) : 0f;
 
         private static readonly Func<Material, bool> LoopsFor = m => m.RainLoops;
 
@@ -128,8 +128,9 @@ namespace WeatherSurfaces
             {
                 float setting = MathHelper.Clamp(WeatherState.RainVolume, 0f, 2f);
                 Loudness(Heard, WeatherState.DropKind, out float light, out float heavy);
-                Light.Follow(light * setting);
-                Heavy.Follow(heavy * setting);
+                float near = LocalWeatherSound.LoopsNear;       // (1 but with "Indoor rain by distance")
+                Light.Follow(light * setting * near);
+                Heavy.Follow(heavy * setting * near);
 
                 // How loud the two are set is the sound guard's to allow: all the rain voices together under one ceiling.
                 float lightGain = Light.Asked, heavyGain = Heavy.Asked;

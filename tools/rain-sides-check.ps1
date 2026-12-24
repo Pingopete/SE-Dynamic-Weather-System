@@ -1,12 +1,14 @@
 # Offline check of the rain sound's direction (RainSides.cs). Run after building; the game is not needed, nothing is drawn on the card.
 #
 #   1. Nothing at all is moved with the setting, the gusts or the rain gust sheets at 0, or no rain at the head.
-#   2. The side found is the side on which the rain that is drawn is heavier (Sky.RainAt at 4000 places).
+#   2. The side found is the side on which the rain that is drawn is heavier (Sky.RainAt all round 1500 places, near and far), and
+#      stays so while the gusts' sheets and pockets pass: how far behind them it is, how often it changes sides, how quickly.
 #   3. Turning round changes right and left; the whole is as loud as before; the louder side keeps under the sound guard's ceiling.
-#   4. How far it moves in ten minutes on foot, and what it costs on the processor.
-#   5. A walk through passing sheets, turning round on the way, as a table, a plot and WAV files made from the plugin's own loop
+#   4. With the indoor rain by distance: the side of an opening holds, and the sheets keep off it.
+#   5. How far it moves in ten minutes on foot, and what it costs on the processor.
+#   6. A walk through passing sheets, turning round on the way, as a table, a plot and WAV files made from the plugin's own loop
 #      (today, new, new at setting 2).
-#   6. With -Engine: the game's kind of bus with 2, 6 and 8 speakers in the real sound engine, its master at volume 0, and what
+#   7. With -Engine: the game's kind of bus with 2, 6 and 8 speakers in the real sound engine, its master at volume 0, and what
 #      comes out on each speaker. Needs a sound device; nothing is heard.
 #
 # Usage:  powershell -NoProfile -ExecutionPolicy Bypass -File tools\rain-sides-check.ps1 [-Out <folder>] [-Engine]

@@ -280,7 +280,7 @@ namespace WeatherSurfaces
                 + falls.Way * (falls.Fallen - falls.Over - depth);
         }
 
-        /// <summary>The same two for the rain sound's sides (RainSides), with which way is up. False where there is no weather to ask.</summary>
+        /// <summary>The same two for the rain sound's sides (RainSides), with which way is up: from a place to where NewRainAt asks for the gust in its rain, nowhere else as long as there are any of the smallest gusts. False where there is no weather to ask.</summary>
         internal static bool SheetsAt(Vector3D place, out float ripples, out Vector3 landing, out Vector3 up)
         {
             Resolved use = Resolved.Now;
@@ -289,7 +289,7 @@ namespace WeatherSurfaces
             if (!FallsFrom(use, place, out Falling falls))
                 return false;
             ripples = Ripples(use, ref falls);
-            landing = Landing(use, ref falls);
+            landing = Gusts.SmallOn ? Vector3.Zero : Landing(use, ref falls);
             up = falls.Way;
             return true;
         }
