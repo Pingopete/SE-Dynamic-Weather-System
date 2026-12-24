@@ -791,7 +791,7 @@ namespace WeatherSurfaces
             Whole("menuSurfaceKind", null, () => WsMenu.SavedSurfaceKind, v => WsMenu.SavedSurfaceKind = v, 0, 2f).OfTheMenu();
             Whole("menuPlayerKind", null, () => WsMenu.SavedPlayerKind, v => WsMenu.SavedPlayerKind = v, 0, 2f).OfTheMenu();
             Whole("menuPrecipKind", null, () => WsMenu.SavedKind, v => WsMenu.SavedKind = v, 0, 2f).OfTheMenu();
-            Whole("menuCloudType", null, () => WsMenu.SavedCloudType, v => WsMenu.SavedCloudType = v, 0, CloudLooks.Looks - 1f).OfTheMenu();
+            Whole("menuCloudType", null, () => WsMenu.SavedCloudType, v => WsMenu.SavedCloudType = v, 1, CloudLooks.Looks - 1f).OfTheMenu();
             // (How far down each page was scrolled, every page's: the seventh, LIGHTING, was left out once, and opened at its top every time.)
             for (int page = 0; page <= (int)MenuPage.Performance; page++)
             {
