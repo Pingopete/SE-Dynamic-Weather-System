@@ -209,7 +209,8 @@ namespace WeatherSurfaces
 
         private static unsafe void Hear(DeviceContext immediate)
         {
-            // (The oldest first; one that is not there yet is asked for again in the next frame.)
+            // (The oldest first; one that is not there yet is asked for again in the next frame. One not there after a second is let go of: it would count for nothing, and were the list it was asked with
+            // never carried out, no later one would ever be heard.)
             for (int n = 0; n < Turns; n++)
             {
                 int turn = (_turn + n) % Turns;
@@ -217,7 +218,13 @@ namespace WeatherSurfaces
                 if (of == null)
                     continue;
                 if (!immediate.GetData(Done[turn], AsynchronousFlags.DoNotFlush, out int ready) || ready == 0)
-                    return;
+                {
+                    if (System.Diagnostics.Stopwatch.GetTimestamp() - of.Ticks < System.Diagnostics.Stopwatch.Frequency)
+                        return;
+                    Waiting[turn] = null;
+                    continue;
+                }
+
                 SharpDX.DataBox box = immediate.MapSubresource(Backs[turn], 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);       // (the card has been past it: nothing waits)
                 if (box.DataPointer == IntPtr.Zero)
                     return;
