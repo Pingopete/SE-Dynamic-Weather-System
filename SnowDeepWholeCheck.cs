@@ -213,9 +213,21 @@ namespace WeatherSurfaces
             over.Sort();
             Expect("in the open it stands about as deep as it lies, on the real ground", over[over.Count / 100] > 0.02 && over[over.Count * 99 / 100] < 0.65 && Math.Abs(over[over.Count / 2] - Deep) < 0.08, over.Count + " places: " + F(over[over.Count / 100]) + " to " + F(over[over.Count * 99 / 100]) + " m over the ground, " + F(over[over.Count / 2]) + " in the middle, for " + F(Deep) + " that lie");
             double In(float x, float y, float r) { double most = -9; for (float v = -r; v <= r; v += 0.2f) for (float u = -r; u <= r; u += 0.2f) most = Math.Max(most, Over(tops, frame, x + u, y + v)); return most; }
-            double within = In(hutX + 3.7f, hutY - 2.5f, 1f), behind = 0;
+// (Held against the ground as the snow knows it: where none lies the sheet is three centimetres under that, and what is drawn of the ground is flat pieces a metre wide, some centimetres off its field.)
+            float[] bed = SnowDeepLiesCheck.GroundMap(_device, _c);
+            double Bed(float x, float y)
+            {
+                Vector3 at = frame.In(_first.Out(new Vector3(x, y, 0f)));
+                float u = at.X / 0.2f - 0.5f, w = at.Y / 0.2f - 0.5f;
+                int i = (int)Math.Floor(u), j = (int)Math.Floor(w);
+                double V(int a, int c) => bed[(a & 511) + (c & 511) * 512];
+                return (V(i, j) * (1 - u + i) + V(i + 1, j) * (u - i)) * (1 - w + j) + (V(i, j + 1) * (1 - u + i) + V(i + 1, j + 1) * (u - i)) * (w - j);
+            }
+
+            double InHut(float r) { double most = -9; for (float v = -r; v <= r; v += 0.2f) for (float u = -r; u <= r; u += 0.2f) { float x = hutX + 3.7f + u, y = hutY - 2.5f + v; most = Math.Max(most, Over(tops, frame, x, y) + High(x, y) - Bed(x, y)); } return most; }
+            double within = InHut(1f), behind = 0;
             for (float s = 3.5f; s < 7f; s += 0.3f) behind = Math.Max(behind, Over(tops, frame, hutX + 3.7f + 0.8f * s, hutY - 2.5f + 0.6f * s));
-            Expect("none in the hut, more of it in its lee", within < 0.06 && behind > Deep + 0.05, F(within) + " m at the most within, up to " + F(behind) + " behind it");
+            Expect("none in the hut, more of it in its lee", within < 0.02 && behind > Deep + 0.05, F(within) + " m at the most within, up to " + F(behind) + " behind it");
             var steps = who.Stood.Where(p => p.Y < 5.5f).Select(p => (double)(In(p.X, p.Y, 0f) - Math.Max(Over(tops, frame, p.X + 0.45f, p.Y), Over(tops, frame, p.X - 0.45f, p.Y)))).OrderBy(v => v).ToList();
             Expect("each step has gone into it", steps[steps.Count * 9 / 10] < -0.04, steps.Count + " steps, " + F(-steps[steps.Count / 2]) + " m deep in the middle, the shallowest " + F(-steps[steps.Count - 1]));
 

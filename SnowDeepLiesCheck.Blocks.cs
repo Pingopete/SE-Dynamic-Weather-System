@@ -47,19 +47,19 @@ namespace WeatherSurfaces
         private static string Cm(params float[] all) => string.Join(" ", all.Select(v => F(100 * v)));
 
         // The made-up ground's heights, in cells of 20 cm.
-        private static float[] Ground()
+        internal static float[] GroundMap(Device device, DeviceContext context)
         {
             using (var picture = SnowDeepGround.View.ResourceAs<Texture2D>())
             {
                 Texture2DDescription form = picture.Description;
                 var back = new float[512 * 512];
                 form.Usage = ResourceUsage.Staging; form.BindFlags = BindFlags.None; form.CpuAccessFlags = CpuAccessFlags.Read;
-                using (var read = new Texture2D(_device, form))
+                using (var read = new Texture2D(device, form))
                 {
-                    _c.CopyResource(picture, read);
-                    SharpDX.DataBox box = _c.MapSubresource(read, 2, MapMode.Read, MapFlags.None);
+                    context.CopyResource(picture, read);
+                    SharpDX.DataBox box = context.MapSubresource(read, 2, MapMode.Read, MapFlags.None);
                     for (int y = 0; y < 512; y++) System.Runtime.InteropServices.Marshal.Copy(box.DataPointer + y * box.RowPitch, back, y * 512, 512);
-                    _c.UnmapSubresource(read, 2);
+                    context.UnmapSubresource(read, 2);
                 }
 
                 return back;
@@ -91,7 +91,7 @@ namespace WeatherSurfaces
                 Frames(40);
                 Expect("the map is whole", SnowDeepLies.Ready);
                 float[] bare = Now();
-                float[] high = Ground();
+                float[] high = GroundMap(_device, _c);
                 float High(float x, float y) => high[((int)Math.Floor(x / 0.2f) & 511) + ((int)Math.Floor(y / 0.2f) & 511) * 512];
                 // As even a place as there is within reach.
                 Vector2 even = Vector2.Zero; float least = 1e9f;
