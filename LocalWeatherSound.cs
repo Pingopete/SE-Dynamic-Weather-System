@@ -37,7 +37,7 @@ namespace WeatherSurfaces
         private static float _atPlayer = -1f;
         internal static float SnowAtPlayer => _atPlayer >= 0f ? _atPlayer : WeatherState.LocalSnow;
 
-        /// <summary>How many voices of our own are on the game's effects bus now: never more than one for each loop (snow, local rain, interior rain with the echo of a room and without).</summary>
+        /// <summary>How many voices of our own are on the game's effects bus now: never more than one for each loop (snow, local rain, and of the interior rain the one that is chosen, two while it changes over).</summary>
         internal static int Voices { get; private set; }
 
         private static readonly float[] Sides = new float[2];      // for SetChannelVolumes, on the game's thread alone
@@ -67,9 +67,11 @@ namespace WeatherSurfaces
         // with a hot reload and never needs a path to the source recording.
         internal static DataStream Recording() => Embedded("RainLocal.wav");
 
-        internal static DataStream InteriorRecording() => Embedded(WetLoop);
+        internal static DataStream InteriorRecording() => Embedded("RainInsideWet.wav");
 
-        internal static DataStream InteriorDryRecording() => Embedded(DryLoop);
+        internal static DataStream InteriorDryRecording() => Embedded("RainInsideDry.wav");
+
+        internal static DataStream InteriorDry2Recording() => Embedded("RainInsideDry2.wav");
 
         private static DataStream Embedded(string name)
         {

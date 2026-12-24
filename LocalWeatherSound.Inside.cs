@@ -3,9 +3,10 @@ using VRageMath;
 
 namespace WeatherSurfaces
 {
-    // The rain heard from under cover. Two recordings of the same minute, one with the echo of a large room in it and one
-    // without; only the one that is chosen is played, and the other takes over at the same place of the recording
-    // (tools/make-rain-loops.py cut both alike).
+    // The rain heard from under cover, from one of three recordings (WeatherState.InteriorRainSound): one with the echo of a
+    // large room in it, the same minute without (tools/make-rain-loops.py cut both alike), and a second dry one
+    // (tools/make-rain-loop-of-takes.py). Only the one that is chosen is played; when another is chosen it takes over at the
+    // same place of the loop.
     //
     // How loud: it goes by how hard it rains here on the mean of some seconds, and swells and sinks on that with the gusts
     // at the character: a little with the two larger sizes, mostly with the smallest, the pockets of ten metres that go by
@@ -13,16 +14,30 @@ namespace WeatherSurfaces
     // lets one hear, and none at all where the hardest rain is at its limit.
     internal static partial class LocalWeatherSound
     {
-        private const string WetLoop = "RainInsideWet.wav", DryLoop = "RainInsideDry.wav";
-        private static readonly Loop InsideWet = new Loop("Interior rain, room", WetLoop, false), InsideDry = new Loop("Interior rain, dry", DryLoop, false);
+        internal static readonly string[] InsideNames = { "Wet (room echo)", "Dry", "Dry 2" };
+        private static readonly Loop[] Insides =
+        {
+            new Loop("Interior rain, room", "RainInsideWet.wav", false), new Loop("Interior rain, dry", "RainInsideDry.wav", false), new Loop("Interior rain, dry 2", "RainInsideDry2.wav", false)
+        };
+        private const int OtherTake = 2;                // from here on the wave is another one, not the same with or without echo
 
         internal const float EvenSeconds = 5f;          // the mean of the rain that the sound goes by
         internal const float SwellSeconds = 0.8f;       // and how gently a gust is met
         internal const float SmallDb = 2.6f, LargeDb = 1.2f, MostDb = 4.5f;
 
-        private static float _even, _within, _swell, _wet = -1f;
+        private static float _even, _within, _swell;
+        private static readonly float[] Shares = new float[3];     // how far each of them is in, one in all
 
-        private static float InsideLevel => InsideWet.Level + InsideDry.Level;
+        private static float InsideLevel
+        {
+            get
+            {
+                float level = 0f;
+                foreach (Loop one in Insides)
+                    level += one.Level;
+                return level;
+            }
+        }
 
         /// <summary>The next of the rain without its gusts. Rain that has only begun to be asked about is taken as it is.</summary>
         internal static float Evened(float even, float rain, float dt)
@@ -56,38 +71,59 @@ namespace WeatherSurfaces
 
         private static void UpdateInside(object audio, long now, float gain, float dt, bool sounding)
         {
-            // (The two are nearly the same wave: they change over with their gains adding up to one, not at equal power.)
-            float to = WeatherState.InteriorRainRoom ? 1f : 0f;
-            bool wet = InsideWet.Place >= 0, dry = InsideDry.Place >= 0;
-            if (_wet < 0f || !wet && !dry)
-                _wet = to;
-            else if (to > 0f ? wet : dry)       // (not before the other one is read and plays)
-                _wet += MathHelper.Clamp(to - _wet, -dt / SwitchSeconds, dt / SwitchSeconds);
-            InsideWet.Side = InsideDry.Side = RainSides.Shift(RainSides.Under, SoundGuard.Together);
-            Turn(InsideWet, InsideDry, audio, now, gain, _wet, to > 0f, dt, sounding);
-            Turn(InsideDry, InsideWet, audio, now, gain, 1f - _wet, to <= 0f, dt, sounding);
-        }
-
-        private static void Turn(Loop one, Loop other, object audio, long now, float gain, float share, bool chosen, float dt, bool sounding)
-        {
-            if (!chosen && share <= 0f)
+            int to = Math.Min(Math.Max(WeatherState.InteriorRainSound, 0), Insides.Length - 1), plays = -1;
+            bool other = to >= OtherTake;
+            for (int i = 0; i < Insides.Length; i++)
             {
-                one.Stop();     // (and its eleven megabytes with it)
-                return;
+                if (Insides[i].Place >= 0 && (plays < 0 || Shares[i] > Shares[plays]))
+                    plays = i;
+                other |= i >= OtherTake && Shares[i] > 0f;
             }
 
-            if (one.Place < 0)
-                one.Begins = other.Place;
-            // (One that is chosen and has yet to come in is given a breath of a gain, so that it gets its voice.)
-            one.Update(audio, now, chosen && gain > 0f ? Math.Max(gain * share, 0.00002f) : gain * share, dt, false, true, sounding && chosen);
+            if (plays < 0)
+            {
+                Array.Clear(Shares, 0, Shares.Length);
+                Shares[to] = 1f;
+            }
+            else if (Insides[to].Place >= 0)        // (not before the one that is chosen is read and plays)
+            {
+                Shared(Shares, to, dt / SwitchSeconds);
+            }
+
+            float side = RainSides.Shift(RainSides.Under, SoundGuard.Together);
+            for (int i = 0; i < Insides.Length; i++)
+            {
+                Loop one = Insides[i];
+                if (i != to && Shares[i] <= 0f)
+                {
+                    one.Stop();     // (and its eleven megabytes with it)
+                    continue;
+                }
+
+                // (The first two are nearly the same wave: they change over with their gains adding up to one. With another recording it is at equal power.)
+                float loud = gain * (other ? (float)Math.Sqrt(Shares[i]) : Shares[i]);
+                if (one.Place < 0 && plays >= 0)
+                    one.Begins = Insides[plays].Place;
+                one.Side = side;
+                // (One that is chosen and has yet to come in is given a breath of a gain, so that it gets its voice.)
+                one.Update(audio, now, i == to && gain > 0f ? Math.Max(loud, 0.00002f) : loud, dt, false, true, sounding && i == to);
+            }
+        }
+
+        /// <summary>A step on the way over to the one that is chosen: it comes in by so much, and the others go out by as much together.</summary>
+        internal static void Shared(float[] shares, int to, float step)
+        {
+            float left = 1f - shares[to], next = Math.Max(left - step, 0f);
+            for (int i = 0; i < shares.Length; i++)
+                shares[i] = i == to ? 1f - next : left > 0f ? shares[i] * next / left : 0f;
         }
 
         private static void StopInside()
         {
-            InsideWet.Stop();
-            InsideDry.Stop();
+            foreach (Loop one in Insides)
+                one.Stop();
             _even = _within = _swell = 0f;
-            _wet = -1f;
+            Array.Clear(Shares, 0, Shares.Length);
         }
     }
 }

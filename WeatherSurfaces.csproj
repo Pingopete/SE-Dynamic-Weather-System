@@ -22,6 +22,7 @@
     <EmbeddedResource Include="Sounds\RainLocal.wav" LogicalName="RainLocal.wav" />
     <EmbeddedResource Include="Sounds\RainInsideWet.wav" LogicalName="RainInsideWet.wav" />
     <EmbeddedResource Include="Sounds\RainInsideDry.wav" LogicalName="RainInsideDry.wav" />
+    <EmbeddedResource Include="Sounds\RainInsideDry2.wav" LogicalName="RainInsideDry2.wav" />
     <EmbeddedResource Include="Shaders\Overlay.hlsli" LogicalName="Overlay.hlsli" />
     <EmbeddedResource Include="Shaders\SnowDeep.hlsli" LogicalName="SnowDeep.hlsli" />
     <EmbeddedResource Include="Shaders\SnowPressed.hlsli" LogicalName="SnowPressed.hlsli" />
