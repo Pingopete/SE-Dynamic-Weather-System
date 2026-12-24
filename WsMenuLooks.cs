@@ -29,7 +29,7 @@ namespace WeatherSurfaces
             else
             {
                 NoiseRow(ref y, look, CloudLooks.Fine, "The pattern of the small shapes that sit on the large ones.");
-                LookRow(ref y, look, CloudLooks.FineStrength, "How deep the small shapes are. 0: none.");
+                LookRow(ref y, look, CloudLooks.FineStrength, "How deep the small shapes are. 0: none. Right-click the slider for the shapes as built.");
                 LookRow(ref y, look, CloudLooks.FineSize, "How wide the small shapes are. " + Wide(look, CloudLooks.Fine) + " They fade out with distance; larger ones show from further away.");
             }
 
@@ -61,7 +61,15 @@ namespace WeatherSurfaces
         private void LookRow(ref float y, int look, int n, string hint)
         {
             float[] set = CloudLooks.Set[look];
-            AddSlider(ref y, CloudLooks.Label(look, n), CloudLooks.Least[n], CloudLooks.Most[n], 2, () => set[n], v => set[n] = v, 1f, null, hint);
+            if (n != CloudLooks.FineStrength)
+            {
+                AddSlider(ref y, CloudLooks.Label(look, n), CloudLooks.Least[n], CloudLooks.Most[n], 2, () => set[n], v => set[n] = v, 1f, null, hint);
+                return;
+            }
+
+            // (Older settings hold a second number for the small shapes, how hard they bite, which has no row: this one sees to it as well.)
+            AddSlider(ref y, CloudLooks.Label(look, n), CloudLooks.Least[n], CloudLooks.Most[n], 2, () => set[n], v => CloudLooks.SetFine(look, v), 1f, null, hint);
+            _sliders[_sliders.Count - 1].Reset = () => CloudLooks.FineAsBuilt(look);
         }
 
         private static string Wide(int look, int noise)

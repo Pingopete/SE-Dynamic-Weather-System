@@ -78,7 +78,7 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// The places in Set. Own: how strong the underside's noise is (with "Same as edge": how much of the edges' swells it has), and for the high looks how long their streaks are.
-        /// FineBite has no slider: how hard the fine noise bites, 1 but for settings from before 23 December 2026. There one Strength set it for both noises, and the fine one's reach was a slider apart (FromBefore).
+        /// FineBite has no slider: how hard the fine noise bites, 1 but for settings from before 23 December 2026. There one Strength set it for both noises, and the fine one's reach was a slider apart (FromBefore). SetFine and FineAsBuilt bring it back to 1.
         /// </summary>
         public const int Strength = 0, Size = 1, Soft = 2, Own = 3, FineStrength = 4, FineSize = 5, UnderSize = 6, FineBite = 7, Sliders = 8;
         private static readonly string[] SetKeys = { "Strength", "Size", "Soft", "Under", "FineStrength", "FineSize", "UnderSize", "FineBite" };
@@ -114,6 +114,18 @@ namespace WeatherSurfaces
             set[FineStrength] = set[Strength] > 0f ? Math.Max(set[Strength], 1f) * small : 0f;
             set[FineBite] = set[Strength] > 0f ? Math.Min(set[Strength], 1f) : 1f;
         }
+
+        /// <summary>The menu's slider for the fine noise. One that was at nothing begins as built: how hard it bit in older settings is over with it (and no picture changes by that, for there was none of it).</summary>
+        public static void SetFine(int look, float strength)
+        {
+            float[] set = Set[look];
+            if (set[FineStrength] <= 0f)
+                set[FineBite] = 1f;
+            set[FineStrength] = strength;
+        }
+
+        /// <summary>A right click on that slider: the fine noise as strong as built, and biting as hard.</summary>
+        public static void FineAsBuilt(int look) => Set[look][FineStrength] = Set[look][FineBite] = 1f;
 
         /// <summary>What a file from before the types says nothing of is as it was then: the types as built, and the underside as the edges make it.</summary>
         public static void Unsaid(int look, Func<string, bool> said)

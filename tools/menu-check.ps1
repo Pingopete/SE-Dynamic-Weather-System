@@ -13,6 +13,7 @@
 #      only the old weather's cloud went by, OldOnly: in such a build none of those may have a row in the menu.)
 #   5. The lines of "The weather now", for many places, times and lows: never more of them than there is room for, none wider than
 #      the page. (Made-up lows on a made-up planet, through the code that says the real ones.)
+#   6. A right click on "Fine strength" brings the small shapes of every type of cloud back as built, also after an older settings file (CloudLooks.FineAsBuilt), and one drawn up from 0 begins as built.
 #
 # -Picture <folder>: each page as a picture as well (drawn by the processor, with a font of Windows' own set to the width the
 # game's has), to look at. Under the switch stands the longest there can be, or what is in the file given with -Says.
@@ -145,9 +146,37 @@ public static class WsMenuCheck
             if (function == "PerformancePage")
                 foreach (object one in (IEnumerable)Menu.GetField("_readouts", All).GetValue(menu))
                     try { one.GetType().GetMethod("Refresh", All).Invoke(one, null); } catch (TargetInvocationException) { Blank++; }
+            if (function == "CloudsPage" && cloudType != null) FineRow(name, menu, (int)cloudType.GetValue(null));
             var page = new Page { Name = name, Tall = (float)at[0] };
             foreach (object control in (IEnumerable)controls) page.Items.Add(Read(control));
             return page;
+        }
+
+        // The one row of the page whose right click does more than put the slider back: the second number of the small shapes, which no row shows.
+        public int FineRows;
+        void FineRow(string name, object menu, int look)
+        {
+            Type looks = T("CloudLooks");
+            if (looks.GetMethod("FineAsBuilt", All) == null) return;        // (a build from before 24 December)
+            Func<string, int> place = of => (int)looks.GetField(of, All).GetValue(null);
+            float[] set = ((float[][])looks.GetField("Set", All).GetValue(null))[look], was = (float[])set.Clone();
+            foreach (object one in (IEnumerable)Menu.GetField("_sliders", All).GetValue(menu))
+            {
+                var reset = one.GetType().GetField("Reset", All).GetValue(one) as Action;
+                if (reset == null) continue;
+                var slide = (Action<float>)one.GetType().GetField("_set", All).GetValue(one);
+                int strength = place("FineStrength"), bite = place("FineBite");
+                set[strength] = 1f; set[bite] = 0.46f;
+                slide(0.8f);
+                bool keeps = set[strength] == 0.8f && set[bite] == 0.46f;
+                reset();
+                bool back = set[strength] == 1f && set[bite] == 1f;
+                set[strength] = 0f; set[bite] = 0.46f;
+                slide(0.7f);
+                if (!keeps || !back || set[strength] != 0.7f || set[bite] != 1f) Fault(name + ": the slider of the small shapes does not bring them back as built");
+                FineRows++;
+            }
+            Array.Copy(was, set, was.Length);
         }
 
         static object Get(object of, string name)
@@ -432,6 +461,11 @@ public static class WsMenuCheck
         // (There is one weather. A reference from before the old weather was taken out is laid out with its switch on, as the owner had it.)
         List<Page> classic = AllOf(now, true, false);
         List<Page> on = AllOf(now, true);
+        if (now.T("CloudLooks").GetMethod("FineAsBuilt", All) != null)
+        {
+            if (now.FineRows < 5) Fault("the slider of the small shapes was tried on " + now.FineRows + " pages only");
+            else Say("a right click on the slider of the small shapes brings them back as built, on each of " + now.FineRows + " pages of clouds laid out");
+        }
         // Exercise both sizes and the actual line wrapper, without calling game-only readouts.
         {
             Page fullStatus = now.Lay("SETTINGS", "SettingsPage", 2, null, 0, true);
