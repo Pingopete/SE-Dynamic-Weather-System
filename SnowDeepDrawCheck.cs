@@ -583,6 +583,13 @@ namespace WeatherSurfaces
                     {
                         // (A lamp on a mast: over the track, somewhat aside, shining down.)
                         Vector3 stands = new Vector3(-2.6f, 6.2f, 1.5f), aims = Vector3.Normalize(new Vector3(0.6f, 2.6f, -1.62f) - stands);
+                        if (blocks)       // (over the four blocks, or it would shine beside them)
+                        {
+                            Vector2 mid = 0.25f * (BlocksAt[0] + BlocksAt[1] + BlocksAt[2] + BlocksAt[3]);
+                            stands = new Vector3(mid + new Vector2(-1.5f, -5f), 5.5f);
+                            aims = Vector3.Normalize(new Vector3(mid, 0.6f) - stands);
+                        }
+
                         var lamp = new Lamp { Shape = Matrix.Identity, Shadow = Matrix.Identity, Position = World(stands - eyeNow), Range = 22f, Colour = new Vector3(1f, 0.86f, 0.66f) * 0.02f, FallOff = 6f, Gloss = 1f, Diffuse = 3.14f, Up = Up, Aperture = 0.45f, Way = World(aims), Fine = 512f };
                         c.UpdateSubresource(ref lamp, lampNumbers);
                         ps.SetConstantBuffer(1, lampNumbers);
