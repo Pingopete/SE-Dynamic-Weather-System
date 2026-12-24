@@ -53,6 +53,7 @@ namespace WeatherSurfaces
                 var watch = Stopwatch.StartNew();
                 string[] names = { "low cloud", "high cloud", "rain" };
                 var maps = new float[3][][];
+                var seen = new List<float[][]>();       // (every 40 minutes, by a quarter as many numbers a side)
                 for (int k = 0; k < 3; k++)
                     maps[k] = new float[days][];
                 Vector3 sunFirst = map._sky.At(map._clock);
@@ -67,12 +68,21 @@ namespace WeatherSurfaces
                         Go();
                         if (n % every != 0)
                             continue;
+                        var look = new float[3][];
+                        for (int k = 0; k < 3; k++)
+                            look[k] = new float[FN / 16];
                         for (int at = 0; at < FN; at++)
                         {
+                            int part = at / FineW / 4 * (FineW / 4) + at % FineW / 4;
+                            look[0][part] += air.Cover[at] / 16f;
+                            look[1][part] += air.HighCover[at] / 16f;
+                            look[2][part] += map.Falls(at) / 16f;
                             maps[0][d][at] += air.Cover[at] / looks;
                             maps[1][d][at] += air.HighCover[at] / looks;
                             maps[2][d][at] += map.Falls(at) / looks;
                         }
+
+                        seen.Add(look);
                     }
 
                     if (into.Length > 0)
@@ -112,6 +122,44 @@ namespace WeatherSurfaces
                     spread = Math.Sqrt(aa / Math.Max(area, 1e-9));
                     return ab / Math.Sqrt(Math.Max(aa * bb, 1e-30));
                 }
+
+                // What is seen: how much of the pattern of one moment is still there so much later, and by how much the sky over a place has changed.
+                foreach (float most in new[] { 1f, 0.342f })
+                    for (int k = 0; k < 3; k++)
+                    {
+                        said.Append("  " + (names[k] + (most < 1f ? ", 20 degrees round the equator" : ", all of the planet")).PadRight(44) + "one moment like another, later by");
+                        foreach (int later in new[] { 1, 3, 6, 12, 24, 36 })
+                        {
+                            double ab = 0.0, aa = 0.0, bb = 0.0, moved = 0.0, area = 0.0;
+                            int wide = FineW / 4, tall = FineH / 4;
+                            for (int n = later; n < seen.Count; n += 3)
+                                for (int y = 0; y < tall; y++)
+                                {
+                                    if (Math.Abs(Globe.Sin[y * 4 + 2]) > most)
+                                        continue;
+                                    float[] a = seen[n - later][k], b = seen[n][k];
+                                    double ma = 0.0, mb = 0.0, by = FineCos[y * 4 + 2];
+                                    for (int x = y * wide; x < (y + 1) * wide; x++)
+                                    {
+                                        ma += a[x] / wide;
+                                        mb += b[x] / wide;
+                                    }
+
+                                    for (int x = y * wide; x < (y + 1) * wide; x++)
+                                    {
+                                        ab += by * (a[x] - ma) * (b[x] - mb);
+                                        aa += by * (a[x] - ma) * (a[x] - ma);
+                                        bb += by * (b[x] - mb) * (b[x] - mb);
+                                        moved += by * Math.Abs(a[x] - b[x]);
+                                        area += by;
+                                    }
+                                }
+
+                            said.Append((later * every * air.Dt / 3600.0).ToString("0.0", c).PadLeft(6) + " h: " + (ab / Math.Sqrt(Math.Max(aa * bb, 1e-30))).ToString("0.00", c) + " (" + (100.0 * moved / Math.Max(area, 1e-9)).ToString("0", c) + "%)");
+                        }
+
+                        said.Append('\n');
+                    }
 
                 foreach (float most in new[] { 1f, 0.342f })
                     for (int k = 0; k < 3; k++)
