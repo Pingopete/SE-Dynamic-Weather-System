@@ -200,7 +200,8 @@ namespace WeatherSurfaces
             double needed = 0;
             for (int k = 0; k < Levels; k++)
                 needed += _of[k].Ms * Math.Min(dt / Age(k), 1);
-            return (float)Math.Max(Least, Math.Min(Most, 1.3 * needed));
+            // (With few frames a second there is less time to share them out over, and a frame bears a little more.)
+            return (float)Math.Max(Least, Math.Min(Most * Math.Max(1, Math.Min(dt / 0.02, 1.5)), 1.3 * needed));
         }
 
         /// <summary>Begins a square. Gives how far ahead of the clock it should be drawn for, the weather's seconds: to the middle of the time it will be shown.</summary>

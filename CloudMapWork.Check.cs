@@ -193,7 +193,7 @@ namespace WeatherSurfaces
                 if (one.Rate <= 1)
                     for (int k = 0; k < Levels; k++)
                         aged &= now.Oldest[k] <= 0.75 * Age(k) + 8 * one.Frame(0);
-                Must(now.Most <= Bound && now.Over == 0 && (one.Rate > 1 || now.Mean <= 1.2) && aged, one.Name + ", now:    " + Says(now));
+                Must(now.Most <= Bound && now.Over == 0 && (one.Rate > 1 || now.Mean <= (one.Frame(0) > 0.03 ? 1.4 : 1.0)) && aged, one.Name + ", now:    " + Says(now));
                 if (one.Rate == 1 && one.Speed == 0)
                     Must(was.Most > 2 * Bound || outward < 300, "(and the bound tells the two apart: the old turns break it)");
             }
