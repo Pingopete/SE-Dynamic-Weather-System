@@ -168,6 +168,7 @@ namespace WeatherSurfaces
         private double _dropped;
         private bool _parts, _finished;
         private long _costsFrom = -1, _costsTo = long.MaxValue, _detailFrom = -1, _detailTo = long.MaxValue, _walkFrom = -1, _walkTo = long.MaxValue;
+        private int _clockRows, _clockStood;        // frames in which everything was recorded, and those of them in which the weather's clock stood
         private double _clockLeast = double.NaN, _clockMost = double.NaN, _pushed = double.NaN, _fill, _size;
 
         internal readonly FrameSums Costs = new FrameSums();
@@ -264,7 +265,10 @@ namespace WeatherSurfaces
                     _missing.TryGetValue(name, out int times);
                     _missing[name] = times + 1;
                     return;
-                case "direction": Clocks(f); break;
+                case "direction":
+                    if (!double.IsNaN(f)) { _clockRows++; if (f == 0.0) _clockStood++; }
+                    if (f != 0.0) Clocks(f);
+                    break;
                 case "card_memory":
                     if (a >= 0.0) _pushed = double.IsNaN(_pushed) ? a : Math.Max(_pushed, a);
                     if (e > 0.0) { _fill = Math.Max(_fill, d); _size = e; }
@@ -434,24 +438,30 @@ namespace WeatherSurfaces
             if (_dropped > 0) _doubts.Add(N(_dropped, "0") + " rows were lost because the disc was too slow. The sums of the parts that record everything are too small by that much; the clean times are not touched by it.");
         }
 
+        // (The tests there were before said it in another way; a recording ended by hand was as long as it was to be.)
+        private bool Whole => _ended == OneTest.Complete || (!_parts && _ended != null && (_ended.EndsWith(" complete", StringComparison.Ordinal) || (_ended == "stop" && _trials.Count < 2)));
+
         private FrameSums.Row All => Costs.Rows.Count > 0 && Costs.Course.Trials[Costs.Rows[Costs.Rows.Count - 1].Mode].Whole ? Costs.Rows[Costs.Rows.Count - 1] : null;
 
         // What makes the whole test worth less, before anything else.
         private void Warn()
         {
-            if (_clockLeast == 0.0 && _clockMost == 0.0)
+            double stood = _clockRows > 0 ? _clockStood / (double)_clockRows : 0.0;
+            if ((_clockLeast == 0.0 && _clockMost == 0.0) || (double.IsNaN(_clockLeast) && _clockStood > 0))
                 _first.Add("THE WEATHER'S CLOCK STANDS STILL. Cloud does not move and nothing is worked out anew, so the plugin costs less than it does in play. Set the weather's speed back to 1 and test again.");
-            else if (_clockLeast == 0.0)
+            else if (_clockLeast == 0.0 || stood > 0.05)
                 _first.Add("THE WEATHER'S CLOCK STOOD STILL for a while during the test.");
             else if (_clockMost > 1.001)
                 _first.Add("THE WEATHER'S CLOCK RUNS FAST, " + N(_clockMost, "0.#") + " times as fast as the game's. Cloud is worked out anew oftener than in play, so the plugin costs more than it does at speed 1.");
+            else if (stood > 0.0)
+                _first.Add("The weather's clock stood still for a moment (" + _clockStood + " of " + _clockRows + " frames).");
             else if (_clockLeast < 0.999)
                 _first.Add("The weather's clock runs slowly (" + N(_clockLeast, "0.##") + " of the game's), so the plugin costs a little less than at speed 1.");
             if (_clean[0].Behind || _clean[1].Behind) _first.Add("THE GAME'S WINDOW WAS NOT IN FRONT for a while in a clean part. Windows and the game both slow a window behind others: do not go by the speed.");
             for (int n = 0; n < 2; n++)
                 if (_clean[n].Speed != null && (_clean[n].Moved > 1.0 || _clean[n].Turned > 3.0))
                     _first.Add("You moved in " + (n == 0 ? "the first" : "the last") + " part, where you were to stand still (" + N(_clean[n].Moved, "0.0") + " m, turned " + N(_clean[n].Turned, "0") + " degrees). The speed is that of more than one view.");
-            if (_ended != OneTest.Complete) _first.Add("The test was not finished: " + _ended + ". What there was up to then is below.");
+            if (!Whole) _first.Add("The test was not finished: " + _ended + ". What there was up to then is below.");
             foreach (string line in _says)
                 if (line.StartsWith("faults: ", StringComparison.Ordinal) && line.IndexOf("STOPPED", StringComparison.Ordinal) >= 0) _first.Add("A PART OF THE PLUGIN HAS STOPPED. " + line.Substring(8));
                 else if (line.StartsWith("test switches: ", StringComparison.Ordinal)) _first.Add("A test switch is on, which makes the picture and its cost other than in play: " + line.Substring(15) + ".");
@@ -639,7 +649,7 @@ namespace WeatherSurfaces
             {
                 string speed = Own != null ? Fps(Own.Mean) + " frames a second (" + N(Own.Mean) + " ms)" : !double.IsNaN(Costs.AllMs) ? "about " + Fps(Costs.AllMs) + " frames a second, with the course running" : "too few frames to tell the speed";
                 string worst = _first.Count > 0 && _first[0].StartsWith("THE WEATHER'S CLOCK", StringComparison.Ordinal) ? " " + _first[0].Substring(0, _first[0].IndexOf('.') + 1) : "";
-                return (_ended == OneTest.Complete ? "Test done: " : "Test ended early (" + _ended + "): ") + speed + "." + worst + (_found.Count > 0 ? " Largest finding: " + _found[0].Short + "." : " Nothing stands out.");
+                return (Whole ? "Test done: " : "Test ended early (" + _ended + "): ") + speed + "." + worst + (_found.Count > 0 ? " Largest finding: " + _found[0].Short + "." : " Nothing stands out.");
             }
         }
 
@@ -770,7 +780,7 @@ namespace WeatherSurfaces
                 text.AppendLine("  (There is not time for every row in one test. The next one takes those that have waited longest.)");
             }
             if (all?.HeldBy != null)
-                Item(text, "  ", "With everything of ours off the frame only came down to " + N(all.Ms) + " ms: " + all.HeldBy + " held it there with the card idle for " + N(all.Idle) + " ms, which is counted as saved.");
+                Item(text, "  ", "With everything of ours off the frame only came down to " + N(all.Ms) + " ms: " + all.HeldBy + ", held it there with the card idle for " + N(all.Idle) + " ms, which is counted as saved.");
             Item(text, "  ", "The parts overlap, so they do not add up. Frames counted: " + Costs.FullFrames + " with everything on, their mean " + N(Costs.FullMs) + " ms settled and " + N(Costs.AllMs) + " with the " + Costs.Hitches + " single hitches of all holds in it. "
                 + FrameTest.StillRuns);
         }
@@ -794,7 +804,7 @@ namespace WeatherSurfaces
         private void Where(StringBuilder text)
         {
             if (double.IsNaN(_stillCard) || _still == null) return;
-            text.AppendLine().AppendLine("WHERE THE CARD'S TIME GOES (part 3, everything recorded; mean of all frames, ms)");
+            text.AppendLine().AppendLine("WHERE THE CARD'S TIME GOES (" + (_parts ? "part 3, everything recorded" : "the whole recording" + (_trials.Count > 1 ? ", also while parts were left out" : "")) + "; mean of all frames, ms)");
             for (int n = 0; n < _ledger.Length; n++)
                 text.Append(N(_ledger[n], "0.00").PadLeft(10)).Append(N(100.0 * _ledger[n] / _stillCard, "0").PadLeft(5)).Append("%  ").AppendLine(FrameLedger.Names[n]);
             text.Append(N(_stillCard, "0.00").PadLeft(10)).Append("        together; the frames took ").Append(N(_still.Mean, "0.00")).AppendLine(". Time the card stands idle is in the first or the last of these.");

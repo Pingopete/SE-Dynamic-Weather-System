@@ -9,7 +9,7 @@
 #      and the rows of the PERFORMANCE page that had no time in the first test.
 #   3. Ended in the middle in every way there is: everything back on, the file and the report written, and why it ended said.
 #   4. The newest ten are kept, and nothing is let go that the test did not write.
-# -Show: where to put the report of the whole course, to be read. -Real: a recording from the game to make a report of as well.
+# -Show: where to put the report of the whole course, to be read. -Real: a data file or an old recording from the game to make a report of, and nothing else (-RealShow: where to put it).
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
@@ -29,6 +29,13 @@ if (Test-Path $harmony) { [Reflection.Assembly]::LoadFrom($harmony) | Out-Null }
 $plugin = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $PluginDll).Path))
 $all = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
 $plugin.GetType("WeatherSurfaces.ShaderBin").GetField("_folder", $all).SetValue($null, [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot "..\obj\test-shaders")).FullName)
+if ($Real) {
+    $report = $plugin.GetType("WeatherSurfaces.OneTestReport").GetMethod("FromFile", $all).Invoke($null, [object[]]@([string]$Real))
+    $text = $report.GetType().GetMethod("Text", $all).Invoke($report, $null)
+    Write-Host ($report.GetType().GetProperty("Chat", $all).GetValue($report))
+    if ($RealShow) { [IO.File]::WriteAllText($RealShow, $text) } else { Write-Host $text }
+    exit 0
+}
 $folder = Join-Path ([IO.Path]::GetTempPath()) ("ws-one-test-" + [Guid]::NewGuid().ToString("N"))
 [IO.Directory]::CreateDirectory($folder) | Out-Null
 $device = New-Object SharpDX.Direct3D11.Device ([SharpDX.Direct3D.DriverType]::Warp)
@@ -46,12 +53,6 @@ catch {
 }
 finally { if ($folder -like "*ws-one-test-*") { Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue } }
 $faults = @($said | Where-Object { -not $_.StartsWith("+") })
-if ($Real) {
-    $report = $plugin.GetType("WeatherSurfaces.OneTestReport").GetMethod("FromFile", $all).Invoke($null, [object[]]@([string]$Real))
-    $text = $report.GetType().GetMethod("Text", $all).Invoke($report, $null)
-    Write-Host ($report.GetType().GetProperty("Chat", $all).GetValue($report))
-    if ($RealShow) { [IO.File]::WriteAllText($RealShow, $text) } else { Write-Host $text }
-}
 Write-Host ("{0:0.0} s" -f $watch.Elapsed.TotalSeconds)
 if ($faults.Count) { Write-Host "ONE TEST CHECK FAILED: $($faults.Count) faults" -ForegroundColor Red; exit 1 }
 Write-Host "ONE TEST CHECK PASSED" -ForegroundColor Green

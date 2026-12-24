@@ -47,7 +47,7 @@ namespace WeatherSurfaces
             internal const double Timers = 0.1, Everything = 0.9;       // what the recording costs a frame, with the few timers and with all of it
             internal const double Draws = 5.0, Between = 0.2;
             internal long CleanBytes, CleanTimers, CleanRows, CleanFrames, OtherTimers, OtherRows;      // the count
-            internal readonly List<double> Truth = new List<double>();                      // the frames of the first clean part as they were made
+            internal readonly List<double> Truth = new List<double>(4096);                  // (laid out beforehand: it stands inside what is counted) the frames of the first clean part as they were made
             internal int Holds;                                 // frames in which the hold was looked at
             internal string Amiss;
 
@@ -170,8 +170,14 @@ namespace WeatherSurfaces
             private static int Bits(int card) { int n = 0; for (; card != 0; card &= card - 1) n++; return n; }
 
             /// <summary>Frames until the test is in that part and has counted for so long (s), or is over.</summary>
-            internal void To(int part, double seconds)
+            internal void To(int part, double seconds, bool quick = true)
             {
+                // (To be quick, the clock jumps over the parts before it: a few frames of each are made, and no more.)
+                for (int n = 0; n < 400 && quick && Running && _run.At < part; n++)
+                {
+                    for (int one = 0; one < 3; one++) Pace();
+                    if (Running && _run.At < part) _clock += (long)((_run.Counting ? _run.Steps[_run.At].Ms : _run.Steps[_run.At].LeadMs) / 1000.0 * Stopwatch.Frequency);
+                }
                 for (int n = 0; n < 60000 && Running && !(_run.At > part || (_run.At == part && _run.Counting && PerfTrace.Ms(_clock - _run.Since) >= seconds * 1000.0)); n++) Pace();
             }
 
@@ -220,6 +226,8 @@ namespace WeatherSurfaces
         {
             var said = new List<string>();
             TestFolder = folder;
+            bool drawnNew = WeatherState.CloudDrawNew;
+            WeatherState.CloudDrawNew = true;        // (as in play: all rows of the page are there)
             PerfPage.Files(folder);
             void Must(bool good, string what) { if (!good) Tell(what); }
             void Tell(string what) { said.Add(what); Console.WriteLine(what); }     // (as it goes: the whole takes minutes on a busy machine)
@@ -297,7 +305,8 @@ namespace WeatherSurfaces
                 if (row.Says == FrameSums.Verdict.Invalid || Math.Abs(row.Saved - is_) > (is_ > 1.3 ? 0.4 : 0.15)) { off++; Must(false, row.Name + " saves " + is_ + " and was given as " + row.Saved + " (" + row.Says + " " + row.Why + ")"); }
             }
             Must(report.Costs.Rows.Count >= 10, "only " + report.Costs.Rows.Count + " things were measured");
-            Must(text.Contains("with everything recorded, in part 3") && text.Contains("+0.9"), "what the recording cost (0.9 ms) is not told");
+            string told = string.Join(" ", text.Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+            Must(told.Contains("with everything recorded, in part 3, 14.10 (+0.90)"), "what the recording cost (0.9 ms) is not told");
             Must(text.Contains("There is no earlier test to compare with"), "the first test compares its settings with something");
             Must(File.Exists(Path.Combine(folder, "levels-last.txt")), "what the rows saved is not kept for the page");
             foreach (string line_ in text.Split('\n')) Must(line_.Length <= 200, "a line of the report is " + line_.Length + " letters long");
@@ -312,7 +321,7 @@ namespace WeatherSurfaces
             List<FrameTest.Trial> second = new List<FrameTest.Trial>(_run.Course.Trials);
             Must(second.Exists(t => t.Name == "glass drops") && second.Exists(t => t.Name == "falling rain and snow"), "in rain the parts that draw it are not looked at");
             Must(_run.Course.DurationMs <= FrameTest.MostMs, "the course is " + _run.Course.DurationMs + " ms long");
-            play.To(5, 99);
+            play.To(5, 99, false);
             for (int n = 0; n < 3000 && Running; n++) play.Pace();
             chat = play.Written();
             Must(chat != null && chat.Contains("THE WEATHER'S CLOCK STANDS STILL"), "it is not said loudly that the clock stands still: " + chat);
@@ -400,6 +409,7 @@ namespace WeatherSurfaces
             Must(Command(null) == "Open a world first." && !Running && !Awake, "it began where it could not");
             Must(Command("stop") == "No test is running.", "stopping nothing says something else");
 
+            WeatherState.CloudDrawNew = drawnNew;
             TestHands = null;
             TestFolder = null;
             Perf.TestClock = null;

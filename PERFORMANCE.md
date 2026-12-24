@@ -256,7 +256,7 @@ too low.
 Part 2 of the test holds rows of the PERFORMANCE page at their lowest
 step for a second, against the settings as they are, twice over. No
 setting is written. There is not time for every row: those that
-have waited longest since they were last measured go first, so two or three
+have waited longest since they were last measured go first, so a few
 tests go through all of them. A row that is at its lowest already is left out.
 
 What each row last saved stands at its right end in the menu. That is
