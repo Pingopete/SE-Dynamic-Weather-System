@@ -62,12 +62,12 @@ $everything = [int]$test.GetField('Everything', $all).GetRawConstantValue()
 $find = $test.GetNestedType('Course', $all).GetMethod('At', $own)
 $page = $plugin.GetType('WeatherSurfaces.PerfPage')
 $page.GetField('_folder', $all).SetValue($null, [string]$dir)
-$rows = Run $page 'Trials'
+$rows = $page.GetMethod('Trials', $all).Invoke($null, @())       # (straight: PowerShell takes a list apart when a function hands it back)
 $none = [Activator]::CreateInstance($rows.GetType())
 $courses = [ordered]@{ 'all of ours' = (Read-Static $test 'Frame') }
 foreach ($wet in $false, $true) {
-    $courses["what a test takes, $(if ($wet) { 'in rain' } else { 'dry' })"] = Run $test 'For' @($rows, $wet, $wet, $most)
-    $courses["no rows, $(if ($wet) { 'in rain' } else { 'dry' })"] = Run $test 'For' @($none, $wet, $wet, $most)
+    $courses["what a test takes, $(if ($wet) { 'in rain' } else { 'dry' })"] = $test.GetMethod('For', $all).Invoke($null, [object[]]@($rows, $wet, $wet, $most))
+    $courses["no rows, $(if ($wet) { 'in rain' } else { 'dry' })"] = $test.GetMethod('For', $all).Invoke($null, [object[]]@($none, $wet, $wet, $most))
 }
 foreach ($which in $courses.Keys) {
     $course = $courses[$which]
@@ -120,7 +120,7 @@ $planFile = Join-Path $dir 'plan.json'
 [IO.File]::WriteAllText($planFile, ($plan | ConvertTo-Json -Compress))
 $truth = (& $node -e "console.log(JSON.stringify(require(process.argv[1]).truth))" $maker | ConvertFrom-Json)
 $verdicts = @{ Saves = 'saves'; None = 'none'; Slower = 'slower'; Invalid = 'invalid' }
-$cases = @(@('plain', 1), @('plain', 11), @('nothing', 2), @('turned', 2), @('rain', 3), @('refused', 4), @('early', 5), @('cap', 6), @('busy', 7), @('sway', 9), @('idle', 10), @('driver', 12), @('driver all', 13), @('pause', 14))
+$cases = @(@('plain', 1), @('plain', 11), @('nothing', 2), @('turned', 2), @('rain', 3), @('refused', 4), @('early', 5), @('cap', 6), @('busy', 7), @('sway', 9), @('idle', 10), @('driver', 12), @('driver all', 13), @('pause', 14), @('beat', 15))
 $results = @{}
 foreach ($case in $cases) {
     $kind = $case[0]; $seed = $case[1]
@@ -137,6 +137,7 @@ foreach ($case in $cases) {
         Must (Close-Enough $a $b) "$kind`: the build has $($pair[0]) $a, the report $b"
     }
     Must ((Read-Own $mine 'Holds') -eq $js.holds -and (Read-Own $mine 'Hitches') -eq $js.hitches -and (Read-Own $mine 'FullFrames') -eq $js.fullFrames) "$kind`: holds, hitches or frames counted otherwise"
+    Must ((Read-Own $mine 'LongKept') -eq $js.longKept) "$kind`: $(Read-Own $mine 'LongKept') long frames kept, the report $($js.longKept)"
     Must ([string](Read-Own $mine 'Limit') -eq $js.limit) "$kind`: the build says '$(Read-Own $mine 'Limit')', the report '$($js.limit)'"
     for ($k = 0; $k -lt $ledger.Length; $k++) { Must (Close-Enough $ledger[$k] $js.ledger[$k]) "$kind`: part $k of the ledger differs" }
     Must ($rows.Count -eq $js.rows.Count) "$kind`: another number of trials"
@@ -180,6 +181,9 @@ foreach ($key in 'plain-1', 'plain-11') {
     Must ((Near $rows[7].Parts[9] 4.3 0.3) -and (Near $rows[5].Parts[7] 1.6 0.3)) "$key`: the saving is not found in the part of the frame it came out of"
 }
 $mine = $results['plain-1']
+# Long frames that come again and again are no hitches: they stay in the mean, 14 / 8 = 1.75 ms of it.
+$beat = $results['beat-15']
+Must ((Read-Own $beat 'LongKept') -gt 150 -and (Near (Read-Own $beat 'FullMs') 21.85 0.2) -and [Math]::Abs((Read-Own $beat 'AllMs') - (Read-Own $beat 'FullMs')) -lt 0.4) "beat: $(Read-Own $beat 'LongKept') long frames kept, $(Read-Own $beat 'FullMs') ms"
 # The frame's time swaying by 0.7 ms from hold to hold, as real recordings do: small parts are lost in the whole frame and found on the card.
 $rows = Read-Own $results['sway-9'] 'Rows'
 foreach ($n in 2, 3, 4, 5, 9, 11) {

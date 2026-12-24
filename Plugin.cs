@@ -303,6 +303,7 @@ namespace WeatherSurfaces
             {
                 // (First, with the patches still in: a test that runs ends and puts everything back on, and the game's texture memory is its own again.)
                 OneTest.End(_unloadingForReload ? "the plugin was reloaded" : "the plugin was closed", true);
+                PerfTrace.Stop(_unloadingForReload ? "hot reload" : "closed");        // (a check's own recording; the test's has let go by now)
                 GameTextures.Restore();
             }
             catch (Exception ex)

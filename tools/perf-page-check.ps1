@@ -71,7 +71,7 @@ foreach ($name in $names) { Set-Step $name 0 }
 Run $page 'SetLevel' @([int]($levels.Length - 1)) | Out-Null
 Must ((As-Set) -eq $zeros -and (Works) -eq $zeros) 'the slider set a row whose control is not there'
 Run $page 'AllFull' | Out-Null
-Must ((Run $page 'Trials').Count -eq 0) 'with no control there, a test is to measure rows'
+Must (@(Run $page 'Trials').Count -eq 0) 'with no control there, a test is to measure rows'
 Write-Host "1. As built: $(@($built.Values | Where-Object { $_ }).Count) of $($rows.Count) controls are there; without its control a row reads 0 and is left alone"
 
 # ---- 2. every row at every step ------------------------------------------------------------------------------------------
@@ -150,25 +150,28 @@ Write-Host "3. Quality against speed: $($levels -join ', '); own mix shown; the 
 
 # ---- 4. what a test takes of the rows ------------------------------------------------------------------------------------------
 function Trials { ,@(Run $page 'Trials') }
+function Course-Of([bool]$falling, [double]$most) {      # (told in one breath: PowerShell takes a list apart when a function hands it back)
+    $test.GetMethod('For', $all).Invoke($null, [object[]]@($page.GetMethod('Trials', $all).Invoke($null, @()), $falling, $falling, $most))
+}
 $trials = Trials
 Must ($trials.Count -eq $rows.Count) "there are $($trials.Count) rows to measure of $($rows.Count)"
 for ($n = 0; $n -lt $rows.Count; $n++) {
     Must ((Read-Own $trials[$n] 'Key') -eq $names[$n] -and (Read-Own $trials[$n] 'Skip') -eq 0 -and (Read-Own $trials[$n] 'Held') -eq $n + 1 -and (Read-Own $trials[$n] 'Card') -eq (Read-Own $rows[$n] 'Card')) "trial $($n + 1) is not about $($names[$n])"
 }
 $most = [double]$test.GetField('MostMs', $all).GetRawConstantValue()
-$course = Run $test 'For' @((Run $page 'Trials'), $false, $false, $most)
+$course = Course-Of $false $most
 $first = @(Read-Own $course 'Trials' | Where-Object { Read-Own $_ 'Key' })
 Must ($first.Count -ge 4 -and $first.Count -le $rows.Count -and [double](Read-Own $course 'DurationMs') -le $most) "a test takes $($first.Count) rows in $(Read-Own $course 'DurationMs') ms"
 # Rows at their lowest already are not measured.
 foreach ($name in $names) { Set-Step $name $steps[$name] }
-Must ((Run $page 'Trials').Count -eq 0) 'with everything at its lowest a row is measured'
+Must (@(Run $page 'Trials').Count -eq 0) 'with everything at its lowest a row is measured'
 $near = $steps['perfWetFar'] - 1; Set-Step 'perfWetFar' $near
 $short = Trials
 Must ($short.Count -eq 1 -and (Read-Own $short[0] 'Key') -eq 'perfWetFar' -and ([string](Read-Own $short[0] 'Says')).StartsWith(('At "{0}" in place of "{1}". ' -f (Name 'perfWetFar' ($near + 1)), (Name 'perfWetFar' $near)))) 'the one row not at its lowest is not what is measured'
 Run $page 'AllFull' | Out-Null
 # With the classic clouds, only the rows that act on them.
 Write-Static $state 'CloudDrawNew' $false
-Must ((Run $page 'Trials').Count -eq $rows.Count - @($rows | Where-Object { Read-Own $_ 'NearFarOnly' }).Count) 'rows of the near and far clouds are tested with the classic ones'
+Must (@(Run $page 'Trials').Count -eq $rows.Count - @($rows | Where-Object { Read-Own $_ 'NearFarOnly' }).Count) 'rows of the near and far clouds are tested with the classic ones'
 Write-Static $state 'CloudDrawNew' $true
 Write-Host "4. What a test takes: $($first.Count) of $($rows.Count) rows in a dry test of $([Math]::Round([double](Read-Own $course 'DurationMs') / 1000, 1)) s; rows at their lowest are left out"
 
@@ -176,8 +179,9 @@ Write-Host "4. What a test takes: $($first.Count) of $($rows.Count) rows in a dr
 Set-Step 'perfAir' 1; Set-Step 'perfSkyLight' $steps['perfSkyLight']      # (one row part of the way down, one at its lowest)
 $before = Snapshot
 $normal = As-Set
-$stamp = Run $page 'Steps'
-Must ([bool](Run $page 'Same' @(,$stamp))) 'the page is not as it was a moment ago'
+$stamp = [int[]](Run $page 'Steps')
+function Same { [bool]$page.GetMethod('Same', $all).Invoke($null, [object[]]@(,$stamp)) }
+Must ((Same)) 'the page is not as it was a moment ago'
 Run $page 'NextFrame' | Out-Null
 foreach ($trial in (Trials)) {
     $key_ = Read-Own $trial 'Key'
@@ -188,23 +192,23 @@ foreach ($trial in (Trials)) {
         $expected = if ($key_ -eq $name) { $steps[$name] } else { Get-Step $name }
         Must ((At $name) -eq $expected) "with $key_ held, $name works at $(At $name), not $expected"
     }
-    Must ((Snapshot) -eq $before -and [bool](Run $page 'Same' @(,$stamp))) "holding $key_ wrote a setting"
+    Must ((Snapshot) -eq $before -and (Same)) "holding $key_ wrote a setting"
 }
 Run $page 'LetGo' | Out-Null
 Run $page 'NextFrame' | Out-Null
 Must ((Works) -eq $normal -and [int](Read-Static $page '_held') -eq 0) 'a row is still held after it was let go'
 Set-Step 'perfAir' 0
-Must (-not [bool](Run $page 'Same' @(,$stamp))) 'a row that was moved is not noticed'
+Must (-not (Same)) 'a row that was moved is not noticed'
 Set-Step 'perfAir' 1
 Write-Static $state 'CloudDrawNew' $false
-Must (-not [bool](Run $page 'Same' @(,$stamp))) 'other clouds are not noticed'
+Must (-not (Same)) 'other clouds are not noticed'
 Write-Static $state 'CloudDrawNew' $true
 Clear-Frame
 Write-Host "5. Held: each row by itself, from one frame to the next, no setting written; all back when it is let go; a row moved by hand is noticed"
 
 # ---- 6. the sums, what is said, and the figures beside the rows ------------------------------------------------------------------------
 Run $page 'AllFull' | Out-Null
-$course = Run $test 'For' @((Run $page 'Trials'), $true, $true, [double]1e9)      # (every row in one course, longer than a test has time for)
+$course = Course-Of $true ([double]1e9)      # (every row in one course, longer than a test has time for)
 $whole = @(Read-Own $course 'Trials')
 $list = [Array]::CreateInstance($whole[0].GetType(), $rows.Count + 2)
 $list.SetValue($whole[0], 0); $n = 1
