@@ -523,7 +523,7 @@ namespace WeatherSurfaces
             SunsetWorld, CloudScale, CloudFrames, CloudAmbientColour, DuskLength, DuskBright, DuskColour, DuskPurple, CloudSkyLight, CloudSkyColour, CloudGroundLight, GreyUnderCloud, BrightUnderCloud, PlanetShine, StarBright, StarBlue, MoonBright,
             StepNear, StepFar, StepFarAt, PrecipDensity, PrecipSharp, PrecipRipple, RainStreakBend, RainStreakLength,
             RainStreakSpeed, RainStreakWidth, RainStreakShow, RainStreaks, RainStreakLamp, RainStreakLight, SnowFlakes, SnowDrift, SnowDriftHeight,
-            Snow3DDepth, Snow3DPrints, Snow3DDrifts, Snow3DLight, Snow3DFar,
+            Snow3DDepth, Snow3DOwn, Snow3DPrints, Snow3DDrifts, Snow3DLight, Snow3DFar,
             SnowBright, SnowLightOurs, SnowLightPlanet, SnowLightSparkle, SnowDriftBright, SnowDriftWhite, SnowDriftLikely, SnowDriftFar, SnowDriftWind, FarRedden, SnowFlakeSize, SnowFlakeGrow,
             SnowFlakeFar, PlanetSky, SnowFlakeSpeed, SnowFlakeShow, SnowFlakeLamp, SnowSharp, SnowDetail, SnowRipple, SnowFallSpeed, SnowDensity, IceOpacity, IceDistortion,
             IceCrystal, IcePatches, VisorSnow, VisorSnowDeep, VisorSnowSize, VisorSnowSharp, VisorSnowMelt, VisorIce, VisorIceSeconds, RainSoften, PrecipDetail,

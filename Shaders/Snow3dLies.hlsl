@@ -11,7 +11,7 @@ cbuffer SnowLiesJob : register(b1)
     float4 l_ways;          // the frame's east and north, along the table's axes
     float4 l_grain;         // and along the pattern's
     float4 l_stand;         // x = a bit for each grid that stands here (SnowDeepLies.SeeGrids)
-    float4 l_was;           // xy = where this frame's origin lies in the frame of measure before it, w = 1 if what stood there is handed over (SnowStoodAt)
+    float4 l_was;           // xy = where this frame's origin lies in the frame of measure before it, z = how far the layer on the planet's own snow has a border of its own (OwnRise; 0: thin, it goes by the ground alone), w = 1 if what stood there is handed over (SnowStoodAt)
     float4 l_wasWays;       // and its east and north, along the axes of that one
     float4 l_piece[64];     // the pieces of 16 by 16 cells to be made: xy = first cell, z = slice + 8 x how (1: this map does not know what stood there, 2: the frame before or the coarser slice may, 4: its holes are carved, and it is whole again without them, 8: what covered it was only guessed at), w = metres of new and blown snow since it was last made
 };
@@ -46,6 +46,40 @@ float LiesOpen(float3 from)
 // (A post or a rail that lets half of it by takes little away.)
 float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
 
+// How much of its whole depth the layer on the planet's own snow has at a place, 0 to 1. The ground's snow comes in triangles a metre or two wide; this goes by how much of it there is up to four metres
+// round about, which knows nothing of those and gives a narrow strip less. Its line wanders by two sizes of bumps, with tongues, thin patches and bare spots; from there it rises over half a metre here
+// and three or four there, round at the foot and at the shoulder. It gives itself more way the deeper it is: by itself nowhere much over 35 degrees (scratch border.js worked that out).
+#define OWN_ROUND 4.0                                       // metres (SnowDeepLies.OwnRound: what changes in the ground changes this so far round it)
+#define OWN_LOOKS 24
+float OwnBumps(float2 q, float t) { return 1.3 * SnowLumps(q / 6.0 + 11.3) + (t < 2.0 ? 0.9 * SnowLumps(q / 1.7 + 2.9) : 0.0); }
+float OwnRise(float2 p, float2 q, float much, float t)
+{
+    float next, sum = 0.0;
+    float2 way = 0.0;
+    int k = s_have.x < 0.5 ? -1 : SnowGroundSlice(p, OWN_ROUND, next);
+    if (k < 0) return 0.0;
+    [loop] for (int n = 0; n < OWN_LOOKS; n++)
+    {
+        float out2 = (n + 0.5) / OWN_LOOKS;
+        float2 to;
+        sincos(n * 2.3999632, to.y, to.x);
+        to *= sqrt(out2);
+        float own = SnowMarkIn(p + to * OWN_ROUND, k).y * (1.0 - out2);
+        sum += own;
+        way += to * own;
+    }
+    float u = sum * (4.0 / OWN_LOOKS) - 1.0;
+    if (u <= -0.99) return 0.0;
+    if (u >= 0.99) return 1.0;
+    // Metres within the line, and how fast that changes, along the pattern's axes.
+    float u2 = u * u, within = OWN_ROUND * u * (0.59 + 0.41 * u2 * u2 * u2), bumps = OwnBumps(q, t), holds = (1.0 - u2 * u2) * min(1.0, 0.25 / much);
+    way = (way.x * l_grain.xy + way.y * l_grain.zw) / max(length(way), 1e-4) + holds * (float2(OwnBumps(q + float2(0.1, 0.0), t), OwnBumps(q + float2(0.0, 0.1), t)) - bumps) / 0.1;
+    float over = lerp(0.9, 3.4, smoothstep(-0.45, 0.45, SnowLumps(q / 11.0 + 5.1)));
+    over = min(max(over, max(3.75 * much * length(way), 6.0 * much - 0.5)), 3.6);
+    // (Cells wider than that way hold the mean of it.)
+    return smoothstep(0.0, 1.0, (within + holds * bumps + 0.4 - 0.5 * over) / sqrt(over * over + 0.5 * t * t) + 0.5);
+}
+
 [numthreads(8, 8, 1)] void CSSnowLies(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
 {
     float4 piece = l_piece[group.z];
@@ -77,15 +111,21 @@ float LiesClear(float open) { return smoothstep(0.35, 0.65, open); }
     // No depth where the paint has holes, by the slope as by the thaw (GroundRecord.Seen), and less of it the steeper it is.
     float depth = table.x * l_much.x * holds * smoothstep(0.78, 0.88, table.y * holds), fresh = table.z;
 
-    // The planet's own snow is white whatever the weather does: a thin layer, or what has fallen on it if that is more.
-    float own = l_much.y * smoothstep(0.6, 1.0, SnowOwn(p)) * holds * smoothstep(0.78, 0.88, holds);
-    fresh = own > depth ? lerp(0.3, fresh, depth / own) : fresh;
-    depth = max(depth, own);
+    // The planet's own snow is snow whatever the weather does: a settled layer of it, and what has fallen on top (a hand's breadth of that, and nothing of the old is seen).
+    float2 q = p.x * l_grain.xy + p.y * l_grain.zw + l_high.zw;
+    float own = 0.0;
+    [branch] if (l_much.y > 0.0 && holds > 0.78)
+    {
+        own = l_was.z < 1.0 ? smoothstep(0.6, 1.0, SnowOwn(p)) * holds * smoothstep(0.78, 0.88, holds) : 0.0;
+        [branch] if (l_was.z > 0.0) own = lerp(own, OwnRise(p, q, l_much.y, t) * smoothstep(0.78, 1.0, holds), l_was.z);
+        own *= l_much.y;
+    }
+    fresh = own > 0.0 ? lerp(0.3, fresh, saturate(depth / min(own, 0.08))) : fresh;
+    depth += own;
 
     [branch] if (depth > 0.0005)
     {
         // Nowhere does it lie quite even: some metres wide, a tenth or two.
-        float2 q = p.x * l_grain.xy + p.y * l_grain.zw + l_high.zw;
         depth *= max(1.0 + 0.14 * SnowLumps(q / 23.0 + 7.7) + 0.10 * SnowLumps(q / 6.1 + 3.1) + (t < 2.0 ? 0.06 * SnowLumps(q / 2.2 + 5.3) : 0.0), 0.4);
 
         float open = 1.0;

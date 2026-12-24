@@ -614,6 +614,8 @@ namespace WeatherSurfaces
                     "Snow on the ground gets real depth: it rises as it falls, takes prints and drifts. Off: painted on. What lies is still counted, so it is back at its height at once; prints and drifts are let go of.", Faults.Snow3D, Faults.SnowPrints);
                 AddSlider(ref y, "Snow depth (x)", 0f, 3f, 2, () => WeatherState.Snow3DDepth, v => WeatherState.Snow3DDepth = v, 1f, null,
                     "How deep the snow lies for what has fallen. 1: natural.");
+                AddSlider(ref y, "Depth on planet snow (cm)", 0f, 60f, 0, () => WeatherState.Snow3DOwn, v => WeatherState.Snow3DOwn = v, 25f, null,
+                    "Soft snow that always lies on the planet's own snow, for feet and wheels to sink into. New snow comes on top. \"Snow depth\" multiplies it too.");
                 AddSlider(ref y, "Footprints (x)", 0f, 2f, 2, () => WeatherState.Snow3DPrints, v => WeatherState.Snow3DPrints = v, 1f, null,
                     "How deep feet, wheels and landing gear press into it. 1: natural. 0: no prints.");
                 AddSlider(ref y, "Drifts (x)", 0f, 2f, 2, () => WeatherState.Snow3DDrifts, v => WeatherState.Snow3DDrifts = v, 1f, null,

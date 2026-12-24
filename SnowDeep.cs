@@ -20,6 +20,7 @@ namespace WeatherSurfaces
         // Lying snow with real shape on the ground (SnowDeep.cs). Off, nothing of it runs and nothing is held for it. The rest: 1 = natural.
         public static bool Snow3D = false;
         public static float Snow3DDepth = 1f;       // how deep it lies
+        public static float Snow3DOwn = 25f;        // how much of it there is on the planet's own snow, under what falls, cm
         public static float Snow3DPrints = 1f;      // how deep feet, wheels and landing gear press it
         public static float Snow3DDrifts = 1f;      // how much wind and what stands about shape it
         public static float Snow3DLight = 1f;       // how much light comes through its edges
