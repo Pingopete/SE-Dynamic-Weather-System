@@ -282,7 +282,9 @@ namespace WeatherSurfaces
         {
             if (frame.Prints <= 0f || Faults.Holds(Faults.SnowCarve))
             {
-                Release();
+                // (Once, and not in every frame that it rests; again only if the game's thread was in the middle of a look then.)
+                if (!_letGo || _known || _forget)
+                    Release();
                 return;
             }
 
@@ -292,6 +294,7 @@ namespace WeatherSurfaces
                 {
                     if (_forget && SnowDeep.On)
                         Release();
+                    _letGo = false;
                     Shape(device, context, frame);
                     Carve(device, context, frame);
                 }
@@ -311,6 +314,10 @@ namespace WeatherSurfaces
         /// <summary>People's bodies are carved, so the prints of their boots go out from 30 cm of snow on. SHAPES sets it once it can give bones, and tells no one: it holds from the first carved map on.</summary>
         internal static bool Wading;
 
+        /// <summary>How many times all of it has been let go of. (For the check.)</summary>
+        internal static int LetGoes;
+        private static volatile bool _letGo;            // and nothing has been made since
+
         internal static void Shaders(List<string[]> into) => MapShaders(into);
 
         /// <summary>All of it on the card is let go of. May be called when there is nothing. (What is remembered in the world stays until Reset.)</summary>
@@ -318,12 +325,14 @@ namespace WeatherSurfaces
         {
             lock (Own)
             {
+                LetGoes++;
                 ReleaseMap();
                 ReleaseShapes();
                 Places.Clear();
                 if (_forget)
                     ResetMap();
                 _forget = false;
+                _letGo = true;
             }
         }
 

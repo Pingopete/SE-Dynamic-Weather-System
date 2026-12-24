@@ -161,10 +161,13 @@ namespace WeatherSurfaces
                         Hollow(device, folder);
                         Hulls(device);
                         Saves(device);
+                        Rests(device);
                     }
 
                     if (what.Contains("saves"))
                         Saves(device);
+                    if (what.Contains("rests"))
+                        Rests(device);
 
                     if (what.Contains("hulls"))
                         Hulls(device);
@@ -661,6 +664,58 @@ namespace WeatherSurfaces
             for (int k = 0; k < Math.Min(was.Length, now.Length); k++)
                 other += was[k] != now[k] ? 1 : 0;
             Expect("a save of what was just read is not written over", was.Length == now.Length && other == 0 && first == 0 && held.Many > 20, held.Many + " tiles, " + other + " of " + was.Length + " bytes others after the ground has been driven over three times; " + SnowDeepCarve.Status);
+        }
+
+        // The dial of the prints at 0, and the carving held by a fault: let go of once, and not in each frame; and there again when it is wanted.
+        private static void Rests(Device device)
+        {
+            string Frames(int many, float prints, out int times, out double ms)
+            {
+                int before = SnowDeepCarve.LetGoes;
+                var took = new List<double>();
+                for (int n = 0; n < many; n++)
+                {
+                    _frame = Next(_frame, Over(0f, -1f), 1f / 60f);
+                    _frame.Prints = prints;
+                    long a = System.Diagnostics.Stopwatch.GetTimestamp();
+                    SnowDeepCarve.Step(device, device.ImmediateContext, _frame);
+                    took.Add((System.Diagnostics.Stopwatch.GetTimestamp() - a) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                }
+
+                times = SnowDeepCarve.LetGoes - before;
+                took.Sort();
+                ms = took[many / 2];
+                return "let go of " + times + " times in " + many + " frames, " + F(ms, "0.0000") + " ms a frame in the middle";
+            }
+
+            void Drive()
+            {
+                for (int n = 0; n < 40; n++)
+                    Step(device, Over(0f, -1f), 1f / 60f, SnowDeepCarveStubs.Things(device, _frame, n / 60f));
+            }
+
+            Begin(device, 0.6f, Over(0f, -1f));
+            Drive();
+            SnowDeepCarve.KeepMany(_frame);
+            string said = Frames(100, 0f, out int off, out _);
+            Expect("with the prints at 0 it is let go of once", off == 1 && SnowDeepCarve.View == null, said + ", with " + SnowDeepCarve.KeptMany + " tiles kept");
+            Drive();
+            Expect("and carves again when they are back", SnowDeepCarve.View != null && SnowDeepCarve.ThingsLast > 0, SnowDeepCarve.Status);
+            // (Three stops: it is not tried again by itself.)
+            for (int n = 0; n < 3; n++)
+            {
+                Faults.SnowCarve.Stopped = false;
+                Faults.Stop(Faults.SnowCarve, "a check");
+            }
+
+            said = Frames(100, 1f, out int held, out _);
+            Expect("held by a fault it is let go of once", held == 1 && SnowDeepCarve.View == null, said);
+            SnowDeepCarve.Forget();
+            Expect("and forgotten while it rests, nothing is kept", SnowDeepCarve.KeptMany == 0, SnowDeepCarve.KeptMany + " tiles");
+            Faults.Retry(Faults.SnowCarve);
+            Drive();
+            Expect("tried again it carves", SnowDeepCarve.View != null && SnowDeepCarve.ThingsLast > 0, SnowDeepCarve.Status);
+            SnowDeepCarve.Reset();
         }
 
         // The rover and the walker of the stubs, and more rovers beside the first.
