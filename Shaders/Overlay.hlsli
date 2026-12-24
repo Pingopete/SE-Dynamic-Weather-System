@@ -1763,7 +1763,7 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 // the higher the next one's, and a drop that sinks into the glass gets narrower until it is gone. So walking
                 // up to a window its large drops shrink, the smallest first, and more and more small ones come up among
                 // them. (They used to change from one to the other within a step, each fading at the size it had.)
-                // ... but never while the set inside this one is still passing over to it: a place is read from two sets at most.
+                // And never where the set inside this one is still passing over to it: a place is read from two sets at most.
                 float stays = next < 3 && ws_sets[min(next, 2)] > 0.0 ? saturate((reaches - furthest) / max(min(ws_setWide.w * reaches, reaches - begins), 1e-3)) : 1.0;
                 [branch]
                 if (stays < 1.0)
