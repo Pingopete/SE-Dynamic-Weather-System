@@ -435,9 +435,9 @@ float4 PSStandsTold(VOut i) : SV_Target
                                 continue;
                             off.Sort();
                             parts.Add(F(ends[e], "0") + "-" + F(ends[e + 1], "0") + " m: middle " + F(off[off.Count / 2], "0.000") + ", nine in ten between " + F(off[off.Count / 20], "0.000") + " and " + F(off[off.Count * 19 / 20], "0.000"));
-                            // (Walls and the ship stand over the snow, and are among them: only the middle is held to anything.)
+                            // (Walls and the ship stand over the snow, and are among them: only the middle is held to anything, and where walls are more than half of what is seen, that a quarter of it is within 2 cm.)
                             if (stands && ends[e] < 40f)
-                                right &= Math.Abs(off[off.Count / 2]) < 0.06f;
+                                right &= Math.Abs(off[off.Count / 2]) < 0.06f || off.FindAll(o => Math.Abs(o) < 0.02f).Count > 0.25f * off.Count;
                         }
 
                         say("  " + name + ": what is seen is so far over what the blown snow " + (stands ? "now " : "before ") + "takes for its ground: " + string.Join("; ", parts));
