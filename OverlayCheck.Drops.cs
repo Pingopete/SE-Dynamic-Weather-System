@@ -13,7 +13,7 @@ using MapFlags = SharpDX.Direct3D11.MapFlags;
 
 namespace WeatherSurfaces
 {
-    // "Rain drop map size" of the PERFORMANCE page (PerfPage.DropMaps, DropSim.Size.cs), looked at without the game: overlay-check.ps1 -Only drop-sizes, with -Hardware on the card.
+    // "Rain drop map size" of the PERFORMANCE page (PerfPage.DropMaps, DropSim.Size.cs), looked at without the game: overlay-check.ps1 -Only drop-sizes, with -Hardware on the card. (WS_DROP_SIZES=changes: going over from one size to another alone.)
     // The same drops at the same moment at every size of map: on a window from close by and from further off in heavy and in light rain, and on the visor. Pictures at 3840 x 2160 (or
     // the parts of them in which something is to be seen, a pixel for a pixel), and in numbers: how much of the glass is under water and how strongly it bends the view, by the shader's own
     // rule; what the maps take of the card's memory; its time for a step; what going over from one size to another costs, and that nothing blinks or is left behind.
@@ -63,8 +63,11 @@ namespace WeatherSurfaces
                     new { Name = "window-two-metres-light-rain", Eye = new Vector3(5.75f, 0.6f, -1.6f), At = new Vector3(3.75f, 0.5f, -1.2f), Falls = 0.3f },
                     new { Name = "window-six-metres", Eye = new Vector3(9.75f, 0.7f, -1.7f), At = new Vector3(3.75f, 0.6f, -1.2f), Falls = 1f },
                 };
+                // (WS_DROP_SIZES=changes: the going over alone, no pictures.)
+                bool drawn = Environment.GetEnvironmentVariable("WS_DROP_SIZES") != "changes";
                 foreach (var shot in shots)
                 {
+                    if (!drawn) break;
                     var test = new Case { Falls = shot.Falls, Wet = shot.Falls, LandWet = 0.5f };
                     SetWeather(test);
                     MakeRecord(test);
@@ -109,7 +112,7 @@ namespace WeatherSurfaces
                         Sheets(shown, labels, Path.Combine(folder, shot.Name), shot.Eye.X < 8f ? 0.78f : 0.5f, shot.Eye.X < 8f ? 0.36f : 0.5f);     // (close by: where trails run before the sky and the bright wall, not before the dark one)
                 }
 
-                VisorSizes(said, overlay, view, folder);
+                if (drawn) VisorSizes(said, overlay, view, folder);
                 if (!ok) said.AppendLine("NOT THE SAME DROPS AT EVERY SIZE");
                 ok &= Changes(said);
                 if (hardware)
@@ -335,6 +338,26 @@ namespace WeatherSurfaces
                 differ += maps[0][n] != maps[1][n] ? 1 : 0;
             ok &= differ == 0;
             said.AppendLine("  fourteen seconds after it is back at full the map is " + (differ == 0 ? "the same, byte for byte, as one that never changed" : differ + " BYTES OFF one that never changed"));
+
+            // The size of the drops dragged across with a rest of 10 frames at each step: laid out at each rest, told to the log once, when it has stood still for a second.
+            float nearWas = WeatherState.RainDropNear;
+            int toldWas = DropSim.SizesTold, laid = 0;
+            float coarser = DropSim.Main.Sheets[0].Coarser;
+            for (int n = 1; n <= 6; n++)
+            {
+                WeatherState.RainDropNear = nearWas * (1f + 0.1f * n);
+                for (int k = 0; k < 10; k++) DropSim.Fit(_device);
+                if (DropSim.Main.Sheets[0].Coarser != coarser) laid++;
+                coarser = DropSim.Main.Sheets[0].Coarser;
+            }
+
+            int whileMoved = DropSim.SizesTold - toldWas;
+            for (int k = 0; k < 12; k++) { System.Threading.Thread.Sleep(100); DropSim.Fit(_device); }
+            int then = DropSim.SizesTold - toldWas;
+            ok &= laid == 6 && whileMoved == 0 && then == 1;
+            said.AppendLine("  the size of drops moved six times: laid out " + laid + " times, the log told " + whileMoved + " times meanwhile and " + then + " in all " + (laid == 6 && whileMoved == 0 && then == 1 ? "" : "WRONG"));
+            WeatherState.RainDropNear = nearWas;
+            for (int k = 0; k < 10; k++) DropSim.Fit(_device);
 
             // The slider dragged across: nothing until it has stood still; a map nobody looks at is let go of.
             var set = DropSim.Main;

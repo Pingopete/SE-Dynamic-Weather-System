@@ -364,6 +364,7 @@ namespace WeatherSurfaces
 
         internal static bool TestPlain;       // (for comparing: drops drawn into the smaller maps as into the full ones)
 
+        internal static int SizesTold;      // (for the check: how many times the log has been told of drops of another size)
         private const int Settles = 8;      // frames for which the sliders have to have stood still: dragged across the steps, the maps are made anew once
         private const int Sharpest = 24;    // steps in which every map that is looked at has had its turn to be drawn afresh, the wider ones stepped every other time
         private const int Begun = 6;        // steps in which every map of a level that was just made has begun, one a step
@@ -396,6 +397,7 @@ namespace WeatherSurfaces
                 _visorSize = visor;
                 _planned = true;
                 _stood = 0;
+                _movedAt = System.Diagnostics.Stopwatch.GetTimestamp();
             }
 
             _given.Begins = plan.Begins;
@@ -420,8 +422,25 @@ namespace WeatherSurfaces
             }
 
             long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (_toTell != 0 && _stood >= Settles && now - _movedAt > System.Diagnostics.Stopwatch.Frequency) TellSizes();
             Ease((float)MathHelper.Clamp((now - _eased) / (double)System.Diagnostics.Stopwatch.Frequency, 0.0, 0.05));
             _eased = now;
+        }
+
+        private static int _toTell;         // the levels, a bit each, whose drops are of another size than the log knows
+        private static long _movedAt;       // when a slider was last moved
+
+        // Drops are laid out anew at each rest of the slider, some frames long; the log gets the size that it is left at, a second later.
+        private static void TellSizes()
+        {
+            var said = new System.Text.StringBuilder();
+            for (int level = 0; level < Levels; level++)
+                if ((_toTell & 1 << level) != 0 && _main.Sheets[level].Maps != null)
+                    said.Append(said.Length > 0 ? "; level " : ", level ").Append(level + 1).Append(": drops ").Append((Scales[level] * _main.Sheets[level].Coarser).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)).Append(" times the nearest set's own");
+            _toTell = 0;
+            if (said.Length == 0) return;
+            SizesTold++;
+            Plugin.Log("Rain drop maps, " + _main.Name + said + ".");
         }
 
         // How much of each level is in use, and how far off drops end, on their way to what is asked for.
@@ -571,7 +590,7 @@ namespace WeatherSurfaces
                     if (drops)
                     {
                         Regrow(set, level, plan.Coarser[level]);
-                        Plugin.Log(what + "drops " + (Scales[level] * sheet.Coarser).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " times the nearest set's own.");
+                        if (ReferenceEquals(set, _main)) _toTell |= 1 << level;
                         return false;
                     }
 
