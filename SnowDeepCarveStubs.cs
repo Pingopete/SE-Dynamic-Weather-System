@@ -102,6 +102,17 @@ namespace WeatherSurfaces
             return skin;
         }
 
+        /// <summary>A ship's flat underside, `wide` across and `along` its way, its middle in the middle.</summary>
+        internal static CarveSkin Hull(Device device, float wide, float along)
+        {
+            var points = new[] { new Vector3(-wide / 2f, 0f, -along / 2f), new Vector3(wide / 2f, 0f, -along / 2f), new Vector3(wide / 2f, 0f, along / 2f), new Vector3(-wide / 2f, 0f, along / 2f) };
+            return new CarveSkin { Many = 6, Low = points[0], High = points[2] + new Vector3(0f, 0.1f, 0f), Vertices = Keep(Buffer.Create(device, BindFlags.VertexBuffer, points)), Indices = Keep(Buffer.Create(device, BindFlags.IndexBuffer, new[] { 0, 1, 2, 0, 2, 3 })) };
+        }
+
+        /// <summary>It lies low over the ground with its middle at that place, and slides north.</summary>
+        internal static void Lies(CarveSet set, SnowFrame frame, CarveSkin hull, Vector3 middle) =>
+            set.Things[set.Many++] = new CarveThing { Id = 900, Whose = 900, Skin = hull, Leaves = 0.04f, At = MatrixD.CreateWorld(frame.Out(middle), frame.North, frame.Up) };
+
         /// <summary>
         /// A look at them after so many seconds, ready to Give. The rover goes north along x = 8 (its belly 35 cm over the ground, four wheels: 1 its hull, 2 to 5 its wheels) at `speed`; the dozer's blade (6), 3 m
         /// wide and 5 cm over the ground, along x = -8 at 2 m/s, turned by 20 degrees; somebody (7) walks along x = 0 at 1.4 m/s, thirteen bones. All start at y = -8, but the walker, at 1.

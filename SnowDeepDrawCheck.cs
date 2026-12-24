@@ -843,9 +843,12 @@ namespace WeatherSurfaces
                                 if (!real)
                                     throw new InvalidOperationException("the whole of it is timed with WS_SNOW_REAL=1");
                                 Vector2 eye2 = Road(18f);
-                                foreach (string who in new[] { "nothing moves", "rover and walker", "nothing moves, again" })
+                                // (-Views ship: in the place of the two a ship of 240 x 30 m, which slides over the camera at 8 m/s with its flat underside 10 cm over the ground there: all of it is carved again in each frame.)
+                                bool large = scene.StartsWith("ship");
+                                CarveSkin hull = large ? SnowDeepCarveStubs.Hull(device, 30f, 240f) : null;
+                                foreach (string who in new[] { "nothing moves", large ? "a ship of 240 x 30 m" : "rover and walker", "nothing moves, again" })
                                 {
-                                    bool goes = who.StartsWith("rover");
+                                    bool goes = !who.StartsWith("nothing");
                                     SnowDeepCarve.Give(SnowDeepCarve.Empty());
                                     filled = false;
                                     Placed(new Stand { Name = scene, Lens = 90f }, sky, depth, Up(eye2.X - 3f, eye2.Y - 6f, depth + 2f), new Vector3(0.2f, 1f, -0.2f));
@@ -853,7 +856,13 @@ namespace WeatherSurfaces
                                     int frames = (int)Asked("WS_DEEP_FRAMES", 180f);
                                     for (int n = -20; n < frames; n++)
                                     {
-                                        if (goes)
+                                        if (goes && large)
+                                        {
+                                            CarveSet ship = SnowDeepCarve.Empty();
+                                            SnowDeepCarveStubs.Lies(ship, snow, hull, new Vector3(eye2.X, eye2.Y - 14f + 8f * (n + 20) / 60f, GroundOf(eye2.X, eye2.Y) + 0.1f));
+                                            SnowDeepCarve.Give(ship);
+                                        }
+                                        else if (goes)
                                         {
                                             CarveSet set = moving.Begin(snow, false);
                                             float t = (n + 20) / 60f, s = 8f * t;
@@ -1180,6 +1189,7 @@ namespace WeatherSurfaces
                 SnowDeepDraw.TestReady = SnowDeepCarve.TestReady = false;
                 SnowDeepDraw.TestNear = 0;
                 SnowDeepCarve.Reset();
+                SnowDeepCarveStubs.LetGo();
                 if (what == "carve" || what == "film")
                     SnowDeepPrints.ReleaseForCheck();
                 SnowDeepDraw.TestDepth = SnowDeepDraw.TestCrust = null;

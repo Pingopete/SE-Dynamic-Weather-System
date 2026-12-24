@@ -849,7 +849,8 @@ namespace WeatherSurfaces
 
             walks.Sort();
             _say("  the camera at 18 m/s with " + SnowDeepCarve.KeptMany + " tiles kept: the drawing thread " + F(walks[150]) + " ms, " + F(walks[285]) + " in one of twenty, " + F(walks[299]) + " at the most");
-            foreach (string which in new[] { "nobody", "rover at 8 m/s and a walker", "rover at 100 m/s and a walker", "ten rovers and a walker" })
+            CarveSkin hull = SnowDeepCarveStubs.Hull(device, 30f, 240f);
+            foreach (string which in new[] { "nobody", "rover at 8 m/s and a walker", "rover at 100 m/s and a walker", "ten rovers and a walker", "a ship of 240 x 30 m, sliding at 8 m/s over the camera" })
             {
                 Begin(device, 0.6f, Over(0f, 0f));
                 float speed = which.Contains("100") ? 100f : 8f;
@@ -862,7 +863,14 @@ namespace WeatherSurfaces
                     float s = n / 60f;
                     if (speed > 50f)
                         s = n % 18 / 60f;
-                    SnowDeepCarve.Give(Rovers(device, which == "nobody" && n > 20 ? 20f / 60f : s, speed, rovers));
+                    if (which.StartsWith("a ship", StringComparison.Ordinal))
+                    {
+                        CarveSet ship = SnowDeepCarve.Empty();
+                        SnowDeepCarveStubs.Lies(ship, _frame, hull, new Vector3(0f, 8f * s - 10f, SnowDeepCarveStubs.Ground(0f, 0f) + 0.1f));
+                        SnowDeepCarve.Give(ship);
+                    }
+                    else
+                        SnowDeepCarve.Give(Rovers(device, which == "nobody" && n > 20 ? 20f / 60f : s, speed, rovers));
                     _frame = Next(_frame, Over(0f, 0f), 1f / 60f);
                     if (n == 0)
                         SnowDeepStubs.Fill(device, c, _frame, "gl");
