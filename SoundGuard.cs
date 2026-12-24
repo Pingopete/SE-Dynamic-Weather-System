@@ -194,7 +194,7 @@ namespace WeatherSurfaces
         // (about five a second), and its one loudest sample. Measured from the files; tools/sound-guard-check.ps1
         // measures them again and fails if a recording has changed.
         internal const float LocalLevel = 0.248f, LocalPeak = 0.590f;           // Sounds/RainLocal.wav
-        internal const float InteriorLevel = 0.109f, InteriorPeak = 0.135f;     // Sounds/RainInsideWet.wav and RainInsideDry.wav, whichever is louder
+        internal const float InteriorLevel = 0.109f, InteriorPeak = 0.135f;     // the most of Sounds/RainInsideWet.wav, RainInsideDry.wav and RainInsideDry2.wav
         internal const float LightLevel = 0.118f, LightPeak = 0.789f;           // the game's ARC/EVENT/Rain_Light.wav
         internal const float HeavyLevel = 0.353f, HeavyPeak = 0.944f;           // the game's ARC/EVENT/Rain_Heavy.wav
 

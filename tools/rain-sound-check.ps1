@@ -174,10 +174,18 @@ public static class TestRainSound {
             if(set2==1f) check(Math.Abs(mean)<0.8 && sd>0.4 && sd<1.8 && lo>=-4.6 && hi<=4.6,"the swell of the gusts is heard and is gentle");
         }
         if(!string.IsNullOrEmpty(keep)) File.WriteAllText(keep,kept.ToString());
+        // Three recordings to choose from: from one to another, and to the third before that has ended.
+        var shared=method("Shared"); var shares=new float[]{1f,0f,0f}; bool sharesWhole=true; float stepMost=0f;
+        for(int f=0;f<90;f++) {
+            var wasShares=(float[])shares.Clone(); shared.Invoke(null,new object[]{shares,f<15?1:2,1f/30f});
+            float allShares=0f; for(int i=0;i<3;i++) { allShares+=shares[i]; stepMost=Math.Max(stepMost,Math.Abs(shares[i]-wasShares[i])); if(shares[i]<0f) sharesWhole=false; }
+            if(Math.Abs(allShares-1f)>1e-5f) sharesWhole=false;
+        }
+        check(sharesWhole && stepMost<=1f/30f+1e-5f && shares[2]==1f && shares[0]==0f && shares[1]==0f,"changing between the three recordings, also half way through a change: no step and nothing left playing");
         check((float)swells.Invoke(null,new object[]{new VRageMath.Vector3D(1,2,3),1f,1f,0f})==0f && (float)swells.Invoke(null,new object[]{new VRageMath.Vector3D(1,2,3),0f,1f,1f})==0f,"slider at 0, or no gusts: as even as the recording");
 
         // ---- the recordings ----
-        foreach(var which in new[]{new object[]{"Recording",10,2.0},new object[]{"InteriorRecording",59.2,3.0},new object[]{"InteriorDryRecording",59.2,3.0}}) {
+        foreach(var which in new[]{new object[]{"Recording",10,2.0},new object[]{"InteriorRecording",59.2,3.0},new object[]{"InteriorDryRecording",59.2,3.0},new object[]{"InteriorDry2Recording",52.00,3.0}}) {
             double length=Convert.ToDouble(which[1]); double overlap=(double)which[2];
             using(var stream=(Stream)method((string)which[0]).Invoke(null,null)) {
                 check(stream.Length==4L*(long)Math.Round(48000.0*length),which[0]+": embedded "+length+" s of 48 kHz stereo PCM16");

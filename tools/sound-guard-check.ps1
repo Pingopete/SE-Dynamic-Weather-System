@@ -229,6 +229,12 @@ public static class TestSoundGuard {
         string[] files = { Path.Combine(sounds, "RainLocal.wav"), Path.Combine(sounds, "RainInsideDry.wav"), Path.Combine(events, "Rain_Light.wav"), Path.Combine(events, "Rain_Heavy.wav") };
         for (int i = 0; i < 4; i++) {
             float level, top; Levels(Read(files[i], out rate, out ch), out level, out top);
+            // (Any of the three recordings of the interior voice may be playing: it is taken to be as loud as the loudest of them.)
+            if (i == 1) foreach (string also in new[] { "RainInsideWet.wav", "RainInsideDry2.wav" }) {
+                float level2, top2; Levels(Read(Path.Combine(sounds, also), out rate, out ch), out level2, out top2);
+                Console.WriteLine("  " + also + ": level " + level2.ToString("0.000", ci) + ", loudest sample " + top2.ToString("0.000", ci));
+                level = Math.Max(level, level2); top = Math.Max(top, top2);
+            }
             check(Math.Abs(level - levels[i]) <= 0.02f * levels[i] + 0.001f && Math.Abs(top - peaks[i]) <= 0.02f * peaks[i] + 0.001f,
                   Path.GetFileName(files[i]) + " is as loud as the guard takes it to be (level " + level.ToString("0.000", ci) + ", loudest sample " + top.ToString("0.000", ci) + ")");
         }
