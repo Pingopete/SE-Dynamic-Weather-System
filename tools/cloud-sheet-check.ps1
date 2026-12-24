@@ -43,7 +43,7 @@ public static class CloudSheetCheck {
         string sky=(string)a.GetType("WeatherSurfaces.CloudMaps",true).GetProperty("Text",flags).GetValue(null,null);
         string walk=(string)a.GetType("WeatherSurfaces.Sky",true).GetProperty("NewText",flags).GetValue(null,null);
         string rim=Regex.Match(walk,@"float rimDistance = [^\n]+\s+float rim = [^\n]+;").Value;
-        string direct=Regex.Match(walk,@"float soft = 0\.9 [^\n]+;").Value+"\n"+Regex.Match(walk,@"float thrown = [^\n]+;").Value+"\n"+Regex.Match(walk,@"float sunlight = [^\n]+;").Value+"\n"+Regex.Match(walk,@"sunlight \*= sunShows [^\n]+;").Value+"\n";
+        string direct=Regex.Match(walk,@"float soft = 0\.9 [^\n]+;").Value+"\n"+Regex.Match(walk,@"float thrown = 0\.5 [^\n]+;").Value+"\n"+Regex.Match(walk,@"float sunlight = [^\n]+;").Value+"\n"+Regex.Match(walk,@"sunlight \*= sunShows [^\n]+;").Value+"\n";
         string soften=Regex.Match(walk,@"if \(icy\)\s+sunlight \*= 0\.8;").Value;
         string floor=Part(sky,"Floors PSFloor(");
         floor=floor.Substring(floor.IndexOf("float amount = -log("));
