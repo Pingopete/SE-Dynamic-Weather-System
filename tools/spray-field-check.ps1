@@ -106,7 +106,7 @@ function Get-Class([string]$path, [string]$class) {
     return "public class $class : Field {`n" + $code + @"
     float SprayDeep(float3 at, float3 normal, float sine, float away, float what, float deep) { return SprayDeep(at, normal, sine, what, deep); }
     float SprayDeep(float3 at, float3 normal, float sine, float what, float deep) { return SprayWets(at, sine, deep); }
-    float SprayWets(float3 at, float sine, float deep) { return deep < SprayLeast * max(sine, 1f / SprayLongest) ? 0f : deep; }
+    float SprayWets(float3 at, float sine, float deep) { deep *= Blown(at); return deep < SprayLeast * max(sine, 1f / SprayLongest) ? 0f : deep; }
     float SprayOpen(float3 at, float3 normal, float what) { return 1f; }
     public $class() { SprayTiles.Flag = $(if ($land) { "int.MinValue" } else { "0" }); }
     protected override int From(int2 place, out float has) { $goes }
@@ -153,13 +153,19 @@ public abstract class Field : Lang {
     protected float3 DropInView(float3 v) { return new float3(dot(v, right.xyz), dot(v, up.xyz), -dot(v, back.xyz)); }
     protected float3 SprayLit(float3 at, float3 dir) { return 1f; }
     protected float DropLeft(float3 dir, float2 uv, float away, float rains) { return Air > 0f ? (float)Math.Exp(-away / Air) : 1f; } public float Air;
-    public float GustAt(float3 at) { return 0f; } protected float DropFallen(float3 p) { return 1f; }
+    // The gusts of the plugin (Gusts.hlsli, its two larger sizes), on the level; and what they leave of the haze: by the rain that falls there, and by the haze's own share.
+    public float Gusty, RainRipple = .2995f, HazeGusts = 1.378f, NeedsRain = .25f, GustX, GustZ, Rains = 1f;
+    static float GustHash(int x, int y, uint p) { uint a = (uint)x & (p - 1), c = (uint)y & (p - 1), h = unchecked(a * 374761393u + c * 2246822519u); h = unchecked((h ^ (h >> 13)) * 1274126177u); return ((h ^ (h >> 16)) & 0xFFFF) / 65535f; }
+    static float GustNoise(double x, double y, uint p) { int ix = (int)Math.Floor(x), iy = (int)Math.Floor(y); float fx = (float)(x - ix), fy = (float)(y - iy); fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); return lerp(lerp(GustHash(ix, iy, p), GustHash(ix + 1, iy, p), fx), lerp(GustHash(ix, iy + 1, p), GustHash(ix + 1, iy + 1, p), fx), fy); }
+    protected float Blown(float3 at) { if (Gusty <= 0f) return 1f; double x = at.x + _eye.x + GustX, z = at.z + _eye.z + GustZ; float g = clamp((.6f * GustNoise(x / 128, z / 128, 32) + .4f * GustNoise(x / 32, z / 32, 128) - .5f) * 3f, -1f, 1f);
+        float o = saturate((Math.Min(Rains * Math.Max(1f + Gusty * RainRipple * 1.6f * g, 0f), 1f) - .12f) / .88f); return (float)Math.Pow(o, 2.25 * NeedsRain) * Math.Max(1f + .75f * Gusty * HazeGusts * g, .1f * clamp(2f - HazeGusts, 0f, 1f)); }
+    protected float DropFallen(float3 p) { return 1f; }
     protected bool BadWeatherPixel(float4 v) { return false; }
     protected float4 fallsSide = new float4(1f, 0f, 0f, 0f), fallsNorth = new float4(0f, 0f, 1f, 0f);
     protected abstract int From(int2 place, out float has); protected abstract void Land(); protected abstract void Near(int3 g, int3 w); protected abstract void Light(int3 g, int3 w); protected abstract float4 Pixel(float4 pos);
 
     public int Wide = 1440, Tall = 816; public float Grass = 0.5f; public float Hill = 1f; public bool Smoothed;
-    float3 _eye; float[] _depth; float[] _lies;
+    protected float3 _eye; float[] _depth; float[] _lies;
     // Gentle ground, metres. (x east, y up, z north.)
     // `Brow`: a rise of so many metres before the camera, its brow 62 metres north, and down again behind it.
     public float Brow; float Rises(float z) { float a = Math.Min(Math.Max((z - 8f) / 54f, 0f), 1f), b = Math.Max(z - 62f, 0f); return Brow * (a * a * (3f - 2f * a)) - Math.Min(b * b * .004f, .08f * b) * Math.Sign(Brow); }
@@ -287,11 +293,21 @@ $script:bad = 0
 # ---- in motion ------------------------------------------------------------------------------------------------------------------------------
 # A window of a picture of 3840 by 2160, to the finished pixel (PSSpray), over a rise with grass that sways, flowers, trunks and crowns: the text of -Shader beside that of -Against. With the camera still, walking, and turning.
 if ($Motion) {
-    $o = @{ wide = 320; high = 176; px = 1500; py = 1000; frames = 30; haze = 2.0405; height = 2.2866; grass = 0.6; brow = 3; down = 3; turned = 0; fps = 60; every = 1; sways = 0.07; trees = 1; enlarge = 3 }
+    $o = @{ wide = 320; high = 176; px = 1500; py = 1000; frames = 30; haze = 2.0405; height = 2.2866; grass = 0.6; brow = 3; down = 3; turned = 0; fps = 60; every = 1; sways = 0.07; trees = 1; enlarge = 3; gusty = 0; gustx = 0; gustz = 0 }
     foreach ($one in $Set.Split(",")) { if ($one) { $k, $v = $one.Split("="); $o[$k] = [double]$v } }
+    if ($Motion -eq "bands") {
+        # How much of it there is over the rise, by how far off what is seen is.
+        $edges = [single[]](8, 12, 17, 25, 32, 40, 48, 54, 58, 61, 64, 70, 90, 130)
+        foreach ($which in @("Mine") + @($(if ($Against) { "Theirs" }) | ? { $_ })) {
+            $f = New-Object $which; $f.Wide = 1440; $f.Tall = 816; $f.Haze = $o.haze; $f.Grass = $o.grass; $f.Brow = $o.brow; $f.Gusty = $o.gusty; $f.GustX = $o.gustx; $f.GustZ = $o.gustz; $f.Hill = 0.3; $f.Run(0, 0, 1.7, $o.turned, $o.down, $o.height, $Threads)
+            Write-Output ("  {0,-6} hides, at {1} m: {2}" -f $which, ($edges -join " "), (($f.Bands($edges) | % { $_.ToString("0.00") }) -join " "))
+            if ($Out) { $f.Save((Join-Path $Out "bands-$which.png")) }
+        }
+        exit 0
+    }
     foreach ($how in $Motion.Split("+")) {
         $a = New-Object Mine; $b = if ($Against) { New-Object Theirs } else { $null }; $both = @($a) + @($b | ? { $_ })
-        foreach ($f in $both) { $f.Wide = 3840; $f.Tall = 2160; $f.Haze = $o.haze; $f.Grass = $o.grass; $f.Brow = $o.brow; $f.Hill = 0.3; $f.Sways = $o.sways; $f.Air = 400; $f.Flowers = $o.trees -gt 0
+        foreach ($f in $both) { $f.Wide = 3840; $f.Tall = 2160; $f.Haze = $o.haze; $f.Grass = $o.grass; $f.Brow = $o.brow; $f.Gusty = $o.gusty; $f.GustX = $o.gustx; $f.GustZ = $o.gustz; $f.Hill = 0.3; $f.Sways = $o.sways; $f.Air = 400; $f.Flowers = $o.trees -gt 0
             if ($o.trees -gt 0) { $f.Trees = [single[]](0.2, 27, 0.35, 2.6, 2.4, -3.2, 41, 0.4, 3, 3, 4.6, 52, 0.4, 3, 3, -9, 57, 0.5, 3, 4) } }
         if ($b) { $b.Shares = $a }
         $films = @($both | % { New-Object Film ([int]$o.wide), ([int]$o.high) })

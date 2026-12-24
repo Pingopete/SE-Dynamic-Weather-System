@@ -277,7 +277,7 @@ void CSSprayLand(uint3 id : SV_DispatchThreadID)
         float2 on = id.xy + 0.5;
         float3 at = r0.xyz * ((on.x - r0.w) * place * place) + r1.xyz * ((on.y - r1.w) * place * place) + r2.xyz * high;
         float away = length(at);
-        deep = SprayStands(away) * lerp(0.65, 0.93, saturate((away - 8.0) / 30.0));       // (grass breaks the drops' fall, and near by it is seen to be grass: as much on the whole as over a field when it still went by the picture)
+        deep = SprayStands(away) * lerp(0.5, 0.85, saturate((away - 8.0) / 30.0));       // (grass breaks the drops' fall, and near by it is seen to be grass: as much on the whole as over a field when it still went by the picture)
         if (id.z == 1)
         {
             float2 side = min(on, FALL_PLACES - on) * place;
