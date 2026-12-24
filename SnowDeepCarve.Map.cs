@@ -49,7 +49,7 @@ namespace WeatherSurfaces
         private static RenderTargetView _firstDrawn;
         private static ShaderResourceView _firstFrom, _secondFrom, _thingsFrom, _fieldsFrom, _workFrom, _bonesFrom;
         private static Buffer _things, _fields, _work, _bones, _went, _numbersNow, _tell, _one;
-        private static ComputeShader _under, _across, _along, _into, _spread, _bank, _clear, _fill, _finer, _kept, _anew;
+        private static ComputeShader _under, _across, _along, _into, _spread, _bank, _clear, _fill, _finer, _kept, _anew, _hole;
         private static VertexShader _skinVertex, _boneVertex;
         private static PixelShader _skinPixel, _edgePixel, _bonePixel;
         private static GeometryShader _edges;
@@ -97,7 +97,7 @@ namespace WeatherSurfaces
             if (_map == null)
             {
                 CarveSet given = System.Threading.Volatile.Read(ref _given);
-                if ((given == null || given.Many == 0) && (KeptMany == 0 || _mostThen < 0.004f))
+                if ((given == null || given.Many == 0) && Holes.Count == 0 && (KeptMany == 0 || _mostThen < 0.004f))
                     return;
                 Make(device, context);
             }
@@ -114,6 +114,8 @@ namespace WeatherSurfaces
             _by = frame;
             Follow(context, frame);
             FillUp(context, frame);
+            if (Holes.Count > 0)
+                Hollow(context, frame);
             List<CarveBody> moved = Moved(frame);
             if (moved.Count > 0)
                 Carved(context, frame, moved);
@@ -125,6 +127,61 @@ namespace WeatherSurfaces
             }
 
             WorkLast = _workMany;
+        }
+
+        // ---- holes where something stood ---------------------------------------------------------------------------------
+
+        private struct Hole { public Vector2 Low, High; public ShaderResourceView Stands; }
+        private static readonly List<Hole> Holes = new List<Hole>();
+        private static readonly List<Vector4I> ToHollow = new List<Vector4I>();
+
+        /// <summary>
+        /// What covered the snow between these (frame metres) is gone, and there is a hole. `stands`: how much is left in it, as the depth remembers it (R32_UINT, laid out as SnowLiesAt; the cells whose top byte
+        /// is 3: metres without the dial in the rest). True: it is carved in this very frame, with walls as a trail has them, and is the carved map's from the next one on: snow that falls and blows in fills it.
+        /// False: not now (nothing is carved, or the ground is not known yet). Drawing thread, inside SnowDeep.Step, before the carving's own turn. It costs something in this one frame only.
+        /// </summary>
+        internal static bool Emptied(Vector2 low, Vector2 high, ShaderResourceView stands)
+        {
+            if (stands == null || !On && !TestReady && !SnowDeepStubs.Squares_ || !GroundThere)
+                return false;
+            Holes.Add(new Hole { Low = low - 0.3f, High = high + 0.3f, Stands = stands });
+            return true;
+        }
+
+        private static void Hollow(DeviceContext context, SnowFrame frame)
+        {
+            foreach (Hole one in Holes)
+            {
+                ToHollow.Clear();
+                for (int k = 0; k < Slices; k++)
+                {
+                    if (!Meets(k, one.Low, one.High))
+                        continue;
+                    float wide = Cell(k) * TileCells;
+                    Vector2I low = Vector2I.Max(new Vector2I((int)Math.Floor(one.Low.X / wide), (int)Math.Floor(one.Low.Y / wide)), Window[k]), high = Vector2I.Min(new Vector2I((int)Math.Floor(one.High.X / wide), (int)Math.Floor(one.High.Y / wide)), Window[k] + new Vector2I(Tiles - 1, Tiles - 1));
+                    for (int y = low.Y; y <= high.Y; y++)
+                        for (int x = low.X; x <= high.X; x++)
+                        {
+                            var at = new Vector2I(x, y);
+                            ref Tile tile = ref Slot(k, at);
+                            if (!tile.Has)
+                                tile = new Tile { Has = true, At = at, High = frame.Eye.Z, Filled = Filled };
+                            tile.Changed = true;
+                            tile.When = _clock;
+                            ToHollow.Add(new Vector4I(x, y, k, Bits(frame.Depth)));
+                        }
+                }
+
+                if (ToHollow.Count == 0)
+                    continue;
+                Ready(context, frame);
+                context.ComputeShader.SetShaderResource(12, one.Stands);
+                RunTiles(context, frame, _hole, ToHollow);
+                context.ComputeShader.SetShaderResource(12, null);
+                SnowDeep.Touched(one.Low, one.High, 0, TellTo);
+            }
+
+            Holes.Clear();
         }
 
         // How much snow has come: as the prints count it (SnowDeepPrints.Kept.cs, Fill), by which they grow shallower. What falls raises the snow round about by as much, so the trail has to rise by twice that.
@@ -897,7 +954,7 @@ namespace WeatherSurfaces
 
         // ---- made and let go of ----------------------------------------------------------------------------------------
 
-        private static readonly string[] Names = { "CSUnder", "CSAcross", "CSAlong", "CSMap", "CSSpread", "CSBank", "CSClear", "CSFill", "CSFiner", "CSKept", "CSAnew" };
+        private static readonly string[] Names = { "CSUnder", "CSAcross", "CSAlong", "CSMap", "CSSpread", "CSBank", "CSClear", "CSFill", "CSFiner", "CSKept", "CSAnew", "CSHole" };
 
         private static void MapShaders(List<string[]> into)
         {
@@ -919,7 +976,7 @@ namespace WeatherSurfaces
             for (int n = 0; n < Names.Length; n++)
                 using (ShaderBin.Built built = ShaderBin.Compile(text, Names[n], "cs_5_0"))
                     made[n] = new ComputeShader(device, built.Bytecode);
-            _under = made[0]; _across = made[1]; _along = made[2]; _into = made[3]; _spread = made[4]; _bank = made[5]; _clear = made[6]; _fill = made[7]; _finer = made[8]; _kept = made[9]; _anew = made[10];
+            _under = made[0]; _across = made[1]; _along = made[2]; _into = made[3]; _spread = made[4]; _bank = made[5]; _clear = made[6]; _fill = made[7]; _finer = made[8]; _kept = made[9]; _anew = made[10]; _hole = made[11];
             using (ShaderBin.Built built = ShaderBin.Compile(text, "VSSkin", "vs_5_0"))
             {
                 _skinVertex = new VertexShader(device, built.Bytecode);
@@ -998,7 +1055,7 @@ namespace WeatherSurfaces
         {
             if (_map != null)
                 foreach (IDisposable one in new IDisposable[] { View, _mapInto, _firstDrawn, _firstInto, _firstFrom, _secondInto, _secondFrom, _thingsFrom, _fieldsFrom, _workFrom, _bonesFrom, _wentInto, _map, _first, _second, _things, _fields, _work, _bones, _went,
-                    _numbersNow, _tell, _one, _under, _across, _along, _into, _spread, _bank, _clear, _fill, _finer, _kept, _anew, _skinVertex, _boneVertex, _skinPixel, _bonePixel, _layout, _least, _whole, _edges, _edgePixel, _round, _clamped })
+                    _numbersNow, _tell, _one, _under, _across, _along, _into, _spread, _bank, _clear, _fill, _finer, _kept, _anew, _hole, _skinVertex, _boneVertex, _skinPixel, _bonePixel, _layout, _least, _whole, _edges, _edgePixel, _round, _clamped })
                     one?.Dispose();
             foreach (Asked ask in Asks)
             {
@@ -1020,6 +1077,7 @@ namespace WeatherSurfaces
         private static void ResetMap()
         {
             Filled = _fillNext = 0.0;
+            Holes.Clear();
             _mostThen = -1f;
             Sums.Clear();
             ResetKept();

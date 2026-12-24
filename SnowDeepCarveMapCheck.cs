@@ -146,7 +146,11 @@ namespace WeatherSurfaces
                 using (var device = new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None))
                 {
                     if (what.Contains("map"))
+                    {
                         Map(device, folder);
+                        Hollow(device, folder);
+                    }
+
                     if (what.Contains("time"))
                         Times(device);
                     Expect("the card is well", device.DeviceRemovedReason.Success);
@@ -405,9 +409,93 @@ namespace WeatherSurfaces
             Expect("in the end it is filled", still < 0.01f && heaps < 0.01f, F(still) + " m left of it (at cell " + where % N + ", " + where / N + "), banks " + F(heaps) + " m; " + SnowDeepCarve.Status);
         }
 
+        // What the depth would remember where a block 2.5 m wide, turned by some degrees, has been taken away: nothing left.
+        private static ShaderResourceView HoleAt(Device device, float x, float y, float turned)
+        {
+            var cells = new int[256 * 256];
+            for (int k = 0; k < 256 * 256; k++)
+            {
+                float px = ((k % 256 ^ 128) - 128 + 0.5f) * 0.25f - x, py = ((k / 256 ^ 128) - 128 + 0.5f) * 0.25f - y, c = (float)Math.Cos(turned), s = (float)Math.Sin(turned);
+                bool in_ = Math.Abs(px * c + py * s) < 1.25f && Math.Abs(py * c - px * s) < 1.25f;
+                cells[k] = in_ ? 3 << 24 : 1 << 24 | 2516582;     // (0.6 m of 4)
+            }
+
+            using (var picture = new Texture2D(device, new Texture2DDescription { Width = 256, Height = 256, ArraySize = 3, MipLevels = 1, Format = Format.R32_UInt, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.ShaderResource }))
+            {
+                device.ImmediateContext.UpdateSubresource(cells, picture, 0, 1024);
+                return new ShaderResourceView(device, picture);
+            }
+        }
+
+        private static void Hollow(Device device, string folder)
+        {
+            const float lies = 0.6f;
+            Begin(device, lies, Over(0f, 0f));
+            Step(device, Over(0f, 0f), 1f / 60f, null);
+            using (ShaderResourceView stands = HoleAt(device, 3f, 2f, 0.4f))
+            {
+                bool taken = SnowDeepCarve.Emptied(new Vector2(1f, 0f), new Vector2(5f, 4f), stands);
+                Step(device, Over(0f, 0f), 1f / 60f, null);
+                Seen seen = Look(device, 0);
+                // Along its middle line and across: where it begins, how steep.
+                double cos = Math.Cos(0.4), sin = Math.Sin(0.4), least = 9.0, most = 0.0, foot = 0.0;
+                float floor_ = 0f;
+                for (double v = -0.9; v < 0.9; v += 0.1)
+                {
+                    double Up(double u) => Math.Min(seen.X(3.0 + u * cos - v * sin, 2.0 + u * sin + v * cos), lies);
+                    double a = 0.8;
+                    while (Up(a) < 0.3 && a < 2.0) a += 0.01;
+                    least = Math.Min(least, a);
+                    most = Math.Max(most, a);
+                    double b = a;
+                    while (Up(b) < 0.58 && b < 2.0) b += 0.01;
+                    while (Up(a) > 0.1 && a > 0.5) a -= 0.01;
+                    foot += (b - a) / 18.0;
+                    floor_ = Math.Max(floor_, seen.X(3.0 + 0.5 * v, 2.0 + 0.5 * v));
+                }
+
+                Expect("a block taken away leaves a hole", taken && floor_ < 0.02f && least > 1.1 && most < 1.5, "its floor " + F(floor_) + " m, its edge " + F(least) + " to " + F(most) + " m from its middle (the block's own: 1.25), the wall " + F(Math.Atan2(0.48, foot) * 180.0 / Math.PI, "0") + " degrees");
+                Save(device, folder, "hole", 0, lies);
+            }
+        }
+
         private static void Times(Device device)
         {
             DeviceContext c = device.ImmediateContext;
+            // A hole, once; and with all kept that may be.
+            Begin(device, 0.6f, Over(0f, 0f));
+            Step(device, Over(0f, 0f), 1f / 60f, SnowDeepCarveStubs.Things(device, _frame, 0f));
+            using (ShaderResourceView stands = HoleAt(device, 3f, 2f, 0.4f))
+            {
+                var holes = new List<double>();
+                for (int n = 0; n < 40; n++)
+                {
+                    SnowDeepCarve.Emptied(new Vector2(1f, 0f), new Vector2(5f, 4f), stands);
+                    _frame = Next(_frame, Over(0f, 0f), 1f / 60f);
+                    holes.Add(LightCheck.Timed(device, 1, () => SnowDeepCarve.Step(device, c, _frame), null));
+                }
+
+                holes.Sort();
+                _say("  a hole of 2.5 m, in its one frame: the card " + F(holes[20]) + " ms");
+            }
+
+            Begin(device, 0.6f, Over(0f, 0f));
+            Step(device, Over(0f, 0f), 1f / 60f, SnowDeepCarveStubs.Things(device, _frame, 0f));
+            SnowDeepCarve.KeepMany(_frame);
+            var walks = new List<double>();
+            for (int n = 0; n < 300; n++)
+            {
+                CarveSet set = SnowDeepCarveStubs.Things(device, _frame, n / 60f);
+                SnowDeepCarve.Give(set);
+                _frame = Next(_frame, Over(0f, 0.3f * n), 1f / 60f);
+                long a = System.Diagnostics.Stopwatch.GetTimestamp();
+                SnowDeepCarve.Step(device, c, _frame);
+                walks.Add((System.Diagnostics.Stopwatch.GetTimestamp() - a) * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+                LightCheck.Timed(device, 1, () => { }, null);
+            }
+
+            walks.Sort();
+            _say("  the camera at 18 m/s with " + SnowDeepCarve.KeptMany + " tiles kept: the drawing thread " + F(walks[150]) + " ms, " + F(walks[285]) + " in one of twenty, " + F(walks[299]) + " at the most");
             foreach (string which in new[] { "nobody", "rover at 8 m/s and a walker", "rover at 100 m/s and a walker", "ten rovers and a walker" })
             {
                 Begin(device, 0.6f, Over(0f, 0f));

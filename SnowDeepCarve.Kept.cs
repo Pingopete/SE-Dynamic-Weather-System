@@ -10,11 +10,11 @@ using MapFlags = SharpDX.Direct3D11.MapFlags;
 
 namespace WeatherSurfaces
 {
-    // CARVING. Trails outside the map: tiles of 32 by 32 cells of 8 cm, read back some frames late, two bytes a cell, kept by their place in the world, 8 MB at the most, and laid again when they come near.
+    // CARVING. Trails outside the map: tiles of 32 by 32 cells of 8 cm, read back some frames late, two bytes a cell, kept by their place in the world, 32 MB at the most, and laid again when they come near.
     // A trail that has been left alone for two seconds is kept too, though it is still on the card: so nothing is lost when the maps are let go of.
     internal static partial class SnowDeepCarve
     {
-        private const int KeptMost = 4096, ShotTiles = 32, LayEach = 64, QuietEach = 16;
+        private const int KeptMost = 16384, ShotTiles = 32, LayEach = 64, QuietEach = 16;
 
         /// <summary>The axes that a tile was cut by.</summary>
         private sealed class Axes
@@ -143,6 +143,7 @@ namespace WeatherSurfaces
                     continue;
                 bool here = _by != null && shot.By.Laid == _by.Laid;
                 Replaced.Clear();
+                Vector2I low = new Vector2I(int.MaxValue), high = new Vector2I(int.MinValue);
                 int first = KeptAll.Count;
                 for (int n = 0; n < shot.Many; n++)
                 {
@@ -162,7 +163,12 @@ namespace WeatherSurfaces
                     }
 
                     if (here)
+                    {
                         Replaced.Add(Name(one.At));
+                        low = Vector2I.Min(low, one.At);
+                        high = Vector2I.Max(high, one.At);
+                    }
+
                     if (!some)
                     {
                         Loose.Push(cells);
@@ -190,7 +196,7 @@ namespace WeatherSurfaces
                 for (int n = 0; n < KeptAll.Count; n++)
                 {
                     KeptTile one = KeptAll[n];
-                    Vector2I at = TileOf(1, one.Middle);
+                    Vector2I at = n < first && one.Middle.X >= low.X * TileWide && one.Middle.X <= (high.X + 1) * TileWide ? TileOf(1, one.Middle) : low - 1;
                     if (n < first && Replaced.Contains(Name(at)))
                     {
                         if (one.By.Laid != shot.By.Laid)
@@ -256,9 +262,13 @@ namespace WeatherSurfaces
             _keptWait = false;
             KeptNear.Clear();
             int many = 0, work = 0;
+            float reach = Cell(3) * TileCells * (Tiles / 2 + 1);
             for (int n = 0; n < KeptAll.Count; n++)
             {
                 KeptTile one = KeptAll[n];
+                // (Most lie far from here.)
+                if (one.In == 0 && (Math.Abs(one.Middle.X - frame.Eye.X) > reach || Math.Abs(one.Middle.Y - frame.Eye.Y) > reach))
+                    continue;
                 int now = 0;
                 for (int k = 1; k < Slices; k++)
                     if (one.By.Planet == frame.Planet && Math.Abs(one.Middle.Z) < 2000f && InWindow(k, TileOf(k, one.Middle)))
@@ -325,6 +335,17 @@ namespace WeatherSurfaces
             context.ComputeShader.SetShaderResource(14, _keptCellsFrom);
             context.ComputeShader.SetShaderResource(15, _keptTilesFrom);
             Run(context, _kept, 0, work, 0, 0);
+        }
+
+        /// <summary>For the check: as many as may be kept, some kilometres of trails far off.</summary>
+        internal static void KeepMany(SnowFrame frame)
+        {
+            var cells = new ushort[TileCells * TileCells];
+            for (int n = KeptAll.Count; n < KeptMost; n++)
+            {
+                var at = new Vector2I(200 + n % 128, 200 + n / 128);
+                KeptAll.Add(new KeptTile { Cells = (ushort[])cells.Clone(), By = AxesOf(frame), At = at, Middle = new Vector3((at.X + 0.5f) * TileWide, (at.Y + 0.5f) * TileWide, 0f) });
+            }
         }
 
         private static void MakeKept(Device device)

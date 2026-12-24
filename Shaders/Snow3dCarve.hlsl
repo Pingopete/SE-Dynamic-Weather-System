@@ -22,6 +22,7 @@ struct Field { int4 at; int4 first; float4 how; int4 to; };             // at: i
 StructuredBuffer<Thing> Things : register(t7);
 StructuredBuffer<Field> Fields : register(t8);
 StructuredBuffer<int4> Work : register(t9);
+Texture2DArray<uint> Stands : register(t12);     // only for CSHole: what the depth remembers of its cells (SnowDeepLies.StandsView; SnowDeep.hlsli there, SNOW_STANDS_HOLE)
 Texture2D<uint> First : register(t10);
 Texture2D<uint2> Second : register(t11);        // (halves)
 StructuredBuffer<uint> KeptCells : register(t14);
@@ -380,6 +381,36 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
     }
     now.y = max(had.y + soft * (0.25 * dot(y, 1.0) - had.y) - 0.6 * more, 0.0);
     Write(cell, k, now);
+}
+// Something that covered this place is gone: there is a hole, with the snow round it standing. Once, with walls as a trail has them, and a little that has crumbled off them at their foot.
+[numthreads(32, 32, 1)] void CSHole(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID)
+{
+    int4 work = Work[c_work.x + group.x];               // w: what the heights are to be multiplied by
+    int k = work.z;
+    int2 cell = work.xy * 32 + (int2)id.xy;
+    float t = SNOW_CARVED_CELL(k);
+    float2 p = ((float2)cell + 0.5) * t;
+    int from = SnowOut(p, SNOW_LIES_CELLS, SNOW_LIES_CELL(0)) < 1.0 ? 0 : SnowOut(p, SNOW_LIES_CELLS, SNOW_LIES_CELL(1)) < 1.0 ? 1 : 2;
+    // (How much of the places round about is a hole: over three cells of the depth and smooth, so that a block that stands askew leaves a straight wall and no steps.)
+    float2 at = p / SNOW_LIES_CELL(from), i = floor(at), f = at - i;
+    float3 wx = float3(0.5 * (1.0 - f.x) * (1.0 - f.x), 0.75 - (f.x - 0.5) * (f.x - 0.5), 0.5 * f.x * f.x), wy = float3(0.5 * (1.0 - f.y) * (1.0 - f.y), 0.75 - (f.y - 0.5) * (f.y - 0.5), 0.5 * f.y * f.y);
+    float hole = 0.0, left = 0.0;
+    [unroll] for (int n = 0; n < 9; n++)
+    {
+        uint v = Stands[int3(((int2)i + int2(n % 3 - 1, n / 3 - 1)) & (SNOW_LIES_CELLS - 1), from)];
+        if (v >> 24 != 3u) continue;
+        float w = wx[n % 3] * wy[n / 3];
+        hole += w;
+        left += w * (v & 0xFFFFFFu) * (4.0 / 16777215.0);
+    }
+    if (hole < 0.001) return;
+    left = left / hole * asfloat(work.w);
+    // (Metres outside its edge, or inside: right for a straight edge.)
+    float off = (hole < 0.5 ? 1.0 - sqrt(2.0 * hole) : sqrt(2.0 * (1.0 - hole)) - 1.0) * SNOW_LIES_CELL(from) * 0.75 + 0.015 * SnowLumps(p / 0.17);
+    float2 had = Map(cell, k), now = had;
+    now.x = min(had.x, left + max(off, 0.0) * max(off, 0.0) * Steep(p) + 0.35 * max(0.15 + min(off, 0.0), 0.0) * (1.0 + 0.6 * SnowLumps(p / 0.12)));
+    if (off < 0.0) now.y = 0.0;
+    if (any(now != had)) Write(cell, k, now);
 }
 // A tile of a finer slice that has come in, from the coarser one.
 [numthreads(32, 32, 1)] void CSFiner(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID)
