@@ -62,9 +62,9 @@ float SnowCarved(float2 p, float t, float lies)
         had.y = max(had.y * (1.0 + 0.2 * some * clods) + 0.022 * some * clods * saturate(had.y / 0.06), 0.0);
         had.x -= some * min(0.18 * had.x, 0.012) * saturate(0.5 + clods);
     }
-    // (A cell as wide as a wall is thick holds the mean of what stands in it: or a wall that runs aslant goes in steps of whole cells, and from low down each is metres long.)
+    // (A cell as wide as a wall is thick holds the mean of what stands in it and half way into the next: or a wall that runs aslant goes in steps of whole cells, and from low down each is metres long.)
     else
-        return 0.25 * (SnowCarvedStands(SnowCarvedLook(p + t * float2(0.25, 0.25), t), lies) + SnowCarvedStands(SnowCarvedLook(p + t * float2(-0.25, 0.25), t), lies)
-            + SnowCarvedStands(SnowCarvedLook(p + t * float2(0.25, -0.25), t), lies) + SnowCarvedStands(SnowCarvedLook(p - t * 0.25, t), lies));
+        return 0.25 * (SnowCarvedStands(SnowCarvedLook(p + t * float2(0.5, 0.5), t), lies) + SnowCarvedStands(SnowCarvedLook(p + t * float2(-0.5, 0.5), t), lies)
+            + SnowCarvedStands(SnowCarvedLook(p + t * float2(0.5, -0.5), t), lies) + SnowCarvedStands(SnowCarvedLook(p - t * 0.5, t), lies));
     return SnowCarvedStands(had, lies);
 }
