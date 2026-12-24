@@ -139,11 +139,17 @@ namespace WeatherSurfaces
             Cutoff = Lean = 0f;
         }
 
-        /// <summary>The sheets' side and the opening's as one: what of the power to move, for a voice whose sheets come to `sheets`, under the sound guard's ceiling.</summary>
+        /// <summary>
+        /// The sheets' side and the opening's as one: what of the power to move, for a voice whose sheets come to `sheets`, under
+        /// the sound guard's ceiling. The more all of it comes in from one way, the less a sheet beyond the walls can draw it to
+        /// another: in the mouth of a hangar little of it is left, under a roof on posts or deep inside, where it comes from all
+        /// round, all of it.
+        /// </summary>
         internal static float Sides(float sheets, float together)
         {
-            if (Lean == 0f)
+            if (!On || _towards == Vector3.Zero)
                 return sheets;
+            sheets *= 1f - Math.Min(_dial, 1f) * Math.Min(_towards.Length(), 1f);
             float room = together > 0.01f ? SoundGuard.Ceiling / together : 10f, most = MathHelper.Clamp(room * room - 1f, 0f, 0.85f);
             return MathHelper.Clamp(sheets + Lean, -most, most);
         }

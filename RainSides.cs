@@ -7,11 +7,12 @@ namespace WeatherSurfaces
     /// From which side the rain is heard. The sheets of heavier rain that the gusts carry along (Gusts.cs) are met by the
     /// ear as they are by the eye: one that comes on is a little louder on its own side, goes over, and goes away on the other.
     ///
-    /// A few times a second the gust pattern is asked at six places round the head, at the spot on the ground that the rain
-    /// there comes down on: the same places in the same pattern as the drops, the curtains and the splashes go by
-    /// (Sky.SheetsAt, NewRainAt). What comes of it is one arrow in the world, towards the heavier rain, and it follows within
-    /// a third of a second. Right and left are then read off it by the way the camera looks, at every update, so that whoever
-    /// turns round has the rain turn round them.
+    /// A few times a second the gust pattern is asked at eighteen places round the head, on three rings: the same pattern at the
+    /// same places as the rain that is drawn there (Sky.SheetsAt, NewRainAt). One ring at 20 m, as it was before the smallest
+    /// gusts, jumps over their pockets of ten metres and calls out the wrong side at one place in six. What comes of it is one
+    /// arrow in the world, towards the heavier rain, and it follows within half a second, with no corner where it is asked
+    /// anew. Right and left are then read off it by the way the camera looks, at every update, so that whoever turns round has
+    /// the rain turn round them.
     ///
     /// Only the balance of the two sides of our own two rain voices is moved (LocalWeatherSound), at equal power: what one
     /// side gains the other loses, and the rain is as loud as before. The gusts that make the wind swell (WindSound) thus
@@ -26,15 +27,15 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class RainSides
     {
-        internal const int Places = 6;
-        internal const float Reach = 20f;           // metres from the head to each place: the pattern's small features are 32 m across
-        internal const float Seconds = 0.35f;       // how soon the arrow follows
+        internal const int Ways = 6;                // to each ring, every other ring turned by half a way
+        internal static readonly float[] Rings = { 5f, 11f, 24f };     // metres from the head, each about twice the last and all counting alike: a ring twice as far off is a quarter as loud to the square metre and has four times the ground
+        internal const float Seconds = 0.3f;        // how soon the arrow follows: twice over, one behind the other, so that it sets off gently too
         internal const float Most = 0.35f;          // of the power, moved from one side to the other at setting 1 (0.35: 3.2 dB between the two)
         internal const float Under = 0.5f;          // so much of it under cover: a roof drums on every side
         internal const float Slow = 40f, Fast = 100f;       // m/s of the pattern past the head: a sheet is by in a second or less, and from the one speed to the other its side is let go
         internal const float Dulled = 0.2f;         // of the low-pass's cutoff, taken off for a sheet right behind at setting 1
 
-        private static Vector3 _towards, _wanted, _up, _landing;
+        private static Vector3 _towards, _nearly, _wanted, _up, _landing;
         private static float _ripples, _dial;
         private static Vector3D _was;
         private static long _asked;
@@ -46,8 +47,8 @@ namespace WeatherSurfaces
         internal static float Behind { get; private set; }
 
         /// <summary>
-        /// Asks the pattern round the head: some twelve times a second, from LocalWeatherSound's own slow beat. All six places
-        /// at once, so that they are of one moment (a microsecond or two; shared out over updates, a moving pattern would look
+        /// Asks the pattern round the head: some twelve times a second, from LocalWeatherSound's own slow beat. All the places
+        /// at once, so that they are of one moment (a few microseconds; shared out over updates, a moving pattern would look
         /// as if it leaned). now: Stopwatch ticks. heard: the rain at the head sounds.
         /// </summary>
         internal static void Measure(long now, Vector3D head, bool heard)
@@ -63,7 +64,7 @@ namespace WeatherSurfaces
 
             try
             {
-                // (Where the rain at the head comes down, and how strong the sheets are, change slowly: every fourth time.)
+                // (Where the pattern is to be asked for the rain at the head, and how strong the sheets are, change slowly: every fourth time.)
                 if (--_landingIn <= 0)
                 {
                     _landingIn = 4;
@@ -91,30 +92,31 @@ namespace WeatherSurfaces
         }
 
         /// <summary>The arrow towards the heavier rain round a place: no length in even rain, 1 or so where one side is all lull and the other all sheet.</summary>
-        internal static Vector3 Lean(Vector3D ground, Vector3 up, float ripples)
+        internal static Vector3 Lean(Vector3D place, Vector3 up, float ripples)
         {
             Vector3 a = Vector3.CalculatePerpendicularVector(up), b = Vector3.Cross(up, a), sum = Vector3.Zero;
             float all = 0f;
-            for (int i = 0; i < Places; i++)
+            for (int i = 0; i < Across.Length; i += 2)
             {
-                Vector3 way = a * Across[i * 2] + b * Across[i * 2 + 1];
-                float rain = Math.Max(1f + ripples * 1.6f * Gusts.At(ground + (Vector3D)(way * Reach)), 0f);      // (as NewRainAt has it, but for its limit at 1: where the hardest rain is drawn alike all round, a gust still brings more of it)
+                Vector3 way = a * Across[i] + b * Across[i + 1];
+                float rain = Math.Max(1f + ripples * 1.6f * Gusts.At(place + (Vector3D)(way * Rings[i / (2 * Ways)])), 0f);      // (as NewRainAt has it, but for its limit at 1: where the hardest rain is drawn alike all round, a gust still brings more of it)
                 sum += way * rain;
                 all += rain;
             }
             return all > 0.01f ? sum * (2f / all) : Vector3.Zero;
         }
 
-        // The six ways round, as (cosine, sine).
+        // The ways to all the places, ring by ring, as (cosine, sine).
         private static readonly float[] Across = Round();
 
         private static float[] Round()
         {
-            var ways = new float[Places * 2];
-            for (int i = 0; i < Places; i++)
+            var ways = new float[Rings.Length * Ways * 2];
+            for (int i = 0; i < Rings.Length * Ways; i++)
             {
-                ways[i * 2] = (float)Math.Cos(i * Math.PI * 2 / Places);
-                ways[i * 2 + 1] = (float)Math.Sin(i * Math.PI * 2 / Places);
+                double angle = (i % Ways + 0.5 * (i / Ways % 2)) * Math.PI * 2 / Ways;
+                ways[i * 2] = (float)Math.Cos(angle);
+                ways[i * 2 + 1] = (float)Math.Sin(angle);
             }
             return ways;
         }
@@ -122,24 +124,27 @@ namespace WeatherSurfaces
         /// <summary>Every update: the arrow follows, and is read off by the camera's right and its way forward.</summary>
         internal static void Step(float dt, Vector3 right, Vector3 forward)
         {
-            if (!(_dial > 0f) || _failed || (_wanted == Vector3.Zero && _towards.LengthSquared() < 1e-6f))
+            if (!(_dial > 0f) || _failed || (_wanted == Vector3.Zero && _towards.LengthSquared() + _nearly.LengthSquared() < 1e-6f))
             {
-                _towards = Vector3.Zero;
+                _towards = _nearly = Vector3.Zero;
                 Right = Behind = 0f;
                 return;
             }
-            _towards += (_wanted - _towards) * (1f - (float)Math.Exp(-dt / Seconds));
+            float part = 1f - (float)Math.Exp(-dt / Seconds);
+            _nearly += (_wanted - _nearly) * part;
+            _towards += (_nearly - _towards) * part;
             if (!_towards.IsValid())
-                _towards = Vector3.Zero;
+                _towards = _nearly = Vector3.Zero;
             Right = Soft(Vector3.Dot(_towards, right));
             Behind = Soft(-Vector3.Dot(_towards, forward));
         }
 
-        // An even slope for small leans, bending over towards 1. (Sheets lean by 0.05 half the time and 0.15 now and then: the slope
-        // makes about 1 dB and 2 dB between the sides of that at setting 1. A single dB is about the least an ear notices.)
+        // An even slope for small leans, bending over towards 1. (Sheets lean by 0.05 half the time and 0.13 now and then: the slope
+        // makes about 1 dB and 2 dB between the sides of that at setting 1. A single dB is about the least an ear notices.
+        // Three rings lean less than the one at 20 m did: 8.5 where that had 6 comes to the same loudness.)
         internal static float Soft(float lean)
         {
-            lean *= 6f;
+            lean *= 8.5f;
             return lean / (float)Math.Sqrt(1f + lean * lean);
         }
 
@@ -169,7 +174,7 @@ namespace WeatherSurfaces
 
         internal static void Stop()
         {
-            _towards = _wanted = Vector3.Zero;
+            _towards = _nearly = _wanted = Vector3.Zero;
             _landingIn = 0;
             _asked = 0;
             Right = Behind = 0f;
