@@ -300,27 +300,43 @@ try {
         Write-Host ("{0} shoulders attached, largest alignment correction {1:F1} m. All {2} caps kept radius, altitude, amount and stretch." -f $attached,$largestMove,$caps)
     }
     Write-Host ("10 s clearing, {0} towers and {1} anvils. Tallest {2:F0} -> {3:F0} m, radius {4:F0} -> {5:F0} m" -f $towers,$caps,$before[$example].Height,$after[$example].Height,$before[$example].Radius,$after[$example].Radius)
+    # The same clearing over the small and the medium clouds: held to the pace of rising air as a rule, there at once while a moved control is being shown.
+    $keeps = [Activator]::CreateInstance($intervalType)
+    $loose = [Activator]::CreateInstance($intervalType)
+    $null = $following.Invoke($keeps, @($rule,$storm,$clear,$foot,$wide,[float]1900,$null,$false))
+    $null = $following.Invoke($loose, @($rule,$storm,$clear,$foot,$wide,[float]1900,$null,$true))
+    foreach ($kind in 0,1) {
+        $were = $keeps.A.Cells[$kind]; $held = $keeps.B.Cells[$kind]; $free = $loose.B.Cells[$kind]; $stood = $still = $gone = 0
+        for ($i = 0; $i -lt $keeps.A.Count[$kind]; $i++) {
+            if ($were[$i].Round -ne $held[$i].Round -or $were[$i].Radius -lt 150 -or $were[$i].Age -gt 0.7) {continue}
+            $stood++
+            if ($held[$i].Radius -gt 0.5 * $were[$i].Radius) {$still++}
+            if ($free[$i].Radius -lt 0.5 * $were[$i].Radius) {$gone++}
+        }
+        Write-Host ("Kind {0}: of {1} clouds {2} still stand as the air clears, and {3} have gone where a control was moved" -f $kind,$stood,$still,$gone)
+        if ($stood -lt 5 -or $still -lt 0.9 * $stood -or $gone -lt 0.5 * $stood) {throw 'The smaller clouds are not held to their pace, or are when a control was moved'}
+    }
     $moved = [VRageMath.Vector3]::Normalize($foot + $right * [float]0.02)
     $clear.Clock = 100006
     $dry = New-CloudField 1 100016
-    $null = $following.Invoke($next, @($rule,$clear,$dry,$moved,$range,[float]8000,$first))
+    $null = $following.Invoke($next, @($rule,$clear,$dry,$moved,$range,[float]8000,$first,$false))
     $wanted = $first.At(2,$example,100006)
     $got = $next.A.Cells[2] | Select-Object -First $next.A.Count[2] | Where-Object {$_.Patch -eq $wanted.Patch} | Select-Object -First 1
     if (!$got -or $got.Round -ne $wanted.Round -or [Math]::Abs($got.Height-$wanted.Height) -gt 0.01 -or [Math]::Abs($got.Radius-$wanted.Radius) -gt 0.01) {throw 'Storm changed across camera move'}
-    $null = $following.Invoke($first, @($rule,$clear,$dry,$moved,$range,[float]8000,$next))
+    $null = $following.Invoke($first, @($rule,$clear,$dry,$moved,$range,[float]8000,$next,$false))
     $gotIndex = [Array]::IndexOf($next.A.Cells[2],$got)
     if ($first.A.Cells[2][$gotIndex].Height -ne $got.Height) {throw 'Paused time still changed the storm'}
     # Reuse the same buffers until the storm has genuinely cleared.
     foreach ($tick in 1..32) {
         $clear.Clock = 100006 + $tick * 10
         $dry.Clock = $clear.Clock + 10
-        $null = $following.Invoke($next, @($rule,$clear,$dry,$moved,$range,[float]8000,$first))
+        $null = $following.Invoke($next, @($rule,$clear,$dry,$moved,$range,[float]8000,$first,$false))
         $first,$next = $next,$first
     }
     if ($first.DomeCount -or $first.AnvilCount) {throw 'Residual storm after sustained clearing'}
     $clear.Clock = $dry.Clock
     $storm.Clock = $clear.Clock + 10
-    $null = $following.Invoke($next, @($rule,$clear,$storm,$moved,$range,[float]8000,$first))
+    $null = $following.Invoke($next, @($rule,$clear,$storm,$moved,$range,[float]8000,$first,$false))
     $highest = 0.0
     for ($i = 0; $i -lt $next.B.Count[2]; $i++) {
         $a=$next.A.Cells[2][$i]
@@ -335,7 +351,7 @@ try {
     # A jumped or rewound clock must start at the new atmosphere immediately.
     $clear.Clock -= 1000
     $dry.Clock = $clear.Clock + 10
-    $null = $following.Invoke($first, @($rule,$clear,$dry,$moved,$range,[float]8000,$next))
+    $null = $following.Invoke($first, @($rule,$clear,$dry,$moved,$range,[float]8000,$next,$false))
     if ($first.DomeCount -or $first.AnvilCount) {throw 'Rewind leaked a storm'}
     $ice = $plugin.GetType('WeatherSurfaces.WeatherMap').GetMethod('AdvanceCirrus',[Reflection.BindingFlags]'NonPublic,Static')
     $air = [Array]::CreateInstance($plugin.GetType('WeatherSurfaces.Condition'),1)
