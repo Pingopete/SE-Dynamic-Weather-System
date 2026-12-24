@@ -188,21 +188,20 @@ namespace WeatherSurfaces
 
                     float change = seconds / Math.Min(most, 0.125f * (float)(cell.Ends - cell.Born));
                     float asks = Math.Max(Math.Max(Math.Abs(cell.Radius - old.Radius) / wide, Math.Abs(cell.Height - old.Height) / tall), Math.Max(Math.Abs(cell.Spread - old.Spread) / sheet, Math.Abs(cell.Body - old.Body) / tall));
-                    asks = Math.Max(Math.Max(asks, Math.Abs(cell.Filled - old.Filled)), (cell.Lean - old.Lean).Length());
-                    // (Its rain and its lightning go at their own pace, and are not held back with a cloud that has a long way to go.)
+                    // (Its rain, its lightning, its lean and how far it lies in a sheet go at their own pace, and neither wait for its shape nor hold that up.)
                     cell.Rain = Approach(old.Rain, cell.Rain, 2f * change);
                     cell.Charge = Approach(old.Charge, cell.Charge, 2f * change);
+                    cell.Filled = Approach(old.Filled, cell.Filled, 2f * change);
+                    cell.Lean = Approach(old.Lean, cell.Lean, change);
                     if (asks <= change) continue;
                     float part1 = Math.Min(Math.Max(change / asks, seconds / (float)Math.Max(cell.Ends - next.Clock + seconds, 1e-3)), 1f);
                     cell.Radius = old.Radius + (cell.Radius - old.Radius) * part1;
                     cell.Height = old.Height + (cell.Height - old.Height) * part1;
                     cell.Spread = old.Spread + (cell.Spread - old.Spread) * part1;
                     cell.Body = old.Body + (cell.Body - old.Body) * part1;
-                    cell.Filled = old.Filled + (cell.Filled - old.Filled) * part1;
                     cell.Even = old.Even + (cell.Even - old.Even) * part1;
                     cell.Vigour = old.Vigour + (cell.Vigour - old.Vigour) * part1;
                     cell.Ragged = old.Ragged + (cell.Ragged - old.Ragged) * part1;
-                    cell.Lean = old.Lean + (cell.Lean - old.Lean) * part1;
                 }
             });
         }
