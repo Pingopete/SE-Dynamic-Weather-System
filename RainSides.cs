@@ -14,6 +14,10 @@ namespace WeatherSurfaces
     /// anew. Right and left are then read off it by the way the camera looks, at every update, so that whoever turns round has
     /// the rain turn round them.
     ///
+    /// The rain has cores and gaps of its own besides (Sky.NewRains), which know nothing of the gusts. They are not asked for: a
+    /// place costs 13 microseconds then, forty times the gust's. Where a sheet and a core that differ little stand on opposite
+    /// sides, the sheet's is heard.
+    ///
     /// Only the balance of the two sides of our own two rain voices is moved (LocalWeatherSound), at equal power: what one
     /// side gains the other loses, and the rain is as loud as before. The gusts that make the wind swell (WindSound) thus
     /// get no second swell on top. What lies behind loses a little of its treble.
