@@ -46,6 +46,7 @@ namespace WeatherSurfaces
             public Vector3D Corner, East, North;        // the same in the world: a corner and its two sides
             public double From, Told;                   // what had fallen when it began, and when its filling was last told
             public float Since;                         // seconds
+            public bool Taken;                          // carved in the frame before
         }
 
         private static readonly List<Hole> Holes = new List<Hole>();
@@ -75,10 +76,17 @@ namespace WeatherSurfaces
             {
                 Hole one = Holes[n];
                 one.Since += frame.Seconds;
-                if (one.Since > Settles && EmptiedTo != null && !Waits(one.Low, one.High) && EmptiedTo(one.Low, one.High))
+                if (one.Taken)
                 {
                     Mark(one.Low, one.High, Cover, true);
                     Holes.RemoveAt(n);
+                    continue;
+                }
+
+                // (The carving reads what stands there later in this frame: made whole in this one already, it would find no hole any more.)
+                if (one.Since > Settles && EmptiedTo != null && !Waits(one.Low, one.High) && EmptiedTo(one.Low, one.High))
+                {
+                    one.Taken = true;
                     continue;
                 }
 

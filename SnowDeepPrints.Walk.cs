@@ -398,6 +398,13 @@ namespace WeatherSurfaces
             MyWheel wheel = one.What;
             if (wheel.Closed || wheel.MarkedForClose || wheel.CubeGrid?.Physics == null || wheel.Model == null || _rays >= RaysMost)
                 return;
+            // (Its trail goes by its shape: this here only stands in for that.)
+            if (SnowDeepCarve.Takes(wheel.CubeGrid.EntityId))
+            {
+                one.Track.Known = false;
+                return;
+            }
+
             MatrixD world = wheel.PositionComp.WorldMatrixRef;
             Vector3D middle = world.Translation;
             if (one.Track.Known && (middle - one.Looked).LengthSquared() < 0.09 * 0.09)
@@ -422,6 +429,12 @@ namespace WeatherSurfaces
             MyEntity what = one.What;
             if (what.Closed || what.MarkedForClose || what.Physics == null || what.PositionComp == null)
                 return;
+            if (SnowDeepCarve.Takes(what.EntityId))
+            {
+                one.Parts = null;
+                return;
+            }
+
             MatrixD pose = what.PositionComp.WorldMatrixRef;
             if (one.Parts != null)
             {

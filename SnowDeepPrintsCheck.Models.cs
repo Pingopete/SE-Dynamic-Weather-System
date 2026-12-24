@@ -16,6 +16,8 @@ namespace WeatherSurfaces
         // Whether the game's own files are to be had; its classes can read them from then on.
         internal static bool GameFiles()
         {
+            if (VRage.FileSystem.MyFileSystem.IsInitialized)
+                return true;
             string content = GameAt + "Content";
             if (!System.IO.Directory.Exists(content))
                 return false;
@@ -72,17 +74,23 @@ namespace WeatherSurfaces
             }
         }
 
-        private static void Body(string file)
+        // (As MySkinnedEntity.ObtainBones.)
+        internal static MyCharacterBone[] BonesOf(MyModel model)
         {
-            var model = new MyModel(file);
-            model.LoadData();
-            model.LoadAnimationData(true);
-            // (As MySkinnedEntity.ObtainBones.)
             var relative = new Matrix[model.Bones.Length];
             var whole = new Matrix[model.Bones.Length];
             var bones = new MyCharacterBone[model.Bones.Length];
             for (int i = 0; i < bones.Length; i++)
                 bones[i] = new MyCharacterBone(model.Bones[i].Name, model.Bones[i].Parent != -1 ? bones[model.Bones[i].Parent] : null, model.Bones[i].Transform, i, relative, whole);
+            return bones;
+        }
+
+        private static void Body(string file)
+        {
+            var model = new MyModel(file);
+            model.LoadData();
+            model.LoadAnimationData(true);
+            MyCharacterBone[] bones = BonesOf(model);
             MyCharacterBone left = bones.First(b => b.Name == "SE_RigLFoot"), right = bones.First(b => b.Name == "SE_RigRFoot");
             Vector3 ankle = left.AbsoluteTransform.Translation, toe = left.GetChildBone(0)?.AbsoluteTransform.Translation ?? Vector3.Zero;
             Vector3 low = new Vector3(99f), high = new Vector3(-99f);

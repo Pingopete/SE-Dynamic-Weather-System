@@ -154,6 +154,34 @@ namespace WeatherSurfaces
                 SnowDeepLies.EmptiedTo = null;
                 Expect("carving is told of a hole once, half a second after, and has it alone from then on", asked == 1 && !early && holeSeen && whole == Of(bare, px, py), "asked " + asked + " times; the depth there again " + F(100 * whole) + " cm");
 
+                // ---- and the carving itself, as the two are joined in the game (SnowDeep.Apply): it has the hole in the frame it is told, and the depth is whole again
+                Frames(24); SnowDeepPrints.PutFilled(2.0); Frames(24);
+                Stand(new object[] { new int[1] }, Base(true)); Frames(24);
+                SnowDeepCarve.Reset(); SnowDeepCarve.TestReady = true;
+                int told = 0, bareFor = 0;
+                float fullest = 0f;
+                SnowDeepLies.EmptiedTo = (a, b) => { bool has = SnowDeepCarve.Emptied(a, b); told += has ? 1 : 0; return has; };
+                Stand(new object[] { new int[1] }, Base(false));
+                Vector2[] looks = { new Vector2(px, py), new Vector2(px + 0.9f, py), new Vector2(px + 2.4f, py) };
+                float[] carved = null;
+                for (int n = 0; n < 72; n++)
+                {
+                    Frames(1);
+                    SnowDeepCarve.Step(_device, _c, _at);
+                    if (n < 24)
+                        continue;
+                    // (What is seen: the lower of the two. The place may not be full of snow in any frame.)
+                    carved = SnowDeepCarve.View == null ? null : SnowDeepCarveMapCheck.Left(_device, looks);
+                    float seen = Math.Min(Of(Now(), px, py), carved?[0] ?? 9f);
+                    fullest = Math.Max(fullest, seen);
+                    bareFor += seen < 0.02f ? 1 : 0;
+                }
+
+                SnowDeepLies.EmptiedTo = null;
+                Expect("the hole goes over to the real carving and is there in every frame", told == 1 && fullest < 0.02f && bareFor == 48 && Of(Now(), px, py) == Of(bare, px, py) && carved != null && carved[1] < 0.1f && carved[2] > 0.5f && !Faults.SnowCarve.Stopped,
+                    "told " + told + " times; " + (carved == null ? "no map; " : "") + "left in its middle " + F(100 * fullest) + " cm at most in 48 frames, 90 cm out " + F(100 * (carved?[1] ?? 0f)) + " cm, 2.4 m out " + ((carved?[2] ?? 9f) > 7f ? "nothing carved" : F(100 * carved[2]) + " cm") + "; the depth there again " + F(100 * Of(Now(), px, py)) + " cm");
+                SnowDeepCarve.TestReady = false; SnowDeepCarve.Reset();
+
                 // ---- held for placing, held for pasting, projected: those never get as far as the list of what stands here
                 Expect("a block or a blueprint that is only held, and a projection, do not count as standing there", RainStops.Stands(true, false, false, false) && !RainStops.Stands(true, true, false, false) && !RainStops.Stands(true, false, true, false) && !RainStops.Stands(false, false, false, false) && !RainStops.Stands(true, false, false, true));
                 Stand(); Frames(24); SnowDeepPrints.PutFilled(2.0); Frames(24);

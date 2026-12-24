@@ -53,6 +53,7 @@ namespace WeatherSurfaces
         private static readonly Snowy[] DeepSkies =
         {
             new Snowy { Name = "morning", Sun = Way(352, 19), Beam = new Vector3(0.80f, 0.65f, 0.47f), Zenith = new Vector3(0.028f, 0.056f, 0.135f), Horizon = new Vector3(0.105f, 0.120f, 0.155f), Glow = new Vector3(0.4f, 0.29f, 0.17f), Key = 0.50f },
+            new Snowy { Name = "aside", Sun = Way(248, 24), Beam = new Vector3(0.90f, 0.76f, 0.58f), Zenith = new Vector3(0.028f, 0.056f, 0.135f), Horizon = new Vector3(0.105f, 0.120f, 0.155f), Glow = new Vector3(0.4f, 0.29f, 0.17f), Key = 0.50f },
         };
 
         private struct DeepPart { public int X, Y, Level, P0, Wide, High, P1, P2; }

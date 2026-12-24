@@ -172,7 +172,7 @@ namespace WeatherSurfaces
         }
 
         // The heights by the drawing's own shader, all slices, read back.
-        private static float[][] Tops(Device device, DeviceContext c, SnowFrame frame, SnowNumbers told, string text)
+        internal static float[][] Tops(Device device, DeviceContext c, SnowFrame frame, SnowNumbers told, string text)
         {
             const int n = SnowDeepStubs.TopCells, slices = SnowDeepStubs.TopSlices;
             var form = new Texture2DDescription { Width = n, Height = n, ArraySize = slices, MipLevels = 1, Format = Format.R32_Float, SampleDescription = new SampleDescription(1, 0), Usage = ResourceUsage.Default, BindFlags = BindFlags.UnorderedAccess };
