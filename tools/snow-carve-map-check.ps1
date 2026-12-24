@@ -1,5 +1,6 @@
 # 3D snow, carving, outside the game: the carved map itself (SnowDeepCarveMapCheck.cs; docs-research/refactor/snow3d/CARVE.md). Run after building. About a minute.
-#   -What map     the trail, its walls and banks, away and back, a new frame of measure, new snow
+#   -What map     the trail, its walls and banks, away and back, a new frame of measure, new snow, ships
+#   -What hulls   the ships alone
 #   -What time    what it takes on the card (alone, through docs-research/tools/night/card.ps1, with -Hardware)
 #   -What steps   each step of the carving by itself, one rover and ten (the same; WS_CARVE_FRAMES: how many frames, 150)
 #   -Folder       pictures of numbers (1024 x 1024 floats, metres over the ground) go there

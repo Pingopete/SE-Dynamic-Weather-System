@@ -25,7 +25,7 @@ namespace WeatherSurfaces
 
         private const int Tiles = Cells / TileCells;
         private const float Walls = 0.24f, Bank = 0.55f;    // metres that a wall leans at the most, and that what is pushed away spreads (Snow3dCarve.hlsl: BANK)
-        private const int FieldMost = 720;                  // cells of a field each way: larger things have wider cells
+        private const int FieldMost = 720;                  // cells of a field each way: larger things have wider cells, up to those of the coarsest slice
         private const int LotsMost = Cells * Cells / 64;    // lots of 8 by 8 cells in the picture of the fields, and in one slice
         private const int WorkMost = (1 + Slices) * LotsMost, LooksMost = 2048;     // (what one group alone can come to: a ship over the camera covers the fields and all four slices)
         private const int FillEach = 48;                    // tiles a frame
@@ -489,7 +489,8 @@ namespace WeatherSurfaces
                 while (k < Slices - 1 && !Meets(k, one.Low, one.High))
                     k++;
                 float u = k == 0 && off > 14f ? 0.04f : 0.5f * Cell(k);
-                while (wide / u > FieldMost && u < 0.5f)
+                // (No wider than a cell of the map: a field is laid over whole cells of it, and what goes into the map is reckoned in the field's own rectangle.)
+                while (wide / u > FieldMost && u < 0.9f * Cell(Slices - 1))
                     u *= 2f;
                 while (k < Slices - 1 && Cell(k) < u * 0.99f)
                     k++;
@@ -499,10 +500,8 @@ namespace WeatherSurfaces
                 // (Its corner on whole cells of the map.)
                 one.Into = new Vector2I((int)Math.Floor((one.Low.X - rim) / step) - 1, (int)Math.Floor((one.Low.Y - rim) / step) - 1);
                 int per = Math.Max((int)Math.Round(t / u), 1);
+                var size = new Vector2I(Along(one.High.X + rim, u, per, Window[k].X * TileCells, ref one.Into.X), Along(one.High.Y + rim, u, per, Window[k].Y * TileCells, ref one.Into.Y));
                 one.First = new Vector2I(one.Into.X * per, one.Into.Y * per);
-                var size = new Vector2I(((int)Math.Ceiling((one.High.X + rim) / u) + 2 - one.First.X + 7) & ~7, ((int)Math.Ceiling((one.High.Y + rim) / u) + 2 - one.First.Y + 7) & ~7);
-                size.X = Math.Min(size.X, Cells);
-                size.Y = Math.Min(size.Y, Cells);
                 Shelf skinsWere = skins, fieldsWere = fields;
                 int thingsWere = things, bonesWere = bones, drawnWere = _drawnMany;
                 int lots = LotsOf(one, size);
@@ -512,7 +511,7 @@ namespace WeatherSurfaces
                     foreach (int n in one.Of)
                     {
                         CarveBody body = moved[n];
-                        if (!Put(context, body, u, ref skins, ref things, ref bones))
+                        if (!Put(context, body, u, one.First, size, ref skins, ref things, ref bones))
                         {
                             room = false;
                             break;
@@ -600,6 +599,19 @@ namespace WeatherSurfaces
             TestMark?.Invoke("what went, asked");
         }
 
+        // How many cells a field has one way, from the map's cell `into` to the place `end`, metres. Of what is wider than the map only as much as lies in its window (from the cell `window` on): there is no place for more.
+        private static int Along(float end, float u, int per, int window, ref int into)
+        {
+            int last = (int)Math.Ceiling(end / u) + 2;
+            if (last - into * per > Cells)
+            {
+                into = Math.Max(into, window);
+                last = Math.Min(last, (window + Cells) * per);
+            }
+
+            return Math.Min(last - into * per + 7 & ~7, Cells);
+        }
+
         private static int Least(Group one)
         {
             int least = int.MaxValue;
@@ -634,9 +646,12 @@ namespace WeatherSurfaces
             if (!Meets(k, one.Low, one.High))
                 return false;
             float t = Cell(k), rim = Walls + Bank;
+            // (The first one: as far as a field can be. Beyond it nothing is written.)
             low = pass == 0 ? one.Into : new Vector2I((int)Math.Floor((one.Low.X - rim) / t), (int)Math.Floor((one.Low.Y - rim) / t));
             high = new Vector2I((int)Math.Ceiling((one.High.X + rim) / t), (int)Math.Ceiling((one.High.Y + rim) / t));
-            if (pass != 0)
+            if (pass == 0)
+                high = Vector2I.Min(high, low + Cells);
+            else
             {
                 // (In whole groups of the window, no more.)
                 low = Vector2I.Max(low, new Vector2I(Window[k].X, Window[k].Y) * TileCells);
@@ -715,7 +730,7 @@ namespace WeatherSurfaces
         private static readonly Vector2I[] WhereInto = new Vector2I[ThingsMost];
 
         // One thing: its place in the first picture, how it has gone, and what is to be drawn of it.
-        private static bool Put(DeviceContext context, in CarveBody body, float u, ref Shelf skins, ref int things, ref int bones)
+        private static bool Put(DeviceContext context, in CarveBody body, float u, Vector2I field, Vector2I fieldSize, ref Shelf skins, ref int things, ref int bones)
         {
             Vector3 low = new Vector3(1e9f), high = new Vector3(-1e9f), way = Vector3.Zero, middle;
             float turned = 0f;
@@ -753,6 +768,14 @@ namespace WeatherSurfaces
 
             var first = new Vector2I((int)Math.Floor(low.X / u) - 2, (int)Math.Floor(low.Y / u) - 2);
             var size = new Vector2I((int)Math.Floor(high.X / u) + 3 - first.X, (int)Math.Floor(high.Y / u) + 3 - first.Y);
+            // (Longer than the picture: as much of it as its field holds, the rest is cut off.)
+            if (size.X > Cells || size.Y > Cells)
+            {
+                Vector2I last = Vector2I.Min(first + size, field + fieldSize);
+                first = Vector2I.Max(first, field);
+                size = Vector2I.Max(last - first, Vector2I.One);
+            }
+
             if (!skins.Take(size, out Vector2I corner))
                 return false;
             var at_ = new Vector4(first.X - corner.X, first.Y - corner.Y, 1f / u, 0f);

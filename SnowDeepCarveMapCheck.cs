@@ -159,8 +159,11 @@ namespace WeatherSurfaces
                     {
                         Map(device, folder);
                         Hollow(device, folder);
+                        Hulls(device);
                     }
 
+                    if (what.Contains("hulls"))
+                        Hulls(device);
                     if (what.Contains("time"))
                         Times(device);
                     if (what.Contains("steps"))
@@ -532,6 +535,96 @@ namespace WeatherSurfaces
 
                 Expect("a block taken away leaves a hole", taken && floor_ < 0.02f && least > 1.1 && most < 1.5, "its floor " + F(floor_) + " m, its edge " + F(least) + " to " + F(most) + " m from its middle (the block's own: 1.25), the wall " + F(Math.Atan2(0.48, foot) * 180.0 / Math.PI, "0") + " degrees");
                 Save(device, folder, "hole", 0, lies);
+            }
+        }
+
+        // Ships: flat undersides 10 cm over the ground in 60 cm of snow, low over it and near the camera. Each is carved in one frame, whole, however large; more of them than there is room for in a few.
+        private static void Hulls(Device device)
+        {
+            const float lies = 0.6f;
+            var made = new List<IDisposable>();
+            try
+            {
+                CarveSkin Flat(float wide, float along)
+                {
+                    var points = new[] { new Vector3(-wide / 2f, 0f, -along / 2f), new Vector3(wide / 2f, 0f, -along / 2f), new Vector3(wide / 2f, 0f, along / 2f), new Vector3(-wide / 2f, 0f, along / 2f) };
+                    var skin = new CarveSkin { Many = 6, Low = points[0], High = points[2] + new Vector3(0f, 0.1f, 0f), Vertices = SharpDX.Direct3D11.Buffer.Create(device, BindFlags.VertexBuffer, points), Indices = SharpDX.Direct3D11.Buffer.Create(device, BindFlags.IndexBuffer, new[] { 0, 1, 2, 0, 2, 3 }) };
+                    made.Add(skin.Vertices);
+                    made.Add(skin.Indices);
+                    return skin;
+                }
+
+                // `at`: their middles.
+                void Ships(float wide, float along, float degrees, params Vector2[] at)
+                {
+                    Vector3 eye = Over(0f, 0f);
+                    Begin(device, lies, eye);
+                    CarveSkin skin = Flat(wide, along);
+                    double turned = degrees * Math.PI / 180.0;
+                    Vector2 ahead = new Vector2((float)Math.Sin(turned), (float)Math.Cos(turned)), across = new Vector2(ahead.Y, -ahead.X);
+                    int frames = 0, groups = 0, work = 0;
+                    do
+                    {
+                        CarveSet set = SnowDeepCarve.Empty();
+                        for (int n = 0; n < at.Length; n++)
+                            set.Things[set.Many++] = new CarveThing { Id = 50 + n, Whose = 50 + n, Skin = skin, Leaves = 0.04f, At = MatrixD.CreateWorld(_frame.Out(new Vector3(at[n].X, at[n].Y, SnowDeepCarveStubs.Ground(0f, 0f) + 0.1f)), _frame.East * ahead.X + _frame.North * ahead.Y, _frame.Up) };
+                        Step(device, eye, 1f / 60f, set);
+                        groups += SnowDeepCarve.GroupsLast;
+                        work = Math.Max(work, SnowDeepCarve.WorkLast);
+                    }
+                    while (SnowDeepCarve.WaitLast > 0 && ++frames < 20);
+
+                    string is_ = at.Length + " of " + F(wide, "0") + " x " + F(along, "0") + " m at " + F(degrees, "0") + " degrees";
+                    // Every place of each slice: where the underside is in the snow it is carved as deep, and beside it nothing is. (The made-up ground is not level: in its hollows the flat underside is over the snow.
+                    // Under the made-up roof 5 by 4 m wide at (-7, 9) there is no snow, and within 6 m of (-20, -20) the ground is not known (Snow3dStubs.hlsl): those are passed over. The coarsest slice reaches 160 m from the camera; places within a wall's and two cells' width of the edge are passed over.)
+                    float hull = SnowDeepCarveStubs.Ground(0f, 0f) + 0.1f;
+                    int within = 0, missed = 0, beside = 0, strange = 0;
+                    for (int k = 0; k < SnowDeepCarve.Slices; k++)
+                    {
+                        Seen seen = Look(device, k);
+                        float t = seen.T, half = t * (N / 2 - 36), rim = 0.3f + 2f * t;
+                        for (float y = -half; y < half; y += 3.7f * t)
+                            for (float x = -half; x < half; x += 3.7f * t)
+                            {
+                                float off = 1e9f;
+                                foreach (Vector2 middle in at)
+                                {
+                                    Vector2 by = new Vector2(x, y) - middle;
+                                    off = Math.Min(off, Math.Max(Math.Abs(Vector2.Dot(by, across)) - wide / 2f, Math.Abs(Vector2.Dot(by, ahead)) - along / 2f));
+                                }
+
+                                float left = hull - SnowDeepCarveStubs.Ground(x, y), has = seen.X(x, y);
+                                if (off > rim)
+                                {
+                                    beside++;
+                                    strange += has < lies - 0.02f ? 1 : 0;
+                                }
+                                else if (off < -rim && left < lies - 0.25f && Math.Max(Math.Abs(x + 7f) - 2.5f, Math.Abs(y - 9f) - 2f) > 0.3f + 2f * t && new Vector2(x + 20f, y + 20f).Length() > 6.6f + 2f * t)
+                                {
+                                    within++;
+                                    missed += has > Math.Max(left, 0.04f) + 0.2f ? 1 : 0;
+                                }
+                            }
+                    }
+
+                    Expect("a ship's whole underside, " + is_, SnowDeepCarve.WaitLast == 0 && within > 100 && missed == 0 && beside > 100 && strange == 0 && !Faults.SnowCarve.Stopped, missed + " of " + within + " places in it are not carved, " + strange + " of " + beside + " beside it are; " + work + " lots of work at the most, " + (frames + 1) + " frames, " + groups + " groups");
+                }
+
+                var middle_ = new[] { Vector2.Zero };
+                Ships(20f, 10f, 0f, middle_);
+                Ships(45f, 15f, 45f, middle_);
+                Ships(60f, 60f, 0f, middle_);
+                Ships(120f, 40f, 0f, middle_);
+                Ships(240f, 30f, 0f, middle_);
+                Ships(30f, 240f, 0f, middle_);
+                Ships(400f, 30f, 0f, middle_);
+                Ships(26f, 18f, 0f, new Vector2(0f, -11f), new Vector2(0f, 11f));
+                Ships(50f, 50f, 0f, new Vector2(-30f, -30f), new Vector2(30f, -30f), new Vector2(-30f, 30f), new Vector2(30f, 30f), new Vector2(-90f, 0f), new Vector2(90f, 0f));
+            }
+            finally
+            {
+                foreach (IDisposable one in made)
+                    one.Dispose();
             }
         }
 
