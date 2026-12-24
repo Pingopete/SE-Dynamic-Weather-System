@@ -58,6 +58,7 @@ namespace WeatherSurfaces
         public float Leaves;
         public bool Wades, New;
         internal int Of;                // which thing of the set
+        internal int Waited;            // for how many frames there has been no room for it: who has waited longest comes first
     }
 
     /// <summary>What one thing pushed away of late: told some frames late, for whoever wants it. Nobody does yet.</summary>
@@ -115,8 +116,13 @@ namespace WeatherSurfaces
                 Interlocked.CompareExchange(ref _spare, old, null);
         }
 
-        /// <summary>Whether this thing leaves its trail by its shape: its print or its track need not be made then (SnowDeepPrints.Walk.cs asks, game thread). False while its shape is not ready or this part has failed: the prints stand in.</summary>
-        internal static bool Takes(long id) => View != null && On && Volatile.Read(ref _takes).Contains(id);
+        /// <summary>Whether this thing leaves its trail by its shape: its print or its track need not be made then (SnowDeepPrints.Walk.cs asks, game thread). False while its shape is not ready, while it finds no room at all, or if this part has failed: the prints stand in.</summary>
+        internal static bool Takes(long id) => View != null && On && Volatile.Read(ref _takes).Contains(id) && !NoRoomFor(id);
+
+        /// <summary>It is too large to be carved, even alone and with the widest cells (any thread).</summary>
+        internal static bool NoRoomFor(long id) => Volatile.Read(ref _noRoom).Contains(id);
+        private static HashSet<long> _noRoom = new HashSet<long>();     // never changed once there
+        private static bool _noRoomOther;
 
         /// <summary>SHAPES says which those are, whenever that has changed: a new set each time, by entity.</summary>
         internal static void TakesNow(HashSet<long> which) => Volatile.Write(ref _takes, which);
@@ -130,6 +136,8 @@ namespace WeatherSurfaces
             public CarveBone[] Bones;
             public double Filled;
             public long Seen;
+            public int Waited;              // frames, since it was last carved
+            public bool NoRoom;             // and there would be none with nothing else beside it
         }
 
         private static readonly Dictionary<long, Was> Places = new Dictionary<long, Was>();
@@ -145,7 +153,7 @@ namespace WeatherSurfaces
             return new Matrix(x.X, x.Y, x.Z, 0f, y.X, y.Y, y.Z, 0f, z.X, z.Y, z.Z, 0f, o.X, o.Y, o.Z, 1f);
         }
 
-        /// <summary>Those that have moved since they were last carved, nearest to the eye first, in the frame's metres. Whoever carves one says so (Done); one that has no room in this frame is left for the next, and has gone further then.</summary>
+        /// <summary>Those that have moved since they were last carved, nearest to the eye first, in the frame's metres. Whoever carves one says so (Done); one that has no room in this frame is left for the next (Waits), and has gone further then.</summary>
         internal static List<CarveBody> Moved(SnowFrame frame)
         {
             Bodies.Clear();
@@ -193,8 +201,10 @@ namespace WeatherSurfaces
                     Reach(ref body, now_.B, then_.B, bone.Radius);
                 }
 
-                if (body.Moved < Still && !body.New && Filled - was.Filled < 0.01 && ReferenceEquals(was.Skin, one.Skin))
+                // (One that waits has never been carved here, or has gone on: it stays in the list until it is.)
+                if (body.Moved < Still && !body.New && was.Waited == 0 && Filled - was.Filled < 0.01 && ReferenceEquals(was.Skin, one.Skin))
                     continue;
+                body.Waited = was?.Waited ?? 0;
                 Bodies.Add(body);
             }
 
@@ -225,6 +235,14 @@ namespace WeatherSurfaces
         /// <summary>It has been carved from Then to Now: the next time it starts from here.</summary>
         internal static void Done(in CarveBody body)
         {
+            Was was = FromHere(body);
+            was.Waited = 0;
+            _noRoomOther |= was.NoRoom;
+            was.NoRoom = false;
+        }
+
+        private static Was FromHere(in CarveBody body)
+        {
             ref CarveThing one = ref _set.Things[body.Of];
             if (!Places.TryGetValue(body.Id, out Was was))
                 Places.Add(body.Id, was = new Was());
@@ -240,7 +258,34 @@ namespace WeatherSurfaces
             }
             else
                 was.Bones = null;
+            return was;
         }
+
+        /// <summary>There was no room for it in this frame. `never`: nor would there be with nothing else beside it.</summary>
+        internal static void Waits(in CarveBody body, bool never)
+        {
+            // (New here: its way begins where it stands now, whenever its turn comes.)
+            Was was = body.New ? FromHere(body) : Places[body.Id];
+            was.Waited++;
+            _noRoomOther |= never && !was.NoRoom;
+            was.NoRoom |= never;
+        }
+
+        /// <summary>After all Done and Waits of a frame: which have no room at all, for whoever makes their prints instead.</summary>
+        internal static void NoRoomNow()
+        {
+            if (!_noRoomOther)
+                return;
+            _noRoomOther = false;
+            var which = new HashSet<long>();
+            foreach (KeyValuePair<long, Was> one in Places)
+                if (one.Value.NoRoom)
+                    which.Add(one.Key);
+            Volatile.Write(ref _noRoom, which);
+        }
+
+        /// <summary>For how many frames it has waited now. (For the checks.)</summary>
+        internal static int WaitedOf(long id) => Places.TryGetValue(id, out Was was) ? was.Waited : 0;
 
         // ---- the snow that was pushed away ---------------------------------------------------------------------------
 
@@ -329,6 +374,7 @@ namespace WeatherSurfaces
                 ReleaseMap();
                 ReleaseShapes();
                 Places.Clear();
+                Volatile.Write(ref _noRoom, new HashSet<long>());
                 if (_forget)
                     ResetMap();
                 _forget = false;

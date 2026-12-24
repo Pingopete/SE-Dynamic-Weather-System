@@ -16,7 +16,8 @@ namespace WeatherSurfaces
     // CARVING. The carved map: how much snow may lie at the most over each place that something has gone through, and what is heaped beside it (Shaders\Snow3dCarve.hlsl does it). Owner: that part.
     //
     // Each frame: the map goes on with the camera (tiles that leave are read back late and kept, those that come in are laid again: SnowDeepCarve.Kept.cs); it is brought over when the frame of measure is
-    // laid anew; what has fallen fills it; then each of Moved(frame), as many as fit, and Done for each. Things that touch each other are carved together, in one field: what several of them write is then
+    // laid anew; what has fallen fills it; then each of Moved(frame), as many as fit, and Done for each; those that do not fit come first in the next frame, and are carved
+    // over all of the way they have gone by then. Things that touch each other are carved together, in one field: what several of them write is then
     // never lost. What has changed is told with SnowDeep.Touched(low, high, 0, TellTo): never 7, or the depth would make its map anew.
     internal static partial class SnowDeepCarve
     {
@@ -79,6 +80,7 @@ namespace WeatherSurfaces
             public Vector2 Low, High;               // where they are and were, frame metres
             public float Deep;                      // the lowest of them
             public readonly List<int> Of = new List<int>();
+            public int Waited;                      // frames that the one of them has waited that has waited longest
             public float U;                         // metres to a cell of its field
             public int To;                          // the slice it goes to first
             public Vector4I At;                     // its field
@@ -455,6 +457,7 @@ namespace WeatherSurfaces
                 into.High = high;
                 into.Deep = one.Low.Z;
                 into.Of.Add(n);
+                into.Waited = one.Waited;
                 for (int g = Groups.Count - 1; g >= 0; g--)
                 {
                     Group by = Groups[g];
@@ -464,6 +467,7 @@ namespace WeatherSurfaces
                     into.High = Vector2.Max(into.High, by.High);
                     into.Deep = Math.Min(into.Deep, by.Deep);
                     into.Of.AddRange(by.Of);
+                    into.Waited = Math.Max(into.Waited, by.Waited);
                     Groups.RemoveAt(g);
                     SpareGroups.Add(by);
                     g = Groups.Count;       // (it is larger now: once more against all)
@@ -474,8 +478,8 @@ namespace WeatherSurfaces
 
             if (Groups.Count == 0)
                 return;
-            // A place for each in the two pictures. The one with the nearest thing first; what has no room waits.
-            Groups.Sort((a, b) => Least(a).CompareTo(Least(b)));
+            // A place for each in the two pictures. The one that has waited longest first, then the one with the nearest thing; what has no room waits.
+            Groups.Sort((a, b) => a.Waited != b.Waited ? b.Waited.CompareTo(a.Waited) : Least(a).CompareTo(Least(b)));
             var fields = new Shelf();
             var skins = new Shelf();
             int things = 0, bones = 0, laid = 0, work = 0;
@@ -492,36 +496,49 @@ namespace WeatherSurfaces
                 // (No wider than a cell of the map: a field is laid over whole cells of it, and what goes into the map is reckoned in the field's own rectangle.)
                 while (wide / u > FieldMost && u < 0.9f * Cell(Slices - 1))
                     u *= 2f;
-                while (k < Slices - 1 && Cell(k) < u * 0.99f)
-                    k++;
-                one.U = u;
-                one.To = k;
-                float t = Cell(k), step = t;
-                // (Its corner on whole cells of the map.)
-                one.Into = new Vector2I((int)Math.Floor((one.Low.X - rim) / step) - 1, (int)Math.Floor((one.Low.Y - rim) / step) - 1);
-                int per = Math.Max((int)Math.Round(t / u), 1);
-                var size = new Vector2I(Along(one.High.X + rim, u, per, Window[k].X * TileCells, ref one.Into.X), Along(one.High.Y + rim, u, per, Window[k].Y * TileCells, ref one.Into.Y));
-                one.First = new Vector2I(one.Into.X * per, one.Into.Y * per);
+                bool room;
+                int lots, thingsWere = things, bonesWere = bones, drawnWere = _drawnMany;
                 Shelf skinsWere = skins, fieldsWere = fields;
-                int thingsWere = things, bonesWere = bones, drawnWere = _drawnMany;
-                int lots = LotsOf(one, size);
-                bool room = one.Of.Count + things <= ThingsMost && work + lots <= WorkMost && fields.Take(size, out Vector2I corner);
-                corner = room ? fields.Last : Vector2I.Zero;
-                if (room)
-                    foreach (int n in one.Of)
-                    {
-                        CarveBody body = moved[n];
-                        if (!Put(context, body, u, one.First, size, ref skins, ref things, ref bones))
+                Vector2I size, corner;
+                // (With both pictures still empty it is no use to wait: once more, with cells twice as wide, up to those of the coarsest slice. One ship over another: each needs a place of its own in the first picture.)
+                for (; ; u *= 2f)
+                {
+                    while (k < Slices - 1 && Cell(k) < u * 0.99f)
+                        k++;
+                    one.U = u;
+                    one.To = k;
+                    float t = Cell(k), step = t;
+                    // (Its corner on whole cells of the map.)
+                    one.Into = new Vector2I((int)Math.Floor((one.Low.X - rim) / step) - 1, (int)Math.Floor((one.Low.Y - rim) / step) - 1);
+                    int per = Math.Max((int)Math.Round(t / u), 1);
+                    size = new Vector2I(Along(one.High.X + rim, u, per, Window[k].X * TileCells, ref one.Into.X), Along(one.High.Y + rim, u, per, Window[k].Y * TileCells, ref one.Into.Y));
+                    one.First = new Vector2I(one.Into.X * per, one.Into.Y * per);
+                    lots = LotsOf(one, size);
+                    room = one.Of.Count + things <= ThingsMost && work + lots <= WorkMost && fields.Take(size, out corner);
+                    corner = room ? fields.Last : Vector2I.Zero;
+                    if (room)
+                        foreach (int n in one.Of)
                         {
-                            room = false;
-                            break;
+                            CarveBody body = moved[n];
+                            if (!Put(context, body, u, one.First, size, ref skins, ref things, ref bones))
+                            {
+                                room = false;
+                                break;
+                            }
                         }
-                    }
+
+                    if (room)
+                        break;
+                    skins = skinsWere; fields = fieldsWere; things = thingsWere; bones = bonesWere; _drawnMany = drawnWere;
+                    if (laid > 0 || u > 0.9f * Cell(Slices - 1))
+                        break;
+                }
 
                 if (!room)
                 {
                     WaitLast += one.Of.Count;
-                    skins = skinsWere; fields = fieldsWere; things = thingsWere; bones = bonesWere; _drawnMany = drawnWere;
+                    foreach (int n in one.Of)
+                        Waits(moved[n], laid == 0);
                     Groups.RemoveAt(g--);
                     SpareGroups.Add(one);
                     continue;
@@ -534,6 +551,7 @@ namespace WeatherSurfaces
                     Done(moved[n]);
             }
 
+            NoRoomNow();
             if (Groups.Count == 0)
                 return;
             GroupsLast = Groups.Count;
