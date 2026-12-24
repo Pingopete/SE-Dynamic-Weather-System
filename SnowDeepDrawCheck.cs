@@ -51,6 +51,7 @@ namespace WeatherSurfaces
         internal static bool Snow3D(string stub, string deep, string overlay, string settings, string content, string what, string stands, string skies, string depths, int wide, int high, bool hardware, string folder, Action<string> say)
         {
             var held = new List<IDisposable>();
+            Vector3[] lowWas = (Vector3[])DeepLow.Clone(), highWas = (Vector3[])DeepHigh.Clone();
             string builtIn = Settings.Snapshot(), vanilla = Path.Combine(content, "Shaders");
             CultureInfo plain = CultureInfo.InvariantCulture;
             string F(double v, string form) => v.ToString(form, plain);
@@ -62,7 +63,7 @@ namespace WeatherSurfaces
                 MakeWorld();
                 byte[] block = null, ours = null, now = null, spot = null;
                 var kinds = new[] { ("VSFull", "vs_5_0", ""), ("CSGround", "cs_5_0", ""), ("CSDrift", "cs_5_0", ""), ("CSGiveGround", "cs_5_0", ""), ("VSGround", "vs_5_0", ""), ("VSBlocks", "vs_5_0", ""), ("CSGiveMark", "cs_5_0", ""), ("PSGround", "ps_5_0", ""), ("PSBlocks", "ps_5_0", ""),
-                    ("CSGiveLies", "cs_5_0", ""), ("CSGiveDrift", "cs_5_0", ""), ("PSClear", "ps_5_0", ""), ("PSCorner", "ps_5_0", "") };
+                    ("CSGiveLies", "cs_5_0", ""), ("CSGiveDrift", "cs_5_0", ""), ("PSClear", "ps_5_0", ""), ("PSCorner", "ps_5_0", ""), ("VSModels", "vs_5_0", ""), ("PSModels", "ps_5_0", "") };
                 var built = new byte[kinds.Length][];
                 Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 6 }, new Action[]
                 {
@@ -148,6 +149,11 @@ namespace WeatherSurfaces
                 var view = new View();
                 MatrixD look = MatrixD.Identity;
                 float[] deepIs = new float[32 * 4];
+                bool blocks = Asked("WS_DEEP_BLOCKS", 0f) > 0f;       // (the game's own models in the place of the wall, the ship and the crate)
+                VertexShader vsModels = VS(13);
+                PixelShader psModels = PS(14);
+                ShaderResourceView modelsAt = null;
+                int modelCorners = 0;
                 Vector4 snowLook = new Vector4(0.8f, 0.84f, 0.9f, 0.35f);
                 Vector3 eyeNow = Vector3.Zero;
                 var squares = new Vector4[5];
@@ -249,9 +255,9 @@ namespace WeatherSurfaces
                     Put(7, sky.Beam * (Math.Max(WeatherState.SnowBright / 2.2f, 1f) * 0.9f), strong);
                     deepIs[32] = snowLook.X; deepIs[33] = snowLook.Y; deepIs[34] = snowLook.Z; deepIs[35] = snowLook.W;
                     Put(9, new Vector3(1e6f, 1e7f, 16f), 0f);
-                    Put(10, Enu((Vector3)_base.Right), 0f);
-                    Put(11, Enu((Vector3)_base.Up), 0f);
-                    Put(12, Enu((Vector3)_base.Backward), 0f);
+                    Put(10, blocks ? BlocksRight : Enu((Vector3)_base.Right), 0f);
+                    Put(11, blocks ? Vector3.Backward : Enu((Vector3)_base.Up), 0f);      // (up is the third there)
+                    Put(12, blocks ? Vector3.Cross(BlocksRight, Vector3.Backward) : Enu((Vector3)_base.Backward), 0f);
                     Put(13, East, 0f);
                     Put(14, North, 0f);
                     Put(15, Up, 0f);
@@ -313,8 +319,14 @@ namespace WeatherSurfaces
                         return one;
                     }
 
-                    grids = new[] { Grid(0, 0, false), Grid(1, 6, true), Grid(7, 7, false) };
                     FallShadow.Made = null;
+                    if (blocks)
+                    {
+                        grids = BlockGrids(of, GroundOf);
+                        return;
+                    }
+
+                    grids = new[] { Grid(0, 0, false), Grid(1, 6, true), Grid(7, 7, false) };
                     if (trail)
                     {
                         SnowDeepPrintsCheck.MadeWalker who = Walker(s => new Vector2(0.35f - 0.02f * (float)(s * s), 1f + (float)s));
@@ -385,7 +397,7 @@ namespace WeatherSurfaces
                     snow = new SnowFrame
                     {
                         Number = ++count, Laid = laid, Planet = 1, Middle = _base.Translation - (Vector3D)Up * 60000.0, Origin = _base.Translation, East = East, North = North, Up = Up, Camera = view.Camera, Eye = eye, Seconds = 1f / 90f, Runs = 1f,
-                        View = Matrix.CreateLookAt(Vector3.Zero, view.Ahead, view.Above), Sun = World(sky.Sun), Wide = wide, Tall = high, Fade = fade, Depth = 1f, Prints = 1f, Drifts = 1f, Light = strong, Far = farDial,
+                        View = Matrix.CreateLookAt(Vector3.Zero, view.Ahead, view.Above), Sun = World(sky.Sun), Wide = wide, Tall = high, Fade = fade, Depth = 1f, Prints = 1f, Drifts = Asked("WS_DEEP_DRIFTS", 1f), Light = strong, Far = farDial,
                         Projection = new Matrix(1f / view.TanX, 0f, 0f, 0f, 0f, 1f / view.TanY, 0f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, near, 0f),
                     };
                     SnowDeepDraw.TestDepth = depthFrom;
@@ -483,9 +495,10 @@ namespace WeatherSurfaces
                     foreach (Paper one in made)
                         c.ClearRenderTargetView(one.Into, new SharpDX.Mathematics.Interop.RawColor4(0, 0, 0, 0));
                     c.Draw(6 * 509 * 509, 0);
-                    c.VertexShader.Set(vsBlocks);
-                    c.PixelShader.Set(psBlocks);
-                    c.Draw(36 * 8, 0);
+                    c.VertexShader.Set(blocks ? vsModels : vsBlocks);
+                    c.PixelShader.Set(blocks ? psModels : psBlocks);
+                    c.VertexShader.SetShaderResource(3, modelsAt);
+                    c.Draw(blocks ? modelCorners : 36 * 8, 0);
 
                     float[] numbers = MakeFrameConstants(fallen, view);
                     numbers[2] = wide;
@@ -591,6 +604,15 @@ namespace WeatherSurfaces
                     groundIs = ReadFloats(from, 512, 512, Format.R32_Float);
                 GroundLow = groundIs.Min() - 1f;
                 GroundTop = groundIs.Max() + 1f;
+                if (blocks)
+                {
+                    Vector4[] corners = BlockModels(GroundOf);
+                    modelCorners = corners.Length / 2;
+                    var rows = Keep(held, new Buffer(device, new BufferDescription(corners.Length * 16, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16)));
+                    c.UpdateSubresource(corners, rows);
+                    modelsAt = Keep(held, new ShaderResourceView(device, rows));
+                }
+
                 bool right = true;
                 {
                     Stand first = DeepStands[0];
@@ -622,7 +644,7 @@ namespace WeatherSurfaces
                 foreach (Snowy sky in skies.Split(',').Select(name => DrawSkies.Concat(DeepSkies).Concat(Skies).First(one => one.Name == name)))
                 {
                     skyCells = Still(SnowSkyCells(sky), 8, 8, Format.R32G32B32A32_Float, 16);
-                    foreach (Stand stand in stands.Split(',').Select(name => DeepStands.First(one => one.Name == name)))
+                    foreach (Stand stand in stands.Split(',').Select(name => DeepStands.Concat(BlockStands).First(one => one.Name == name)))
                     {
                         Vector3 eye = new Vector3(stand.Eye.X, stand.Eye.Y, GroundOf(stand.Eye.X, stand.Eye.Y) + stand.Eye.Z), to = new Vector3(stand.At.X, stand.At.Y, GroundOf(stand.At.X, stand.At.Y) + stand.At.Z) - eye;
                         float bright = 0f;
@@ -715,7 +737,7 @@ namespace WeatherSurfaces
                                 snow = new SnowFrame
                                 {
                                     Number = ++count, Laid = ++laid, Planet = 1, Middle = had.Middle, Origin = had.Out(moved), East = had.East, North = had.North, Up = had.Up, Shift = begins, Camera = had.Camera, Eye = at - moved, Seconds = 1f / 90f, Runs = 1f, View = had.View, Projection = had.Projection,
-                                    Sun = had.Sun, Wide = wide, Tall = high, Fade = 1f, Depth = 1f, Prints = 1f, Drifts = 1f, Light = strong, Far = farDial,
+                                    Sun = had.Sun, Wide = wide, Tall = high, Fade = 1f, Depth = 1f, Prints = 1f, Drifts = Asked("WS_DEEP_DRIFTS", 1f), Light = strong, Far = farDial,
                                 };
                                 if (!real)
                                     SnowDeepStubs.Fill(device, c, snow, "p");
@@ -827,6 +849,8 @@ namespace WeatherSurfaces
             finally
             {
                 Settings.Restore(builtIn);
+                lowWas.CopyTo(DeepLow, 0);
+                highWas.CopyTo(DeepHigh, 0);
                 WeatherSurfaces.SnowDeep.TestNumbers = null;
                 SnowDeepDraw.TestReady = false;
                 SnowDeepDraw.TestDepth = SnowDeepDraw.TestCrust = null;

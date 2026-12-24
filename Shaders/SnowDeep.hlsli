@@ -137,7 +137,14 @@ float2 SnowLies(float2 p)
             lies = lerp(lies, SnowLiesAt.SampleLevel(SnowRound, float3(p / (SNOW_LIES_CELLS * SNOW_LIES_CELL(k + 1)), k + 1), 0), next);
         break;
     }
+    lies.y = max(lies.y, 0.0);
     return lies;
+}
+
+// How far a place is closed off by what stands on or over it, a hand's breadth or more in from its edge: there lies nothing, and no drift reaches in. (The depth's map says it by a freshness of -1.)
+float SnowShut(float2 p)
+{
+    return s_have.y < 0.5 || SnowOut(p, SNOW_LIES_CELLS, SNOW_LIES_CELL(0)) >= 0.97 ? 0.0 : saturate(-1.6 * SnowLiesAt.SampleLevel(SnowRound, float3(p / (SNOW_LIES_CELLS * SNOW_LIES_CELL(0)), 0), 0).y);
 }
 
 // What wind and what stands about lay on top of it (x, metres) and take from it (y, times). Past its reach: nothing.
@@ -152,7 +159,7 @@ float2 SnowDrift(float2 p)
     float2 lo = (i - 1.0 + w1 / a) / SNOW_DRIFT_CELLS, hi = (i + 1.0 + w3 / b) / SNOW_DRIFT_CELLS;
     float2 laid = (SnowDriftAt.SampleLevel(SnowRound, lo, 0) * a.x + SnowDriftAt.SampleLevel(SnowRound, float2(hi.x, lo.y), 0) * b.x) * a.y
         + (SnowDriftAt.SampleLevel(SnowRound, float2(lo.x, hi.y), 0) * a.x + SnowDriftAt.SampleLevel(SnowRound, hi, 0) * b.x) * b.y;
-    return lerp(float2(0.0, 1.0), laid, saturate((1.0 - out_) / 0.1));
+    return lerp(float2(0.0, 1.0), laid, saturate((1.0 - out_) / 0.1) * (1.0 - SnowShut(p)));
 }
 
 // The finished height of the snow, in the slice asked for (a whole number: with a fraction it looks in the wrong place).

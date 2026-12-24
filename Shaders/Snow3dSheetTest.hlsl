@@ -53,3 +53,24 @@ float4 PSCorner(float4 at : SV_Position) : SV_Target
     float3 p = PlaceAt(at.xy, depth);
     return float4(1.0, 1.0, max(1.0 - 0.95 * Shut(p, float3(0, 0, 1)), 0.12), 1.0);
 }
+// The game's own models as they stand in the snow (WS_DEEP_BLOCKS): two rows a corner, its place (w = 1 for what is cut out by a mask) and which way it looks.
+StructuredBuffer<float4> ModelAt : register(t3);
+struct Modelled { Drawn i; float cut : CUT; };
+Modelled VSModels(uint id : SV_VertexID)
+{
+    float4 p = ModelAt[id * 2];
+    Modelled o;
+    o.i.p = p.xyz;
+    o.i.n = ModelAt[id * 2 + 1].xyz;
+    o.i.at = Screen(p.xyz);
+    o.cut = p.w;
+    return o;
+}
+Surfaces PSModels(Modelled v)
+{
+    float3 q = abs(frac(InBase(v.i.p) / 0.07) - 0.5);
+    if (v.cut > 0.5 && min(q.x, q.z) > 0.12) discard;
+    Drawn i = v.i;
+    i.n = normalize(dot(i.n, i.p - d_eye.xyz) > 0.0 ? -i.n : i.n);
+    return PSBlocks(i);
+}
