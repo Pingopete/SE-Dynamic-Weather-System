@@ -138,7 +138,9 @@ namespace WeatherSurfaces
                     }
 
                     float gap = (cells[n].Way - was).Length() * rule.Radius;
-                    cells[n].Way = Travel(was, cells[n].Way, (AirRules.CellsHome + gap / 900f) * seconds / rule.Radius);
+                    // (A storm is brought back the faster the farther it is off, since its cold air and its wet ground lie where the rule has it. The smaller clouds leave nothing behind them, and never need to go back faster than twice CellsHome.)
+                    float faster = kind == Large ? gap / 500f : Math.Min(gap / 900f, AirRules.CellsHome);
+                    cells[n].Way = Travel(was, cells[n].Way, (AirRules.CellsHome + faster) * seconds / rule.Radius);
                 }
             });
         }
