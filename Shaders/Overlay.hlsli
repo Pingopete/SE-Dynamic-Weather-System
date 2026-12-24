@@ -1035,6 +1035,14 @@ float WS_Layer(float3 camRel, float3 n, float2 lies, float2 loose, float wet, fl
     return opacity;
 }
 
+// The face of snow on whatever is not the ground (snowFace, above): the same snow, as bright as that on the ground is set to be. It was the table's bare colour, 0.8 of white: so it took
+// none of what is set beyond white (WS_SnowBoost, SurfaceSky.hlsli, which asks for all but white), and with that at 8 the snow on a roof was a quarter as bright as the snow beside it.
+// (No patches packed harder here: they lie still on the ground, and would slide over a ship under way. Their mean.)
+float3 WS_SnowLaid()
+{
+    return ws_wet2.w > 0.5 ? float3(min(ws_wet2.w, 2.2), 0.99, 0.26) : float3(0.0, 0.0, 0.0);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Rain. Nothing piles up; a surface gets wet, and water beads and runs on it.
 //
@@ -2108,10 +2116,18 @@ void WS_Apply(PixelInterface pixel, inout MaterialOutputInterface output, float3
             // Creases and recesses fill first.
             float crevice = 1.0 - saturate(output.ao);
 
-            // (Snow on the ground is as bright as the ground's own snow is set to be, and has its face: the two are the same stuff.)
+            // (Snow on the ground is as bright as the ground's own snow is set to be, and has its face: the two are the same stuff. So is what lies on a block or on
+            // somebody: WS_SnowLaid.)
             float3 snowFace = float3(0, 0, 0);
             if (mapped && ws_wet2.w > 0.5)
                 snowFace = float3(min(ws_wet2.w, 2.2), WS_SnowFace(camRel));
+            else if (!terrain)
+                snowFace = WS_SnowLaid();
+#ifdef WS_MARK_FOLIAGE
+            // (Trees and shrubs keep the table's: far ones are pictures of trees that nothing is laid on, and near ones would stand out against them.)
+            if (wsLocalPlant)
+                snowFace = float3(0, 0, 0);
+#endif
 
             float3 layerColor;
             float layerGloss;
@@ -2633,7 +2649,7 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
 
         [branch]
         if (max(lies.x + lies.y, loose.x + loose.y) > 0.002 || WS_DebugView())
-            opacity = WS_Layer(camRel, coverSide, lies, loose, saturate((farCover ? laidFar.x : laidNear.x) * 1.25), farCover ? shelterFar : shelterNear, 0.0, float3(0, 0, 0), layerColor, layerGloss);
+            opacity = WS_Layer(camRel, coverSide, lies, loose, saturate((farCover ? laidFar.x : laidNear.x) * 1.25), farCover ? shelterFar : shelterNear, 0.0, WS_SnowLaid(), layerColor, layerGloss);
 
         [branch]
         if (opacity > 0.001)
@@ -2648,6 +2664,13 @@ void WS_ApplyGlass(PixelInterface pixel, inout float4 color, out float weight)
             float4 albedo = float4(layerColor, 1);
             float3 lit = AmbientDiffuseT(albedo, coverSide, ambientFar).rgb * frame_.Light.ambientDiffuseFactor;
             lit += MainDirectionalLightT(albedo, float4(0, 0, 0, 0), layerGloss, coverSide, view).rgb * shadow;
+
+            // (And what is set beyond white, which the lighting gives to all other snow by its colour: WS_SnowBoost. Glass is lit here.)
+            if (ws_wet2.w > 2.2)
+            {
+                float most = max(layerColor.r, max(layerColor.g, layerColor.b)), least = min(layerColor.r, min(layerColor.g, layerColor.b));
+                lit *= lerp(1.0, ws_wet2.w / 2.2, smoothstep(0.86, 0.97, dot(layerColor, float3(0.3, 0.5, 0.2))) * saturate(1.0 - (most - least) / max(most, 0.01) * 6.0));
+            }
 
             // Seen from behind, through the layer and the glass: the same light, a good deal dimmer.
             if (dot(coverSide, view) < 0.0)
