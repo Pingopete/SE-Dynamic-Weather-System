@@ -41,6 +41,7 @@ namespace WeatherSurfaces
             private readonly SamplerState _smooth;
             private ShaderResourceView _cells;
             private Buffer _frame;
+            private DeviceContext _list;
             public readonly int Wide, High;
             public bool Night, Was;
             public bool HasWas => _lightWas != null;
@@ -233,7 +234,15 @@ namespace WeatherSurfaces
                 Small();
             }
 
-            public void Small() => RingMirror.Take(_on, _c, _shownSeen, _laidSeen[3], Wide, High);
+            // (Written down on a context of its own first, as the game's drawing is (Sky.cs), and then carried out: what the card refuses there it refuses here.)
+            public void Small()
+            {
+                if (_list == null)
+                    _list = Own(new DeviceContext(_on));
+                RingMirror.Take(_on, _list, _shownSeen, _laidSeen[3], Wide, High);
+                using (CommandList commands = _list.FinishCommandList(false))
+                    _c.ExecuteCommandList(commands, true);
+            }
             public void Seek() => RingMirror.Look(_c, _laidSeen[3], Wide, High);
 
             public void Copy() => _c.CopyResource(_final, _shown);
@@ -628,7 +637,7 @@ namespace WeatherSurfaces
                             first = n + 1;
                     }
 
-                    bool right = RingMirror.Shows == made && RingMirror.Holds == holds;
+                    bool right = RingMirror.Shows == made && RingMirror.Holds == holds && RingMirror.Refused == 0;
                     _failed |= !right;
                     _say("   " + what.PadRight(46) + (RingMirror.Made - before) + " of " + frames + " frames" + (first > 0 ? ", first in frame " + first : "") + "; at the end " + (RingMirror.Shows ? "it is read" : "it is not read") + (RingMirror.Holds ? ", its memory held" : ", no memory held") + (right ? "" : "   WRONG"));
                 }
@@ -642,6 +651,12 @@ namespace WeatherSurfaces
                 Go("rain, the puddle again", 0.6f, 0f, 60, true, true);
                 Go("dry again", 0f, 0f, 2000, false, false);
                 Go("rain once more", 0.6f, 0f, 60, true, true);
+                // (Refused twice, it is tried again each time after its rest, and then made.)
+                RingMirror.Release();
+                RingMirror.TestRests = 0.02;
+                RingMirror.TestFails = 2;
+                Go("refused twice", 0.6f, 0f, 90, true, true);
+                RingMirror.TestRests = -1.0;
                 RingMirror.Release();
                 bool gone = !RingMirror.Shows && !RingMirror.Holds && !RingMirror.Whole;
                 _failed |= !gone;

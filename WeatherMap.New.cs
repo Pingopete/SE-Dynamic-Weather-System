@@ -319,6 +319,12 @@ namespace WeatherSurfaces
         // The sun's clock laid beside the weather's, if they have come apart by more than a seven hundred and twentieth of a day
         // (half a degree of the sun's way) or one goes at another pace now; and never otherwise, since the pairing is part of the
         // state. True if the sun goes another way than it did.
+        //
+        // That is so at time speed 1 and under it. Over it the weather's sun goes round by the weather's own clock, once in as much of its time as the world's
+        // day has seconds, on from where it stood. By the world's clock it would all but stand still there: at time speed 2,000, with a day of eight hours, for
+        // two years of weather a turn. The one side of the planet was heated all that time and the other never, and rain and high cloud stayed
+        // where they were. (All in the model that goes by the length of the day has always been measured in the weather's own time.)
+        // The sun in the game's sky is the world's, always. When the speed is 1 again, the weather's goes back to that one: see GoesBack.
         private bool Beside(double weatherNow, bool anew)
         {
             SunClock now = _time.Beside(this, weatherNow);
@@ -327,7 +333,23 @@ namespace WeatherSurfaces
             bool other = _sky.Go(now.Path);
             // (A step made while the weather is held is one of the run-in, and has the sun go over as it will when the weather is let go.)
             double rate = now.Rate > 0.0 ? now.Rate : MathHelper.Clamp(WeatherState.SkySpeed, 0f, 5000f);
-            if (anew || other || _sky.Rate != rate || Math.Abs(_sky.WorldAt(weatherNow) - now.World) > (_sky.Day > 0.0 ? _sky.Day : 7200.0) / 720.0)
+            if (rate > 1.0 && !TestWorldsSun)
+            {
+                if (anew || other)
+                {
+                    _sky.Weather = now.Weather;
+                    _sky.World = now.World;
+                    _sky.Rate = AirSun.Marked(1.0);
+                }
+                else
+                {
+                    _sky.Goes(1.0, _clock);
+                }
+            }
+            else if (!anew && !other && GoesBack(now, rate))
+            {
+            }
+            else if (anew || other || _sky.Rate != rate || Math.Abs(_sky.WorldAt(weatherNow) - now.World) > (_sky.Day > 0.0 ? _sky.Day : 7200.0) / 720.0)
             {
                 _sky.Weather = now.Weather;
                 _sky.World = now.World;
@@ -344,6 +366,33 @@ namespace WeatherSurfaces
 
             return other;
         }
+
+        // How it goes back to the world's sun: it runs so many times faster than that until it has come up to it, or nearly waits for it (it never goes backward), whichever takes less of the
+        // weather's time. That is a twelfth of a day at the most. The ground and the air take a twentieth to a seventh of a day to follow the sun, so nothing in the weather jumps.
+        private const double SunRuns = 11.0, SunWaits = 0.1;
+
+        // Before a step at time speed 1 or under it: true while the weather's sun is on its way back to the world's, after a time speed over 1.
+        private bool GoesBack(SunClock now, double rate)
+        {
+            double day = _sky.Day;
+            if (!_sky.Own || !(day > 0.0) || TestWorldsSun)
+                return false;
+
+            // (Both suns as they stand at the model's own clock, which is ahead of what is shown: a step goes on from there.)
+            double lead = Math.IEEERemainder(now.World + (rate > 0.0 ? (_clock - now.Weather) / rate : 0.0) - _sky.WorldAt(_clock), day);
+            if (Math.Abs(lead) <= day / 720.0)
+                return false;       // (it is there: the clocks are laid beside each other as ever)
+            if (!(rate > 0.0))
+                return true;
+
+            double worlds = 1.0 / rate, ahead = lead >= 0.0 ? lead : lead + day, behind = day - ahead;
+            double pace = ahead / SunRuns <= behind / (worlds - SunWaits) ? worlds + Math.Min(SunRuns, ahead / _air.Dt) : worlds - Math.Min(worlds - SunWaits, behind / _air.Dt);
+            _sky.Goes(1.0 / pace, _clock);
+            return true;
+        }
+
+        /// <summary>For the check: the weather's sun is the world's at every time speed, as it was up to 23 December 2026.</summary>
+        internal static bool TestWorldsSun;
 
         // After a kept state has been put back: what follows from it is worked out again. (None of it is in the state, and none of
         // it changes the state.)

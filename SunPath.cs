@@ -294,6 +294,8 @@ namespace WeatherSurfaces
     /// <summary>
     /// The weather's clock laid beside the world's, so that the sun can be asked for by the time of the weather.
     ///
+    /// (At time speed 1 and under it. Over it the weather has a sun of its own: WeatherMap.Beside.)
+    ///
     /// The sun runs on the world's clock. The weather runs on its own, which goes faster by the time speed setting and
     /// stands still while the weather is held, and its steps are taken a little after the time they stand for (or, as a
     /// planet's weather is begun, a day of them at once). So a step that asked where the sun is now would get the same

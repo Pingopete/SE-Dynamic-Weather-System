@@ -21,13 +21,20 @@ namespace WeatherSurfaces
                 public double At, Clock, Rate, Ahead, Owed;     // seconds: the player's, and what is shown at that moment; how far the newest step given out is ahead of it; and how much work the model is behind with
             }
 
+            public struct Skied
+            {
+                public double At, Clock, Sun, Lead;     // the player's seconds; the weather's clock; where its sun is by then, in seconds of the world's day; and how far the world's is ahead of that
+                public bool Own;
+            }
+
             public double StepTakes = 0.030, HandTakes = 0.015;     // seconds of the player's, for a step of the model and for handing over
             public double World = 1000.0;       // the world's clock. It stands while the game is paused
             public bool Paused;
             public ulong Seed;
             public WeatherMap Weather;
             public readonly List<Seen> All = new List<Seen>();
-            public readonly List<KeyValuePair<double, double>> Suns = new List<KeyValuePair<double, double>>();     // at each step: when, and how far the sun it was made under is from where the world's will be when what is shown comes to it
+            public readonly List<KeyValuePair<double, double>> Suns = new List<KeyValuePair<double, double>>();     // at each step under the world's sun: when, and how far the sun it was made under is from where the world's will be when what is shown comes to it
+            public readonly List<Skied> Skies = new List<Skied>();      // and at each step of all: the weather's own sun (over time speed 1, and on its way back from there: tools\sun-check.ps1)
             public int Steps, Leaves;       // the steps so far, and after which of them the planet is left (0: never)
             public readonly List<long> Done = new List<long>();     // when each of them was done, by the real clock of the PC this runs on
 
@@ -59,7 +66,13 @@ namespace WeatherSurfaces
                 if (++Steps == Leaves)
                     _generation++;
                 if (Conditions.Stands(0L, Seed, _ticks, out double shown, out _))
-                    Suns.Add(new KeyValuePair<double, double>(Seconds, Weather._sky.WorldAt(shown) - World));
+                {
+                    AirSun sky = Weather._sky;
+                    double rate = WeatherState.SkySpeed, sun = sky.WorldAt(Weather._clock);
+                    if (!sky.Own)
+                        Suns.Add(new KeyValuePair<double, double>(Seconds, sky.WorldAt(shown) - World));
+                    Skies.Add(new Skied { At = Seconds, Clock = Weather._clock, Sun = sun, Own = sky.Own, Lead = Math.IEEERemainder(World + (rate > 0.0 ? (Weather._clock - shown) / rate : 0.0) - sun, Math.Max(sky.Day, 1.0)) });
+                }
                 Go(StepTakes);
             }
 
@@ -179,7 +192,7 @@ namespace WeatherSurfaces
                 text = "the clock that is shown goes, second by second, at "
                     + Told(rates, form) + ". At its slowest " + least.ToString(form, c) + ", greatest jump " + jump.ToString("0.0000", c) + " s; the weather is known " + seen.Min(one => one.Ahead).ToString("0", c) + " to "
                     + seen.Max(one => one.Ahead).ToString("0", c) + " s ahead of it" + (blind > 0 ? " (TOO LITTLE for the cells at " + blind + " looks)" : string.Empty) + "; at the most " + (1000.0 * owed).ToString("0", c)
-                    + " ms of work waiting; the sun of its " + suns.Length + " steps " + sun.ToString("0.0", c) + " s at the most from the world's";
+                    + " ms of work waiting; the sun of its " + suns.Length + " steps under the world's " + sun.ToString("0.0", c) + " s at the most from it";
                 return even && least > 0.0 && jump < 1e-3 * Math.Max(wanted, 1.0) && blind == 0 && (owed < 1.0 || !keeps) && sun < 11.0;
             }
 

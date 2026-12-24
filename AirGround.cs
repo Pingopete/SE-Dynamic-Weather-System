@@ -205,13 +205,37 @@ namespace WeatherSurfaces
     /// them), and from then on the sun of any step follows from the step's own time and nothing else. That pairing is a part of
     /// the saved state: the weather put back and run on then has the very same sun at each step, to the last bit. It is laid
     /// afresh only when the two have come apart by more than can be seen: see WeatherMap.Beside.
+    ///
+    /// Over time speed 1 the weather has a sun of its own, that goes round in one of the world's days by the weather's clock (Rate 1), and World is then
+    /// what the world's clock would stand at if it had gone along: see WeatherMap.Beside too. A Rate of its own is told from the owner's time speed by
+    /// its last bits (Marked), which that one, a single-precision number, never has. So a saved weather needs no more in its file to go on as it would have.
     /// </summary>
     internal sealed class AirSun
     {
         public Vector3 Axis = Vector3.Up, Start = Vector3.Backward;
         public double Day = 7200;           // one turn of the sun in seconds of the WORLD's clock; 0: it stands still
         public double Weather, World;       // seconds
-        public double Rate = 1;             // seconds of the weather's clock to one of the world's; 0: the weather is held, and its sun with it
+        public double Rate = 1;             // seconds of the weather's clock to one of the world's; 0: the weather is held, and its sun with it.
+
+        /// <summary>The sun is the weather's own just now, and not where the world's is.</summary>
+        public bool Own => Rate != (float)Rate;
+
+        /// <summary>From a time of the weather's clock on, the sun goes on from where it stands then, as the weather's own: by one second of the world's day in so many of the weather's.</summary>
+        public void Goes(double rate, double clock)
+        {
+            rate = Marked(rate);
+            if (Rate == rate)
+                return;
+            World = WorldAt(clock);
+            Weather = clock;
+            Rate = rate;
+        }
+
+        /// <summary>A rate as the weather's own sun has it: a part in a million million more, where it could be taken for a time speed.</summary>
+        public static double Marked(double rate)
+        {
+            return rate != (float)rate ? rate : rate * (1.0 + 1e-12);
+        }
 
         /// <summary>What the world's clock stands at when the weather's stands at this.</summary>
         public double WorldAt(double clock)
