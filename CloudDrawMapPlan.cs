@@ -1895,7 +1895,7 @@ namespace WeatherSurfaces
             Must(Sky.WeatherPixelStep(1920, 1080) == 2 && Sky.WeatherPixelStep(2560, 1440) == 2 &&
                 Sky.WeatherPixelStep(3840, 2160) == 3 && Sky.WeatherPixelStep(3841, 2161) == 3 &&
                 Sky.WeatherPixelStep(2160, 3840) == 3, "at UHD use a steady grid for shadow and rain");
-            FineCheck(Must);
+            MapWork.Check(Must);
             Must(!LightLattice.MayWait(false, false, 0, true) &&
                 !LightLattice.MayWait(false, false, 1, false) &&
                 !LightLattice.MayWait(false, true, 1, true) &&
@@ -1927,123 +1927,6 @@ namespace WeatherSurfaces
 
             said.Add(faults == 0 ? "MAP PLAN CHECK PASSED" : "MAP PLAN CHECK FAILED (" + faults + ")");
             return said.ToArray();
-        }
-
-        // ---------------------------------------------------------------- the checks of the innermost cloud map's turns (CloudMaps.CanReuseFine, CanSplitFine; 21 December 2026)
-
-        // As they were until 21 December 2026, to say what has changed.
-        private static bool OldReuseFine(int turn, bool same, double age, double rate, float moveSquared, float half, double preparation)
-        {
-            bool middle = turn == 4;
-            float limit = (middle ? 0.5f : 1f) * half / 512;
-            return (middle || (turn & 3) == 2) && same && age >= 0.0 && age <= 0.1 && (!middle || age - preparation <= 0.065) && rate >= 0.0 && rate <= 1.001 && moveSquared <= limit * limit;
-        }
-
-        private static bool OldSplitFine(int target, bool same, double dt, double rate, float travelSquared, float climb, float half)
-        {
-            float reach = half / 32f;
-            return (target == 0 || target == 4 || target == 6) && same && dt >= 0 && dt <= 0.025 && rate >= 0 && rate <= 1.001 && travelSquared <= reach * reach && Math.Abs(climb) <= half / 512;
-        }
-
-        // (Checks.) The turns of CloudMaps.Run for the innermost square alone, sixty seconds at `fps` frames a second (a fifth uneven either way, by a fixed rule), the weather's
-        // clock at `rate`, the camera going `speed` m/s level. `draws`: how often it is drawn in eight frames; `whole`: how many of those in one piece; `oldest`: the oldest it
-        // was shown, weather's seconds; `thrown`: first halves drawn and thrown away.
-        private static void FineTurns(bool old, double fps, double rate, double speed, out double draws, out double whole, out double oldest, out int thrown)
-        {
-            const float half = 3200f;
-            int turn = 0, cooldown = 0, preparedTurn = -1, count = 0, wholes = 0, frames = 0;
-            bool pending = false;
-            double clock = 0, drawn = 0, published = 0, prepared = 0, place = 0, middle = 0, drawnPlace = 0, preparedPlace = 0;
-            uint chance = 20261221;
-            oldest = 0; thrown = 0;
-            for (double time = 0; time < 60;)
-            {
-                chance = chance * 1664525u + 1013904223u;
-                double passed = (1.0 + 0.2 * ((chance >> 8 & 0xFFFF) / 32768.0 - 1.0)) / fps, dt = passed * rate;
-                time += passed; clock += dt; place += speed * passed; frames++;
-                turn = (turn + 1) % 8;
-                int next = (turn + 1) % 8;
-                bool due = (turn & 1) == 0, prepare = false, finish;
-                if (cooldown > 0) cooldown--;
-                double age = clock - drawn;
-                float moved = (float)((place - drawnPlace) * (place - drawnPlace));
-                // (Place moves the square when the camera is a thirty-second of its half width from its middle.)
-                bool held = Math.Abs(place - middle) <= half / 32;
-                if (old)
-                {
-                    if (OldReuseFine(turn, true, age, rate, moved, half, published - drawn)) due = false;
-                    if ((next & 1) == 0 && !OldReuseFine(next, true, age + dt, rate, moved, half, published - drawn))
-                        prepare = cooldown == 0 && !OldReuseFine(next, true, age, rate, moved, half, published - drawn) && OldSplitFine(next, true, dt, rate, (float)(speed * passed * speed * passed), 0, half);
-                    finish = due && pending && preparedTurn == turn && OldSplitFine(turn, true, dt, rate, (float)((place - preparedPlace) * (place - preparedPlace)), 0, half) && Math.Abs(place - middle) <= half / 32;
-                }
-                else
-                {
-                    bool waiting = pending && preparedTurn == turn;
-                    if (!waiting && CloudMaps.CanReuseFine(turn, held, age, dt, 0, half)) due = false;
-                    if ((next & 1) == 0 && !CloudMaps.CanReuseFine(next, held, age + dt, dt, 0, half))
-                        prepare = cooldown == 0 && CloudMaps.CanSplitFine(next, true, dt, (float)(speed * passed * speed * passed), 0, half);
-                    finish = due && pending && preparedTurn == turn && CloudMaps.CanSplitFine(turn, true, dt, (float)((place - preparedPlace) * (place - preparedPlace)), 0, half) && held;
-                }
-                if (pending && !finish) { cooldown = 8; thrown++; }
-                pending = false;
-                if (due)
-                {
-                    oldest = Math.Max(oldest, age);
-                    if (finish) drawn = prepared;
-                    else { drawn = clock; wholes++; if (!held) middle = place; }
-                    drawnPlace = finish ? preparedPlace : place;
-                    published = clock;
-                    count++;
-                }
-                else if (prepare) { pending = true; preparedTurn = next; prepared = clock; preparedPlace = place; }
-            }
-            draws = count * 8.0 / frames;
-            whole = wholes * 8.0 / frames;
-        }
-
-        private static void FineCheck(Action<bool, string> Must)
-        {
-            var ci = CultureInfo.InvariantCulture;
-            // The rule itself.
-            bool odd = true;
-            for (int turn = 1; turn < 8; turn += 2) odd &= !CloudMaps.CanReuseFine(turn, true, 0.01, 0.01, 0f, 3200f);
-            Must(odd && CloudMaps.CanReuseFine(0, true, 0.12, 0.02, 0f, 3200f) && !CloudMaps.CanReuseFine(0, true, 0.13, 0.02, 0f, 3200f)
-                && CloudMaps.CanReuseFine(4, true, 0.17, 0.02, 0f, 3200f) && CloudMaps.CanReuseFine(6, true, 0.17, 0.02, 0f, 3200f) && CloudMaps.CanReuseFine(2, true, 0.17, 0.02, 0f, 3200f)
-                && !CloudMaps.CanReuseFine(4, true, 0.18, 0.02, 0f, 3200f) && !CloudMaps.CanReuseFine(2, true, 0.18, 0.02, 0f, 3200f),
-                "the innermost square keeps on its turn while it is no more than 0.175 s of the weather old, and on turn 0 only if it will still be so on turn 2");
-            Must(!CloudMaps.CanReuseFine(6, false, 0.05, 0.02, 0f, 3200f) && !CloudMaps.CanReuseFine(6, true, -0.01, 0.02, 0f, 3200f) && !CloudMaps.CanReuseFine(6, true, 0.05, -0.02, 0f, 3200f)
-                && !CloudMaps.CanReuseFine(6, true, double.NaN, 0.02, 0f, 3200f) && !CloudMaps.CanReuseFine(0, true, 0.05, 0.1, 0f, 3200f)
-                && CloudMaps.CanReuseFine(6, true, 0.05, 0.02, 100f, 3200f) && !CloudMaps.CanReuseFine(6, true, 0.05, 0.02, -101f, 3200f) && !CloudMaps.CanReuseFine(6, true, 0.05, 0.02, 51f, 1600f),
-                "changed inputs, a moved square, a clock gone back, a fast clock and a climb of over a thirty-second of its half width draw it again");
-            Must(CloudMaps.CanSplitFine(0, true, 0.0125, 0f, 0f, 3200f) && CloudMaps.CanSplitFine(4, true, 0.1, 10000f, 100f, 3200f) && CloudMaps.CanSplitFine(6, true, 0.04, 625f, -2f, 3200f)
-                && !CloudMaps.CanSplitFine(0, false, 0.0125, 0f, 0f, 3200f) && !CloudMaps.CanSplitFine(0, true, -0.01, 0f, 0f, 3200f) && !CloudMaps.CanSplitFine(0, true, 0.101, 0f, 0f, 3200f)
-                && !CloudMaps.CanSplitFine(0, true, 0.0125, 10001f, 0f, 3200f) && !CloudMaps.CanSplitFine(0, true, 0.0125, 0f, -101f, 3200f)
-                && !CloudMaps.CanSplitFine(2, true, 0.0125, 0f, 0f, 3200f) && !CloudMaps.CanSplitFine(1, true, 0.0125, 0f, 0f, 3200f),
-                "half of it is drawn ahead only on light outer turns with matching inputs, bounded motion and a forward step of a tenth of a second at the most");
-
-            // The turns at the frame rates of play, the weather at 1x.
-            bool fewer = true, young = true, halves = true, kept = true;
-            foreach (double fps in new[] { 120.0, 80, 60, 52, 40, 32, 25 })
-            {
-                FineTurns(true, fps, 1, 0, out double was, out double wholeWas, out double oldestWas, out int thrownWas);
-                FineTurns(false, fps, 1, 0, out double now, out double whole, out double oldest, out int thrown);
-                fewer &= now <= was + 0.01 && (fps > 61 || fps < 39 || now <= was - 0.4);
-                young &= oldest <= CloudMaps.FineAge + 2.5 / fps;
-                halves &= whole <= 0.1 * now + 0.02 && thrown == 0;
-                Must(true, string.Format(ci, "{0:0} frames a second: drawn {1:0.00} times in eight frames (it was {2:0.00}), of those in one piece {3:0.00} ({4:0.00}), shown at most {5:0.000} s old ({6:0.000}), first halves thrown away in a minute {7} ({8})",
-                    fps, now, was, whole, wholeWas, oldest, oldestWas, thrown, thrownWas));
-            }
-            Must(fewer, "from 40 to 60 frames a second the innermost square is drawn at least 0.4 times less in eight frames, and at no rate more often than before");
-            Must(young && halves, "it is never shown over 0.175 s and two frames old, nearly always in two halves, and no half is thrown away");
-            // In flight, and with the clock fast or stopped.
-            FineTurns(true, 52, 1, 200, out double flownWas, out _, out _, out _);
-            FineTurns(false, 52, 1, 200, out double flown, out _, out double flownOldest, out _);
-            FineTurns(false, 52, 5, 0, out double fast, out _, out double fastOldest, out _);
-            FineTurns(false, 52, 0, 0, out double stopped, out _, out _, out _);
-            kept &= flown <= 1.5 && flownWas >= 3.5 && flownOldest <= CloudMaps.FineAge + 2.5 / 52 && fast >= 3.4 && fastOldest <= CloudMaps.FineAge + 2.5 * 5 / 52 && stopped <= 0.01;
-            Must(kept, string.Format(ci, "at 200 m/s, 52 frames a second: drawn {0:0.00} times in eight frames (it was {1:0.00}), at most {2:0.000} s old; the clock at 5x: {3:0.00} times, at most {4:0.000} s of the weather old; stopped: {5:0.00}",
-                flown, flownWas, flownOldest, fast, fastOldest, stopped));
-
         }
 
         // ---------------------------------------------------------------- the checks of the leaves in fast flight (21 December 2026; the flights of 641ef70, copy night-far)

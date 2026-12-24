@@ -51,6 +51,11 @@ namespace WeatherSurfaces
                                 Scene(3, Middle, CellRule.StockDepth);
                                 Say(Sky.CheckPacing(Middle));
                                 break;
+                            case "maps": TheMaps(); break;
+                            case "rims":
+                                Scene(3, Middle, CellRule.StockDepth);
+                                Say(Sky.CheckRims(Middle));
+                                break;
                             case "map": TheMap(); break;
                             case "ground": TheGround(); break;
                             case "flashes": Flashes(); break;
@@ -76,6 +81,46 @@ namespace WeatherSurfaces
             thread.Start();
             thread.Join();
             return string.Join("\n", _said);
+        }
+
+        // ---- the drawing of the cloud maps, shared out over the frames ----
+
+        // What there is to draw under each kind of sky, and a minute of it: as it was done before 23 December 2026 and as it is done now. Nothing is drawn.
+        private static void TheMaps()
+        {
+            const float half = 3200f, outward = 1249.17f, stands = 121f;       // the owner's edges of that evening
+            Say("Rims of " + N(outward) + " m (any edge) and " + N(stands) + " m (heaps and towers). Millions of spots drawn over in the five squares, whole, with a rim of 131.6, 333.6 and 1249 m:");
+            CloudInterval most = null;
+            int which = 0;
+            foreach (int scene in new[] { 2, 3, 4, 8, 14 })
+            {
+                Scene(scene, Middle, CellRule.StockDepth);
+                Conditions.HoldClock(Sky.TestSceneClock, 1.0);
+                CloudInterval now;
+                using (ConditionsView view = Conditions.Take())
+                    now = CloudCells.Step(view, Middle, 0f, half, 5, true);
+                string line = "";
+                foreach (float edge in new[] { 131.63f, 333.58f, 1249.17f })
+                {
+                    line += "   ";
+                    for (int level = 0; level < 5; level++)
+                        line += " " + N(MapWork.Spots(now.Loads, level, half, CloudMaps.WideRim(half, level, edge)), "0.0");
+                }
+
+                Say("  " + ConditionScenes.Names[scene].PadRight(26) + " " + now.DomeCount.ToString().PadLeft(6) + " domes, planet " + N(Planets.Now.LowGround, "0") + " m:" + line);
+                if (most == null || now.DomeCount > most.DomeCount)
+                {
+                    most = now;
+                    which = scene;
+                }
+            }
+
+            Scene(which, Middle, CellRule.StockDepth);
+            Conditions.HoldClock(Sky.TestSceneClock, 1.0);
+            using (ConditionsView view = Conditions.Take())
+                most = CloudCells.Step(view, Middle, 0f, half, 5, true);
+            Say("A minute under " + ConditionScenes.Names[which] + ":");
+            MapWork.Minutes(Judge, most.Loads, half, outward, stands);
         }
 
         // ---- the processor beside the shaders ------------------------------------------------------------------------

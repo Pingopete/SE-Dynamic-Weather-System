@@ -69,7 +69,7 @@ namespace WeatherSurfaces
     ///
     /// Nothing here draws or knows the device, so that a minute of it can be tried without either (CloudMapWork.Check.cs).
     /// </summary>
-    internal sealed class MapWork
+    internal sealed partial class MapWork
     {
         internal enum Kind { Rim, Lay, Near, Show }
 
@@ -228,8 +228,8 @@ namespace WeatherSurfaces
             return true;
         }
 
-        /// <summary>What the next frame should spend on domes, milliseconds, if it is as long as this one. `held`: nothing can be begun yet, a new list of domes comes first.</summary>
-        internal float Ahead(double clock, double dt, int[] needs, double[] off, MapLoads loads, float half, Func<int, float> near, float wide)
+        /// <summary>What the next frame should spend on domes, milliseconds, if it is as long as this one.</summary>
+        internal float Ahead(double clock, double dt, int[] needs, double[] off, MapLoads loads, float half, Func<int, float> near, Func<int, float> wide)
         {
             int due = Next(clock + dt, dt, needs, off, out double pressing), at = At;
             float allowance = Allowance(dt, pressing);
@@ -238,7 +238,7 @@ namespace WeatherSurfaces
             {
                 if (due < 0)
                     return 0f;
-                Cut(_peek, due, loads, half, near(due), wide, RimTexels(due));
+                Cut(_peek, due, loads, half, near(due), wide(due), RimTexels(due));
                 steps = _peek;
                 at = 0;
             }
@@ -259,10 +259,11 @@ namespace WeatherSurfaces
         /// <summary>How many spots a side the coarse drawing of the wide rim has.</summary>
         internal static int RimTexels(int level) => level < 2 ? 128 : 256;
 
-        // The pieces of a square: for each half of its heights the wide rim, coarse, if there is one; that laid down; and the domes with their narrow rim over it. Then the whole brought over.
+        // (`half`: of the innermost square.) The pieces of a square: for each half of its heights the wide rim, coarse, if there is one; that laid down; and the domes with their narrow rim over it. Then the whole brought over.
         internal void Cut(List<Step> into, int level, MapLoads loads, float half, float near, float wide, int rimTexels)
         {
             into.Clear();
+            half *= 1 << level;
             bool rim = near < wide;
             int halves = level < 2 ? 2 : 1;
             for (int h = 0; h < halves; h++)
