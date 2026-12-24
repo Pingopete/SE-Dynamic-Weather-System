@@ -94,6 +94,9 @@ namespace WeatherSurfaces
         {
             _clock += frame.Seconds;
             Count(frame);
+            bool brought = TakeBrought();
+            if (brought && _map != null && _by != null)
+                KeptAnew(_by, true);
             if (_map == null)
             {
                 CarveSet given = System.Threading.Volatile.Read(ref _given);

@@ -258,11 +258,12 @@ namespace WeatherSurfaces
             if (!SnowDeep.On || WeatherState.Snow3DPrints <= 0f || Faults.Holds(Faults.SnowCarve))
                 return;
             SnowFrame frame = SnowDeep.Now;
-            if (frame == null)
-                return;
             long started = Perf.Now();
             try
             {
+                KeepWithWorld();
+                if (frame == null)
+                    return;
                 Faults.Trip(Faults.SnowCarve);
                 Look(frame);
             }
@@ -285,8 +286,13 @@ namespace WeatherSurfaces
 
             try
             {
-                Shape(device, context, frame);
-                Carve(device, context, frame);
+                lock (Own)
+                {
+                    if (_forget && SnowDeep.On)
+                        Release();
+                    Shape(device, context, frame);
+                    Carve(device, context, frame);
+                }
             }
             catch (Exception ex)
             {
@@ -308,16 +314,25 @@ namespace WeatherSurfaces
         /// <summary>All of it on the card is let go of. May be called when there is nothing. (What is remembered in the world stays until Reset.)</summary>
         internal static void Release()
         {
-            ReleaseMap();
-            ReleaseShapes();
-            Places.Clear();
+            lock (Own)
+            {
+                ReleaseMap();
+                ReleaseShapes();
+                Places.Clear();
+                if (_forget)
+                    ResetMap();
+                _forget = false;
+            }
         }
 
         /// <summary>At unload, and on another world.</summary>
         internal static void Reset()
         {
             Release();
-            ResetMap();
+            lock (Own)
+                ResetMap();
+            _brought = null;
+            _savedWith = null;
             ResetShapes();
             _given = _spare = _set = null;
             _takes = new HashSet<long>();

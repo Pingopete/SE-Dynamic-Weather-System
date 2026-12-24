@@ -362,6 +362,39 @@ namespace WeatherSurfaces
             (double mostJump, double meanJump) = Off(here0, Look(device, 0), lies);
             Expect("at a stroke 25 m on, and back", strange <= 0.0 && meanJump < 0.03, "found there " + F(strange) + " m deep where nobody has been; back again off by " + F(meanJump) + " m on the whole, " + F(mostJump) + " at the most");
 
+            // Saved with the world, everything let go of, and read again.
+            Seen saves = Look(device, 1), saves0 = Look(device, 0);
+            var state = SnowDeepCarve.CopyOut() as SnowDeepCarve.Saved;
+            byte[] plain = Written(state);
+            SnowDeepCarve.Reset();
+            SnowDeepCarve.Wading = true;
+            bool read;
+            using (var from = new BinaryReader(new MemoryStream(plain, false)))
+                read = SnowDeepCarve.Read(from);
+            // (A save that comes before any snow has been drawn hands them on as they were.)
+            bool same = Same(plain, Written(SnowDeepCarve.CopyOut() as SnowDeepCarve.Saved));
+            Step(device, Over(0f, -1f), 1f / 60f, null);
+            (double mostSaved, double meanSaved) = Off(saves, Look(device, 1), lies);
+            (double _, double fineSaved) = Off(saves0, Look(device, 0), lies);
+            Expect("saved with the world and read again", read && same && meanSaved < 0.004 && fineSaved < 0.03, "4 cm slice off by " + F(fineSaved, "0.0000") + ", 8 cm slice off by " + F(meanSaved, "0.0000") + " m on the whole, " + F(mostSaved) + " at the most; " + SnowDeepCarve.Status);
+            SnowDeepCarve.Forget();
+            SnowDeepCarve.Release();
+            Expect("let go of, nothing is kept", SnowDeepCarve.KeptMany == 0 && ReferenceEquals(SnowDeepCarve.CopyOut(), WorldStore.Nothing));
+            using (var from = new BinaryReader(new MemoryStream(plain, false)))
+                SnowDeepCarve.Read(from);
+            Step(device, Over(0f, -1f), 1f / 60f, null);
+            // (As many as may be kept: these over and over.)
+            var most_ = new SnowDeepCarve.Saved { Many = 16384, Tiles = new SnowDeepCarve.KeptTile[16384] };
+            for (int n = 0; n < most_.Many; n++)
+                most_.Tiles[n] = state.Tiles[n * 7 % state.Many];
+            long before_ = System.Diagnostics.Stopwatch.GetTimestamp();
+            byte[] all = Written(most_);
+            long written = System.Diagnostics.Stopwatch.GetTimestamp();
+            WorldFile.Section packed = WorldFile.Section.Of("trails", 1, plain).Packed(), allPacked = WorldFile.Section.Of("trails", 1, all).Packed();
+            long done = System.Diagnostics.Stopwatch.GetTimestamp();
+            _say("          the save: " + state.Many + " tiles " + F(packed.Bytes.Length / 1024.0 / state.Many) + " KB each packed; all 16384 (made of these again and again, so their packed size is flattered): " + F(all.Length / 1048576.0, "0.0") + " MB, packed " + F(allPacked.Bytes.Length / 1048576.0, "0.0") + " MB, on a worker "
+                + F((written - before_) * 1000.0 / System.Diagnostics.Stopwatch.Frequency, "0") + " ms to write and " + F((done - written) * 1000.0 / System.Diagnostics.Stopwatch.Frequency, "0") + " to pack");
+
             Seen slice0 = Look(device, 0);
             SnowFrame was = _frame;
             var anew = Next(_frame, _frame.Eye, 1f / 60f);
@@ -419,6 +452,25 @@ namespace WeatherSurfaces
             }
 
             Expect("in the end it is filled", still < 0.01f && heaps < 0.01f, F(still) + " m left of it (at cell " + where % N + ", " + where / N + "), banks " + F(heaps) + " m; " + SnowDeepCarve.Status);
+        }
+
+        private static byte[] Written(SnowDeepCarve.Saved state)
+        {
+            using (var into = new MemoryStream())
+            using (var to = new BinaryWriter(into))
+            {
+                SnowDeepCarve.Write(state, to);
+                to.Flush();
+                return into.ToArray();
+            }
+        }
+
+        private static bool Same(byte[] a, byte[] b)
+        {
+            bool same = a.Length == b.Length;
+            for (int k = 0; same && k < a.Length; k++)
+                same = a[k] == b[k];
+            return same;
         }
 
         // What the depth would remember where a block 2.5 m wide, turned by some degrees, has been taken away: nothing left.

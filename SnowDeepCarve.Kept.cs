@@ -17,7 +17,7 @@ namespace WeatherSurfaces
         private const int KeptMost = 16384, ShotTiles = 32, LayEach = 64, QuietEach = 16;
 
         /// <summary>The axes that a tile was cut by.</summary>
-        private sealed class Axes
+        internal sealed class Axes
         {
             public Vector3D Origin;
             public Vector3 East, North, Up;
@@ -25,7 +25,7 @@ namespace WeatherSurfaces
             public int Laid;
         }
 
-        private struct KeptTile
+        internal struct KeptTile
         {
             public ushort[] Cells;          // x: ten bits to 3 m, all of them set: nothing there; y: six bits, its square root to 1 m
             public Axes By;
@@ -34,6 +34,7 @@ namespace WeatherSurfaces
             public double Filled;
             public Vector3 Middle;          // in the frame of measure there is now
             public int In;                  // the slices it is laid into, a bit each
+            public bool Shared;             // a save being written has its cells too: they are not to be used again
         }
 
         private sealed class Shot
@@ -65,6 +66,12 @@ namespace WeatherSurfaces
             if (_keptMany == KeptAll.Length)
                 Array.Resize(ref KeptAll, 2 * _keptMany);
             KeptAll[_keptMany++] = one;
+        }
+
+        private static void LetGoOf(in KeptTile one)
+        {
+            if (!one.Shared)
+                Loose.Push(one.Cells);
         }
 
         private static Axes AxesOf(SnowFrame frame)
@@ -214,7 +221,7 @@ namespace WeatherSurfaces
                                     Slot(1, by).Changed = true;
                             }
 
-                        Loose.Push(one.Cells);
+                        LetGoOf(one);
                         continue;
                     }
 
@@ -229,7 +236,7 @@ namespace WeatherSurfaces
                 if (over > 0)
                 {
                     for (int n = 0; n < over; n++)
-                        Loose.Push(KeptAll[n].Cells);
+                        LetGoOf(KeptAll[n]);
                     Array.Copy(KeptAll, over, KeptAll, 0, KeptMost);
                     Array.Clear(KeptAll, KeptMost, over);
                     _keptMany = KeptMost;
@@ -334,6 +341,7 @@ namespace WeatherSurfaces
                     if ((comes & 1 << k) == 0)
                         continue;
                     float cell = Cell(k);
+                    bool finest = false;
                     int x0 = (int)Math.Floor((one.Middle.X - half) / cell), y0 = (int)Math.Floor((one.Middle.Y - half) / cell), x1 = (int)Math.Floor((one.Middle.X + half) / cell), y1 = (int)Math.Floor((one.Middle.Y + half) / cell);
                     for (int y = y0; y <= y1; y += 8)
                         for (int x = x0; x <= x1; x += 8)
@@ -347,11 +355,21 @@ namespace WeatherSurfaces
                             ref Tile tile = ref Slot(k, at);
                             if (!tile.Has)
                                 tile = new Tile { Has = true, At = at, High = one.Middle.Z, Filled = Filled, When = _clock };
-                            if (k == 1)
-                                KeptNear.Add(Name(at));
+                            if (k > 1)
+                                continue;
+                            KeptNear.Add(Name(at));
+                            // (Where the finest slice lies already it is given them too: after a load, and when more came at once than are laid in a frame.)
+                            for (int c = 0; c < 4; c++)
+                            {
+                                var under = new Vector2I(2 * x + (c & 1), 2 * y + (c >> 1));
+                                if (!InWindow(0, under))
+                                    continue;
+                                ToFiner[0].Add(new Vector4I(under.X, under.Y, 0, 0));
+                                finest = true;
+                            }
                         }
 
-                    SnowDeep.Touched(new Vector2(one.Middle.X - half, one.Middle.Y - half), new Vector2(one.Middle.X + half, one.Middle.Y + half), 3 + k, 3 + k);
+                    SnowDeep.Touched(new Vector2(one.Middle.X - half, one.Middle.Y - half), new Vector2(one.Middle.X + half, one.Middle.Y + half), finest ? 0 : 3 + k, 3 + k);
                 }
 
                 many++;
