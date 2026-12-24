@@ -266,10 +266,7 @@ namespace WeatherSurfaces
             Diag.Drawing();
             Perf.FrameMark();
             PerfTrace.BeginFrame();
-            // (Here because nothing of this frame is being drawn or recorded yet: a texture of the ground can be exchanged now.)
             GameTextures.OnFrame();
-            if (MemoryTest.Running)
-                MemoryTest.OnFrame(CurrentDevice(), camera);
             CameraNow = camera;
             WetKept.Rest();     // (nothing is handed on in a frame that does not get so far as to say so below)
             if (Ready)
@@ -409,10 +406,7 @@ namespace WeatherSurfaces
 
                 RoomCount = rooms;
                 // Keep the ordinary projection and the optional bypass on the same frame.
-                int trial = PerfTrace.MaterialMode();
-                if (PerfTrace.TestingFaces || RainFaces.Allocated)
-                    trial = RainFaces.Frame(device, trial);
-                data.Data[LandIndex] = RainDirections.Frame(device, trial);
+                data.Data[LandIndex] = RainDirections.Frame(device, PerfTrace.MaterialMode());
                 WetKept.Frame(device, data.Data, Frame, camera);
                 device.ImmediateContext.UpdateSubresource(ref data, _constants);
             }
@@ -1266,8 +1260,6 @@ namespace WeatherSurfaces
         private static void BindNow(DeviceContext context)
         {
             FallShadow.Bind(context.PixelShader);
-            if (RainFaces.Ready)
-                RainFaces.Bind(context.PixelShader);
             if (RainDirections.Ready)
             {
                 RainDirections.Bind(context.PixelShader);

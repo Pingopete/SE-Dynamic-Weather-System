@@ -5495,8 +5495,6 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                 var right = new Vector3(view.M11, view.M21, view.M31);
                 var up = new Vector3(view.M12, view.M22, view.M32);
                 var back = new Vector3(view.M13, view.M23, view.M33);
-                if (PerfTrace.TestingFaces)
-                    RainFaces.View(right, up, -back, 1f / Math.Abs(projection.M11), 1f / Math.Abs(projection.M22));
 
                 // The kept picture is only built on if it is of the frame before this, from near enough the same place.
                 Vector3D moved = _wasCamera - camera;
@@ -5552,18 +5550,21 @@ float4 PSVolumeCopy(VOut i) : SV_Target
                     GpuTime.Note = width + "x" + height + ", cloud walked at " + smallWide + "x" + smallTall + " with up to " + ((int)data.More.Y) + " steps, camera "
                         + ((camera - centre).Length() - groundRadius).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " m over the planet's lowest ground, cloud at the camera "
                         + CloudHere.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
-                if (PerfTrace.On)
+                if (PerfTrace.Timed)
                 {
                     var radial = camera - centre;
-                    PerfTrace.Put("peaks", "range_km,visible", Resolved.Now.HorizonPlumeKm, peaks);
-                    PerfTrace.Put("volume_light", "range_m,interior,ridge_m,plumes,shadow_maps,local_powder",
-                        data.LocalWeather.X, data.LocalWeather.Y, Resolved.Now.HorizonPlumeKm * 1000f, peaks, mapped ? 1 : 0, data.Drifty.X);
                     PerfTrace.Put("view", "altitude_m,radius_m,speed_m_s,width,height,cloud_here",
                         radial.Length() - groundRadius, groundRadius, passed > 0 ? moved.Length() / passed : -1, width, height, CloudHere);
                     PerfTrace.Put("direction", "x,y,z,up_dot,sun_dot,weather_speed", -back.X, -back.Y, -back.Z,
                         -Vector3D.Dot(back, radial) / Math.Max(1, radial.Length()), -Vector3D.Dot(back, sun), WeatherState.SpeedNow);
                     PerfTrace.Put("weather", "cover,low,rain,damp,warmth,ground", WeatherMap.HereCloud,
                         WeatherMap.HereLow, WeatherMap.HereRain, WeatherMap.HereDamp, WeatherMap.HereWarmth, WeatherMap.HereGround);
+                }
+                if (PerfTrace.On)
+                {
+                    PerfTrace.Put("peaks", "range_km,visible", Resolved.Now.HorizonPlumeKm, peaks);
+                    PerfTrace.Put("volume_light", "range_m,interior,ridge_m,plumes,shadow_maps,local_powder",
+                        data.LocalWeather.X, data.LocalWeather.Y, Resolved.Now.HorizonPlumeKm * 1000f, peaks, mapped ? 1 : 0, data.Drifty.X);
                     PerfTrace.Put("settings", "detail,edges,sky_looks,sky_fill,lattice,air_sheets", WeatherState.DrawDetail,
                         CloudLooks.On ? 1 : 0, WeatherState.SkyFillLooks ? 1 : 0, WeatherState.SkyFillCloud,
                         WeatherState.Lattice ? 1 : 0, WeatherState.AirGrid ? _airDeep : 0);

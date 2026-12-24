@@ -345,8 +345,6 @@ namespace WeatherSurfaces
 
                 Send(device, device.ImmediateContext, Mine);
                 RainDirections.Observe(Mine);
-                if (PerfTrace.TestingFaces)
-                    RainFaces.Observe(Mine);
                 Perf.Took("draw: what keeps the rain off, to the graphics card", started, 2.0);
             }
             catch (Exception ex)
@@ -408,7 +406,7 @@ namespace WeatherSurfaces
                     Plugin.Log("Rain path cache unavailable. Using full traces. " + ex.Message);
                 }
             }
-            if (PerfTrace.TestingShelter)
+            if (PerfTrace.On)
             {
                 // This reports readiness, not ray hits. The latter depend on
                 // the actual pixel and wind direction, measured by the A/B.
@@ -640,7 +638,6 @@ namespace WeatherSurfaces
         /// <summary>Everything of it on the card, with the rest of the plugin's pictures. (Made again with the next frame that wants it.)</summary>
         public static void Release()
         {
-            RainFaces.Release();
             RainDirections.Release();
             _pathsFailed = false;
             GridsNow = 0;

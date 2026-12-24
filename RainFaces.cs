@@ -28,7 +28,6 @@ namespace WeatherSurfaces
         private static UnorderedAccessView _write;
         private static bool _failed;
         internal static bool Ready { get; private set; }
-        internal static bool Allocated => _bake != null || _failed || _seen != null || RainPixels.Allocated;
 
         // A hint for selecting pages once at the beginning of the fixed-view
         // test. Turning away cannot produce a stale sample. A cell without
@@ -112,52 +111,6 @@ namespace WeatherSurfaces
             stage.SetShaderResource(ValuesSlot, Ready ? _valueView : null);
         }
 
-        internal static int Frame(Device device, int trial)
-        {
-            try
-            {
-                if (Ready)
-                {
-                    Ready = false;
-                    Bind(device.ImmediateContext.PixelShader);
-                }
-                if (!PerfTrace.TestingFaces)
-                {
-                    Release();
-                    return trial == Selector ? 0 : trial;
-                }
-                bool mapped = false;
-                if (!_failed && _seen != null)
-                {
-                    Prepare(device);
-                    if (trial == Selector && _pages != 0)
-                    {
-                        var context = device.ImmediateContext;
-                        GpuTime.Open(context);
-                        Bake(context);
-                        GpuTime.Close(context, "block rain map");
-                        mapped = true;
-                    }
-                }
-                PerfTrace.Put("rain_faces", "active,grid,pages,width,height,depth",
-                    mapped ? 1 : 0, _owner, _pages, _size.X, _size.Y, _size.Z);
-                RainPixels.Frame(device, mapped);
-                return mapped ? Selector : 0;
-            }
-            catch (Exception ex)
-            {
-                Release();
-                _failed = true;
-                Plugin.Log("Block wetness comparison reverted to pixel traces. " + ex);
-                return 0;
-            }
-            finally
-            {
-                // Require a fresh observation even when there was no shadow update.
-                _seen = null;
-            }
-        }
-
         internal static void Prepare(Device device)
         {
             if (_bake == null)
@@ -206,7 +159,6 @@ namespace WeatherSurfaces
 
         internal static void Release()
         {
-            RainPixels.Release();
             FreeMaps();
             _bake?.Dispose();
             _bake = null;

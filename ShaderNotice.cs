@@ -505,6 +505,8 @@ namespace WeatherSurfaces
         {
             try
             {
+                if (OneTest.Running && !Hidden())
+                    OneTest.Show();
                 Draw();
             }
             catch

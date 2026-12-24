@@ -8,7 +8,7 @@ using System.Threading;
 namespace WeatherSurfaces
 {
     // How the rows of PerfPage.cs are used: what a control reads, the one slider over them all, the test that measures them
-    // (`/ws perf levels`), and the figures it leaves beside the rows. Nobody who builds a control needs to change this file.
+    // (OneTest.cs), and the figures it leaves beside the rows. Nobody who builds a control needs to change this file.
     internal static partial class PerfPage
     {
         internal sealed class Control
@@ -42,7 +42,7 @@ namespace WeatherSurfaces
 
         /// <summary>
         /// The step a control is to work at in this frame: 0 is today's, Last the lowest. On any thread. It is the setting, held to its
-        /// range, or for as long as `/ws perf levels` holds the row down, the lowest. It can change from any frame to the next, both
+        /// range, or for as long as the test holds the row down, the lowest. It can change from any frame to the next, both
         /// ways and by any number of steps, but never within a frame: the drawing thread notes the steps as the frame begins.
         /// (Outside the game, where no frame begins, it is what is set now.)
         /// </summary>
@@ -87,7 +87,7 @@ namespace WeatherSurfaces
             if (!control.On)
                 return 0;
             int held = n < All.Length ? Volatile.Read(ref _held) : 0;
-            return held != 0 && (held == AllHeld ? control.Shown : held == n + 1) ? control.Last : AsSet(control);
+            return held == n + 1 ? control.Last : AsSet(control);
         }
 
         // What the row is set to, held to its range. (0 where there is no control yet.)
@@ -195,48 +195,44 @@ namespace WeatherSurfaces
 
         // ---- the test ------------------------------------------------------------------------------------------------------
 
-        private const int AllHeld = -1, Fewest = 4;
-        private static int _held;       // 0: nothing is held; n + 1: row n of All is held at its lowest; AllHeld: every row that is shown
+        private static int _held;       // 0: nothing is held; n + 1: row n of All is held at its lowest
 
         internal static void Hold(int what) => Volatile.Write(ref _held, what);
         internal static void LetGo() => Volatile.Write(ref _held, 0);
 
-        internal const string NothingChanged = "nothing changed";
-
         /// <summary>
-        /// The test for the rows as they stand: the present settings, then each row that is shown and not at its lowest already held there, and
-        /// last all of them together. Null, and why, if there is nothing to test. (Under four trials the noise cannot be told: it is made up with holds in which nothing changes.)
+        /// For the test in the game (OneTest.cs): a trial for each row that is shown and not at its lowest already, those that have not been measured for the longest first.
+        /// There is not time for all of them in one test; the others come next time.
         /// </summary>
-        internal static FrameTest.Course Course(out string why)
+        internal static List<FrameTest.Trial> Trials()
         {
-            why = null;
-            var trials = new List<FrameTest.Trial> { new FrameTest.Trial("as set", 0, 0, 0, "The settings as they are.") };
-            bool any = false;
-            int catchUp = 0;
+            var trials = new List<KeyValuePair<DateTime, FrameTest.Trial>>();
             for (int n = 0; n < All.Length; n++)
             {
                 Control control = All[n];
                 if (!control.Shown) continue;
-                any = true;
                 int now = AsSet(control);
                 if (now >= control.Last) continue;
                 string to = control.Names[control.Last];
-                trials.Add(new FrameTest.Trial(control.Label + ": " + to, 0, control.CatchUpMs, control.Card, "At \"" + to + "\" in place of \"" + control.Names[now] + "\". " + control.Hint, held: n + 1, key: control.Key));
-                catchUp = Math.Max(catchUp, control.CatchUpMs);
+                trials.Add(new KeyValuePair<DateTime, FrameTest.Trial>(Measured(control.Key), new FrameTest.Trial(control.Label + ": " + to, 0, control.CatchUpMs, control.Card, "At \"" + to + "\" in place of \"" + control.Names[now] + "\". " + control.Hint, held: n + 1, key: control.Key)));
             }
-
-            if (trials.Count == 1)
+            // (In the page's own order among those as old as each other.)
+            var sorted = new List<FrameTest.Trial>();
+            while (trials.Count > 0)
             {
-                why = any ? "Every row of the PERFORMANCE page is at its lowest already: there is nothing to measure. Move them right first." : "There are no controls to test in this build.";
-                return null;
+                int oldest = 0;
+                for (int n = 1; n < trials.Count; n++)
+                    if (trials[n].Key < trials[oldest].Key) oldest = n;
+                sorted.Add(trials[oldest].Value);
+                trials.RemoveAt(oldest);
             }
-
-            int rows = trials.Count - 1;
-            while (trials.Count < Fewest)
-                trials.Add(new FrameTest.Trial(NothingChanged, 0, 0, FrameTest.OurSky, "Held like the others, with nothing changed: what the test makes of nothing."));
-            trials.Add(new FrameTest.Trial("all rows at their lowest", 0, catchUp, FrameTest.Worked, rows == 1 ? "The one row again, by the whole frame." : "All of the above at once.", true, AllHeld));
-            return new FrameTest.Course(trials.ToArray(), true);
+            return sorted;
         }
+
+        private static DateTime Measured(string key) => Figures().TryGetValue(key, out Figure figure)
+            && DateTime.TryParseExact(figure.When, WhenForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime when) ? when : DateTime.MinValue;
+
+        private const string WhenForm = "d MMM yyyy, HH:mm";
 
         /// <summary>What the page is set to: a test ends if it changes, since what it measures against has gone.</summary>
         internal static string Stamp()
@@ -276,7 +272,7 @@ namespace WeatherSurfaces
         internal static string Keep(FrameSums sums)
         {
             var figures = new Dictionary<string, Figure>(Figures(), StringComparer.Ordinal);
-            string when = DateTime.Now.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+            string when = DateTime.Now.ToString(WhenForm, CultureInfo.InvariantCulture);
             bool any = false;
             foreach (FrameSums.Row row in sums.Rows)
                 if (row.Key != null && row.Says != FrameSums.Verdict.Invalid)
@@ -347,7 +343,7 @@ namespace WeatherSurfaces
             if (control.Says != null)
                 return "Not moved by \"" + QualityLabel + "\".";
             if (!Figures().TryGetValue(control.Key, out Figure figure))
-                return "Not measured yet: /ws perf levels does it.";
+                return "Not measured yet: /ws test does it, a few rows each time.";
             return "Last measured " + figure.When + ", at " + figure.Whole.ToString("0.0", CultureInfo.InvariantCulture) + " ms a frame: fully left saved " + figure.Saved.ToString("0.00", CultureInfo.InvariantCulture)
                 + " +/- " + figure.Noise.ToString("0.00", CultureInfo.InvariantCulture) + " ms against what was set then.";
         }

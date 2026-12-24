@@ -95,7 +95,7 @@ namespace WeatherSurfaces
 
         private static void Mark(string name)
         {
-            if (!PerfTrace.On) return;
+            if (!PerfTrace.Timed) return;
             try { GpuTime.Stage(ShelterFeed.CurrentDevice()?.ImmediateContext, name); }
             catch (Exception) { } // Optional diagnostic, never interrupt the renderer.
         }
