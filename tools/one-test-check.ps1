@@ -16,10 +16,23 @@ param(
     [string]$Show, [string]$Real, [string]$RealShow
 )
 $ErrorActionPreference = "Stop"
-$bin = $GameBin
-[AppDomain]::CurrentDomain.add_AssemblyResolve([ResolveEventHandler]{ param($s, $e)
-    $file = Join-Path $bin (($e.Name -split ',')[0] + ".dll")
-    if (Test-Path $file) { [Reflection.Assembly]::LoadFrom($file) } else { $null } })
+# (Found by compiled code and not by a script block: one asked in the middle of another's search can call itself until the stack is gone. See tools\warm-shaders.ps1.)
+Add-Type -TypeDefinition @"
+using System; using System.IO; using System.Reflection; using System.Collections.Generic;
+public static class WsTestResolver {
+    public static string Bin; static readonly Dictionary<string, Assembly> Cache = new Dictionary<string, Assembly>();
+    public static void Install() { AppDomain.CurrentDomain.AssemblyResolve += (s, e) => {
+        string name = new AssemblyName(e.Name).Name; Assembly a;
+        lock (Cache) {
+            if (Cache.TryGetValue(name, out a)) return a;
+            Cache[name] = null;
+            string p = Path.Combine(Bin, name + ".dll");
+            if (File.Exists(p)) { a = Assembly.LoadFrom(p); Cache[name] = a; }
+            return a; } }; }
+}
+"@
+[WsTestResolver]::Bin = $GameBin
+[WsTestResolver]::Install()
 foreach ($name in "SharpDX", "SharpDX.DXGI", "SharpDX.Direct3D11", "SharpDX.D3DCompiler", "VRage.Math", "VRage.Library", "VRage", "VRage.Game", "VRage.Render", "Sandbox.Common", "Sandbox.Graphics", "Sandbox.Game", "0Harmony") {
     $file = Join-Path $GameBin "$name.dll"
     if (Test-Path $file) { [Reflection.Assembly]::LoadFrom($file) | Out-Null }
