@@ -1,11 +1,11 @@
-# What goes back and forth from frame to frame in a recording made with "/ws perf flash" (WeatherSurfaces\perf\flight-*.tsv), and what goes back and forth along with it.
-#   python -I tools/flash-report.py <recording.tsv>
+# What goes back and forth from frame to frame in the data file of `/ws test` (WeatherSurfaces\tests\test-*.tsv.gz) or in an older recording made to show it (perf\flight-*.tsv), and what goes back and forth along with it.
+#   python -I tools/flash-report.py <data file>
 # For each of the 16 x 9 parts of the sky picture: how much its light goes one way and straight back (the least of two steps in opposite ways, in % of its mean light), frame by frame. Then the other
 # recorded values that go back and forth in the same frames, by how closely they follow the worst part; and the light folded over 2, 4 and 8 frames.
-import sys, math
+import sys, math, gzip
 rows = {}
 light = {}
-for line in open(sys.argv[1], encoding='utf-8', errors='replace').read().split('\n')[1:]:
+for line in (gzip.open if sys.argv[1].endswith('.gz') else open)(sys.argv[1], 'rt', encoding='utf-8', errors='replace').read().split('\n')[1:]:
     p = line.split('\t')
     if len(p) < 11 or not p[1]:
         continue
@@ -14,7 +14,7 @@ for line in open(sys.argv[1], encoding='utf-8', errors='replace').read().split('
         first = int(p[4].split()[-1])
         for n in range(6):
             light.setdefault(first + n, {})[f] = v[n]
-    elif p[3] not in ('start', 'end', 'mark', 'memory', 'missing'):
+    elif p[3] not in ('start', 'end', 'mark', 'memory', 'missing', 'say', 'trial', 'setting', 'setting_was', 'test'):
         for name, x in zip(p[4].split(',') + ['b', 'c', 'd', 'e', 'f'], v):
             if x is not None:
                 # (The marks of the six shadow maps are one bit each: as one number, two maps that fall out on different frames hide each other.)
@@ -25,7 +25,7 @@ for line in open(sys.argv[1], encoding='utf-8', errors='replace').read().split('
                 key = p[3] + ' ' + name if len(p[4].split(',')) > 1 or v[1] is None else p[3] + ' ' + p[4] + ' ' + name
                 rows.setdefault(key, {})[f] = rows.setdefault(key, {}).get(f, 0) + x
 if not light:
-    sys.exit('no picture in this recording: make it with /ws perf flash')
+    sys.exit('no picture in this recording: make it with /ws test')
 
 def back(s, f):
     """How far a value goes one way and straight back at frame f; with its sign."""

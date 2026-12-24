@@ -1,60 +1,67 @@
-# Recording a flight
+# The test
 
-Run `/ws perf start` once in the world. Fly normally. Add short labels with
-`/ws perf mark horizon` or `/ws perf mark clouds`. Use `/ws perf status` to
-check the file name and dropped event count. Hold the final view for a second,
-then use `/ws perf stop`. That restores the previous timing setting. The original
-`/ws perf on` still provides just the game log summaries. `/ws perf off` ends both.
+`/ws test`, or RUN TEST on the PERFORMANCE page, starts the one test there is.
+The same button and `/ws test stop` end it. Nothing is chosen. It takes some
+2 minutes and 20 seconds, and a line at the top of the screen says what is going on,
+what to do and how long is left: stand still, but for one part of 15 seconds in
+which you walk and look round as you like.
 
-Recordings stay in `%APPDATA%\SpaceEngineers\WeatherSurfaces\perf\flight-*.tsv`.
-Each start creates a new file. Hot reload closes it and the next generation
-starts with recording off. The last row says why the recording ended and how
-many events were dropped. The writer flushes about five times per second and
-stops around 256 MiB. Treat an absent end row as an interrupted capture.
+1. **Clean timing, 20 s.** Nothing is recorded but the time of each frame, into
+   memory laid out beforehand: no card timers, no rows, no file, no log.
+   **The speed comes from here and from nowhere else.**
+2. **What each part costs, up to 72 s.** Parts of ours are left out in turn, and
+   rows of the PERFORMANCE page held at their lowest, with a few card timers.
+3. **Everything in detail, 15 s, standing still.** Every pass, job and state.
+4. **The same for 15 s while you walk.**
+5. **Clean timing again, 10 s:** has the session got slower meanwhile?
+6. **How things stand**, without waiting: the card's memory and what was pushed
+   out of it, a few timings that show it, stopped parts, settings and what changed
+   in them since the last test, planet, weather, versions, hitches in the log.
 
-If the sky flashes, hold the view at which it does and use `/ws perf flash`.
-It records everything a normal recording does, and the light of the picture
-by parts in every frame, for ten seconds, and stops by itself. The picture
-does not change. If the parts are steady while the screen flashes, the cause
-comes after the sky: the game's exposure, bloom or flare.
+At the end the chat gives one line: frames a second, the largest finding and
+where the report is. In `%APPDATA%\SpaceEngineers\WeatherSurfaces\tests` are the
+report in plain words (`test-<time>.txt`, the worst finding first) and
+one packed data file (`test-<time>.tsv.gz`). The newest ten tests are kept;
+only files that this test has written are ever let go. Recordings made
+before there was this test stay in `perf`.
 
-## Where a frame goes, and what each part of ours costs
+Leaving the world, dying, a menu, a shader reload, a hot reload, a lost device, a
+part of the plugin stopping on an error and moving a row of the page end the test.
+Everything is back on, and what there is is written. No setting is ever written,
+and the weather's clock stays as it is: the report says loudly when it stands still
+or runs fast. Prefer the speed you play at. Moving clouds make the figures of
+part 2 a little wider, and that is told by their +/-.
 
-Stand where the frame rate matters, with the weather that matters. Set
-the weather speed to 0x. Run `/ws perf frame` and keep the view still
-for 75 seconds. Parts of the picture go off for a little over a second
-each and come back by themselves. No setting is touched and no shader
-is changed or rebuilt. `/ws perf stop` cancels it. So do a hot reload,
-leaving the world, a shader reload and any part of the plugin stopping
-on an error. Whatever ends it, the full picture is back on the next frame.
+The report says what the recording itself cost: parts 2 to 4 with everything on
+against the clean parts. Where figures do not add up, it says which not to trust.
+With no test running, all of this costs the read of one flag.
 
-When it ends, the chat gives the answer:
+`node tools/perf-report.js <test-....tsv.gz>` prints the long report, pass by pass,
+and with two files holds them against each other. It reads the old recordings
+too. `tools/flash-report.py` reads the light of the picture.
 
-- the frame time and FPS with the full picture
-- what holds the frame up (see the next section)
-- what everything of ours costs together, by the whole frame's time
-- the five largest savings, each with a +/-, by the card's time in the
-  parts of the frame where that part of ours works
-- the parts that made no clear difference, or were slower when off
-- the parts not counted, with the reason
-- any part that took work off the drawing thread, which the frame's
-  time cannot show while the card holds the frame up
+To record something new in every test, add a line to `PerfRows.cs`: a row of
+figures each frame or each second, or a sentence for the report. The table of what is in
+the file stands at the head of `PerfTrace.cs`.
 
-The whole table is saved beside the recording under the same name with
-`.txt`. It adds the ledger of the frame on the card, both trials of
-every part, what the whole frame's time fell by, the drawing thread's
-share, the part of the frame each saving came out of, and our own
-passes. `node tools/perf-report.js <flight.tsv>` prints the same table
-from the recording, and with two recordings holds them against each other.
+`tools/one-test-check.ps1` runs the whole test on a made-up clock with
+made-up frames, ends it in every way there is, and counts that the clean parts
+ask no card timer, write no row and make no memory. `tools/frame-test-check.ps1`
+looks at the schedule and the sums against made-up tests with known
+answers, and that the game still has the two methods the limit rows hook.
+They cannot show what the card saves or how the picture looks while a part rests.
+
+## What each part of ours costs
+
+Part 2 leaves parts out for a little over a second each. No setting is touched and
+no shader is changed or rebuilt. What falls, and the drops on glass, are looked at only while
+something falls. (Until 23 December 2026 there was a separate frame test with finer parts.
+The measurements below that name flights were made with it.)
 
 | Left out | What rests |
 | --- | --- |
-| Surface effects on objects | Wet, snow and dust on blocks and characters, with their rain shelter |
-| Surface effects on terrain | Wet, snow and dust on the ground |
-| Lighting: sun colour by place | The sun's colour worked out for each lit pixel. The sky light by place needs it and goes with it. Terrain and plants read the one sky light for all and the plain daylight in their place, so the figure is the difference |
-| Lighting: sky light by place | The sky's light for each place on terrain and plants (`WS_LocalSky`). The one sky light for all and the plain daylight are read in its place, so the figure is the difference |
-| Lighting: bounce light read | Reading the lattices of bounce light on each lit pixel. Mirrored light is then worked out as it is without lattices (five more reads of the sky's light), so the figure is the difference |
-| Lighting: all of ours | The three above and our sky light and mirrors. The game's own surrounding light is worked out in their place |
+| Surface effects | Wet, snow and dust on the ground, on blocks, characters and glass, with their rain shelter |
+| Lighting: all of ours | The sun's colour and the sky's light worked out for each lit pixel, the bounce light read there, our sky light and mirrors. The game's own surrounding light is worked out in their place, so the figure is the difference |
 | Bounce light refresh | Bringing the lattices up to date. The last ones are still read |
 | Cloud drawing | Near cloud rays, the far cloud map and the rain in the air. Their last picture is still laid over the world |
 | Cloud maps refresh | Redrawing the cloud maps. The last ones are still read and still move with the wind |
@@ -82,11 +89,13 @@ game would cost a little more than that figure says.
 
 ### How the figures are made
 
-There are 57 holds of 1.2 seconds: the full picture, a part off, the
+The holds last 1.2 seconds each: the full picture, a part off, the
 full picture, the next part off, and so on, then the same parts in the
 opposite order. The first 350 ms and last 150 ms of every hold are
-dropped. A hold counts by the mean time of the frames left, without any
-frame over 1.75 times the hold's median. A hold needs eight frames.
+dropped. A hold counts by the mean time of the frames left. Frames over 1.75
+times the hold's median are left out as hitches while they are few (no more than
+two, or one in twenty). Long frames that keep coming, every eighth for instance, are the
+picture's own cost and stay in. A hold needs eight frames.
 
 A part's saving is the mean of the full holds on either side of it less
 its own hold. Each part has two such trials and the table gives both.
@@ -150,9 +159,8 @@ Read it with these limits in mind.
   only makes it wait longer in Present. The Drawing column and one line
   in chat show it. It starts to count once the card's savings bring the
   frame down to what the drawing thread needs.
-- The three lighting parts and "lighting: all of ours" each put a
-  cheaper path in place of what they leave out. Their figures are the
-  difference and not the full cost of the feature.
+- "Lighting: all of ours" puts a cheaper path in place of what it
+  leaves out. Its figure is the difference and not the full cost of the feature.
 - Bounce light refresh and glass drops are judged in setup and the end
   of the frame. Those two parts also hold the card's idle time. If the
   card is not the limit their saving turns into idle time and reads as
@@ -162,8 +170,9 @@ Read it with these limits in mind.
   card is what holds the frame up.
 - The test needs our sky to be drawn. In space the view is not recorded
   and every trial reads "the view is not known".
-- A running weather clock moves the clouds during the test. The chat
-  says so. Use speed 0.
+- A running weather clock moves the clouds during the test. That widens the
+  +/-. A clock that stands still hides what the moving weather costs, and the
+  report says so loudly.
 
 ### A frame cap
 
@@ -204,7 +213,7 @@ ledger for every recording, marked section by marked section.
 
 ## What holds a frame up
 
-While anything records, two rows a frame say where the time went
+While a test runs, two rows a frame say where the time went
 off the card.
 
 - **limits** has the drawing thread's time at work (`draw_ms`), its wait
@@ -231,7 +240,7 @@ The limits row of a frame carries the Present of the frame before it,
 while the frame's own interval covers its own Present. Over a hold the
 means agree. One frame's row does not add up to that frame's interval.
 
-The frame test's table prints a check under the verdict: drawing plus waiting for the
+The report makes a check under the verdict: drawing plus waiting for the
 card plus other waits, against the time the frames took. They should
 agree within 0.3 ms. If they do not, the table says so in capitals and
 the verdict is not to be trusted. The same line gives the wait for the
@@ -244,24 +253,15 @@ too low.
 
 ## What each row of the PERFORMANCE page saves
 
-`/ws perf levels` is the frame test for the rows of the PERFORMANCE
-page. Stand still with the weather at 0x and hold the view for about 80
-seconds. Each row in turn goes to its lowest step for a second, against
-the settings as they are, twice over, and last all rows together. No
-setting is written. `/ws perf stop`, a hot reload, leaving the world, a
-shader reload, a part stopping on an error and moving a row of the page
-all end it, and the rows work as they are set from the next frame on.
+Part 2 of the test holds rows of the PERFORMANCE page at their lowest
+step for a second, against the settings as they are, twice over. No
+setting is written. There is not time for every row: those that
+have waited longest since they were last measured go first, so two or three
+tests go through all of them. A row that is at its lowest already is left out.
 
-The sums, the +/- and the limits of them are those of the frame test.
-A row that is at its lowest already is left out. With under four trials
-the noise cannot be told, so holds in which nothing changes are added.
-The chat gives every row, the table is saved beside the recording, and
-what each row last saved stands at its right end in the menu. That is
+What each row last saved stands at its right end in the menu. That is
 kept in `perf\levels-last.txt`. A row that could not be counted keeps the
 figure it had.
-
-`tools/perf-report.js` takes such a recording as an ordinary one. Its
-table is worked out in the game only.
 
 What the rows save by measurements outside the game, on an RTX 5080 at
 3840 x 2160, 22 December 2026. Those marked (e) are estimates, from what
@@ -284,7 +284,7 @@ the part takes in the owner's own frame test of that night (15.8 ms).
 
 The section "Rain drops on glass" stands apart: its four rows are there for
 the card's memory, the quality slider leaves them alone and
-`/ws perf levels` does not hold them. Windows have up to three sets of
+the test does not hold them. Windows have up to three sets of
 maps, one round the other: to 1.85 m, to 5.3 m and to 15 m from the
 camera, each with drops 2.85 times as large as the one inside it, three
 maps to a set. The visor has a map of its own.
@@ -397,7 +397,7 @@ so the rows for haze have less left to save than they had.
 Before the haze and the rain (below) became cheaper, the owner's view at the
 base in heavy rain came to about 15.0 ms at "full" (from 15.8), 14.4 at "high",
 13.2 at "good", 12.4 at "medium", 12.0 at "low" and 11.6 at "fastest". These are
-sums of the table and not a measurement of a frame: `/ws perf levels` there is
+sums of the table and not a measurement of a frame: `/ws test` there is
 the judge.
 
 The two together, measured in one build against the one before them (night-coming
@@ -455,89 +455,7 @@ At full quality it is 3.5 MB more than before. Where the card's memory is
 already full that can cost more than the row saves: look at the frame time
 for a minute after moving a row, not only at once.
 
-The frame test says at the head of its table, and in the chat when it is
-not full quality, how the page stood. A `/ws perf flash` recording says it in
-its first `mark` row. Compare only recordings with the same.
-
-## Watching for a slow state
-
-Some slow states come and go: a part of the frame takes several times
-its usual time for a while, with nothing recording. `/ws perf watch`
-stands by for that. `/ws perf watch off`, `/ws perf stop`, a hot
-reload or leaving the world ends it. It is off unless asked for.
-Starting any recording ends it first.
-
-**Do not leave it on for a whole session yet.** It costs what a
-recording costs without the writing, and that cost has not been
-measured in the game. Before relying on it, fly the same minute at the
-base once with it on and once with it off and compare the frame rate.
-`/ws perf status` says whether it is on.
-
-The watch keeps the last 20 seconds of the recorder's rows in memory
-and writes nothing. Five times a second it looks at each part of the
-ledger and at the drawing thread's own work. It speaks when a part's
-median over the last second is over 1.8 times its median of the 25
-seconds before and over 2 ms more, the cheapest tenth of its frames has
-risen too (by 1.4 times and 1 ms), and all of that has held for 2
-seconds. It needs 10 seconds of history first. One line in chat names
-the part, its time before and now, the whole frame's, any other part
-up with it, and how far the view turned and moved in the seconds before.
-It then saves those 20 seconds and the next 10 as an ordinary flight
-file whose second row (`watch`) repeats the message's figures. It says
-nothing more of that part for two minutes and saves at most one file in
-two minutes.
-
-A turned view trips such a rule by itself, so the watch holds like
-against like. It looks for the last time the view pointed within 12
-degrees of where it points now, at most 50 m back along the way and at
-least two seconds before the part got slower, and takes the part's
-median over that second.
-
-- If the part took about as much then (not 1.8 times and 2 ms less), it
-  is the view. Nothing is said and nothing is saved.
-- If it took less, the message gives that time and says the turn is not
-  why. This is the real slow state.
-- If there is no such earlier view in the hundred seconds or so kept,
-  the message says the turn may be why. Fast flight to a new place
-  always reads like this.
-
-Setup and the end of the frame hold the time the card stands idle.
-They count only when the drawing thread's wait for the card rose by at
-least half as much, which shows the card at work. A slower drawing
-thread is reported by its own time, with a note that the card only
-waits for it. Recordings made before the limits rows existed cannot
-tell the two apart, so the rule says nothing of those two parts there.
-
-Run over the 29 recordings on the disc (about an hour and a half), the rule
-speaks 12 times and holds back 8 for the view. Two of the 12 are the
-materials test's own switching. Six are fast flight or a turn to a new
-view and say so. In flight 193502 it names the older objects, 2.2 to
-7.0 ms, with the same view 4 s earlier at 2.4 ms.
-
-The step is about three seconds before the `watch` row's time. Mark
-both sides and compare with `node tools/perf-report.js`.
-
-Its cost is that of a recording without the writing. Each of about 155
-rows a frame costs the thread that makes it some 85 ns (measured outside
-the game on the development machine), 13 microseconds a frame in all.
-The card is asked the time over a hundred times a frame, as in any
-recording. That cost on the card and in the driver has not been
-measured, and feeding the watch from the stage rows alone would cut most
-of it. Memory
-is 23 MB, taken when the watch begins and given back when it ends. The
-ten-second summaries stay out of the game log unless `/ws perf on` asks
-for them. With no recording and no watch, each hook costs one read of a
-flag, as before.
-
-`tools/frame-test-check.ps1` checks all of this outside the game: the
-schedule, each hold's switches, every way a test can end, the sums
-against made-up tests with known answers and against the report
-(among them a frame that sways by 0.7 ms from hold to hold and one held
-to the frame cap), the watch's rule with views seen before and a card
-that only waits, a watch run in real time, and that the game still has the
-two methods the limit rows hook. `-Flight <file>` runs the rule over a
-real recording and prints what the watch would have said. It cannot
-show what the card saves or how the picture looks while a part rests.
+The test's report says how the page stood. Compare only tests with the same.
 
 ## What was pushed out of the card
 
@@ -552,11 +470,10 @@ memory thread):
   whole card holds, its size, and what the game may fill with textures. -1
   where it could not be read. `perf-report.js` sums the first and the
   fourth.
-- The frame test's table has a line for it, and the chat warns when over
-  100 MB was out during the test: its figures are then not worth much.
+- The test's report says it, and warns when over 100 MB was out.
 - The log has a line when over 100 MB is out for three seconds and one
   when it is over, never more than one a minute.
-- `/ws memory` says it now, and so does the PERFORMANCE page.
+- The PERFORMANCE page says it now.
 
 "Pushed out" is what lies in the PC's memory, less what was put there on
 purpose, of what is being drawn with: a thing that lies idle is in neither
@@ -564,74 +481,15 @@ figure. A card is full before nothing is left: here Windows began to push
 at 13.9 to 14.4 of 16.0 thousand MB (measured), so room is reckoned to
 seven eighths of the card, or to the most it was seen to hold.
 
-`/ws memory test` is for when the game is slow. Stand still with open
-ground in view and open no menu; it takes 10 to 75 seconds and ends by itself.
-It times the ground, reads at random places of the three ground arrays and
-some thirty other large textures (about 0.02 ms on the card, over 0.10 in
-the PC's memory), and makes each ground array that is out anew, but only with
-room for it and 1 GB beside. Without that room it lowers the game's texture
-memory by 2 GB for as long as it lasts and waits 15 seconds first. Then it
-times the ground for 20 seconds more. The chat says what it found; the table
-is `perf\memory-test-<time>.txt`. A new array takes the old one's place only
-when it is the same and lies on the card, and the old one is let go only after
-three seconds in which that stays so. An error, `/ws memory stop`, leaving
-the world, a hot reload or a stopped recording before that puts the old one back.
-Only the drawing thread ever exchanges or frees one: if it does not answer an
-unload within a second, it does so when it comes round, after the unload.
+The test also times the ground, reads at random places of the ground arrays and
+some thirty other large textures: about 0.02 ms on the card, over 0.10 in the PC's
+memory. It lowers nothing and moves nothing. (Until 23 December 2026 there was a separate
+memory test that made the ground arrays anew.)
 
 **Game texture memory** on the PERFORMANCE page lowers what the game may
 fill with single textures by 1 or 2 GB, live and both ways (GameTextures.cs).
-It is no part of "Quality against speed" nor of `/ws perf levels`: it saves
+It is no part of "Quality against speed" nor of the test: it saves
 nothing by itself and is there to keep the card from over-filling.
-
-`tools/memory-test-check.ps1` checks all of it without the game. With
-`-Card` (14 GB of the card for half a minute) it also fills the card until
-something is pushed out and cures it.
-
-## Measuring material costs at a fixed view
-
-After the built-in overlay has finished loading, face the base and run
-`/ws perf materials`. Keep the same view and weather for 59 seconds. Use
-a weather speed of 0× for a controlled comparison. No manual marks are
-necessary. The test starts its own recording and refuses to replace one
-already running. It temporarily bypasses rendering effects, then restores
-the full image automatically. Use `/ws perf stop` to cancel. Normal
-`/ws perf start` recordings keep the full image throughout.
-
-Each bypass lasts 1.75 seconds, with a full-quality hold before and after.
-The sequence repeats in reverse order. The last 1.25 seconds allow delayed
-GPU answers to arrive. The simulation, shared water maps and saved settings
-remain in use. The `material` event records the bypass name, phase number,
-mode number and elapsed milliseconds in the phase on the source frame.
-The `pass` events record GPU ms for individual command lists. Repeated
-lists in one frame are summed. Depth includes shadow rendering. Probes
-draw reflection views. Transparency includes glass and other game work.
-
-`node tools/perf-report.js path-to-flight.tsv` prints both trials. The
-comparison drops the first 350 and last 150 ms of each hold and frames
-with missing timing events. Each column uses the average of the two
-neighboring full-hold medians minus the bypass median, with at least
-eight samples in each hold. A positive delta estimates the cost removed.
-Look for repeatable differences larger than the typical absolute change
-between consecutive full holds. Check for camera and weather warnings.
-
-| Bypass | What the test skips |
-| --- | --- |
-| Opaque objects | The weather overlay on non-terrain opaque surfaces, including blocks and characters |
-| Rain paths | Fine rain exposure rays and breakup on those surfaces |
-| Rain paths and room maps | Also skips room shelter sampling on those surfaces |
-| Wet finish | Darkening, gloss, surface drops and puddles on those surfaces |
-| Snow and dust | The deposited layer on those surfaces |
-| Terrain | Ground material changes including snow appearance |
-| Glass | Weather applied to transparent panes |
-| All overlays | Opaque objects, terrain and glass together |
-
-The trials overlap. Compare the two rain-path rows to estimate the extra
-room-map cost with fine rain exposure disabled. Bypassing a calculation
-may change later shading. A bypass still runs the engine draw and uses the
-same compiled shader, so the delta estimates marginal runtime cost. It
-cannot measure all plugin overhead or reproduce an unmodified game. The
-ordinary breakdown below the comparison mixes both kinds of frames.
 
 ## Wetness on blocks, step by step
 
@@ -753,7 +611,7 @@ Twice as many looks (0.03 to 0.05 ms more) did not mend it.
 ## Checking cached rain paths
 
 The game's shaders have no fine trace any more (`FALL_BY_MAPS` in
-`Shaders/FallLeft.hlsl`), and the four `/ws perf` tests that compared it
+`Shaders/FallLeft.hlsl`), and the four tests that compared it
 with the maps are gone. What follows is about the checks, which still have it.
 
 Each nearby grid builds six directional bounds from its local block mask
@@ -773,14 +631,13 @@ listed sample size, excluding readback. The scattered stress cases time
 8,192 requests each to avoid long dispatches. These are synthetic timings.
 
 For a base comparison use the same resolution, stationary camera and frozen
-weather as the original material run. Allow a few seconds after loading or
+weather each time. Allow a few seconds after loading or
 structural changes. Compare both rain-path deltas and the neighbouring full
 frame times. Check windward walls, open doors and a ship moving off its pad.
 
 ## Checking the nearest cloud map
 
-Hold a view for 20 seconds with `/ws perf mark steady`, then use
-`/ws perf mark flight` and fly through it. At normal weather speed the
+Run `/ws test` and walk or fly in part 4. At normal weather speed the
 nearest map always refreshes at the start of an eight-frame cycle.
 At the midpoint, reuse requires at most 65 ms of weather age and a
 quarter texel of camera motion since the last draw. At turns two and
@@ -804,9 +661,9 @@ grids stay fixed while the display resolution stays the same. Check for
 softer shadow transitions and rain at the horizon. Individual drops and
 cloud edge reconstruction retain their original resolution.
 
-## Comparing marked flights
+## Comparing two tests
 
-Run the report locally with Node.js once a flight has stopped. Pass one
+Run the report locally with Node.js once a test has ended. Pass one
 recording for a breakdown or two in reference and candidate order. The tool
 reads the files twice and prints to the terminal. It does not upload a log.
 
@@ -816,8 +673,8 @@ node tools/perf-report.js "$before" "$after"
 node tools/check-perf-report.js
 ```
 
-Use the same mark names in both flights. The report matches repeated names
-by occurrence and skips the frame containing a mark. It associates delayed
+Each part of the test is a section (in old recordings each mark). The report
+skips the frame on which a part begins. It associates delayed
 GPU answers with their original frame. Within each section it gives the
 median, nearest-rank 95th percentile, peak and sample count. The two-file
 report adds differences in median and P95, calculated as candidate minus
@@ -853,9 +710,7 @@ number of samples and the drawing settings before comparing.
   visited. The separate GPU water map pass can overlap this CPU work.
   `drop_maps` counts requested maps, maps stepped on this update, new
   starts, all retained drops, the moving subset and submitted instances
-  including wrap copies. `drop_cpu` records the five times in ms. For a
-  turn test keep the camera position fixed and use `/ws perf mark away`
-  and `/ws perf mark base` after settling into each direction.
+  including wrap copies. `drop_cpu` records the five times in ms. 
 - The three longest intervals in each section include the largest measured
   GPU pass and CPU call when available, plus the camera height, pitch and
   planner limits. A positive pitch looks up. GC flags come from changes
@@ -944,7 +799,7 @@ single duration in milliseconds for a named timing.
   fault that makes the sky flash: `good` must stay steady meanwhile.
 - **shadow_use** gives the pixels that use each of the six maps, as the game
   counts them. The game leaves out a map with fewer than ten.
-- **flash** and **flash_whole** exist only in `/ws perf flash` recordings: the
+- **flash** and **flash_whole** are in part 3 and 4 of a test: the
   light of the finished sky picture, before exposure and bloom, for each of
   16 x 9 parts, by rows from the top left, times 1000, in the frame it was
   drawn. `tools/flash-report.py <recording>` names the parts that go back and
@@ -953,15 +808,12 @@ single duration in milliseconds for a named timing.
   far map scheduling. **node_limit** reports creation of the last node in the
   budget. A full tile list ends traversal without a timeout. **cut** reports the first successful cutoff check. Compare those
   counters with the totals at the end of the walk.
-- **frame_test** is on every frame of `/ws perf frame`: the part left out
+- **frame_test** is on every frame of part 2: the part left out
   by name, the hold's number, the part's number (0 is the full picture),
   milliseconds into the hold, how much of its start is dropped, its
   length and the number of holds. **frame_refused** names a part that
   was asked to rest and could not.
 - **limits** and **game** are described under "What holds a frame up".
-- **watch**, the second row of a file the watch saved, names the part
-  that got slower with its time before and now, the whole frame's time
-  before and now, degrees the view turned and metres it moved.
 - **view**, **direction**, **weather**, **settings** and **drawing** describe
   the camera and active render options. Altitude is relative to the planet's
   lowest ground. **memory** reuses the latest memory report. Age is in ms
@@ -1112,6 +964,6 @@ colour. These short runs are for visual inspection.
   `Far map reach` unchanged and let cached tiles refresh between trials.
 - Record level flight, a straight-up view, a downward view near cloud base
   and a fast climb through the horizon. Repeat in clear sky and overcast.
-  Use separate performance marks. Check the planner during turns and rapid
+  Check the planner during turns and rapid
   altitude changes as well as frame times. Inspect the horizon for gaps,
   rings and late tiles before accepting any reduction in background work.

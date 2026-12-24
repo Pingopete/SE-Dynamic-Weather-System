@@ -1,4 +1,4 @@
-# Check of "/ws perf flash" (FlashGrid.cs) outside the game, on the processor: the light of a made-up picture, brighter in every other frame, must come back in the recording as it was drawn,
+# Check of what `/ws test` records of the light of the picture (FlashGrid.cs) outside the game, on the processor: the light of a made-up picture, brighter in every other frame, must come back in the recording as it was drawn,
 # frame for frame, and tools\flash-report.py must find it and what went back and forth with it. The last line is FLASH RECORD CHECK PASSED or FAILED.
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
@@ -16,14 +16,12 @@ $dir = Join-Path $env:TEMP ("ws-flash-check-" + [Guid]::NewGuid().ToString('N'))
 $device = New-Object SharpDX.Direct3D11.Device $(if ($Hardware) { [SharpDX.Direct3D.DriverType]::Hardware } else { [SharpDX.Direct3D.DriverType]::Warp })
 $bad = 0
 try {
-    $plugin.GetType('WeatherSurfaces.WeatherState').GetField('PerfAir',$all).SetValue($null,3)      # (the recording is to say how the PERFORMANCE page stood)
     $said = $plugin.GetType('WeatherSurfaces.FlashGrid').GetMethod('Check',$all).Invoke($null,@($device.PSObject.BaseObject,[string]$dir,[int]80))
     Write-Host "  $said"
     if ($said -match 'FAULT') { $bad++ }
     $file = Get-ChildItem -LiteralPath $dir | Select-Object -First 1
     for ($i=0; $i -lt 100; $i++) { if ((Get-Content -LiteralPath $file.FullName -Tail 1) -match 'end\tstop\t') { break }; Start-Sleep -Milliseconds 20 }
     $rows = Import-Csv -Delimiter ([char]9) -LiteralPath $file.FullName
-    if (@($rows | Where-Object { $_.kind -eq 'mark' -and $_.name -eq 'PERFORMANCE page: Air and haze every 4th' }).Count -ne 1) { Write-Host '  FAULT  the recording does not say how the PERFORMANCE page stood'; $bad++ } else { Write-Host '  ok     the recording says how the PERFORMANCE page stood' }
     $first = ($rows | Where-Object kind -eq 'shadow_maps' | Select-Object -First 1).frame
     $parts = @($rows | Where-Object kind -eq 'flash'); $whole = @($rows | Where-Object kind -eq 'flash_whole')
     $wrong = 0

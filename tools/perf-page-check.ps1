@@ -1,22 +1,20 @@
-# Offline check of the PERFORMANCE page (PerfPage.cs, PerfPage.Use.cs) and of `/ws perf levels` (PerfTrace.Frame.cs, FrameSums.cs).
+# Offline check of the PERFORMANCE page (PerfPage.cs, PerfPage.Use.cs) and of what `/ws test` measures of its rows (FrameTest.cs, FrameSums.cs).
 # Needs no game and no graphics card: nothing here draws. Needs Node.js for the made-up recordings (tools\frame-test-flight.js).
 #
 #   1. As built: a row whose control is not there yet reads as 0 whatever a settings file says, and "Quality against speed" leaves it alone.
 #   2. Every row at every step, with all controls taken as there: At and Value, values out of range, and the steps noted once a frame.
 #   3. "Quality against speed": what it sets, "own mix", the owner's own steps back at the top, right-click, all through a preset and back.
-#   4. The course of the test: a trial for each row not at its lowest and one for all together, twice each; what is said when there is nothing to test.
-#   5. A test run by the clock: each hold holds down its own row and no other, no setting is written, and everything is back after it
-#      runs out, a stop, a hot reload, a closed world, a shader reload, a stopped part, a row moved, and stops from another thread.
-#   6. The sums over made-up recordings, what the chat and the table say, and the figures beside the rows, saved and read back.
+#   4. What a test takes of the rows: those not at their lowest, those that have waited longest first, as many as there is time for.
+#   5. A row held at its lowest: it and no other, from one frame to the next, no setting written, and back when it is let go.
+#   6. The sums over made-up recordings, and the figures beside the rows, saved and read back.
 #
-# The menu's side of it (layout, names, hidden rows) is in tools\menu-check.ps1, the settings' in tools\settings-check.ps1.
+# The menu's side of it (layout, names, hidden rows) is in tools\menu-check.ps1, the settings' in tools\settings-check.ps1; the test itself is run in tools\one-test-check.ps1.
 #
-# Usage:  powershell -NoProfile -ExecutionPolicy Bypass -File tools\perf-page-check.ps1 [-Show]
+# Usage:  powershell -NoProfile -ExecutionPolicy Bypass -File tools\perf-page-check.ps1
 # The last line is PERFORMANCE PAGE CHECK PASSED, or an error.
 param(
     [string]$GameBin = "H:\SteamLibrary\steamapps\common\SpaceEngineers\Bin64",
-    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),
-    [switch]$Show       # also print what the chat and the table say of the made-up test
+    [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll")
 )
 $ErrorActionPreference = 'Stop'
 foreach ($name in 'SharpDX','SharpDX.DXGI','SharpDX.Direct3D11','VRage.Math','VRage.Library','VRage','VRage.Render','0Harmony') {
@@ -31,10 +29,6 @@ $settings = $plugin.GetType('WeatherSurfaces.Settings')
 $trace = $plugin.GetType('WeatherSurfaces.PerfTrace')
 $sums = $plugin.GetType('WeatherSurfaces.FrameSums')
 $test = $plugin.GetType('WeatherSurfaces.FrameTest')
-$installer = $plugin.GetType('WeatherSurfaces.ShaderInstaller')
-$feed = $plugin.GetType('WeatherSurfaces.ShelterFeed')
-$faults = $plugin.GetType('WeatherSurfaces.Faults')
-$tick = [Diagnostics.Stopwatch]::Frequency
 $dir = Join-Path $env:TEMP ("ws-perf-page-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dir | Out-Null
 $node = (Get-Command node -ErrorAction Stop).Source
@@ -46,7 +40,6 @@ function Run($type, [string]$name, [object[]]$with = @()) { $type.GetMethod($nam
 function Read-Static($type, [string]$name) { $type.GetField($name, $all).GetValue($null) }
 function Write-Static($type, [string]$name, $value) { $type.GetField($name, $all).SetValue($null, $value) }
 function Read-Own($thing, [string]$name) { $thing.GetType().GetField($name, $own).GetValue($thing) }
-function Said { $lines = @(); while ($true) { $one = Run $trace 'NextSaid'; if ($null -eq $one) { break }; $lines += [string]$one }; ,$lines }
 function Near([double]$a, [double]$b, [double]$within) { [Math]::Abs($a - $b) -le $within }
 
 # The page keeps its figures in this check's own folder, never in the player's.
@@ -78,7 +71,7 @@ foreach ($name in $names) { Set-Step $name 0 }
 Run $page 'SetLevel' @([int]($levels.Length - 1)) | Out-Null
 Must ((As-Set) -eq $zeros -and (Works) -eq $zeros) 'the slider set a row whose control is not there'
 Run $page 'AllFull' | Out-Null
-Must ((Run $trace 'BeginLevelsTest' @([string]$dir)) -match 'no controls to test in this build') 'with no control there, a test is begun'
+Must ((Run $page 'Trials').Count -eq 0) 'with no control there, a test is to measure rows'
 Write-Host "1. As built: $(@($built.Values | Where-Object { $_ }).Count) of $($rows.Count) controls are there; without its control a row reads 0 and is left alone"
 
 # ---- 2. every row at every step ------------------------------------------------------------------------------------------
@@ -155,142 +148,70 @@ Run $page 'AllFull' | Out-Null
 Must (@(Run $page 'Faults').Count -eq 0) "the list of rows: $((Run $page 'Faults') -join '; ')"
 Write-Host "3. Quality against speed: $($levels -join ', '); own mix shown; the owner's own steps come back at the top, also after a preset; right-click is full quality"
 
-# ---- 4. the course of a test ---------------------------------------------------------------------------------------------------
-function Course { $with = [object[]]@($null); $got = $page.GetMethod('Course', $all).Invoke($null, $with); $script:reason = [string]$with[0]; $got }
-$course = Course
-$trials = @(Read-Own $course 'Trials'); $holds = @(Read-Own $course 'Holds'); $duration = [double](Read-Own $course 'DurationMs')
-Must ($trials.Count -eq $rows.Count + 2 -and $holds.Count -eq 4 * ($trials.Count - 1) + 1 -and (Read-Own $course 'Levels')) "there are $($trials.Count) trials in $($holds.Count) holds"
-Must ($duration -le 80000) "the test lasts $duration ms"      # (thirteen rows and all of them together, twice over)
-$held = @{}
-foreach ($hold in $holds) { $mode = [int](Read-Own $hold 'Mode'); $held[$mode] = 1 + [int]$held[$mode] }
-for ($n = 1; $n -lt $trials.Count; $n++) { Must ($held[$n] -eq 2) "trial $n is held $($held[$n]) times" }
+# ---- 4. what a test takes of the rows ------------------------------------------------------------------------------------------
+function Trials { ,@(Run $page 'Trials') }
+$trials = Trials
+Must ($trials.Count -eq $rows.Count) "there are $($trials.Count) rows to measure of $($rows.Count)"
 for ($n = 0; $n -lt $rows.Count; $n++) {
-    Must ((Read-Own $trials[$n + 1] 'Key') -eq $names[$n] -and (Read-Own $trials[$n + 1] 'Skip') -eq 0 -and (Read-Own $trials[$n + 1] 'Card') -eq (Read-Own $rows[$n] 'Card')) "trial $($n + 1) is not about $($names[$n])"
+    Must ((Read-Own $trials[$n] 'Key') -eq $names[$n] -and (Read-Own $trials[$n] 'Skip') -eq 0 -and (Read-Own $trials[$n] 'Held') -eq $n + 1 -and (Read-Own $trials[$n] 'Card') -eq (Read-Own $rows[$n] 'Card')) "trial $($n + 1) is not about $($names[$n])"
 }
-Must ((Read-Own $trials[-1] 'Whole') -and $null -eq (Read-Own $trials[-1] 'Key')) 'the last trial is not all rows together'
-$seconds = $duration / 1000
-# Rows at their lowest already are not held; under four trials it is made up with holds in which nothing changes.
+$most = [double]$test.GetField('MostMs', $all).GetRawConstantValue()
+$course = Run $test 'For' @((Run $page 'Trials'), $false, $false, $most)
+$first = @(Read-Own $course 'Trials' | Where-Object { Read-Own $_ 'Key' })
+Must ($first.Count -ge 4 -and $first.Count -le $rows.Count -and [double](Read-Own $course 'DurationMs') -le $most) "a test takes $($first.Count) rows in $(Read-Own $course 'DurationMs') ms"
+# Rows at their lowest already are not measured.
 foreach ($name in $names) { Set-Step $name $steps[$name] }
-Must ($null -eq (Course) -and $script:reason -match 'at its lowest already') "with everything at its lowest: $script:reason"
+Must ((Run $page 'Trials').Count -eq 0) 'with everything at its lowest a row is measured'
 $near = $steps['perfWetFar'] - 1; Set-Step 'perfWetFar' $near
-$short = @(Read-Own (Course) 'Trials')
-Must ($short.Count -eq 5 -and (Read-Own $short[1] 'Key') -eq 'perfWetFar' -and (Read-Own $short[2] 'Name') -eq 'nothing changed' -and ([string](Read-Own $short[1] 'Says')).StartsWith(('At "{0}" in place of "{1}". ' -f (Name 'perfWetFar' ($near + 1)), (Name 'perfWetFar' $near)))) "one row to test gives $($short.Count - 1) trials"
+$short = Trials
+Must ($short.Count -eq 1 -and (Read-Own $short[0] 'Key') -eq 'perfWetFar' -and ([string](Read-Own $short[0] 'Says')).StartsWith(('At "{0}" in place of "{1}". ' -f (Name 'perfWetFar' ($near + 1)), (Name 'perfWetFar' $near)))) 'the one row not at its lowest is not what is measured'
 Run $page 'AllFull' | Out-Null
 # With the classic clouds, only the rows that act on them.
 Write-Static $state 'CloudDrawNew' $false
-$classic = @(Read-Own (Course) 'Trials')
-Must ($classic.Count -eq $trials.Count - @($rows | Where-Object { Read-Own $_ 'NearFarOnly' }).Count) 'rows of the near and far clouds are tested with the classic ones'
+Must ((Run $page 'Trials').Count -eq $rows.Count - @($rows | Where-Object { Read-Own $_ 'NearFarOnly' }).Count) 'rows of the near and far clouds are tested with the classic ones'
 Write-Static $state 'CloudDrawNew' $true
-Write-Host "4. The course: $($trials.Count - 1) trials in $($holds.Count) holds, $([Math]::Round($seconds, 1)) s with every row; rows at their lowest are left out"
+Write-Host "4. What a test takes: $($first.Count) of $($rows.Count) rows in a dry test of $([Math]::Round([double](Read-Own $course 'DurationMs') / 1000, 1)) s; rows at their lowest are left out"
 
-# ---- 5. by the clock, and everything back ---------------------------------------------------------------------------------------
-$installer.GetField('<Active>k__BackingField', $all).SetValue($null, $true)
-$installer.GetField('<Fingerprint>k__BackingField', $all).SetValue($null, 'offline')
-[void](Run $installer 'NoteLoaded')
-$feed.GetField('<Ready>k__BackingField', $all).SetValue($null, $true)
-Set-Step 'perfAir' 1; Set-Step 'perfSkyLight' $steps['perfSkyLight']      # (one row part of the way down, one at its lowest: that one is not tested)
+# ---- 5. held, and let go ------------------------------------------------------------------------------------------------------
+Set-Step 'perfAir' 1; Set-Step 'perfSkyLight' $steps['perfSkyLight']      # (one row part of the way down, one at its lowest)
 $before = Snapshot
 $normal = As-Set
-$course = Course
-$trials = @(Read-Own $course 'Trials'); $holds = @(Read-Own $course 'Holds'); $duration = [double](Read-Own $course 'DurationMs')
-function On { [bool]$trace.GetProperty('On', $all).GetValue($null) }
-function Begin-Test {
-    Must (-not (On)) 'a recording is still running'
-    $said = Run $trace 'BeginLevelsTest' @([string]$dir)
-    Must ($said -match '^Performance levels started\. Hold this view for \d+ seconds\.') "the test did not start: $said"
-    [void](Run $trace 'Next' @([long]1, [long]0, [long]0))
-    Read-Static $trace '_active'
-}
-function Move-To($session, [double]$ms) {
-    $session.GetType().GetField('Started', $own).SetValue($session, [long]([Diagnostics.Stopwatch]::GetTimestamp() - $ms / 1000.0 * $tick))
-    [void](Run $trace 'Next' @([long]1, [long]0, [long]0))
-    [void](Run $trace 'BeginFrame')
-}
-function Mid([int]$n) { [double](Read-Own $holds[$n] 'Start') + 600 }
-function All-Back([string]$after) {
-    Must (-not (On)) "the recording still runs after $after"
-    [void](Run $trace 'BeginFrame')
-    Must ((Works) -eq $normal -and [int](Read-Static $page '_held') -eq 0) "after $after the rows work at $(Works), not $normal"
-    Must ([int](Read-Static $test '_skip') -eq 0) "something is left out after $after"
-}
-$session = Begin-Test
-$biggest = 2 * ($trials.Count - 1) - 1
-for ($n = 0; $n -lt $holds.Count; $n++) {
-    $trial = $trials[[int](Read-Own $holds[$n] 'Mode')]
-    foreach ($share in 0.02, 0.5, 0.98) {
-        Move-To $session ([double](Read-Own $holds[$n] 'Start') + $share * [double](Read-Own $holds[$n] 'Length'))
-        foreach ($name in $names) {
-            $expected = if ((Read-Own $trial 'Key') -eq $name -or (Read-Own $trial 'Whole')) { $steps[$name] } else { Get-Step $name }
-            Must ((At $name) -eq $expected) "hold $n ($(Read-Own $trial 'Name')): $name works at $(At $name), not $expected"
-        }
+$stamp = Run $page 'Steps'
+Must ([bool](Run $page 'Same' @(,$stamp))) 'the page is not as it was a moment ago'
+Run $page 'NextFrame' | Out-Null
+foreach ($trial in (Trials)) {
+    $key_ = Read-Own $trial 'Key'
+    Run $page 'Hold' @([int](Read-Own $trial 'Held')) | Out-Null
+    Must ((Works) -eq $normal) "$key_ is held in the middle of a frame"
+    Run $page 'NextFrame' | Out-Null
+    foreach ($name in $names) {
+        $expected = if ($key_ -eq $name) { $steps[$name] } else { Get-Step $name }
+        Must ((At $name) -eq $expected) "with $key_ held, $name works at $(At $name), not $expected"
     }
-    Must ([int](Read-Static $test '_skip') -eq 0 -and [int](Run $trace 'MaterialMode') -eq 16) "hold $n leaves something out"
+    Must ((Snapshot) -eq $before -and [bool](Run $page 'Same' @(,$stamp))) "holding $key_ wrote a setting"
 }
-Must ((Snapshot) -eq $before) 'the test wrote a setting'
-Move-To $session ($duration + 50)
-Must ((Works) -eq $normal) 'past the last hold a row is still held down'
-Must ((Run $trace 'CheckMaterialTest') -match 'Recording stopped') 'the test did not end by itself'
-All-Back 'the test ran out'
-
-$session = Begin-Test; Move-To $session (Mid 1); Must ((Works) -ne $normal) 'nothing is held down in the first trial'
-Must ((Run $trace 'Stop' @('stop')) -match 'Recording stopped') 'stop did not stop'; All-Back 'a stop by hand'
-$session = Begin-Test; Move-To $session (Mid $biggest); [void](Run $trace 'Stop' @('hot reload')); All-Back 'a hot reload'
-$session = Begin-Test; Move-To $session (Mid $biggest)
-Must ((Run $trace 'LeftWorld') -match 'Recording stopped') 'a closed world did not end the test'; All-Back 'the world closing'
-$session = Begin-Test; Move-To $session (Mid 3)
-$installer.GetField('<Active>k__BackingField', $all).SetValue($null, $false)
-Must ((Run $trace 'CheckMaterialTest') -match 'Recording stopped') 'a shader reload did not end the test'; All-Back 'a shader reload'
-Must ((Run $trace 'Command' @('levels', [string[]]@('perf', 'levels'))) -match '^Wait for') 'a test was begun while the shaders were not ready'
-$installer.GetField('<Active>k__BackingField', $all).SetValue($null, $true)
-$session = Begin-Test; Move-To $session (Mid 5)
-$part = Read-Static $faults 'AirGrid'
-$faults.GetMethod('Stop', $all, $null, [Type[]]@($part.GetType(), [string]), $null).Invoke($null, @($part, 'made up by the check')) | Out-Null
-Must ((Run $trace 'CheckMaterialTest') -match 'Recording stopped') 'a part stopping on an error did not end the test'; All-Back 'a part stopping on an error'
-$part.GetType().GetField('Stopped').SetValue($part, $false); $part.GetType().GetField('Times').SetValue($part, 0)
-$session = Begin-Test; Move-To $session (Mid $biggest)
-Must ($null -eq (Run $trace 'CheckMaterialTest')) 'the test ended by itself in the middle'
+Run $page 'LetGo' | Out-Null
+Run $page 'NextFrame' | Out-Null
+Must ((Works) -eq $normal -and [int](Read-Static $page '_held') -eq 0) 'a row is still held after it was let go'
 Set-Step 'perfAir' 0
-Must ((Run $trace 'CheckMaterialTest') -match 'Recording stopped') 'a row moved under the test did not end it'
-Set-Step 'perfAir' 1; All-Back 'a row being moved'
-$session = Begin-Test; Move-To $session (Mid $biggest)
-[void](Run $trace 'Command' @('frame', [string[]]@('perf', 'frame')))
-Must ([object]::ReferenceEquals($session, (Read-Static $trace '_active'))) 'another test took this one''s place'
-[void](Run $trace 'Stop' @('stop')); All-Back 'a stop after a second command'
-# The frame test holds no row down.
-[void](Run $trace 'BeginFrameTest' @([string]$dir)); $session = Read-Static $trace '_active'
-Move-To $session 1800; Must ((Works) -eq $normal -and [int](Read-Static $test '_skip') -ne 0) 'the frame test holds a row down, or leaves nothing out'
-[void](Run $trace 'Stop' @('stop')); All-Back 'a frame test'
-Add-Type -TypeDefinition @'
-using System; using System.Reflection; using System.Threading;
-public static class WsPageCheck {
-    private static volatile bool _run; private static Thread _thread; public static long Calls;
-    public static void Spin(MethodInfo each) {
-        var call = (Action)Delegate.CreateDelegate(typeof(Action), each); _run = true; Calls = 0;
-        _thread = new Thread(() => { while (_run) { call(); Calls++; } }) { IsBackground = true }; _thread.Start();
-    }
-    public static void Rest() { _run = false; _thread.Join(); }
-}
-'@
-$rounds = 200
-for ($round = 0; $round -lt $rounds; $round++) {
-    [void](Run $trace 'BeginLevelsTest' @([string]$dir)); $session = Read-Static $trace '_active'
-    [void](Run $trace 'Next' @([long]1, [long]0, [long]0))
-    $session.GetType().GetField('Started', $own).SetValue($session, [long]([Diagnostics.Stopwatch]::GetTimestamp() - (Mid $biggest) / 1000.0 * $tick))
-    [WsPageCheck]::Spin($trace.GetMethod('BeginFrame', $all))
-    while ([WsPageCheck]::Calls -lt 50) { }
-    [void](Run $trace 'Stop' @('stop'))
-    [WsPageCheck]::Rest()
-    Must ([int](Read-Static $page '_held') -eq 0) "round $($round): a stop from another thread left a row held down"
-}
-All-Back 'stops from another thread'
-Must ((Snapshot) -eq $before) 'a test wrote a setting'
-Start-Sleep -Milliseconds 200; Said | Out-Null
-Get-ChildItem -LiteralPath $dir -Filter 'flight-*' | Remove-Item -Force
-Write-Host "5. By the clock: each hold holds down its own row and no other, no setting is written; everything is back after the end, a stop, a hot reload, a closed world, a shader reload, a stopped part, a moved row and $rounds stops from another thread"
+Must (-not [bool](Run $page 'Same' @(,$stamp))) 'a row that was moved is not noticed'
+Set-Step 'perfAir' 1
+Write-Static $state 'CloudDrawNew' $false
+Must (-not [bool](Run $page 'Same' @(,$stamp))) 'other clouds are not noticed'
+Write-Static $state 'CloudDrawNew' $true
+Clear-Frame
+Write-Host "5. Held: each row by itself, from one frame to the next, no setting written; all back when it is let go; a row moved by hand is noticed"
 
 # ---- 6. the sums, what is said, and the figures beside the rows ------------------------------------------------------------------------
 Run $page 'AllFull' | Out-Null
-$course = Course
+$course = Run $test 'For' @((Run $page 'Trials'), $true, $true, [double]1e9)      # (every row in one course, longer than a test has time for)
+$whole = @(Read-Own $course 'Trials')
+$list = [Array]::CreateInstance($whole[0].GetType(), $rows.Count + 2)
+$list.SetValue($whole[0], 0); $n = 1
+foreach ($trial in $whole) { if (Read-Own $trial 'Key') { $list.SetValue($trial, $n++) } }
+$list.SetValue($whole[-1], $n)
+$arguments = New-Object 'object[]' 1; $arguments[0] = $list
+$course = $course.GetType().GetConstructors($own)[0].Invoke($arguments)
 $trials = @(Read-Own $course 'Trials'); $holds = @(Read-Own $course 'Holds')
 $plan = $holds | ForEach-Object { [pscustomobject]@{ start = (Read-Own $_ 'Start'); length = (Read-Own $_ 'Length'); first = (Read-Own $_ 'First'); mode = (Read-Own $_ 'Mode'); name = (Read-Own $trials[[int](Read-Own $_ 'Mode')] 'Name') } }
 $planFile = Join-Path $dir 'plan.json'
@@ -309,11 +230,11 @@ $otherFile = Join-Path $dir 'other.json'
 [IO.File]::WriteAllText($otherFile, ($other | ConvertTo-Json -Compress))
 function Make([string]$kind, [int]$seed) {
     $file = Join-Path $dir "levels-$kind-$seed.tsv"
-    & $node -e "const m=require(process.argv[1]),f=require('node:fs'),j=n=>JSON.parse(f.readFileSync(n,'utf8'));f.writeFileSync(process.argv[4],m.frameTest(process.argv[5],+process.argv[6],j(process.argv[2]),j(process.argv[3]),'levels_test').join('\r\n')+'\r\n')" $maker $planFile $otherFile $file $kind $seed
+    & $node -e "const m=require(process.argv[1]),f=require('node:fs'),j=n=>JSON.parse(f.readFileSync(n,'utf8'));f.writeFileSync(process.argv[4],m.frameTest(process.argv[5],+process.argv[6],j(process.argv[2]),j(process.argv[3])).join('\r\n')+'\r\n')" $maker $planFile $otherFile $file $kind $seed
     Must ($LASTEXITCODE -eq 0) 'the made-up test could not be written'
     $file
 }
-$mine = Run $sums 'FromCourse' @([string](Make 'plain' 3), $course)
+$mine = Run $sums 'FromFile' @([string](Make 'plain' 3), $course)
 $got = @(Read-Own $mine 'Rows')
 Must ($got.Count -eq $rows.Count + 1 -and [string](Read-Own $mine 'Limit') -eq 'the card') 'the sums have another number of rows, or another limit'
 for ($n = 0; $n -lt $rows.Count; $n++) {
@@ -322,14 +243,6 @@ for ($n = 0; $n -lt $rows.Count; $n++) {
     Must ([string]$got[$n].Says -eq $say) "$($names[$n]): $($got[$n].Says), not $say"
 }
 Must ((Near $got[-1].Saved 4.2 0.4) -and -not $got[-1].OnCard) "all rows together: $($got[-1].Saved), 4.2 put in"
-$chat = $mine.GetType().GetMethod('Chat', $own).Invoke($mine, @('x.txt', 'levels complete'))
-$joined = $chat -join "`n"
-Must ($chat[0] -match '^Performance levels: 20\.\d ms a frame, 50 FPS as set now\.$' -and $chat[2] -match '^All rows at their lowest save 4\.\d\d \+/- \d\.\d\d ms a frame \(\d+ FPS\)\.$' -and $joined -match "Each row at its lowest, by the card's time where it works:" -and $joined -match '\n  0\.\d\d \+/- 0\.\d\d ms  ' -and $joined.Contains(('ms  {0}: {1}' -f (Read-Own $key['perfRain'] 'Label'), (Name 'perfRain' $steps['perfRain']))) -and $joined -match 'The figures now stand beside the rows' -and $joined -notmatch 'nothing changed|of ours') "the chat: $($chat -join ' | ')"
-Must (@($chat | Where-Object { $_ -match '^  ' }).Count -eq @($put[0..($rows.Count - 1)] | Where-Object { $_ -ge 0.3 }).Count) "the chat does not give every row's saving: $($chat -join ' | ')"
-if ($Show) { $chat; '' }
-$table = [string]$mine.GetType().GetMethod('Table', $own).Invoke($mine, @('x.tsv', 'levels complete'))
-if ($Show) { $table }
-Must ($table -match '^Performance levels of x\.tsv' -and $table -match 'WHAT EACH ROW SAVES AT ITS LOWEST' -and $table -match 'WHAT WAS HELD' -and $table.Contains(('in place of "{0}"' -f (Name 'perfRain' 0))) -and $table -cnotmatch 'Still running|LEFT OUT|Left out|with it off|part off|of ours off') 'the table still speaks of parts left out'
 # Beside the rows, and saved.
 function Beside([string]$name) { [string](Run $page 'Beside' @($key[$name])) }
 Must ((Beside 'perfRain') -eq '' -and [string](Run $page 'Measured' @($key['perfRain'])) -match '^Not measured yet') 'a row has a figure before any test'
@@ -338,17 +251,23 @@ Must ((Beside $names[0]) -match '^saves 0\.[89] ms$' -and (Beside $names[2]) -eq
 $shown = ($names | ForEach-Object { (Beside $_) + (Run $page 'Measured' @($key[$_])) }) -join '|'
 $page.GetField('_figures', $all).SetValue($null, $null)
 Must ((($names | ForEach-Object { (Beside $_) + (Run $page 'Measured' @($key[$_])) }) -join '|') -eq $shown) 'the figures do not come back from the file'
+# Measured rows wait behind those that were not; among the measured the oldest comes first.
+$file = Join-Path $dir 'levels-last.txt'
+$kept = [IO.File]::ReadAllText($file)
+$lines = @($kept -split "`r?`n" | Where-Object { $_ })
+$third = $lines[2].Split("`t"); $third[5] = '1 Jan 2026, 00:00'; $lines[2] = $third -join "`t"
+[IO.File]::WriteAllText($file, (($lines | Where-Object { $_ -ne $lines[4] }) -join "`r`n") + "`r`n")
+$page.GetField('_figures', $all).SetValue($null, $null)
+$sorted = Trials
+Must ((Read-Own $sorted[0] 'Key') -eq $lines[4].Split("`t")[0] -and (Read-Own $sorted[1] 'Key') -eq $third[0]) "the rows that have waited longest do not come first: $(Read-Own $sorted[0] 'Key'), $(Read-Own $sorted[1] 'Key')"
+[IO.File]::WriteAllText($file, $kept)
+$page.GetField('_figures', $all).SetValue($null, $null)
 # A test in which a row could not be told keeps the figure it had; one stopped at once keeps them all.
-$early = Run $sums 'FromCourse' @([string](Make 'early' 4), $course)
+$early = Run $sums 'FromFile' @([string](Make 'early' 4), $course)
 Must (@(Read-Own $early 'Rows' | Where-Object { [string]$_.Says -eq 'Invalid' }).Count -gt 0) 'the test stopped early lost nothing'
 [void](Run $page 'Keep' @($early))
 Must (@($names | Where-Object { (Beside $_) -eq '' }).Count -eq 0) 'a test stopped early took a figure away'
-# With the rows near to nothing, the noise is told all the same.
-foreach ($name in $names) { Set-Step $name $steps[$name] }
-Set-Step 'perfAir' 0
-$course = Course
-Must (@(Read-Own $course 'Trials').Count -eq 5) 'one row is not made up to four trials'
 Run $page 'AllFull' | Out-Null
 Remove-Item -LiteralPath $dir -Recurse -Force
-Write-Host "6. The sums: each row's saving found within 0.25 ms, all together within 0.4; the chat gives every row; the figures stand beside the rows and come back from the file"
+Write-Host "6. The sums: each row's saving found within 0.25 ms, all together within 0.4; those that have waited longest are measured first; the figures stand beside the rows and come back from the file"
 Write-Host 'PERFORMANCE PAGE CHECK PASSED'

@@ -32,7 +32,8 @@ store            | store-check.ps1          |  | cpu | 97 | 2
 pace             | pace-check.ps1           |  | cpu | 54 | 2
 planet           | planet-check.ps1         |  | cpu | 17 | 1
 notice           | notice-check.ps1         |  | cpu | 1 | 1
-frame-test       | frame-test-check.ps1     |  | cpu | 71 | 1
+one-test         | one-test-check.ps1       |  | cpu | 120 | 1
+frame-test       | frame-test-check.ps1     |  | cpu | 30 | 1
 perf-page        | perf-page-check.ps1      |  | cpu | 5 | 1
 gametest         | gametest-check.ps1       |  | cpu | 157 | 1
 map-plan         | map-plan-check.ps1       |  | cpu | 16 | 1
@@ -47,7 +48,6 @@ falls-ground     | falls-check.ps1          | -Parts map,ground,flashes | cpu | 
 falls-order      | falls-check.ps1          | -Parts often,order,mixed,heard,gusts | cpu | 190 | 2
 ground-sums      | ground-check.ps1         | -Sums | cpu | 280 | 2
 gpu-memory       | gpu-memory-check.ps1     |  | cpu | 23 | 1
-memory-test      | memory-test-check.ps1    |  | cpu | 600 | 2
 prep             | prep-check.ps1           | -Quick | long | 200 | 2
 controls         | controls-check.ps1       | -Ground {ground} | long | 600 | 2
 marks            | marks-check.ps1          | -Ground {ground} | long | 300 | 2
@@ -57,7 +57,6 @@ cloud-opacity    | cloud-opacity-check.ps1  |  | draw | 2 | 1
 cloud-sheet      | cloud-sheet-check.ps1    |  | draw | 2 | 1
 powder           | powder-check.ps1         |  | draw | 2 | 1
 weather-hdr      | weather-hdr-check.ps1    |  | draw | 2 | 1
-rain-pixels      | rain-pixels-check.ps1    |  | draw | 2 | 1
 bloom-guard      | bloom-guard-check.ps1    |  | draw | 3 | 1
 camera-readback  | camera-readback-check.ps1 |  | draw | 2 | 1
 perf-trace       | perf-trace-check.ps1     |  | draw | 2 | 1

@@ -159,7 +159,7 @@ namespace WeatherSurfaces
             switch (kind)
             {
                 case "frame_test":
-                case "levels_test":         // (recordings from before 24 December 2026)
+                case "levels_test":         // (recordings from before 23 December 2026)
                 {
                     Frame frame = Of(id);
                     frame.Phase = (int)a;

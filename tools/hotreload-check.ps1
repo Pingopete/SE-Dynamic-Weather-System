@@ -148,7 +148,7 @@ $pt1 = $asm1.GetType("WeatherSurfaces.Plugin")
 Write-Host ("  HostedByBootstrap={0}  BuildStamp={1}  LoadGeneration={2}" -f $pt1.GetProperty("HostedByBootstrap").GetValue($null), $pt1.GetProperty("BuildStamp").GetValue($null), $pt1.GetProperty("LoadGeneration").GetValue($null))
 $p1 = @(Get-WsPatches)
 $p1 | ForEach-Object { Write-Host ("  patch: {0} [{1}]" -f $_.Target, $_.Kind) }
-$initial = if ($asm1.GetType("WeatherSurfaces.FrameLimits")) { 42 + $(if ($asm1.GetType("WeatherSurfaces.ShaderNotice")) { 2 } else { 0 }) + $(if ($asm1.GetType("WeatherSurfaces.LightFew")) { 1 } else { 0 }) + $(if ($asm1.GetType("WeatherSurfaces.GroundArrays")) { 1 } else { 0 }) + $(if ($asm1.GetType("WeatherSurfaces.SnowDeep")) { 1 } else { 0 }) } elseif ($asm1.GetType("WeatherSurfaces.RainPixels")) { 39 } elseif ($asm1.GetType("WeatherSurfaces.MaterialTest")) { 37 } elseif ($asm1.GetType("WeatherSurfaces.SceneTimings")) { 31 } elseif ($PreviousDll -and !$asm1.GetType("WeatherSurfaces.SunFlare")) { 23 } else { 24 }
+$initial = if ($asm1.GetType("WeatherSurfaces.FrameLimits")) { 42 + $(if ($asm1.GetType("WeatherSurfaces.ShaderNotice")) { 2 } else { 0 }) + $(if ($asm1.GetType("WeatherSurfaces.LightFew")) { 1 } else { 0 }) + $(if ($asm1.GetType("WeatherSurfaces.SnowDeep")) { 1 } else { 0 }) } elseif ($asm1.GetType("WeatherSurfaces.RainPixels")) { 39 } elseif ($asm1.GetType("WeatherSurfaces.MaterialTest")) { 37 } elseif ($asm1.GetType("WeatherSurfaces.SceneTimings")) { 31 } elseif ($PreviousDll -and !$asm1.GetType("WeatherSurfaces.SunFlare")) { 23 } else { 24 }
 Expect "$initial game patches applied by the starting build" ($p1.Count -eq $initial)
 Expect "all of them belong to the running copy, none to plugin.dll" ((Count-In $p1 $asm1) -eq $p1.Count -and (Count-In $p1 $pluginAsm) -eq 0)
 $boot.Update()
@@ -230,15 +230,14 @@ $skySwitch.SetValue($null,$true)
 $layers.SetValue($layers[4],1)
 Expect "other flares are untouched" ([object]::ReferenceEquals($layers,$filter.Invoke($null, @(,$layers))))
 $active.SetValue($null,$false)
-Expect "Pixel mask hooks ready" ((Get-WsType $asm2 "RainPixels").GetProperty("Supported", $all).GetValue($null))
 # The frame limit rows (FrameLimits.cs) hook the game's Present twice and SetTimings once: 42 with them, 39 in a build before them.
 # The lighting's own shader for "Bounce and sky light" (LightFew.cs) adds one, a transpiler on the game's drawing of its lighting.
 # The notice of shaders being compiled (ShaderNotice.cs, ShaderMemo.cs) adds two: a postfix on MyDX9Gui.Draw and a finalizer on the game's shader compiler.
 $limits = [bool]$asm2.GetType("WeatherSurfaces.FrameLimits"); $notice = [bool]$asm2.GetType("WeatherSurfaces.ShaderNotice"); $few = [bool]$asm2.GetType("WeatherSurfaces.LightFew")
-$whole = 39 + $(if ($limits) { 3 } else { 0 }) + $(if ($notice) { 2 } else { 0 }) + $(if ($few) { 1 } else { 0 }) + $(if ($asm2.GetType("WeatherSurfaces.GroundArrays")) { 1 } else { 0 }) + $(if ($asm2.GetType("WeatherSurfaces.SnowDeep")) { 1 } else { 0 })
+$whole = 39 + $(if ($limits) { 3 } else { 0 }) + $(if ($notice) { 2 } else { 0 }) + $(if ($few) { 1 } else { 0 }) + $(if ($asm2.GetType("WeatherSurfaces.SnowDeep")) { 1 } else { 0 })
 if ($notice) { Expect "the shader notice is drawn after the game's own screens" (@($p2 | Where-Object { $_.Target -eq 'MyDX9Gui.Draw' -and $_.Kind -eq 'Postfixes' }).Count -eq 1) }
 if ($limits) { Expect "the three frame limit hooks are among them (Present before and after, SetTimings after)" (@($p2 | Where-Object { ($_.Target -eq 'MyDX11Render.Present' -and $_.Kind -in 'Prefixes','Postfixes') -or ($_.Target -eq 'MyDX11Render.SetTimings' -and $_.Kind -eq 'Postfixes') }).Count -eq 3) }
-Expect "$whole game patches including the pixel probes and solar flare hook" ($p2.Count -eq $whole -and @($p2 | Where-Object { $_.Target -eq 'MyFlareRenderer.Draw' -and $_.Kind -eq 'Transpilers' }).Count -eq 1)
+Expect "$whole game patches, the solar flare hook among them" ($p2.Count -eq $whole -and @($p2 | Where-Object { $_.Target -eq 'MyFlareRenderer.Draw' -and $_.Kind -eq 'Transpilers' }).Count -eq 1)
 Expect "all of them moved to the new copy; the old copy holds none" ((Count-In $p2 $asm2) -eq $whole -and (Count-In $p2 $asm1) -eq 0 -and (Count-In $p2 $pluginAsm) -eq 0)
 Expect "the three copies have different module ids" (@($pluginAsm.ManifestModule.ModuleVersionId, $asm1.ManifestModule.ModuleVersionId, $asm2.ManifestModule.ModuleVersionId | Select-Object -Unique).Count -eq 3)
 
