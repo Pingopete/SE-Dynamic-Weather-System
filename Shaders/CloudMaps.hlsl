@@ -37,6 +37,7 @@ cbuffer CloudPass : register(b6)
     float4 passS;       // xy: the shear at the middle, along the maps' axes, one long; z: how far what falls is left behind, metres for each metre it falls and each m/s of wind, as rain; w: the ground's height where the map of it reads 1, metres
     float4 passE;       // how far out the small and the medium cells are drawn one by one, metres (xy), and how wide they usually are (zw)
     float4 passEye;     // xyz: spectator or player camera relative to the planet centre, metres. w: flat far cloud disabled.
+    float4 passN;       // x: how far outside a dome this drawing has it, metres: passX.z, or less where the wide rim has been laid under it from a coarse drawing (PSSpread); yz: how many spots a side that drawing has, and how many its texture
 };
 
 #define passE1 nestE[(uint)passY.x]
@@ -84,8 +85,15 @@ struct Drawn
     nointerpolation float4 a : A;       // where it is now (direction), radius now
     nointerpolation float4 b : B;       // lean, height now
     nointerpolation float4 c : C;       // a ball or not, waist, turn, how far outside it counts (metres)
-    nointerpolation float4 d : D;       // vigour, ragged, rain
+    nointerpolation float4 d : D;       // vigour, ragged, rain, how far outside it is drawn now (metres: c.w or less)
 };
+
+// The outline noise of the coarser maps takes in at most so much more ground than the dome itself: the bound of 1 / (1 - warp) in PSDomes.
+float WarpRoom(float reach, float radius, float plain)
+{
+    float room = 1.0 + max(reach - nestT.w, 0.0) / max(radius, 1.0);
+    return plain > 0.01 ? sqrt(1.0 + min(min(0.75, room * room - 1.0), 3.9 * plain)) : 1.0;
+}
 
 Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
 {
@@ -110,12 +118,16 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     }
 
     way = normalize(way);
+    float drawn = min(reach, passN.x);
     o.a = float4(way, radius);
     o.b = float4(lean, height);
     o.c = float4(one.ball, one.waist, one.turn, reach);
-    o.d = float4(one.vigour, one.ragged, one.rain, 0.0);
+    o.d = float4(one.vigour, one.ragged, one.rain, drawn);
     float2 middle1 = float2(dot(way, passE1.xyz), dot(way, passN1.xyz)) * R, over = float2(dot(lean, passE1.xyz), dot(lean, passN1.xyz)) * height;
     float out1 = radius * (1.0 + one.waist) + reach;
+    // (Drawn with a narrow rim, the outline noise can still push the dome out: by no more than the wide one has room for.)
+    if (drawn < reach)
+        out1 = min(out1, (radius * (1.0 + one.waist) + drawn) * WarpRoom(reach, radius, 1.0 - smoothstep(0.8, 1.9, HeadSize * max(min(height, radius), 1.0) / SpotHolds(OutOn(way)))));
     float2 low = middle1 + min(over, 0.0) - out1, high = middle1 + max(over, 0.0) + out1;
     float2 spot = float2(corner & 1 ? high.x : low.x, corner & 2 ? high.y : low.y) / passX.y;
     // Test the radius after both fades. A sub-texel remnant could leave a tall sliver,
@@ -132,7 +144,7 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
             // A head can extend at most (0.74 + (0.2 + 1.26) * 0.34) radii
             // from the centre vertically. Negative distances are doubled, so
             // the -2 * reach discard threshold allows one reach beyond it.
-            float extent = 1.30 * radius + reach + 1.0;
+            float extent = 1.30 * radius + drawn + 1.0;
             float delta = height - radius - split;
             gone = gone || (passY.z > 0.0 ? delta < -extent : delta > extent);
         }
@@ -144,7 +156,7 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
             // HeadsOfColumn also rejects rings beyond 1.6 * 0.34 * rv + reach.
             float rv = min(height, radius);
             float rim = min(0.25 * radius, 60.0 * nestH.z) + 1.0;
-            gone = gone || split > height + 0.60 * rv + 3.0 * max(reach, rim) + 1.0;
+            gone = gone || split > height + 0.60 * rv + 3.0 * max(drawn, rim) + 1.0;
         }
     }
     o.at = gone ? float4(2, 2, 2, 1) : float4(spot.x, -spot.y, 0.5, 1.0);
@@ -288,6 +300,8 @@ Targets PSDomes(Drawn i)
     float3 off = (WayOf(i.at.xy, m) - i.a.xyz) * nestG.x;
     bool ball = i.c.x > 0.5;
     float radius = i.a.w, height = i.b.w, rv = max(min(height, radius), 1.0), margin = ball ? -2.0 * i.c.w : -i.c.w, last = passE1.w;
+    // (`margin`: as far as the maps know of it. `drawn`: as far as it is drawn here; what is further out has been laid under it already: PSSpread.)
+    float drawn = ball ? -2.0 * i.d.w : -i.d.w;
     float off2 = dot(off, off), offLean = dot(off, i.b.xyz), lean2 = dot(i.b.xyz, i.b.xyz);
     // (The corners of its square, out of its reach at every height.)
     float far = radius * (1.0 + i.c.y) - margin + height * sqrt(lean2);
@@ -361,7 +375,7 @@ Targets PSDomes(Drawn i)
         // keeps its original distance from before the outline noise.
         float dz = max(max(zs[0].x - centre, centre - zs[DomeGroups - 1].y), 0.0);
         // Pad outwards for rounding, including the subtraction of tall slice heights.
-        float reach = i.c.w + 0.001 * (last + height + radius + i.c.w + 1.0);
+        float reach = i.d.w + 0.001 * (last + height + radius + i.d.w + 1.0);
         float core = radius * bare + reach;
         // Ring centres are HeadsOut radii from the centre before radial and
         // vertical jitter. Add both jitter bounds and the largest head radius.
@@ -376,14 +390,14 @@ Targets PSDomes(Drawn i)
             got[n] = radius * bare - sqrt(off2 + (z - height + radius) * (z - height + radius));
         }
         [branch] if (heads > 0.0)
-            HeadsOfBall(at, centre, radius, heads, margin, asuint(i.c.z), zs, got);
+            HeadsOfBall(at, centre, radius, heads, drawn, asuint(i.c.z), zs, got);
     }
     else
     {
         [unroll] for (uint n = 0; n < DomeGroups; n++)
             got[n] = InsideAt(zs[n], off2, offLean, lean2, i.coreWidth[n], height - (1.0 - bare) * rv, rv * bare);
         [branch] if (heads > 0.0)
-            HeadsOfColumn(at, lean, radius, height, rv, heads, holds, margin, asuint(i.c.z), zs, got);
+            HeadsOfColumn(at, lean, radius, height, rv, heads, holds, max(margin, 2.0 * drawn), asuint(i.c.z), zs, got);     // (heads over half of that away are left out: none that is within what is drawn)
     }
 
     Targets o;
@@ -404,7 +418,7 @@ Targets PSDomes(Drawn i)
         top = max(top, max(max(heights.x, heights.y), max(heights.z, heights.w)));
     }
 
-    if (most <= margin && rainMost <= -rim)
+    if (most <= drawn && rainMost <= -rim)
         discard;
     // Restore the shared endpoints expected by the map readers.
     o.s0 = got[0];
@@ -417,6 +431,26 @@ Targets PSDomes(Drawn i)
     // (What a cell is like goes on as far outside it as its edges can stand out, or the edge would end in a wall there. The rain is only under the cell itself. Vigour and decay: the greatest of the cells there.)
     float there = saturate((most - margin) / (0.3 * -margin)), under = saturate(1.0 + rainMost / rim);
     o.what = float4(min(top, height + passX.z), i.d.x * there, i.d.y * there, i.d.z * under);
+    return o;
+}
+
+Texture2DArray<float4> SpanFrom : register(t63);        // (for the blocks that can be passed over, below; and here for the wide rim)
+
+// The wide rim of the domes, out of a coarse drawing of it, for one height pass of a square: laid down before the domes themselves are drawn over it with their narrow one. Far from a cloud the maps hold only a smooth
+// distance, and that is as good from few spots; but drawn into all of them it was nearly all that the maps cost (23 December 2026). It is held to no nearer than the narrow rim ends, so nothing
+// within that is changed by it. The rain has no wide rim: only the drawing over it has any.
+Targets PSSpread(float4 at : SV_Position)
+{
+    float2 uv = clamp(at.xy / passX.w * passN.y, 0.5, passN.y - 0.5) / passN.z;
+    Targets o;
+    o.s0 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 0.0), 0), -passN.x);
+    o.s1 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 1.0), 0), -passN.x);
+    o.s2 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 2.0), 0), -passN.x);
+    o.s3 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 3.0), 0), -passN.x);
+    o.s4 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 4.0), 0), -passN.x);
+    o.s5 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 5.0), 0), -passN.x);
+    o.s6 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 6.0), 0), -passN.x);
+    o.what = float4(SpanFrom.SampleLevel(Smooth, float3(uv, 7.0), 0).xyz, 0.0);
     return o;
 }
 
@@ -680,8 +714,6 @@ float4 PSVeil(float4 at : SV_Position) : SV_Target
 }
 
 // ---- the blocks that can be passed over ------------------------------------------------------------------------------------
-
-Texture2DArray<float4> SpanFrom : register(t63);
 
 // 64 a side, for each block of eight texels: the greatest height that low cloud gets to with its edges, and the least that it begins at; the same two for the high sheet and the anvils (over the low ground, less nestH.y). -1e5 and 1e5: none.
 float4 PSSpan(float4 at : SV_Position) : SV_Target

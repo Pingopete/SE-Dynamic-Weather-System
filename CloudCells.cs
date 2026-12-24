@@ -114,7 +114,7 @@ namespace WeatherSurfaces
             CloudInterval now = _now;
             if (now == null && _changingWorld && !wait)
             {
-                if (_work == null) Begin(view, foot, above, false);
+                if (_work == null) Begin(view, foot, above, half, false);
                 return null;
             }
             _changingWorld = false;
@@ -126,11 +126,11 @@ namespace WeatherSurfaces
             {
                 // First seen, or jumped to: a few hundredths of a second, once, rather than old cloud or none. (Whatever was being made was for somewhere else.)
                 Finish(true, false);
-                Begin(view, foot, above, true);
+                Begin(view, foot, above, half, true);
                 Finish(true, true);
             }
             else if (due && _work == null)
-                Begin(view, foot, above, false);
+                Begin(view, foot, above, half, false);
 
             now = _now;
             if (now != null && (now.Half != half || now.Levels != levels))
@@ -151,7 +151,7 @@ namespace WeatherSurfaces
         }
 
         // `here`: worked out on this thread, which has nothing to draw before it is there.
-        private static void Begin(ConditionsView view, Vector3 foot, float above, bool here)
+        private static void Begin(ConditionsView view, Vector3 foot, float above, float half, bool here)
         {
             CloudInterval into = null;
             foreach (CloudInterval one in Three)
@@ -211,6 +211,7 @@ namespace WeatherSurfaces
                     }
 
                     into.MakeFollowing(rule, _from, _to, foot, reach, above, previous);
+                    into.Weigh(rule, half);
                 }
 
                 _took = 0.7 * _took + 0.3 * (Stopwatch.GetTimestamp() - began) / Stopwatch.Frequency;

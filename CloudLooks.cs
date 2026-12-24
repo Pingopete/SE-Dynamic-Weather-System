@@ -174,11 +174,14 @@ namespace WeatherSurfaces
             return PutBounded(into, at, depth, float.MaxValue);
         }
 
+        /// <summary>The same for the looks of what stands by itself, heaps and towers: their edges are looked for all round every dome. The even sheet's own can be set far wider, and are held to a third of its thickness (CloudAt).</summary>
+        internal static float Stands { get; private set; }
+
         internal static float PutBounded(Vector4[] into, int at, float depth, float sheet)
         {
             bool on = On;
             Work(on);
-            float big = depth / CellRule.StockDepth, root = (float)Math.Sqrt(big), fine = Math.Min(root, 1f), most = 0f;
+            float big = depth / CellRule.StockDepth, root = (float)Math.Sqrt(big), fine = Math.Min(root, 1f), most = 0f, stands = 0f;
             for (int k = 0; k < BodyLooks; k++)
             {
                 float[] v = Now[k];
@@ -199,9 +202,12 @@ namespace WeatherSurfaces
                     if (k == 0 && big < 0.5f && sheet > 0f)
                         reach = Math.Min(reach, 16f * (float)Math.Ceiling((0.40f * sheet + 8f) / 16f));
                     most = Math.Max(most, reach);
+                    if (k > 0)
+                        stands = Math.Max(stands, reach);
                 }
             }
 
+            Stands = stands;
             return most;
         }
     }
