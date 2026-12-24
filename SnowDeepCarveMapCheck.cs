@@ -160,7 +160,11 @@ namespace WeatherSurfaces
                         Map(device, folder);
                         Hollow(device, folder);
                         Hulls(device);
+                        Saves(device);
                     }
+
+                    if (what.Contains("saves"))
+                        Saves(device);
 
                     if (what.Contains("hulls"))
                         Hulls(device);
@@ -626,6 +630,37 @@ namespace WeatherSurfaces
                 foreach (IDisposable one in made)
                     one.Dispose();
             }
+        }
+
+        // Read from a save, and saved again before the drawing thread has had its turn: the worker still has that copy while the same ground is driven over again and again, and it stays as it was.
+        private static void Saves(Device device)
+        {
+            void Drive()
+            {
+                for (int n = 0; n <= 75; n++)
+                    Step(device, Over(0f, -1f), 1f / 60f, SnowDeepCarveStubs.Things(device, _frame, n / 60f));
+                CarveSet stands = SnowDeepCarveStubs.Things(device, _frame, 1.25f);
+                Step(device, Over(0f, -1f), 1f / 60f, stands);
+                for (int n = 0; n < 200; n++)
+                    Step(device, Over(0f, -1f), 1f / 60f, null);
+            }
+
+            Begin(device, 0.6f, Over(0f, -1f));
+            Drive();
+            byte[] was = Written(SnowDeepCarve.CopyOut() as SnowDeepCarve.Saved);
+            SnowDeepCarve.Reset();
+            SnowDeepCarve.Wading = true;
+            using (var from = new BinaryReader(new MemoryStream(was, false)))
+                SnowDeepCarve.Read(from);
+            var held = SnowDeepCarve.CopyOut() as SnowDeepCarve.Saved;
+            int first = SnowDeepCarve.KeptMany;
+            for (int n = 0; n < 3; n++)
+                Drive();
+            byte[] now = Written(held);
+            int other = 0;
+            for (int k = 0; k < Math.Min(was.Length, now.Length); k++)
+                other += was[k] != now[k] ? 1 : 0;
+            Expect("a save of what was just read is not written over", was.Length == now.Length && other == 0 && first == 0 && held.Many > 20, held.Many + " tiles, " + other + " of " + was.Length + " bytes others after the ground has been driven over three times; " + SnowDeepCarve.Status);
         }
 
         // The rover and the walker of the stubs, and more rovers beside the first.

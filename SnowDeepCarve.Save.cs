@@ -78,6 +78,9 @@ namespace WeatherSurfaces
                 if (both == 0)
                     return WorldStore.Nothing;
                 var saved = new Saved { Tiles = new KeptTile[both], Many = both, Filled = Filled };
+                // (Marked there too: their cells are lent to the worker, and are not to be used again once the drawing thread has taken them.)
+                for (int n = 0; n < brought.Length; n++)
+                    brought[n].Shared = true;
                 Array.Copy(brought, saved.Tiles, brought.Length);
                 // (Those just read have so much due as they were written with, whatever has come down here since: they take it up when they are laid.)
                 for (int n = 0; n < brought.Length; n++)
