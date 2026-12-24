@@ -6,6 +6,7 @@
 #   -What change     the frame of measure laid anew under a camera that stands still: how much the picture changes.
 # Views: eye, prints, rims, wall, ship, crate, end, far. Skies: morning, noon, low-sun-ahead, low-sun-behind, evening, dusk, overcast, moonlight, lamp and the others of OverlayCheck.Snow.cs.
 # $env:WS_DEEP_WIND (0 to 1), WS_DEEP_WAY (degrees, where to), WS_DEEP_THROUGH (light through snow), WS_DEEP_FAR (the distance dial), WS_DEEP_FADE (how far the sheet has come up).
+# $env:WS_DEEP_BLOCKS=1, WS_SNOW_REAL=1: four blocks of the game in the snow (view blocks). With them WS_DEEP_GONE=1: two of them taken away, and then 5 and 80 mm of new snow; WS_DEEP_BARE=0: the painted snow stays where the 3D snow is cleared, as it was.
 # -Hardware only through docs-research/tools/night/card.ps1.
 param(
     [string]$PluginDll = (Join-Path $PSScriptRoot "..\bin\Debug\net48\Weather Surfaces.dll"),

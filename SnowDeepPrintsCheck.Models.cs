@@ -16,6 +16,8 @@ namespace WeatherSurfaces
         // Whether the game's own files are to be had; its classes can read them from then on.
         internal static bool GameFiles()
         {
+            if (VRage.FileSystem.MyFileSystem.IsInitialized)
+                return true;
             string content = GameAt + "Content";
             if (!System.IO.Directory.Exists(content))
                 return false;
