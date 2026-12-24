@@ -405,6 +405,7 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
     }
     if (hole < 0.001) return;
     left = left / hole * asfloat(work.w);
+    hole = min(hole, 1.0);
     // (Metres outside its edge, or inside: right for a straight edge.)
     float off = (hole < 0.5 ? 1.0 - sqrt(2.0 * hole) : sqrt(2.0 * (1.0 - hole)) - 1.0) * SNOW_LIES_CELL(from) * 0.75 + 0.015 * SnowLumps(p / 0.17);
     float2 had = Map(cell, k), now = had;
