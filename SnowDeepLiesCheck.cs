@@ -436,6 +436,8 @@ namespace WeatherSurfaces
                 }
 
             byte[] kept = GroundRecord.Pack(store, store.Player, store.Planet);
+            double Packed() { var took = new List<double>(); for (int n = 0; n < 9; n++) { long began = System.Diagnostics.Stopwatch.GetTimestamp(); GroundRecord.Pack(store, store.Player, store.Planet); took.Add((System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency); } took.Sort(); return took[4]; }
+            double packs = Packed();
             GroundRecord.Store again = GroundRecord.Unpack(kept, store.Player, store.Planet, out string why);
             byte[] twice = again != null ? GroundRecord.Pack(again, again.Player, again.Planet) : null;
             using (var sums = System.Security.Cryptography.SHA256.Create())
@@ -444,6 +446,7 @@ namespace WeatherSurfaces
             foreach (GroundRecord.Square one in store.Squares) one.Deep = null;
             byte[] without = GroundRecord.Pack(store, store.Player, store.Planet);
             expect("saved and taken up again it is the same to the last bit", twice != null && kept.SequenceEqual(twice), why ?? "");
+            say("  written out when the world is saved, on the game's thread: " + F(packs, "0.0") + " ms with the depth, " + F(Packed(), "0.0") + " without");
             say("  in the world's file, pressed: " + F(Pressed(kept) / 1024.0, "0") + " KB with the depth, " + F(Pressed(without) / 1024.0, "0") + " without");
             using (var sums = System.Security.Cryptography.SHA256.Create())
                 say("  the cover, which the paint goes by, and all else but the depth: " + BitConverter.ToString(sums.ComputeHash(without), 0, 8) + " (the same with off=1, the 3D snow off)");
