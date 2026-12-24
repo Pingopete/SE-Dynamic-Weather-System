@@ -130,7 +130,7 @@ namespace WeatherSurfaces
                 var given2 = Map(256, 3, Format.R16G16_Float);
                 var given3 = Map(512, 1, Format.R16G16_Float);
                 UnorderedAccessView Many(ShaderResourceView of, bool array) { using (SharpDX.Direct3D11.Resource from = of.Resource) return Keep(held, new UnorderedAccessView(device, from)); }
-                float ownSnow = Asked("WS_SNOW_OWN", 0f) / 100f;     // (metres of snow on the planet's own snow, of which there is some then; what falls, -Depths, may be next to nothing: 0.0001)
+                float ownSnow = Asked("WS_SNOW_OWN", 0f) / 100f;     // (metres of snow on the planet's own snow, of which there is some then, by WS_SNOW_REAL=1; what falls, -Depths, may be next to nothing: 0.0001)
                 WeatherState.Snow3DOwn = 100f * ownSnow;
                 float strong = Asked("WS_DEEP_THROUGH", 1f), blows = Asked("WS_DEEP_WIND", 0.8f), bearing = Asked("WS_DEEP_WAY", 55.2f), farDial = Asked("WS_DEEP_FAR", 1f), fade = Asked("WS_DEEP_FADE", 1f);
                 ShaderResourceView Still<T>(T[] from, int w, int h, Format format, int bytes) where T : struct
@@ -146,8 +146,6 @@ namespace WeatherSurfaces
                 _recordPictureWas = Keep(held, new Texture2D(device, recordAs));
                 _record = Keep(held, new ShaderResourceView(device, _recordPicture));
                 var fallen = new Case { Name = "snow lies", Falling = Materials.Snow, Snow = 1f, LandSnow = 1f };
-                if (ownSnow > 0f && !depths.Split(',').Any(one => float.Parse(one, CultureInfo.InvariantCulture) >= 0.01f))
-                    fallen.Snow = fallen.LandSnow = 0f;
                 SetWeather(fallen);
 
                 var view = new View();
@@ -161,7 +159,7 @@ namespace WeatherSurfaces
                 Vector4 snowLook = new Vector4(0.8f, 0.84f, 0.9f, 0.35f);
                 Vector3 eyeNow = Vector3.Zero;
                 var squares = new Vector4[5];
-                bool real = ownSnow > 0f || Asked("WS_SNOW_REAL", 0f) > 0f;      // (the depth, the prints and the drifts are the real parts' then, over the same made-up ground)
+                bool real = Asked("WS_SNOW_REAL", 0f) > 0f;      // (the depth, the prints and the drifts are the real parts' then, over the same made-up ground)
                 bool filled = false;
                 WeatherSurfaces.SnowDeep.TestNumbers = n =>
                 {
@@ -645,6 +643,12 @@ namespace WeatherSurfaces
                 }
 
                 float[] asked = depths.Split(',').Select(v => float.Parse(v, plain)).ToArray();
+                if (ownSnow > 0f && asked.All(v => v < 0.01f))
+                {
+                    fallen.Snow = fallen.LandSnow = 0f;       // (bare ground beside it; how snow looks has been taken by now)
+                    SetWeather(fallen);
+                }
+
                 foreach (Snowy sky in skies.Split(',').Select(name => DrawSkies.Concat(DeepSkies).Concat(Skies).First(one => one.Name == name)))
                 {
                     skyCells = Still(SnowSkyCells(sky), 8, 8, Format.R32G32B32A32_Float, 16);
