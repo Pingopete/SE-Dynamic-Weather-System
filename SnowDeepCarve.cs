@@ -126,6 +126,7 @@ namespace WeatherSurfaces
         private sealed class Was
         {
             public MatrixD At;
+            public CarveSkin Skin;          // the underside it was carved with: with another it is carved again where it stands
             public CarveBone[] Bones;
             public double Filled;
             public long Seen;
@@ -192,7 +193,7 @@ namespace WeatherSurfaces
                     Reach(ref body, now_.B, then_.B, bone.Radius);
                 }
 
-                if (body.Moved < Still && !body.New && Filled - was.Filled < 0.01)
+                if (body.Moved < Still && !body.New && Filled - was.Filled < 0.01 && ReferenceEquals(was.Skin, one.Skin))
                     continue;
                 Bodies.Add(body);
             }
@@ -228,6 +229,7 @@ namespace WeatherSurfaces
             if (!Places.TryGetValue(body.Id, out Was was))
                 Places.Add(body.Id, was = new Was());
             was.At = one.At;
+            was.Skin = one.Skin;
             was.Filled = Filled;
             was.Seen = _looks;
             if (one.Many > 0)
