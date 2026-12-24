@@ -24,6 +24,7 @@ namespace WeatherSurfaces
             public float Crossing;      // seconds of the weather's time that air takes to go one radius: the weather comes round to a change over a few of them
             public float Step;          // seconds of the weather's time that a step is
             public float Takes;         // milliseconds that it takes
+            public float Pace;          // how fast the clock that is shown has been told to run: the time speed, or less if the steps do not come as fast
             public LowSeen[] Lows;
         }
 
@@ -50,7 +51,7 @@ namespace WeatherSurfaces
                 };
             }
 
-            return new AtWork { Key = _key, Radius = _air.R, Crossing = _air.Crossing, Step = _air.Dt, Takes = (float)_stepMilliseconds, Lows = lows };
+            return new AtWork { Key = _key, Radius = _air.R, Crossing = _air.Crossing, Step = _air.Dt, Takes = (float)_stepMilliseconds, Pace = (float)_paceTold, Lows = lows };
         }
     }
 }

@@ -177,8 +177,16 @@ namespace WeatherSurfaces
             string step = ": a step of it is " + work.Step.ToString("0", Plain) + " s and takes " + work.Takes.ToString("0", Plain) + " ms. ";
             if (!(rate > 0.0))
                 return "The weather's time is held (Time speed 0)" + step + "What you move below shows a few seconds after you let go of it.";
+            // (As fast as it does go, where the PC cannot work it out as fast as it is set.)
+            string most = string.Empty;
+            if (work.Pace > 1f && work.Pace < 0.9 * rate)
+            {
+                most = " (this PC cannot work it out " + rate.ToString("#,0", Plain) + " times as fast)";
+                rate = work.Pace;
+            }
+
             double shows = ComesRound * work.Crossing / rate;
-            return "The weather's time goes " + (Math.Abs(rate - 1.0) < 0.05 ? "as fast as yours" : (rate < 10.0 ? rate.ToString("0.#", Plain) : rate.ToString("#,0", Plain)) + " times as fast as yours") + step
+            return "The weather's time goes " + (Math.Abs(rate - 1.0) < 0.05 ? "as fast as yours" : (rate < 10.0 ? rate.ToString("0.#", Plain) : rate.ToString("#,0", Plain)) + " times as fast as yours") + most + step
                 + "What you move below shows " + (rate * 20.0 < 4.0 * work.Crossing ? "a few seconds after you let go of it." : "in full after about " + Long(shows) + ".");
         }
 

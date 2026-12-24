@@ -30,6 +30,7 @@ menu             | menu-check.ps1           |  | cpu | 4 | 2
 state            | state-check.ps1          |  | cpu | 115 | 2
 store            | store-check.ps1          |  | cpu | 97 | 2
 pace             | pace-check.ps1           |  | cpu | 54 | 2
+sun              | sun-check.ps1            |  | cpu | 180 | 2
 planet           | planet-check.ps1         |  | cpu | 17 | 1
 notice           | notice-check.ps1         |  | cpu | 1 | 1
 frame-test       | frame-test-check.ps1     |  | cpu | 71 | 1

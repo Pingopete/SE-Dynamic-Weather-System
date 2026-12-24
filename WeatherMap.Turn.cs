@@ -151,17 +151,18 @@ namespace WeatherSurfaces
                 return false;
             // (A weather taken up from the world's save was put together from a copy of its state at a step, and has not taken that step itself: the save's own list has it.)
             int at = _ran.FindLastIndex(step => step.Clock <= shown);
-            double to;
+            StepTaken last;
             if (at >= 0)
-                to = _ran[at].Clock;
+                last = _ran[at];
             else
                 lock (_shelf)
                 {
                     at = _taken.FindLastIndex(step => step.Clock <= shown);
                     if (at < 0)
                         return false;
-                    to = _taken[at].Clock;
+                    last = _taken[at];
                 }
+            double to = last.Clock;
             if (_past.Count == 0)
             {
                 // (Handed over by a hot reload, or taken up from the world's save, it has not taken a copy of its own yet: the state as it stands is one.)
@@ -179,6 +180,14 @@ namespace WeatherSurfaces
             air.Sun.Weather = _sky.Weather;
             air.Sun.World = _sky.World;
             air.Sun.Rate = _sky.Rate;
+            if (_sky.Own)
+            {
+                // (While it goes back to the world's sun it runs, or waits: that is not to go on for the hours that the quick steps go over. To this step it comes as it stood there, a day in a day.)
+                air.Sun.World = last.Rate > 0.0 ? last.World + (to - last.Weather) / last.Rate : last.World;
+                air.Sun.Weather = to;
+                air.Sun.Rate = AirSun.Marked(1.0);
+            }
+
             air.Pace(true, 0f);
             air.Measure();
 

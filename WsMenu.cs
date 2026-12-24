@@ -802,7 +802,7 @@ namespace WeatherSurfaces
             AddToggle(ref y, "Model drives the weather here", () => WeatherState.SkyDrive, v => WeatherState.SkyDrive = v,
                 "The model sets the storm strength where you are from the rain on its map: under a raining part of the map the surface effects come on, at the strength the map has, and ease off as it passes. Wind set to auto takes its direction and speed from the model too. The Intensity slider does nothing while this is on; your own setting comes back when it is turned off.");
             AddRatioSlider(ref y, "Time speed (x)", 2000f, () => WeatherState.SkySpeed, v => WeatherState.SkySpeed = v, 1f,
-                "How fast the weather runs. 1: real pace. 0: stopped.");
+                "How fast the weather runs. 1: real pace. 0: stopped.\nOver 1 the weather's days go by as fast; the sun in the sky keeps its pace.");
             AddSlider(ref y, "Weather depth (x)", 0f, 2f, 2, () => WeatherState.WeatherDepth, v => WeatherState.WeatherDepth = v, 1f, null,
                 "How deep the weather is: how high towers stand and how far apart clouds are.\n0: a little over half of what suits the planet, more and smaller storms. 2: nearly half as deep again, fewer and larger ones.");
             AddUsed(y - SliderRow, () => "in all x" + Resolved.Now.Planet.AirDepth.ToString("0.##", CultureInfo.InvariantCulture));
