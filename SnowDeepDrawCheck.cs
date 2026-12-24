@@ -667,12 +667,12 @@ namespace WeatherSurfaces
                                 Vector3[] seen = LightCheck.Read(device, lit.Picture, wide, high);
                                 float[] deepAt = ReadFloats(depthPicture, wide, high, Format.R32_Typeless);
                                 if (bright == 0f)
-                                    bright = Exposure(seen, deepAt, sky.Key);
+                                    bright = Asked("WS_DEEP_BRIGHT", 0f) > 0f ? Asked("WS_DEEP_BRIGHT", 0f) : Exposure(seen, deepAt, sky.Key);
                                 int broken = seen.Count(v => !v.IsValid() || v.Min() < 0f);
                                 right &= broken == 0;
                                 string name = Path.Combine(folder, stand.Name + "-" + sky.Name + "-" + F(100f * depth, "0") + "cm.png");
                                 Shown(seen, deepAt, sky, look, view, near, bright, wide, high, name);
-                                say("  " + name + ": " + SnowDeepDraw.PatchCount + " patches, " + broken + " out of range");
+                                say("  " + name + ": " + SnowDeepDraw.PatchCount + " patches, " + broken + " out of range, brought to the eye by " + F(bright, "0.00"));
                             }
                         else if (what.StartsWith("blown-", StringComparison.Ordinal))
                             // Snow blown over it (SnowDeepStands.Test.cs).
