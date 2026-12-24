@@ -115,12 +115,12 @@ namespace WeatherSurfaces
         private static readonly List<MyEntity> Near = new List<MyEntity>();
         private static readonly List<MyPhysics.HitInfo> Hits = new List<MyPhysics.HitInfo>();
         private static readonly List<One> Order = new List<One>();
-        private static readonly List<Thing> Asks = new List<Thing>();
+        private static readonly List<Thing> ToAsk = new List<Thing>();
         private static readonly List<long> Left = new List<long>();
         private static Mould _working;
-        private static int _look, _askNext, _rays, _things, _inSnow, _sets;
+        private static int _look, _askNext, _rays, _near, _inSnow, _sets;
         private static volatile bool _known;            // something may be remembered of the world
-        private static bool _anew;                      // what is given has changed, though nothing may have moved
+        private static bool _other;                      // what is given has changed, though nothing may have moved
         private static double _lookWorst, _lookMean, _workMs, _worstWorkMs;
         private static int _made, _skinBytes;
         private static string _lastMade = "";
@@ -272,7 +272,7 @@ namespace WeatherSurfaces
                 Free(part.Mould);
             one.Hull.Mould = one.Coming = null;
             one.Parts.Clear();
-            _anew = true;
+            _other = true;
         }
 
         // Nobody (or one fewer) goes by it.
@@ -296,7 +296,7 @@ namespace WeatherSurfaces
                     card.Free.Add(mould.Skin);
             _skinBytes -= mould.Bytes;
             mould.Bytes = 0;
-            _anew = true;
+            _other = true;
         }
 
         // All undersides together stay within their share of the card: the nearest first; one that finds no room has none until it does.
@@ -347,8 +347,8 @@ namespace WeatherSurfaces
 
         private static void Near_(SnowFrame frame, float most)
         {
-            Asks.Clear();
-            _things = _inSnow = 0;
+            ToAsk.Clear();
+            _near = _inSnow = 0;
             foreach (One one in Order)
             {
                 Thing hull = one.Hull;
@@ -386,15 +386,15 @@ namespace WeatherSurfaces
 
                 void Judge(Thing thing, float speed)
                 {
-                    _things++;
+                    _near++;
                     double low = Lowest(frame, thing, out Vector3D middle, out float round, out _);
                     bool asks = !thing.Asked || _look - thing.AskedTick > 1200 || (middle - thing.AskedAt).LengthSquared() > Math.Max(1.0, 0.04 * round * round);
                     if (asks)
-                        Asks.Add(thing);
+                        ToAsk.Add(thing);
                     bool was = thing.In;
                     // (Half a second at the speed it has: that is when it is looked at next.)
                     thing.In = thing.Asked && thing.Ground && low - thing.High(frame) < most + 0.5 + speed * 0.6 + 0.2 * Math.Min(round, 6f);
-                    _anew |= was != thing.In;
+                    _other |= was != thing.In;
                     // (The shape of a door or a drill is made once it comes near the snow.)
                     if (thing.In && thing.Mould == null && thing.Body == null && !ReferenceEquals(thing, one.Hull))
                         OfModel(thing, thing.What);
@@ -409,9 +409,9 @@ namespace WeatherSurfaces
         private static void AskGround(SnowFrame frame)
         {
             int rays = 0;
-            while (_askNext < Asks.Count && rays < 2)
+            while (_askNext < ToAsk.Count && rays < 2)
             {
-                Thing thing = Asks[_askNext++];
+                Thing thing = ToAsk[_askNext++];
                 if (thing.What.Closed || thing.What.MarkedForClose || thing.What.PositionComp == null)
                     continue;
                 Lowest(frame, thing, out Vector3D middle, out float round, out float tall);
@@ -504,7 +504,7 @@ namespace WeatherSurfaces
 
         private static void Give(SnowFrame frame)
         {
-            bool moved = _anew;
+            bool moved = _other;
             foreach (One one in Order)
             {
                 if (one.Coming != null && (one.Coming.OnCard || one.Coming.Failed))
@@ -512,7 +512,7 @@ namespace WeatherSurfaces
                     Free(one.Hull.Mould);
                     one.Hull.Mould = one.Coming.Failed ? null : one.Coming;
                     one.Coming = null;
-                    _anew = moved = true;
+                    _other = moved = true;
                 }
 
                 Look_(one.Hull);
@@ -526,7 +526,7 @@ namespace WeatherSurfaces
                 if (can != thing.Placed)
                 {
                     thing.Placed = can;
-                    _anew = moved = true;
+                    _other = moved = true;
                     if (can)
                         thing.At = thing.What.PositionComp.WorldMatrixRef;
                 }
@@ -545,7 +545,7 @@ namespace WeatherSurfaces
             if (!moved)
                 return;
             CarveSet set = Empty();
-            HashSet<long> takes = _anew ? new HashSet<long>() : null;
+            HashSet<long> takes = _other ? new HashSet<long>() : null;
             bool wades = false;
             foreach (One one in Order)
             {
@@ -590,7 +590,7 @@ namespace WeatherSurfaces
                 Wading = true;
             if (takes != null)
                 TakesNow(takes);
-            _anew = false;
+            _other = false;
             _sets++;
             Give(set);
         }
@@ -680,7 +680,7 @@ namespace WeatherSurfaces
                 Unhook(one);
             Ones.Clear();
             Order.Clear();
-            Asks.Clear();
+            ToAsk.Clear();
             foreach (Mould mould in Waiting)
                 mould.Job.Cancelled = true;
             if (_working?.Job != null)
@@ -693,7 +693,7 @@ namespace WeatherSurfaces
             EndSurvey();
             _skinBytes = 0;
             _look = _workedAt = 0;
-            _anew = true;
+            _other = true;
             _card = new Card();
             TakesNow(new HashSet<long>());
             Wading = false;
@@ -710,7 +710,7 @@ namespace WeatherSurfaces
             _worstWorkMs = _lookWorst = 0.0;
         }
 
-        private static string ShapesStatus => _things + " things near, " + _inSnow + " of them may be in the snow, " + (_skinBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB of undersides"
+        private static string ShapesStatus => _near + " things near, " + _inSnow + " of them may be in the snow, " + (_skinBytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB of undersides"
             + (_working != null || Waiting.Count > 0 || _surveying != null ? " (" + (Waiting.Count + (_working != null ? 1 : 0) + (_surveying != null ? 1 : 0)) + " being made)" : "");
 
         private static void TestShapes(StringBuilder into)

@@ -222,7 +222,7 @@ namespace WeatherSurfaces
                     foreach (MyCubeInstanceData tile in Tiles(kind, min, local, size, bones, out List<string> models))
                     {
                         dented += tile.EnableSkinning ? 1 : 0;
-                        SnowDeepCarve.SkinPiece piece = SnowDeepCarve.Tile(ModelOf(models[n++]), tile);
+                        SnowDeepCarve.SkinPiece piece = SnowDeepCarve.TileOf(ModelOf(models[n++]), tile);
                         if (piece.Model.Any)
                             pieces.Add(piece);
                     }

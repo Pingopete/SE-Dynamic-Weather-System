@@ -211,7 +211,7 @@ namespace WeatherSurfaces
                 one.Hull.Scale = 1f;
                 one.Hull.Whose = one.Hull.Id;
                 one.Hull.Leaves = 0.04f;
-                _anew = true;
+                _other = true;
             }
 
             // Which cells are whole cubes of armour: what has them on all six sides is seen from nowhere.
@@ -297,7 +297,7 @@ namespace WeatherSurfaces
                     SkinModel solid = Of(tile.Model);
                     if (!solid.Any)
                         continue;
-                    SkinPiece piece = Tile(solid, tile.InstanceData);
+                    SkinPiece piece = TileOf(solid, tile.InstanceData);
                     Piece(piece);
                     Print(tile.Model, piece.At);
                     if (piece.Dents > 0f)
@@ -358,7 +358,7 @@ namespace WeatherSurfaces
                 if (!stay.Contains(had))
                 {
                     Free(had.Mould);
-                    _anew = true;
+                    _other = true;
                 }
 
             one.Parts.Clear();

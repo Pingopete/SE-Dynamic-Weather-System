@@ -227,7 +227,7 @@ namespace WeatherSurfaces
         }
 
         /// <summary>A tile of armour as the game has it.</summary>
-        internal static SkinPiece Tile(SkinModel model, in MyCubeInstanceData tile)
+        internal static SkinPiece TileOf(SkinModel model, in MyCubeInstanceData tile)
         {
             var piece = new SkinPiece { Model = model, At = tile.LocalMatrix };
             if (tile.EnableSkinning)
