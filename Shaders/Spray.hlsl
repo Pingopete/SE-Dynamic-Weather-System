@@ -277,7 +277,7 @@ void CSSprayLand(uint3 id : SV_DispatchThreadID)
         float2 on = id.xy + 0.5;
         float3 at = r0.xyz * ((on.x - r0.w) * place * place) + r1.xyz * ((on.y - r1.w) * place * place) + r2.xyz * high;
         float away = length(at);
-        deep = SprayStands(away) * lerp(0.8, 1.0, saturate((away - 10.0) / 25.0));       // (grass breaks the drops' fall: near by, where it is seen to be grass, there is a little less of it)
+        deep = SprayStands(away) * lerp(0.65, 0.93, saturate((away - 8.0) / 30.0));       // (grass breaks the drops' fall, and near by it is seen to be grass: as much on the whole as over a field when it still went by the picture)
         if (id.z == 1)
         {
             float2 side = min(on, FALL_PLACES - on) * place;
@@ -574,7 +574,7 @@ int2 SprayAtWork(uint group, uint2 within)
 void CSSprayNear(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
 {
     int2 here = SprayAtWork(group.x, within.xy), last = (int2)spraySize.zw - 1;
-    if (any(here > last) || SprayTiles[group.x] < 0x80000000u)
+    if (any(here > last) || (SprayTiles[group.x] & 0x80000000u) == 0)
         return;
     uint own = SprayFromOut[here], which = 0;
     float2 down = SprayDown(here);
@@ -672,7 +672,7 @@ void CSSprayLight(uint3 group : SV_GroupID, uint3 within : SV_GroupThreadID)
         most = SprayBack(here, v * solid, v / slant, upIs, own.deep, min(1.0 / own.sine, SprayLongest) * min(sprayLook.x, SprayBacks)) * through;
 
     // Over one further down the picture that the line has passed: of all of them the one there is most of.
-    [branch] if (any(down != 0.0) && SprayTiles[group.x] >= 0x80000000u)
+    [branch] if (any(down != 0.0) && (SprayTiles[group.x] & 0x80000000u) != 0)
     {
         int best = 0;
         float bestMost = most;

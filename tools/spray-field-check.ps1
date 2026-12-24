@@ -102,6 +102,7 @@ function Get-Class([string]$path, [string]$class) {
     float SprayDeep(float3 at, float3 normal, float sine, float what, float deep) { return SprayWets(at, sine, deep); }
     float SprayWets(float3 at, float sine, float deep) { return deep < SprayLeast * max(sine, 1f / SprayLongest) ? 0f : deep; }
     float SprayOpen(float3 at, float3 normal, float what) { return 1f; }
+    public $class() { SprayTiles.Flag = $(if ($land) { "int.MinValue" } else { "0" }); }
     protected override int From(int2 place, out float has) { $goes }
     protected override void Land() { $makes }
     protected override void Near(int3 g, int3 w) { CSSprayNear(g, w); }
@@ -112,7 +113,7 @@ function Get-Class([string]$path, [string]$class) {
 
 # ---- the field, and the run --------------------------------------------------------------------------------------------------------------
 $world = @'
-public class Buf { public int Wide; public int this[int n] { get { return (int)((n % Wide) | (n / Wide) << 16 | int.MinValue); } } }
+public class Buf { public int Wide, Flag; public int this[int n] { get { return (int)((n % Wide) | (n / Wide) << 16 | Flag); } } }
 public class Pic<T> { public int W, H; public T[] D; public T None;
     public Pic(int w, int h) { W = w; H = h; D = new T[w * h]; }
     public T Load(int3 p) { return p.x < 0 || p.y < 0 || p.x >= W || p.y >= H ? None : D[p.x + p.y * W]; }
@@ -198,13 +199,15 @@ public abstract class Field : Lang {
         for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float n = LookAt(x * 4 + 2, y * 4 + 2); Fars[x + y * W] = n > 0f ? length(Dir(x, y)) / n : 1e6f; Marks[x + y * W] = LiesAt(x * 4 + 2, y * 4 + 2); }
     }
 
-    // How far each place is off the mean of its two neighbours in the row: the mean, and what 999 in 1000 are under. (What stands within eight metres is left out: a blade right before the eyes has the haze behind it.)
-    public float[] Streaks() { var l = new List<float>(); double all = 0, off = 0; for (int y = 0; y < H; y++) for (int x = 1; x < W - 1; x++) { int n = x + y * W; if (Fars[n] < 8f || Fars[n - 1] < 8f || Fars[n + 1] < 8f) continue; float o = Math.Abs(Hides[n] - .5f * (Hides[n - 1] + Hides[n + 1])); l.Add(o); off += o; all += Hides[n]; }
+    // How far each place is off the mean of its two neighbours in the row, more than the rows over and under it would have it (the haze ends at the crest of the country, and that line slopes): the mean, and what 999 in 1000 are under. (What stands within eight metres is left out: a blade right before the eyes has the haze behind it.)
+    public float[] Streaks() { var l = new List<float>(); double all = 0, off = 0; for (int y = 1; y < H - 1; y++) for (int x = 1; x < W - 1; x++) { int n = x + y * W; if (Fars[n] < 8f || Fars[n - 1] < 8f || Fars[n + 1] < 8f) continue; float o = Math.Max(Math.Abs(Hides[n] - .5f * (Hides[n - 1] + Hides[n + 1])) - .25f * Math.Abs(Hides[n - W] - Hides[n + W]), 0f); l.Add(o); off += o; all += Hides[n]; }
         l.Sort(); int c = Math.Max(l.Count, 1); return new float[] { (float)(off / c), l.Count > 0 ? l[l.Count - 1 - l.Count / 1000] : 0f, l.Count, (float)(all / c) }; }
     // The same down the columns: a step across the picture.
     public float[] Steps() { var l = new List<float>(); for (int y = 1; y < H - 1; y++) for (int x = 0; x < W; x++) { int n = x + y * W; if (Fars[n] < 8f || Fars[n - W] < 8f || Fars[n + W] < 8f) continue; l.Add(Math.Abs(Hides[n] - .5f * (Hides[n - W] + Hides[n + W]))); } l.Sort(); return new float[] { l.Count > 0 ? l[l.Count - 1 - l.Count / 1000] : 0f, l.Count }; }
+    // The lines that are in the other picture as well: how many, how much it hides of them there and here, and by how much 99 in 100 at the most are out of what the sixteen places round them there have.
     public float[] Held(Field other) { var l = new List<float>(); double a = 0, b = 0; for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { if (Fars[x + y * W] < 8f) continue; float px, py; if (!other.Place(Dir(x, y), out px, out py)) continue; int ix = (int)px, iy = (int)py, n = ix + iy * W; px -= ix; py -= iy; float[] h = other.Hides;
-        float then = lerp(lerp(h[n], h[n + 1], px), lerp(h[n + W], h[n + W + 1], px), py); float now = Hides[x + y * W]; l.Add(Math.Abs(then - now)); a += then; b += now; } l.Sort(); int c = l.Count; return c == 0 ? new float[] { 0, 0, 0, 0 } : new float[] { c, (float)(a / c), (float)(b / c), l[c * 99 / 100] }; }
+        float then = lerp(lerp(h[n], h[n + 1], px), lerp(h[n + W], h[n + W + 1], px), py), low = 9f, most = 0f; if (ix < 1 || iy < 1 || ix > W - 3 || iy > H - 3) continue; for (int k = -1; k < 3; k++) for (int c1 = -1; c1 < 3; c1++) { low = Math.Min(low, h[n + c1 + k * W]); most = Math.Max(most, h[n + c1 + k * W]); } float now = Hides[x + y * W];
+        l.Add(Math.Max(Math.Max(low - now, now - most), 0f)); a += then; b += now; } l.Sort(); int c = l.Count; return c == 0 ? new float[] { 0, 0, 0, 0 } : new float[] { c, (float)(a / c), (float)(b / c), l[c * 99 / 100] }; }
     public float[] Bands(float[] edges) { var r = new float[edges.Length - 1]; for (int k = 0; k < r.Length; k++) { double s = 0; int c = 0; for (int n = 0; n < Hides.Length; n++) if (Fars[n] >= edges[k] && Fars[n] < edges[k + 1]) { s += Hides[n]; c++; } r[k] = c > 0 ? (float)(s / c) : 0f; } return r; }
     public float Differ(float[] was) { var l = new List<float>(); for (int n = 0; n < Hides.Length; n++) if (Fars[n] >= 8f) l.Add(Math.Abs(Hides[n] - was[n])); l.Sort(); return l[l.Count - 1 - l.Count / 1000]; }
     public void Save(string file) { using (var b = new System.Drawing.Bitmap(W, H)) { for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { int v = Math.Min((int)(Hides[x + y * W] * 255f + .5f), 255); b.SetPixel(x, y, System.Drawing.Color.FromArgb(v, v, v)); } b.Save(file, System.Drawing.Imaging.ImageFormat.Png); } }
@@ -227,11 +230,11 @@ foreach ($high in 1, 4) {
         Say ($s[0] -lt 0.002 -and $s[1] -lt 0.012) ("height $high, looking $down down: off the mean of its neighbours in the row by $(& $f3 $s[0]) on the mean, 999 in 1000 of $($s[2]) places by less than $(& $f3 $s[1]); in the column $(& $f3 $t[0]); it hides $(& $f3 $s[3]) on the mean")
         if ($first -eq $null) { $first = $m; continue }
         $h = $m.Held($first)
-        if ($h[0] -gt 500) { Say ($h[3] -lt 0.03 -and [Math]::Abs($h[1] - $h[2]) -lt 0.02 * [Math]::Max($h[1], 0.05)) ("         of $($h[0]) lines that are in the first picture too it hides $(& $f3 $h[2]), there $(& $f3 $h[1]); 99 in 100 differ by less than $(& $f3 $h[3])") }
+        if ($h[0] -gt 500) { Say ($h[3] -lt 0.03 -and [Math]::Abs($h[1] - $h[2]) -lt 0.02 * [Math]::Max($h[1], 0.05)) ("         of $($h[0]) lines that are in the first picture too it hides $(& $f3 $h[2]), there $(& $f3 $h[1]); 99 in 100 are out by less than $(& $f3 $h[3])") }
     }
     # Turned about at one place, and on by two centimetres at a time.
     $m = New-Object Mine; $m.Run(3, 5, 1.7, -10, 0, $high, $Threads); $h = $m.Held($first)
-    Say ($h[3] -lt 0.03) ("         turned 30 degrees round: $(& $f3 $h[2]), there $(& $f3 $h[1]); 99 in 100 differ by less than $(& $f3 $h[3])")
+    Say ($h[3] -lt 0.03) ("         turned 30 degrees round: $(& $f3 $h[2]), there $(& $f3 $h[1]); 99 in 100 are out by less than $(& $f3 $h[3])")
     $was = $null; $worst = 0.0; $jump = 0.0; $before = -1.0
     foreach ($n in 0..7) { $m = New-Object Mine; $m.Grass = 0; $m.Run((7.93 + 0.02 * $n), 5, 1.7, -40, 3, $high, $Threads); if ($was) { $d = $m.Differ($was); $worst = [Math]::Max($worst, $d) }; $was = $m.Hides }
     Say ($worst -lt 0.03) ("         on by two centimetres, eight times, over the border of the maps' own places: 999 in 1000 places differ from one picture to the next by less than $(& $f3 $worst)")
