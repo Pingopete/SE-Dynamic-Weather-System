@@ -175,6 +175,8 @@ namespace WeatherSurfaces
                         Times(device);
                     if (what.Contains("steps"))
                         StepTimes(device);
+                    if (what.Contains("turns"))
+                        Turns(device, folder);
                     Expect("the card is well", device.DeviceRemovedReason.Success);
                     SnowDeepStubs.LetGo();
                     SnowDeepCarveStubs.LetGo();
@@ -677,6 +679,102 @@ namespace WeatherSurfaces
             {
                 foreach (IDisposable one in made)
                     one.Dispose();
+            }
+        }
+
+        // What a trail loses when two rovers take turns: the finest slice under one of them, alone and beside the other, against the same way carved in steps four times as short.
+        private static void Turns(Device device, string folder)
+        {
+            const float lies = 0.6f;
+            foreach ((float speed, int frames, float wide, float round) in new[] { (5f, 90, 10.6f, 0f), (15f, 40, 10.6f, 0f), (30f, 24, 10.6f, 0f), (5f, 90, 10.6f, 45f), (15f, 40, 10.6f, 45f), (30f, 24, 10.6f, 180f), (30f, 24, 12f, 0f) })
+            {
+                CarveSkin hull = SnowDeepCarveStubs.Hull(device, wide, 10.6f), wheel = SnowDeepCarveStubs.Things(device, SnowDeepCheck.Frame(Over(0f, 0f), 0f, 25f, 1920, 1080), 0f).Things[1].Skin;
+                // It goes from y = -7.37 on (the made-up ground has its corners at whole metres: steps of half a metre must not come down on them), straight or round a bend to the right; six wheels, each on the ground, the belly 35 cm over them.
+                void Rover(CarveSet set, long id, float x0, float gone)
+                {
+                    double turned = round > 0f ? gone / round : 0.0;
+                    var ahead = new Vector2((float)Math.Sin(turned), (float)Math.Cos(turned));
+                    var at = new Vector2(x0 + (round > 0f ? round * (1f - ahead.Y) : 0f), -7.37f + (round > 0f ? round * ahead.X : gone));
+                    float sum = 0f;
+                    Vector3 way = _frame.East * ahead.X + _frame.North * ahead.Y, side = _frame.East * ahead.Y - _frame.North * ahead.X;
+                    int first = set.Many++;
+                    for (int k = 0; k < 6; k++)
+                    {
+                        Vector2 on = at + new Vector2(ahead.Y, -ahead.X) * ((k & 1) == 0 ? -1f : 1f) * (wide / 2f - 0.5f) + ahead * (k / 2 - 1) * 4f;
+                        float high = SnowDeepCarveStubs.Ground(on.X, on.Y), rolled = gone / SnowDeepCarveStubs.WheelRadius;
+                        sum += high / 6f;
+                        // (Its axle lies along its own z.)
+                        set.Things[set.Many++] = new CarveThing { Id = id + 1 + k, Whose = id, Skin = wheel, Leaves = 0.06f, At = MatrixD.CreateWorld(_frame.Out(new Vector3(on.X, on.Y, high + SnowDeepCarveStubs.WheelRadius)), side, way * (float)Math.Sin(rolled) + _frame.Up * (float)Math.Cos(rolled)) };
+                    }
+
+                    set.Things[first] = new CarveThing { Id = id, Whose = id, Skin = hull, Leaves = 0.04f, At = MatrixD.CreateWorld(_frame.Out(new Vector3(at.X, at.Y, sum + 0.35f)), way, _frame.Up) };
+                }
+
+                int waited = 0;
+                float cells = 0f;
+                float[] Drive(int steps, bool two)
+                {
+                    Vector3 eye = Over(4f, 0f);
+                    Begin(device, lies, eye);
+                    waited = 0;
+                    for (int n = 0; n <= frames * steps || SnowDeepCarve.WaitLast > 0; n++)
+                    {
+                        float gone = speed / 60f / steps * Math.Min(n, frames * steps);
+                        CarveSet set = SnowDeepCarve.Empty();
+                        Rover(set, 100, 9f, gone);
+                        if (two)
+                            Rover(set, 200, 9f - wide - 3f, gone);
+                        Step(device, eye, 1f / 60f / steps, set);
+                        waited += SnowDeepCarve.WaitedOf(100) > 0 ? 1 : 0;
+                    }
+
+                    Seen seen = Look(device, 0);
+                    cells = seen.T;
+                    int across = (int)((wide + 4f) / seen.T), along = (int)(26f / seen.T);
+                    var high = new float[across * along];
+                    for (int y = 0; y < along; y++)
+                        for (int x = 0; x < across; x++)
+                        {
+                            double px = 9f - wide / 2f - 1.2f + (x + 0.5) * seen.T, py = -14f + (y + 0.5) * seen.T;
+                            high[x + across * y] = Math.Min(seen.X(px, py), lies + seen.Y(px, py));
+                        }
+
+                    return high;
+                }
+
+                float[] best = Drive(4, false), alone = Drive(1, false), turns = Drive(1, true);
+                int turned_ = waited, wideCells = (int)((wide + 4f) / cells);
+                // (Round a bend its box grows wider than 14.4 m, its cells are 4 cm then, and both go into one picture: fewer turns.)
+                // How far off the heights are; and by how much the edge of what lies lower than half has moved: the ground between the two edges by the length of the edge.
+                double shift = 0.0;
+                string Against(float[] one)
+                {
+                    var off = new List<double>();
+                    int other = 0, edge = 0;
+                    for (int k = 0; k < best.Length; k++)
+                    {
+                        bool low = best[k] < 0.5f * lies;
+                        if (best[k] < lies - 0.02f || one[k] < lies - 0.02f || best[k] > lies + 0.01f || one[k] > lies + 0.01f)
+                            off.Add(Math.Abs(best[k] - one[k]));
+                        other += low != one[k] < 0.5f * lies ? 1 : 0;
+                        edge += k % wideCells + 1 < wideCells && low != best[k + 1] < 0.5f * lies ? 1 : 0;
+                        edge += k + wideCells < best.Length && low != best[k + wideCells] < 0.5f * lies ? 1 : 0;
+                    }
+
+                    off.Sort();
+                    shift = 100.0 * other * cells / Math.Max(edge, 1);
+                    return "heights " + F(100.0 * off.Average(), "0.00") + " cm off on the average, " + F(100.0 * off[off.Count * 95 / 100], "0.0") + " in one place of twenty, edges " + F(shift, "0.00") + " cm";
+                }
+
+                string by = Against(alone), and = Against(turns);
+                Expect("a rover " + F(wide, "0.0") + " m wide at " + F(speed, "0") + " m/s, " + (round > 0f ? "round a bend of " + F(round, "0") + " m" : "straight"), turned_ >= frames / 4 && shift < 2.0, "alone: " + by + "; in turns, " + F(speed / 30f, "0.00") + " m at a time (it waited in " + turned_ + " of " + frames + " frames): " + and);
+                if (folder.Length > 0)
+                    foreach ((string name, float[] of) in new[] { ("best", best), ("alone", alone), ("turns", turns) })
+                    {
+                        var bytes = new byte[of.Length * 4];
+                        System.Buffer.BlockCopy(of, 0, bytes, 0, bytes.Length);
+                        File.WriteAllBytes(Path.Combine(folder, "turns-" + F(speed, "0") + "-" + F(wide, "0") + "-" + F(round, "0") + "-" + name + "-" + wideCells + ".f32"), bytes);
+                    }
             }
         }
 
