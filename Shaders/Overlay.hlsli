@@ -117,13 +117,14 @@ cbuffer WS_Extra : register(b12)
     float4 ws_snowLight;        // light in lying snow (SnowLight.hlsli): x = how much of it in the snow we lay, y = in the planet's own, z = sparkle; w = 1 while any of the three is asked for, and only then is what is snow marked for the lighting
     float4 ws_sets;             // the three sets of water maps (DropSim.Fill): xyz = how far each goes from the camera, metres (0 = there is none), w = where the last drops have faded out
     float4 ws_setPixel;         // xyz = metres per map pixel of each, in its own lengths (those are the grid's metres divided by its scale and by the next); w = 1 / the metres over which drops fade out
-    float4 ws_setCoarser;       // xyz = how many times larger the drops of each are than its scale has them
+    float4 ws_setCoarser;       // xyz = how many times larger the drops of each are than its square is wider (ws_setWide)
     float4 ws_shore;            // the edge of puddles (PuddleShore.hlsli, PuddleShore.cs): x = how uneven, y = how wide the wet margin is, z = how strong the ripples of the wind are, w = 0 none of the three, 1 as it is (for looking at: 2 the surface's own unevenness alone, 3 ours alone)
     float4 ws_shoreAt[8];       // how its four pictures lie on the ground, two vectors each: what a metre is along them; w: of the first, how rough the wind makes water there; of the last four, how far the small waves have gone
     float4 ws_shoreGone[8];     // the last for each entry
     float4 ws_shoreWind[2];     // and how rough, the entries one after the other
     float4 ws_shoreGust[4];     // how much of that there is with the gusts, at 4 by 4 places 20 m apart round the camera (1: no more and no less)
     float4 ws_ripples;          // rings of rain in puddles (Ripples.hlsli): x = how strong (0: none, and whenever it does not rain), y = how hard it rains, z = their clock, seconds
+    float4 ws_setWide;          // the sets of water maps again: xyz = how many times wider each one's square is than the first's, w = over how much of its reach a set goes over into the next, from its edge inwards
 };
 
 // Bit 4 enables projected shelter. The low bits select optional comparisons.
@@ -1464,7 +1465,8 @@ static const float WS_RAIN_FADE = 5.0;
 // Glass grain and mist use the same map footprint and fade as the drops.
 
 // The water maps come in three nested sets, each this many times wider than the first, with
-// drops as many times larger. Must match DropSim.Scales.
+// drops as many times larger. Must match DropSim.Scales. (That is at the most and as they are by themselves: the outermost
+// is no wider than drops are seen, and the size of the drops in each can be set. ws_setWide and ws_setCoarser say.)
 static const float3 WS_SIM_SCALES = float3(1.0, 2.85, 8.11);
 
 // The water at a pixel. Returns how much of the spot is under water (0 to 1), and
@@ -1495,6 +1497,13 @@ float WS_RainLess(float share)
 {
     // (ws_flowGround.w: the height of the tallest drop a map can hold. 0 leaves all of this out: for the check that nothing else has changed.)
     return ws_flowGround.w * (0.6 * pow(1.0 - share, 1.5) + 0.4 * (1.0 - smoothstep(0.0, 0.12, share)));
+}
+
+// Where one set of water maps passes over into the next: how far the water of each has sunk, with so much of the way still before the edge of the inner one (1 all of it, 0 none).
+// All of it is 1, the highest water a map can hold. (The power: so that half way over, with both sets low, about as much of the glass is under water as at either end.)
+float2 WS_SetSinks(float stays)
+{
+    return pow(saturate(float2(1.0 - stays, stays)), 2.3);
 }
 
 // The same for a pane that something stands before. `meets`: how squarely it lies to the fall, whichever of its faces; `falls`: how much of the fall reaches it, on the face that
@@ -1717,10 +1726,10 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
 
             // How far each set goes is in ws_sets (0 where there is none), and where the drops have faded out altogether. Mist and grain on the pane need no map: they go on as far as the
             // third set does, whether it is there or not, so that past the drops a pane is still wet glass.
-            float scale = WS_SIM_SCALES.x, reaches = ws_sets.x;
+            float scale = ws_setWide.x, reaches = ws_sets.x, begins = 0.0;
             int set = 0, next = ws_sets.y > 0.0 ? 1 : 2;
-            if (furthest >= ws_sets.x) { scale = WS_SIM_SCALES.y; reaches = ws_sets.y; set = 1; next = 2; }
-            if (furthest >= max(ws_sets.x, ws_sets.y)) { scale = WS_SIM_SCALES.z; reaches = ws_sets.z; set = 2; next = 3; }
+            if (furthest >= ws_sets.x) { scale = ws_setWide.y; reaches = ws_sets.y; begins = ws_sets.x; set = 1; next = 2; }
+            if (furthest >= max(ws_sets.x, ws_sets.y)) { scale = ws_setWide.z; reaches = ws_sets.z; set = 2; next = 3; }
             float inside = saturate((reaches - furthest) / (0.2 * scale));
             float insidePane = saturate((ws_simInfo.y * WS_SIM_SCALES.z - furthest) / (0.2 * WS_SIM_SCALES.z));
             float closeDrops = saturate((ws_sets.w - dist) * ws_setPixel.w);
@@ -1748,24 +1757,31 @@ float WS_Rain(float3 camRel, float3 geomN, bool terrain, float open, float frost
                 float4 here, alongU, alongV;
                 WS_WaterAt(set, flat / (ws_simInfo.x * scale), axis, pixel * coarser / ws_simInfo.x, pixel > WS_SOFT_PIXEL, here, alongU, alongV);
 
-                // Near the edge of this set of maps, pass over to the next one out. (Past the last
-                // there is nothing to pass to, and the water there has already faded with distance.)
+                // On the way out to the edge of this set of maps, pass over to the next one. (Past the last
+                // there is nothing to pass to, and the water there has already faded with distance.) It is a long way,
+                // and the drops of both sets change size along it: the further out, the lower this set's water stands and
+                // the higher the next one's, and a drop that sinks into the glass gets narrower until it is gone. So walking
+                // up to a window its large drops shrink, the smallest first, and more and more small ones come up among
+                // them. (They used to change from one to the other within a step, each fading at the size it had.)
+                // And never where the set inside this one is still passing over to it: a place is read from two sets at most.
+                float stays = next < 3 && ws_sets[min(next, 2)] > 0.0 ? saturate((reaches - furthest) / max(min(ws_setWide.w * reaches, reaches - begins), 1e-3)) : 1.0;
                 [branch]
-                if (inside < 1.0 && next < 3 && ws_sets[min(next, 2)] > 0.0)
+                if (stays < 1.0)
                 {
                     float pixelNext = ws_setPixel[next], coarserNext = ws_setCoarser[next];
                     float4 hereNext, alongUNext, alongVNext;
-                    WS_WaterAt(next, flat / (ws_simInfo.x * WS_SIM_SCALES[next]), axis, pixelNext * coarserNext / ws_simInfo.x, pixelNext > WS_SOFT_PIXEL, hereNext, alongUNext, alongVNext);
+                    WS_WaterAt(next, flat / (ws_simInfo.x * ws_setWide[next]), axis, pixelNext * coarserNext / ws_simInfo.x, pixelNext > WS_SOFT_PIXEL, hereNext, alongUNext, alongVNext);
                     // (Where its pixels are of another width, against its drops, what the water rises by over one of them is put into this set's.)
                     if (pixelNext != pixel)
                     {
                         alongUNext = hereNext + (alongUNext - hereNext) * (pixel / pixelNext);
                         alongVNext = hereNext + (alongVNext - hereNext) * (pixel / pixelNext);
                     }
-                    here = lerp(hereNext, here, inside);
-                    alongU = lerp(alongUNext, alongU, inside);
-                    alongV = lerp(alongVNext, alongV, inside);
-                    inside = lerp(saturate((ws_sets[next] - furthest) / (0.2 * WS_SIM_SCALES[next])), 1.0, inside);
+                    float2 sinks = WS_SetSinks(stays);
+                    here = float4(max(here.r - sinks.x, hereNext.r - sinks.y), lerp(hereNext.g, here.g, stays), max(here.ba - sinks.x, hereNext.ba - sinks.y));
+                    alongU.rba = max(alongU.rba - sinks.x, alongUNext.rba - sinks.y);
+                    alongV.rba = max(alongV.rba - sinks.x, alongVNext.rba - sinks.y);
+                    inside = lerp(saturate((ws_sets[next] - furthest) / (0.2 * ws_setWide[next])), 1.0, stays);
                 }
 
                 here.rba = max(here.rba - less, 0.0);

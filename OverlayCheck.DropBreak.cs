@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -16,20 +17,20 @@ namespace WeatherSurfaces
         // How much of the drops the overlay shows so far off, by its own sums (WS_Rain), and what of that comes from each set.
         private static float Shows(float* sets, float far, float[] of)
         {
-            float x = DropSim.Scales[0], y = DropSim.Scales[1], z = DropSim.Scales[2];
-            float scale = x, reaches = sets[0];
+            float* wide = sets + 12;
+            float scale = wide[0], reaches = sets[0], begins = 0f;
             int set = 0, next = sets[1] > 0f ? 1 : 2;
-            if (far >= sets[0]) { scale = y; reaches = sets[1]; set = 1; next = 2; }
-            if (far >= Math.Max(sets[0], sets[1])) { scale = z; reaches = sets[2]; set = 2; next = 3; }
+            if (far >= sets[0]) { scale = wide[1]; reaches = sets[1]; begins = sets[0]; set = 1; next = 2; }
+            if (far >= Math.Max(sets[0], sets[1])) { scale = wide[2]; reaches = sets[2]; set = 2; next = 3; }
             float inside = MathHelper.Clamp((reaches - far) / (0.2f * scale), 0f, 1f), close = MathHelper.Clamp((sets[3] - far) * sets[7], 0f, 1f);
             for (int n = 0; n < 3; n++) of[n] = 0f;
             if (inside <= 0f || close <= 0f)
                 return 0f;
             float share = 1f;
-            if (inside < 1f && next < 3 && sets[next] > 0f)
+            if (next < 3 && sets[next] > 0f)
             {
-                share = inside;
-                inside = MathHelper.Lerp(MathHelper.Clamp((sets[next] - far) / (0.2f * DropSim.Scales[next]), 0f, 1f), 1f, inside);
+                share = MathHelper.Clamp((reaches - far) / Math.Max(Math.Min(wide[3] * reaches, reaches - begins), 1e-3f), 0f, 1f);
+                inside = share >= 1f ? inside : MathHelper.Lerp(MathHelper.Clamp((sets[next] - far) / (0.2f * wide[next]), 0f, 1f), 1f, share);
                 of[next] = (1f - share) * inside * close;
             }
 
@@ -42,8 +43,14 @@ namespace WeatherSurfaces
 
         private static float[] ShownBy(DropSim.Plan plan)
         {
-            var sets = new float[12];
-            for (int level = 0; level < 3; level++) sets[level] = plan.Use[level] ? DropSim.HalfSide(level) : 0f;
+            var sets = new float[16];
+            for (int level = 0; level < 3; level++)
+            {
+                sets[level] = plan.Use[level] ? plan.HalfSide(level) : 0f;
+                sets[12 + level] = DropSim.Scales[level] * plan.Square[level];
+            }
+
+            sets[15] = DropSim.Blends;
             sets[3] = plan.Ends;
             sets[7] = 1f / (plan.Ends - plan.Begins);
             var of = new float[3];
@@ -65,13 +72,9 @@ namespace WeatherSurfaces
             };
         }
 
-        private static bool Breaks(StringBuilder said)
+        // Every setting there is, in sums: that is all it takes, so tools\window-check.ps1 has it as well. How many there were.
+        internal static int EverySetting(Action<string> wrong)
         {
-            bool ok = true;
-            var wrongs = new List<string>();
-            Action<string> wrong = what => { ok = false; if (wrongs.Count < 40) wrongs.Add(what); };
-
-            // Every setting there is.
             int all = 0;
             for (int maps = 0; maps <= PerfPage.DropMaps.Last; maps++)
                 for (int far = 0; far <= PerfPage.DropFar.Last; far++)
@@ -84,7 +87,7 @@ namespace WeatherSurfaces
                             if (count < 1 || count > 3 - sets) wrong(name + count + " sets");
                             for (int level = 0; level < 3; level++)
                                 if (plan.Use[level] && (plan.Size[level] > DropSim.SizeAt(DropSim.Resolution, maps) || plan.Size[level] < 384 || plan.Size[level] % 4 != 0)) wrong(name + "size " + plan.Size[level]);
-                            if (plan.Ends > DropSim.HalfSide(plan.Last) + 0.001f || plan.Begins >= plan.Ends * 0.85f || plan.Ends - plan.Begins < 0.6f) wrong(name + "from " + plan.Begins + " to " + plan.Ends);
+                            if (plan.Ends > plan.HalfSide(plan.Last) + 0.001f || plan.Begins >= plan.Ends * 0.85f || plan.Ends - plan.Begins < 0.6f) wrong(name + "from " + plan.Begins + " to " + plan.Ends);
                             float[] shown = ShownBy(plan);
                             for (int n = 0; n < Fars; n++)
                             {
@@ -96,9 +99,20 @@ namespace WeatherSurfaces
                             if (DropSim.BytesAt(maps, far, sets, fade) > DropSim.BytesAt(0)) wrong(name + "takes more than the defaults");
                         }
 
+            return all;
+        }
+
+        private static bool Breaks(StringBuilder said)
+        {
+            bool ok = true;
+            var wrongs = new List<string>();
+            Action<string> wrong = what => { ok = false; if (wrongs.Count < 40) wrongs.Add(what); };
+
+            int all = EverySetting(wrong);
+
             // Moved at random.
             SetWeather(new Case { Falls = 1f });
-            var numbers = new float[12];
+            var numbers = new float[16];
             var of = new float[3];
             int seed = 1;
             int.TryParse(Environment.GetEnvironmentVariable("WS_SEED") ?? "1", out seed);
@@ -129,8 +143,10 @@ namespace WeatherSurfaces
                 }
 
                 for (int rows = dice.Next(3) + 1; rows > 0; rows--)
-                    switch (dice.Next(4))
+                    switch (dice.Next(6))
                     {
+                        case 4: mix.Near = 0.5f + 4.5f * (float)Math.Pow(dice.NextDouble(), 2.0); break;
+                        case 5: mix.Middle = 0.5f + 2.5f * (float)dice.NextDouble(); mix.Outer = 0.3f + 1.7f * (float)dice.NextDouble(); break;
                         case 0: mix.Maps = dice.Next(PerfPage.DropMaps.Last + 1); break;
                         case 1: mix.Far = dice.Next(PerfPage.DropFar.Last + 1); break;
                         case 2: mix.Sets = dice.Next(PerfPage.DropSets.Last + 1); break;
@@ -139,7 +155,7 @@ namespace WeatherSurfaces
 
                 SetRows(mix);
                 name += " to " + mix.Maps + mix.Far + mix.Sets + mix.Fade;
-                DropSim.Plan plan = DropSim.PlanOf(mix.Maps, mix.Far, mix.Sets, mix.Fade);
+                DropSim.Plan plan = DropSim.PlanOf(mix.Maps, mix.Far, mix.Sets, mix.Fade, mix.Near, mix.Middle, mix.Outer);
                 floor.Add(ShownBy(plan));
                 bool whole = go % 4 == 3 || go == goes - 1;
                 int run = whole ? 170 : 1 + dice.Next(45), settled = -1;
@@ -155,7 +171,7 @@ namespace WeatherSurfaces
                     System.Threading.Thread.Sleep(6);
                     fixed (float* f = numbers)
                     {
-                        DropSim.Fill(f);
+                        DropSim.Fill(f, f + 12);
                         for (int n = 0; n < Fars; n++)
                         {
                             float now = Shows(f, FarOf(n), of), least = 1f;
@@ -187,7 +203,7 @@ namespace WeatherSurfaces
                         if (numbers[level] > 0f && since >= 12)
                             for (int axis = 0; axis < 3; axis++)
                                 if (DropSim.Main.Planes[level * 3 + axis]?.Placed != true) wrong(name + ", frame " + frame + ": set " + (level + 1) + " is shown and one of its maps has not begun");
-                        there &= plan.Use[level] ? sheet.Maps != null && sheet.Resolution == plan.Size[level] && sheet.Coarser == plan.Coarser[level] && sheet.Shown >= 1f : sheet.Maps == null;
+                        there &= plan.Use[level] ? sheet.Maps != null && sheet.Resolution == plan.Size[level] && sheet.Coarser == plan.Coarser[level] && sheet.Square == plan.Square[level] && sheet.Shown >= 1f : sheet.Maps == null;
                     }
 
                     if (there && settled < 0) settled = frame;
@@ -278,6 +294,89 @@ namespace WeatherSurfaces
             }
 
             said.AppendLine().AppendLine("films drawn");
+        }
+
+        // Walking up to the row of windows, from 10 m to 1 m in nine seconds (always by the same share of what is left, so that the glass grows evenly in the picture) and a second standing there; the middle half of a
+        // 3840 x 2160 picture at half its size, 60 a second, one film for each of WS_WALK: name:near:blend, "was" for the overlay compared with. Pictures at full size on the way, and in numbers how much the picture changes in
+        // a frame. WS_WALK_WAY = back: away from them; in: 3 m to 0.4 m.
+        private static void Walk(StringBuilder said, Overlay overlay, Overlay was, View view, string folder)
+        {
+            var plain = System.Globalization.CultureInfo.InvariantCulture;
+            var test = new Case { Falls = 1f, Wet = 1f, LandWet = 0.5f };
+            SetWeather(test);
+            MakeRecord(test);
+            string way = Environment.GetEnvironmentVariable("WS_WALK_WAY") ?? "";
+            float from = way == "in" ? 3f : 10f, to = way == "in" ? 0.4f : 1f;
+            const int Goes = 540, Frames = 600;
+            Func<int, float> off = frame =>
+            {
+                float share = Math.Min(1f, frame / (float)Goes);
+                return from * (float)Math.Pow(to / from, way == "back" ? 1f - share : share);
+            };
+            foreach (string one in (Environment.GetEnvironmentVariable("WS_WALK") ?? "was:1:0.1,new:1:0.6,new:2.5:0.6").Split(','))
+            {
+                string[] parts = one.Split(':');
+                bool before = parts[0] == "was" && was != null;
+                SetWeather(test);
+                DropSim.Reset();
+                SetRows(new Mix { Maps = 2, Sets = 1, Near = float.Parse(parts[1], plain), Blend = float.Parse(parts[2], plain) });
+                Func<int, Vector3> eye = frame => new Vector3(-13.6f - off(frame), 5.5f, -5.75f);
+                _rainEye = eye(0);
+                if (!Rain(1f, 14f)) throw new InvalidOperationException("The drop simulation failed.");
+                string name = Path.Combine(folder, "walk" + way + "-" + parts[0] + "-near" + parts[1] + "-blend" + parts[2]);
+                var changes = new List<string>();
+                byte[] last = null, small = new byte[960 * 1080 * 4];
+                var shots = new List<float>(new[] { 10f, 7f, 5f, 4f, 3f, 2.5f, 2.2f, 2f, 1.9f, 1.8f, 1.7f, 1.6f, 1.5f, 1.4f, 1.2f, 1.01f, 0.8f, 0.6f, 0.42f });
+                shots.RemoveAll(m => m > from || m < to);
+                if (way == "back") shots.Reverse();
+                var start = new ProcessStartInfo("ffmpeg", "-y -v error -f rawvideo -pix_fmt bgra -s 960x1080 -r 60 -i - -c:v libx264 -preset medium -crf 8 -pix_fmt yuv420p \"" + name + ".mp4\"") { UseShellExecute = false, RedirectStandardInput = true };
+                using (Process film = Process.Start(start))
+                {
+                    for (int frame = 0; frame < Frames; frame++)
+                    {
+                        _rainEye = eye(frame);
+                        Rain(1f, 1.01f / 60f);
+                        DropSim.Fit(_device);
+                        Look(view, eye(frame), eye(frame) + new Vector3(10f, 0f, 0f));
+                        DrawScene(view);
+                        byte[] shown = DrawOnly(before ? was : overlay, test, view);
+                        System.Threading.Tasks.Parallel.For(0, 1080, y =>
+                        {
+                            for (int x = 0; x < 960; x++)
+                                for (int c = 0; c < 4; c++)
+                                {
+                                    int at = (y * 2 * Wide + Wide / 4 + x * 2) * 4 + c;
+                                    small[(y * 960 + x) * 4 + c] = (byte)((shown[at] + shown[at + 4] + shown[at + Wide * 4] + shown[at + Wide * 4 + 4] + 2) / 4);
+                                }
+                        });
+                        film.StandardInput.BaseStream.Write(small, 0, small.Length);
+                        if (last != null)
+                        {
+                            double sum = 0, light = 0;
+                            for (int n = 1; n < small.Length; n += 4) { sum += Math.Abs(small[n] - last[n]); light += small[n]; }
+                            changes.Add(frame + "\t" + off(frame).ToString("0.000", plain) + "\t" + (sum / (960 * 1080)).ToString("0.000", plain) + "\t" + (light / (960 * 1080)).ToString("0.00", plain));
+                        }
+
+                        last = (byte[])small.Clone();
+                        if (shots.Count > 0 && (way == "back" ? off(frame) >= shots[0] - 0.001f : off(frame) <= shots[0] + 0.001f))
+                        {
+                            using (Bitmap picture = PictureOf(shown))
+                                picture.Save(name + "-at" + shots[0].ToString("0.00", plain) + "m.png", System.Drawing.Imaging.ImageFormat.Png);
+                            shots.RemoveAt(0);
+                        }
+                    }
+
+                    film.StandardInput.Close();
+                    film.WaitForExit();
+                }
+
+                File.WriteAllLines(name + ".tsv", changes);
+                said.AppendLine("  walked: " + one);
+            }
+
+            _rainEye = RowEye;
+            Look(view, RowEye, RowEye + new Vector3(10f, 0f, 0f));
+            DrawScene(view);
         }
 
         // Three ways the glass can be other than upright in steady rain, at some of the steps: the wind of a flight, eight seconds after the rain has stopped, and the slanted pane of the cabin. And how much changes from one frame to the next.

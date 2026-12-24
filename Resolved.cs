@@ -510,7 +510,7 @@ namespace WeatherSurfaces
         // warn of every one that it is never given a value.)
 #pragma warning disable 0649
         // The numbers.
-        public float WindAngle, WindSpeed, FallSpeed, BuildSeconds, FadeSeconds, Scatter, Probe, RainDropSize, RainDropAmount, RainBend, RainWindPush, RainPeakWind,
+        public float WindAngle, WindSpeed, FallSpeed, BuildSeconds, FadeSeconds, Scatter, Probe, RainDropSize, RainDropNear, RainDropMiddle, RainDropFar, RainDropBlend, RainDropAmount, RainBend, RainWindPush, RainPeakWind,
             RainFriction, RainWander, RainVary, RainSpread, RainSmallGrip, RainJag, RainMist, RainFilm, RainFrost, RainFrostSeconds, RainFrostHold, VisorFocus,
             VisorShake, VisorFringe, VisorGrime, VisorGlare, VisorBreathSpread, VisorFrost, VisorFrostGrain, VisorFrostBuild, VisorFrostFade, WetShineFar, PuddleSize, PuddleCover, WetSheen, SkyMirrorDull, Puddles, PuddleEdge, PuddleMargin, WindRipples, PuddleRipples, WetKeeps, EdgeDrips, Splashes, SplashSize, SplashBright, SplashOpacity, SplashFacing, SplashHaze, SplashHazeHeight, SplashHazeBright, SplashHazeRain, SplashHazeGusts, SplashOpacityVary, SplashSizeVary, SplashGusts, SkyLight,
             SkyMirror, SkyMirrorSharp, SkyLightIndoors, SkyLightKeeps, LatticeStrength, LatticeFloor, LatticeWork, LatticeLand, OvercastFlat, SunOnWorld, SkyShade, RainStreakGrow, RainStreakFar, RainStreakClose, RainStreakCrowd, RainStreakSlide, VisorBreath, VisorFrame, RainVisorBob, RainVisorScale,
