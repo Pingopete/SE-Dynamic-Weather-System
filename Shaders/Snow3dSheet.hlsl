@@ -73,14 +73,6 @@ float Snow(float2 p, float t)
     return max(lies + SnowPressed(p, t, lies), min(lies * 0.45, 0.024));
 }
 
-// The mean of the ground round about, and whether all of it is known. (The game's ground is flat pieces about a metre wide: thinly covered, their edges would show in low light.)
-float2 Around(float2 p, int k)
-{
-    float2 a = float2(0.42, 0.16), b = float2(-0.16, 0.42), c = float2(0.52, 0.73), d = float2(-0.73, 0.52);
-    float in_ = SnowGroundIn(p + a, k) + SnowGroundIn(p - a, k) + SnowGroundIn(p + b, k) + SnowGroundIn(p - b, k), out_ = SnowGroundIn(p + c, k) + SnowGroundIn(p - c, k) + SnowGroundIn(p + d, k) + SnowGroundIn(p - d, k);
-    return float2(0.14 * in_ + 0.11 * out_, min(min(SnowMarkIn(p + c, k).x, SnowMarkIn(p - c, k).x), min(SnowMarkIn(p + d, k).x, SnowMarkIn(p - d, k).x)));
-}
-
 RWTexture2DArray<float> TopTo : register(u0);
 [numthreads(8, 8, 1)] void CSSnowTop(uint3 id : SV_DispatchThreadID)
 {
@@ -97,11 +89,9 @@ RWTexture2DArray<float> TopTo : register(u0);
         int k = SnowGroundSlice(p, 0.9, next);
         [branch] if (k >= 0)
         {
-            float2 even = Around(p, k);
-            [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5) even = lerp(even, Around(p, k + 1), next);
-            // (Never so low that the ground would look out, and no edge where that begins.)
-            float least = mesh - 0.65 * lies, over = even.x - least;
-            if (even.y > 0.99) bed = lerp(mesh, least + 0.5 * (over + sqrt(over * over + 0.16 * lies * lies)), saturate(lies / 0.045));
+            float even = SnowGroundRound(p, k, mesh);
+            [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5) even = lerp(even, SnowGroundRound(p, k + 1, mesh), next);
+            bed = SnowBedUnder(mesh, even, lies);
         }
     }
     // (Where the ground is not known there is no telling: a place far under everything, NONE, by which the sheet is cut off. It has gone down under the ground before that.)
@@ -187,7 +177,8 @@ Kept PSSheet(Drawn i)
         [branch] if (g >= 0)
         {
             float3 lies = normalize(float3(SnowGroundIn(i.p.xy - float2(wide, 0), g) - SnowGroundIn(i.p.xy + float2(wide, 0), g), SnowGroundIn(i.p.xy - float2(0, wide), g) - SnowGroundIn(i.p.xy + float2(0, wide), g), 2.0 * wide));
-            n = normalize(lerp(n, lies, ends));
+            // (Steeper than any snow lies: one of the four is not known.)
+            if (lies.z > 0.2) n = normalize(lerp(n, lies, ends));
         }
     }
     // (Read somewhat softer than it could be, and the fainter the farther: at its sharpest it flickers under a camera that walks.)

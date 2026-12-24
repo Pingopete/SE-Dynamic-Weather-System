@@ -42,7 +42,8 @@ static const float Skims[4] = { 0.5, 1.2, 2.4, 4.2 };
         }
         wake = min(wake, 1.0);
         // Faster over what stands out of the snow round about, slower in what lies lower: a drift's crest, its foot, a trodden hollow.
-        float after = SnowTopHere(p + Skims[1] * w, least) - high, stands = -0.5 * (before + after);
+        // (Where there is no ground the heights are far under everything: no crest.)
+        float after = max(SnowTopHere(p + Skims[1] * w, least) - high, -2.0), stands = -0.5 * (max(before, -2.0) + after);
         gain = clamp(1.2 * stands, -0.35, 0.3);
     }
     StandsTo[id] = float4(high - s_eye.z, 1.0, wake, gain) * share;

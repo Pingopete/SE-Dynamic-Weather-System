@@ -33,7 +33,7 @@ struct Kept { float high : SV_Target0; float2 mark : SV_Target1; };
 Kept PSPiece(Laid i, bool face : SV_IsFrontFace)
 {
     Kept o;
-    o.high = i.high;
+    o.high = face ? 0.0 : i.high;
     o.mark = float2(face ? 0.0 : 1.0, i.own);
     return o;
 }
@@ -43,6 +43,36 @@ Kept PSNone(float4 at : SV_Position)
     Kept o;
     o.high = 0.0;
     o.mark = 0.0;
+    return o;
+}
+
+//   PSMend     a lone cell that is not known (a crack between two of the game's triangles), or that stands by itself far over or under all eight round it (one of them seen edge on, or through a crack
+//              what lies beneath), gets the mean of two that lie opposite. A hole of two cells or more stays one.
+Texture2D<float> HighWas : register(t9);
+Texture2D<float2> MarkWas : register(t10);
+Kept PSMend(float4 at : SV_Position)
+{
+    static const int2 ways[4] = { int2(1, 0), int2(0, 1), int2(1, 1), int2(1, -1) };
+    int2 cell = (int2)at.xy;
+    float here = HighWas.Load(int3(cell, 0)), far = 4.0 * bed_paper.z, best = 2.0 * far, most = -1e9, least = 1e9;
+    float some = 0.0;
+    Kept o = (Kept)0;
+    [unroll] for (int n = 0; n < 4; n++)
+    {
+        int3 a = int3((cell + ways[n]) & 511, 0), b = int3((cell - ways[n]) & 511, 0);
+        float2 marks = float2(MarkWas.Load(a).x, MarkWas.Load(b).x), highs = float2(HighWas.Load(a), HighWas.Load(b));
+        if (marks.x > 0.5) { most = max(most, highs.x); least = min(least, highs.x); some++; }
+        if (marks.y > 0.5) { most = max(most, highs.y); least = min(least, highs.y); some++; }
+        if (min(marks.x, marks.y) > 0.5 && abs(highs.x - highs.y) < best)
+        {
+            best = abs(highs.x - highs.y);
+            o.high = 0.5 * (highs.x + highs.y);
+            o.mark = float2(1.0, 0.5 * (MarkWas.Load(a).y + MarkWas.Load(b).y));
+        }
+    }
+    bool alone = here > most + far || here < least - far;
+    // (Six of eight: a crack of one cell's breadth, not the corner of a hole.)
+    if (o.mark.x < 0.5 || some < 5.5 || MarkWas.Load(int3(cell, 0)).x > 0.5 && !alone) discard;
     return o;
 }
 

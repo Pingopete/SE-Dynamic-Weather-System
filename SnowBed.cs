@@ -310,13 +310,14 @@ namespace WeatherSurfaces
                 work += piece.Count;
             }
 
+            _mender.Run(c, _highPaper, _markPaper, level, _numbers);
             return work + 1;
         }
 
         // ---- what it is made of ---------------------------------------------------------------------------------------------
 
         private static string Text => ShaderText.Get("Snow3dGround.hlsl");
-        internal static readonly string[][] Parts = { new[] { "VSPiece", "vs_5_0" }, new[] { "PSPiece", "ps_5_0" }, new[] { "VSAll", "vs_5_0" }, new[] { "PSNone", "ps_5_0" }, new[] { "CSAsk", "cs_5_0" } };
+        internal static readonly string[][] Parts = { new[] { "VSPiece", "vs_5_0" }, new[] { "PSPiece", "ps_5_0" }, new[] { "VSAll", "vs_5_0" }, new[] { "PSNone", "ps_5_0" }, new[] { "CSAsk", "cs_5_0" }, new[] { "PSMend", "ps_5_0" } };
         internal static void Shaders(List<string[]> into) { foreach (string[] part in Parts) into.Add(new[] { Text, part[0], part[1] }); }
 
         private static Device _device;
@@ -367,6 +368,7 @@ namespace WeatherSurfaces
             _vsAll = new VertexShader(device, code[2]);
             _psNone = new PixelShader(device, code[3]);
             _csAsk = new ComputeShader(device, code[4]);
+            _mender = new Mender(device, code[2], code[5]);
             _layout = new InputLayout(device, code[0], new[]
             {
                 new InputElement("POSITION", 0, Format.R32G32B32_Float, 0, 0), new InputElement("MATERIAL", 0, Format.R8G8B8A8_UInt, 12, 0),
@@ -434,6 +436,7 @@ namespace WeatherSurfaces
             Utilities.Dispose(ref _psPiece);
             Utilities.Dispose(ref _psNone);
             Utilities.Dispose(ref _csAsk);
+            Utilities.Dispose(ref _mender);
             Utilities.Dispose(ref _layout);
             Utilities.Dispose(ref _raster);
             Utilities.Dispose(ref _any);
