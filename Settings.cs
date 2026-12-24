@@ -96,6 +96,7 @@ namespace WeatherSurfaces
         private static void ApplyLines(string[] lines, bool preset)
         {
             var edges = new HashSet<string>(StringComparer.Ordinal);
+            var small = new Dictionary<int, float>();
             float? oldRidgeKm = null;
             bool hasPlumeKm = false;
             foreach (string line in lines)
@@ -113,6 +114,12 @@ namespace WeatherSurfaces
                         continue;
                     }
                     if (key == "horizonPlumeKm") hasPlumeKm = true;
+                    int looks = CloudLooks.SmallOf(key);
+                    if (looks >= 0)
+                    {
+                        small[looks] = Clamp(line.Substring(split + 1), 1f, 0f, 3f);
+                        continue;
+                    }
                     // (A name with an old meaning, where the same file has the setting under its new name too: the new one stands.)
                     if (ByWas.TryGetValue(key, out SettingDef renamed) && HasLine(lines, renamed.Key))
                         continue;
@@ -131,7 +138,7 @@ namespace WeatherSurfaces
 
             // The old Ice sliders now edit cirrus. Seed missing controls from the
             // same file only, after parsing so an explicit key always wins.
-            for (int i = 0; i < CloudLooks.Sliders; i++)
+            for (int i = 0; i <= CloudLooks.Own; i++)
             {
                 string suffix = CloudLooks.SetKey(CloudLooks.Cirrus, i);
                 string ice = "wxEdgeIce" + suffix;
@@ -139,9 +146,29 @@ namespace WeatherSurfaces
                     continue;
                 float value = ByKey[ice].GetNumber();
                 if (!edges.Contains("wxEdgeAnvil" + suffix))
+                {
                     ByKey["wxEdgeAnvil" + suffix].SetNumber(value);
+                    edges.Add("wxEdgeAnvil" + suffix);
+                }
                 if (i < 3 && !edges.Contains("wxEdgeCrown" + suffix))
+                {
                     ByKey["wxEdgeCrown" + suffix].SetNumber(value);
+                    edges.Add("wxEdgeCrown" + suffix);
+                }
+            }
+
+            // Before 23 December 2026 there were no types to choose, Strength and Size moved a look's two noises together, and "Small" was the
+            // fine one's reach. A file or preset from then keeps its look: the types as built, and the fine noise's numbers worked out from those.
+            for (int k = 0; k < CloudLooks.Looks; k++)
+            {
+                string name = "wxEdge" + CloudLooks.Keys[k];
+                if (edges.Contains(name + "Strength"))
+                    CloudLooks.Unsaid(k, key => edges.Contains(name + key));
+                if (!CloudLooks.HasNoise(k, CloudLooks.Fine) || edges.Contains(name + "FineStrength") || edges.Contains(name + "FineSize") || edges.Contains(name + "FineBite"))
+                    continue;
+                bool had = small.TryGetValue(k, out float reach);
+                if (had || edges.Contains(name + "Strength") || edges.Contains(name + "Size"))
+                    CloudLooks.FromBefore(k, had ? reach : 1f);
             }
         }
 

@@ -87,6 +87,7 @@ public static class WsSettingsCheck
         public MethodInfo Load, Apply, Serialize, Snapshot, Restore, SaveNow, SavePreset, LoadPreset;
         public FieldInfo Snow, LastWritten, Group, Kind, SurfaceKind, ScrollAt;
         public float[][] Looks;     // what is set for the edges of the new cloud (CloudLooks.Set; in the builds that had a slider for each of the sixty numbers, CloudLooks.Now): numbers that are kept beside WeatherState's fields and not among them. None in a build without them.
+        public int[][] Kinds = new int[0][];    // and the types of noise chosen for them
         public string LooksAre = "(looks)";     // (the two are not the same numbers, and are not compared)
         public Dictionary<string, FieldInfo> Fields = new Dictionary<string, FieldInfo>();
 
@@ -113,6 +114,8 @@ public static class WsSettingsCheck
             Type looks = plugin.GetType("WeatherSurfaces.CloudLooks", false);
             FieldInfo set = looks == null ? null : looks.GetField("Set", All);
             if (set != null) LooksAre = "(looks, sliders)";
+            FieldInfo kinds = looks == null ? null : looks.GetField("Kinds", All);
+            if (kinds != null) { LooksAre = "(looks, sliders of each noise)"; Kinds = (int[][])kinds.GetValue(null); }      // (what a file of before comes to in these: tools\edge-numbers-check.ps1)
             Looks = looks == null ? new float[0][] : (float[][])Need(set ?? looks.GetField("Now", All), "CloudLooks.Now").GetValue(null);
             foreach (FieldInfo f in State.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
             {
@@ -172,6 +175,8 @@ public static class WsSettingsCheck
             for (int i = 0; i < scroll.Length; i++) all["(menu) scroll " + i] = scroll[i];
             for (int k = 0; k < Looks.Length; k++)
                 for (int n = 0; n < Looks[k].Length; n++) all[LooksAre + " " + k + " " + n] = Looks[k][n];
+            for (int k = 0; k < Kinds.Length; k++)
+                for (int n = 0; n < Kinds[k].Length; n++) all["(looks, types) " + k + " " + n] = Kinds[k][n];
             return all;
         }
 
@@ -192,6 +197,8 @@ public static class WsSettingsCheck
             for (int i = 0; i < scroll.Length; i++) scroll[i] = (float)all["(menu) scroll " + i];
             for (int k = 0; k < Looks.Length; k++)
                 for (int n = 0; n < Looks[k].Length; n++) Looks[k][n] = (float)all[LooksAre + " " + k + " " + n];
+            for (int k = 0; k < Kinds.Length; k++)
+                for (int n = 0; n < Kinds[k].Length; n++) Kinds[k][n] = (int)all["(looks, types) " + k + " " + n];
             LastWritten.SetValue(null, null);
         }
     }

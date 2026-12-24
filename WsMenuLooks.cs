@@ -1,78 +1,72 @@
+using System;
+using System.Globalization;
 using VRageMath;
 
 namespace WeatherSurfaces
 {
-    // Appearance sliders on the CLOUDS page, one for each look that the new cloud's edges can have (CloudLooks.cs).
+    // The edge controls on the CLOUDS page: a list of the cloud types, and under it the rows of the one that is chosen (CloudLooks.cs).
     internal sealed partial class WsMenu
     {
-        // What each slider does that all looks have, said for each look by what will be seen of it; and the fourth, which is the look's own.
-        private static readonly string[][] LookHints =
-        {
-            new[]
-            {
-                "How deep the swells of a closed grey sheet are, above and below. 0: the sheet is quite level, like fog from above and like a ceiling from below. Higher: it heaves more.",
-                "How wide those swells are. Lower gives many small ones close together, higher a few broad ones.",
-                "How softly the sheet begins. Lower gives it a firm surface, higher a hazy one that cloud fades into.",
-                "How much of the swells can be seen from the ground, on the sheet's underside. 0: a smooth grey ceiling. Higher: darker bellies that hang down with lighter lanes between them.",
-            },
-            new[]
-            {
-                "How far the rounded heads stand out on a fair-weather heap, and how deep the folds between them are. 0: a smooth heap. Higher: more like a cauliflower.",
-                "How large those heads are. Lower gives many small ones, higher a few large ones.",
-                "How softly the heap ends. Lower gives it a hard white outline, higher a soft, woolly one.",
-                "How much there is of the small heads that sit on the large ones. They are what is seen of a heap from near. 0: the large heads are smooth.",
-            },
-            new[]
-            {
-                "How far the heads stand out on the sides of a thunderstorm's tower, and how deep the folds between them are. 0: smooth sides. Higher: rougher and more knotted.",
-                "How large those heads are. Lower gives many small ones, higher a few large ones.",
-                "How softly the tower ends. Lower gives it a hard outline, as cut with a knife, higher a soft one.",
-                "How much there is of the small heads that sit on the large ones. They are what makes a tower look crisp and far away. 0: the large heads are smooth.",
-            },
-            new[]
-            {
-                "Controls the contrast of thin high cloud away from storms. At zero the veil is even.",
-                "Sets the width of cirrus fibres. Lower values give finer strands.",
-                "Higher values blend strands into a softer veil.",
-                "Stretches wisps along the high wind. Lower values give shorter tufts.",
-            },
-            new[]
-            {
-                "How strongly the edges of an ageing cloud thin and erode. At 0 the cloud keeps a plain edge as it fades.",
-                "Sets the size of the patches that dissolve together.",
-                "Higher values soften the remaining wisps.",
-                "Adds finer breakup to the fading edges. At 0 only the larger patches remain.",
-            },
-            new[]
-            {
-                "Shapes the rounded icy top of a climbing cloud. The spreading anvil above has its own controls.",
-                "Higher values give the crown broader swells.",
-                "Higher values soften the boundary of the crown.",
-                "Adds smaller swells to the crown. At zero only the broad shapes remain.",
-            },
-            new[]
-            {
-                "Controls the fibres spreading out from a storm. The centre stays solid where it meets the tower.",
-                "Sets the width of the fibres at the anvil rim.",
-                "Higher values soften the transitions between fibres at the rim.",
-                "Stretches the fibres downwind across the anvil.",
-            },
-        };
+        private const string TypeHint = "\n\nBillows: small round heads. Lobes: broad round heads. Smooth swells: soft waves. Streaks: thin grooves. Ridges: sharp crests. Pits: small round hollows. Lobes with billows: broad heads with small ones on them.";
 
         private void LookRows(ref float y)
         {
-            foreach (int k in CloudLooks.MenuOrder)
+            var names = new string[CloudLooks.MenuOrder.Length];
+            for (int n = 0; n < names.Length; n++)
+                names[n] = CloudLooks.Names[CloudLooks.MenuOrder[n]];
+            AddDropdown(ref y, "Cloud type", names, () => Array.IndexOf(CloudLooks.MenuOrder, _cloudType), v => { _cloudType = CloudLooks.MenuOrder[v]; _rebuild = true; },
+                "Which clouds the rows below are for. All types keep their settings. To see which cloud is which type, use Colour looks (test) under SETTINGS.");
+
+            int look = _cloudType;
+            bool high = CloudLooks.High(look);
+            NoiseRow(ref y, look, CloudLooks.Edge, high
+                ? "The pattern of this cloud. Streaks, as built, are fibres drawn out by the wind. The others give patches and ripples."
+                : "The pattern of the large shapes on the edges.");
+            LookRow(ref y, look, CloudLooks.Strength, high ? "How strong the pattern is. 0: an even veil." : "How deep the large shapes are. 0: none.");
+            LookRow(ref y, look, CloudLooks.Size, high ? "How wide the pattern is. Higher shows better from far away." : "How wide the large shapes are. " + Wide(look, CloudLooks.Edge) + " Higher shows better from far away.");
+            if (high)
+                LookRow(ref y, look, CloudLooks.Own, "How far the pattern is drawn out along the wind.");
+            else
             {
-                if (k == CloudLooks.Cirrus)
-                    AddSection(ref y, "High clouds");
-                AddSubtitle(ref y, CloudLooks.Names[k] + " (" + CloudLooks.Colours[k] + ")");
-                for (int n = 0; n < CloudLooks.Sliders; n++)
-                {
-                    float[] set = CloudLooks.Set[k];
-                    int at = n;
-                    AddSlider(ref y, CloudLooks.Label(k, n), CloudLooks.Least[n], CloudLooks.Most[n], 2, () => set[at], v => set[at] = v, 1f, null, LookHints[k][n]);
-                }
+                NoiseRow(ref y, look, CloudLooks.Fine, "The pattern of the small shapes that sit on the large ones.");
+                LookRow(ref y, look, CloudLooks.FineStrength, "How deep the small shapes are. 0: none.");
+                LookRow(ref y, look, CloudLooks.FineSize, "How wide the small shapes are. " + Wide(look, CloudLooks.Fine) + " They fade out with distance; larger ones show from further away.");
             }
+
+            if (CloudLooks.HasNoise(look, CloudLooks.Under))
+            {
+                bool own = CloudLooks.Kinds[look][CloudLooks.Under] > 0;
+                NoiseRow(ref y, look, CloudLooks.Under, "The pattern of the cloud's underside. Same as edge: it moves with the edges above, less strongly. The others are a pattern of its own, and cost a little more to draw.");
+                LookRow(ref y, look, CloudLooks.Own, own ? "How deep the shapes on the underside are. 0: level." : "How much of the edges' shapes the underside has. 0: level.");
+                if (own)
+                    LookRow(ref y, look, CloudLooks.UnderSize, "How wide the shapes on the underside are. " + Wide(look, CloudLooks.Under));
+            }
+
+            LookRow(ref y, look, CloudLooks.Soft, "How softly the cloud ends. Lower: a firm outline. Higher: a hazy one.");
+        }
+
+        private void NoiseRow(ref float y, int look, int noise, string hint)
+        {
+            int[] kinds = CloudLooks.Kinds[look];
+            string[] types = CloudLooks.TypesOf(noise);
+            AddDropdown(ref y, CloudLooks.KindLabel(noise), types, () => kinds[noise], v =>
+            {
+                // (The underside's size has a row only while there is a noise of its own.)
+                if (noise == CloudLooks.Under && kinds[noise] > 0 != v > 0)
+                    _rebuild = true;
+                kinds[noise] = v;
+            }, hint + TypeHint + "\nAs built: " + types[CloudLooks.BuiltKind(look, noise)] + ".");
+        }
+
+        private void LookRow(ref float y, int look, int n, string hint)
+        {
+            float[] set = CloudLooks.Set[look];
+            AddSlider(ref y, CloudLooks.Label(look, n), CloudLooks.Least[n], CloudLooks.Most[n], 2, () => set[n], v => set[n] = v, 1f, null, hint);
+        }
+
+        private static string Wide(int look, int noise)
+        {
+            return "At 1 about " + (10.0 * Math.Round(CloudLooks.Wide(look, noise) / 10f)).ToString("0", CultureInfo.InvariantCulture) + " m on the game's planets.";
         }
     }
 }

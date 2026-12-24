@@ -65,6 +65,14 @@ namespace WeatherSurfaces
             set { _surfaceKind = value < KindRain || value > KindDust ? KindRain : value; }
         }
 
+        private static int _cloudType = 1;
+        /// <summary>Which cloud type's edges the CLOUDS page shows: its number in CloudLooks.</summary>
+        public static int SavedCloudType
+        {
+            get { return _cloudType; }
+            set { _cloudType = value < 0 || value >= CloudLooks.Looks ? 0 : value; }
+        }
+
         private static int _playerKind = KindRain;
         public static int SavedPlayerKind
         {
@@ -868,9 +876,9 @@ namespace WeatherSurfaces
             _sliders[_sliders.Count - 1].Show = () => CloudMaps.FlatFadeOff(WeatherState.FlatFarCloud)
                 ? "Off" : WeatherState.FlatFarCloud.ToString("F2", CultureInfo.InvariantCulture);
 
-            AddSection(ref y, "Edges of the cloud");
+            AddSection(ref y, "Cloud edges");
             AddToggle(ref y, "Cloud edges", () => WeatherState.WxEdges, v => WeatherState.WxEdges = v,
-                "Enables the shape controls below, including high clouds. Turn off to see the underlying cloud shapes.");
+                "Noise on the edges of all cloud. Off: the bare cloud shapes, and nothing below has any effect.");
             LookRows(ref y);
 
             AddSection(ref y, "Light in the cloud");
@@ -1132,7 +1140,7 @@ namespace WeatherSurfaces
                 () => WeatherState.SkyShow, choice => WeatherState.SkyShow = choice,
                 "Views of the weather's workings in false colour.");
             AddToggle(ref y, "Colour looks (test)", () => WeatherState.WxShowLooks, v => WeatherState.WxShowLooks = v,
-                "Orange marks tower crowns, light blue marks cirrus and pink marks spreading anvils. Colours blend where cloud types overlap.");
+                "Paints each cloud type of the CLOUDS page: " + CloudLooks.InColours() + ". Colours blend where types meet.");
             if (WeatherState.CloudDrawNew)
                 AddDropdown(ref y, "Show who draws (test)", Sky.DrawShowNames, () => WeatherState.DrawShow, v => WeatherState.DrawShow = v,
                     "Colours cloud by who drew it.");

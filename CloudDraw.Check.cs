@@ -182,6 +182,7 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
             var packed = new Vector4[CloudMaps.NestNumbers];
             CloudLooks.Put(packed, 22, CellRule.StockDepth);
             CloudLooks.PutHigh(packed, 45, 1f);
+            CloudLooks.PutUnder(packed, 48);
             return packed;
         }
 
@@ -209,6 +210,7 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
                     if (k != CloudLooks.Crown && k != CloudLooks.Cirrus && k != CloudLooks.Anvil) continue;
                     for (int j = 0; j < CloudLooks.Sliders; j++)
                     {
+                        if (!CloudLooks.Has(k, j)) continue;
                         float value = CloudLooks.Set[k][j];
                         CloudLooks.Set[k][j] = 0.35f;
                         Vector4[] changed = PackedLooks();
@@ -217,7 +219,7 @@ void CSCheck(uint3 id : SV_DispatchThreadID)
                         for (int i = 0; i < changed.Length; i++)
                         {
                             if (changed[i] == b[i]) continue;
-                            if (k == CloudLooks.Crown ? (i != 25 && i != 30 && i != 35) :
+                            if (k == CloudLooks.Crown ? (i != 25 && i != 30 && i != 35 && i != 54) :
                                 (i != (k == CloudLooks.Cirrus ? 45 : 46) && i != 47)) return false;
                             moved = true;
                         }

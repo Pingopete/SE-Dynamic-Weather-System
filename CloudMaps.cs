@@ -29,7 +29,8 @@ namespace WeatherSurfaces
     internal static unsafe partial class CloudMaps
     {
         public const int Levels = 5;
-        internal const int NestNumbers = 48;
+        internal const int NestNumbers = UndersAt + CloudLooks.UnderNumbers;
+        private const int UndersAt = 48;
         private const int Texels = 512, FloorTexels = 256, SpanTexels = 64, SpanCopies = 5, SliceLayers = 8, FineLayers = 15, FineSquares = 2, FloorLayers = 4, SetMost = 6, VeilSide = 128, VeilCopies = 6;
         private const float StockHalf = 3200f;          // half the innermost square's width where the weather is 5,700 m deep, metres
         private const double Round = 400.0;             // the edge noise rides with the wind for so many seconds of the weather's clock before it begins again
@@ -210,7 +211,7 @@ namespace WeatherSurfaces
         private static int _turn;
         // Inputs at the last actual draw of the innermost square. Keep these fixed during reuse.
         private static Vector4 _mapEye;
-        private static float _fineHeight, _fineOutward, _fineTrail, _fineLift;
+        private static float _fineHeight, _fineOutward, _fineHangs, _fineTrail, _fineLift;
         private static long _fineInterval, _fineEven;
         // A light outer turn can build half of the next due square off screen.
         // Never publish a partial stack, even for one draw of the rain or shadows.
@@ -421,7 +422,7 @@ namespace WeatherSurfaces
                 _turn = (_turn + 1) % (2 * (Levels - 1));
                 int due = (_turn & 1) == 0 ? 0 : _turn / 2 + 1;
                 _outward = CloudLooks.On ? CloudLooks.PutBounded(Nest, 22, view.Depth, view.MaxSheet) : Bare(view.Depth);
-                bool same = _fineInterval == _shown.Number && _fineEven == _evenOf && _fineOutward == _outward
+                bool same = _fineInterval == _shown.Number && _fineEven == _evenOf && _fineOutward == _outward && _fineHangs == CloudLooks.Hangs
                     && _fineTrail == trail && _fineLift == groundLift;
                 // For a single quarter-octave resize on small planets keep the
                 // complete prior maps live for one frame while filling L0 scratch.
@@ -510,6 +511,7 @@ namespace WeatherSurfaces
                     _fineInterval = _shown.Number;
                     _fineEven = _evenOf;
                     _fineOutward = _outward;
+                    _fineHangs = CloudLooks.Hangs;
                     _fineTrail = trail;
                     _fineLift = groundLift;
                 }
@@ -700,6 +702,7 @@ namespace WeatherSurfaces
 
             Nest[37].W = CloudLooks.Cell;
             CloudLooks.PutHigh(Nest, 45, big);
+            CloudLooks.PutUnder(Nest, UndersAt);
             fixed (Vector4* p = Nest)
                 context.UpdateSubresource(new DataBox((IntPtr)p), _nest);
         }
@@ -879,6 +882,9 @@ namespace WeatherSurfaces
             ConditionsCard.Bind(context.PixelShader);
             context.PixelShader.SetShaderResource(9, ground);
             context.PixelShader.SetShaderResource(59, _veilView);
+            // (Only where cirrus or anvils are drawn from another type of noise than their own.)
+            if (CloudLooks.HighPuff)
+                context.PixelShader.SetShaderResource(2, Sky.PuffView);
         }
 
         private static void Draw(DeviceContext context, ConditionsView view, float now, uint draw, ShaderResourceView ground, float groundLift, float trail, bool finish, bool publish, Vector2 fade)
