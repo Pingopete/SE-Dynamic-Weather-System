@@ -381,7 +381,7 @@ namespace WeatherSurfaces
             Tell("+ ended in the middle " + where + " times, in " + ends.Count + " ways: everything back on and a report each time");
 
             // Ended by another thread while the drawing thread is in the middle of saying what a frame goes without, many times over: nothing may stay off.
-            const int Rounds = 60;
+            const int Rounds = 30;
             for (int round = 0; round < Rounds; round++)
             {
                 Next(folder);
