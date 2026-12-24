@@ -35,7 +35,6 @@ namespace WeatherSurfaces
         private static Func<long> _get;
         private static Func<long, long, long> _swap;        // (to, if it is this): what it was
         private static long _own, _written;                 // the game's own value, and what we put in its place (0: nothing)
-        private static long _testLess;                      // `/ws memory test` lowers it further for as long as it lasts
         private static bool _stopped;
         private static string _trouble;
 
@@ -46,7 +45,7 @@ namespace WeatherSurfaces
             lock (Gate)
             {
                 _stopped = false;
-                _own = _written = _testLess = 0;
+                _own = _written = 0;
                 _trouble = null;
                 try
                 {
@@ -97,7 +96,7 @@ namespace WeatherSurfaces
         internal static void OnFrame()
         {
             int step = WeatherState.GameTextureMemory;
-            if (step <= 0 && Volatile.Read(ref _testLess) == 0 && Volatile.Read(ref _written) == 0)
+            if (step <= 0 && Volatile.Read(ref _written) == 0)
                 return;
             Settle();
         }
@@ -108,7 +107,7 @@ namespace WeatherSurfaces
             {
                 if (_stopped || _get == null)
                     return;
-                long less = LessBy[Math.Min(Math.Max(WeatherState.GameTextureMemory, 0), Last)] + _testLess;
+                long less = LessBy[Math.Min(Math.Max(WeatherState.GameTextureMemory, 0), Last)];
                 long now = Read();
                 if (now <= 0)
                     return;             // (not there yet)
@@ -141,21 +140,12 @@ namespace WeatherSurfaces
 
         internal static long Lowered(long own, long less) => less <= 0 ? own : Math.Max(own - less, Math.Min(own, Fewest));
 
-        /// <summary>For `/ws memory test`: so much less again than is set, 0: no longer. At once, on any thread.</summary>
-        internal static void TestLess(long bytes)
-        {
-            lock (Gate)
-                _testLess = Math.Max(0, bytes);
-            Settle();
-        }
-
         /// <summary>On unload: the game's own value is back, and nothing here touches it any more.</summary>
         internal static void Restore()
         {
             lock (Gate)
             {
                 _stopped = true;
-                _testLess = 0;
                 if (_written == 0 || _get == null)
                     return;
                 // (Only if it is still ours. If the game has set its own since, that stands.)

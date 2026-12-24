@@ -19,8 +19,7 @@ $device = New-Object SharpDX.Direct3D11.Device $(if ($Hardware) { [SharpDX.Direc
 try {
     foreach ($run in 1,2) {
         $base = $trace.GetProperty('Frame',$all).GetValue($null)
-        $trace.GetMethod('Start',$all).Invoke($null,@([string]$dir))
-        $trace.GetMethod('Command',$all).Invoke($null,@('mark',[string[]]@('perf','mark',"check`tmarker"))) | Out-Null
+        $trace.GetMethod('Start',$all).Invoke($null,@([string]$dir,$false)) | Out-Null
         $timer.GetMethod('SelfCheck',$all).Invoke($null,@($device.PSObject.BaseObject))
         $perf.GetMethod('Took',$all).Invoke($null,@('draw: test',[long][Diagnostics.Stopwatch]::GetTimestamp(),[double]500))
         $trace.GetMethod('Stop',$all).Invoke($null,@('stop'))
@@ -35,7 +34,7 @@ try {
         $detail = @($rows | Where-Object kind -eq 'detail')
         if ($rows[-1].kind -ne 'end' -or $rows[-1].a -ne '0') { throw 'Incomplete recording' }
         if ($gpu.Count -lt 10 -or $detail.Count -ne 2*$gpu.Count) { throw 'Missing timing data' }
-        if (@($rows | Where-Object kind -eq 'cpu').Count -ne 1 -or @($rows | Where-Object kind -eq 'mark').Count -ne 1) { throw 'Missing CPU or marker' }
+        if (@($rows | Where-Object kind -eq 'cpu').Count -ne 1) { throw 'Missing CPU row' }
         foreach ($g in $gpu) {
             $pass = @($rows | Where-Object { $_.kind -eq 'pass' -and $_.frame -eq $g.frame })
             if ($pass.Count -ne 1 -or $pass[0].name -ne 'instance surfaces' -or [double]$pass[0].a -lt 0) { throw 'Pass attribution mismatch' }
@@ -52,83 +51,15 @@ try {
         }
         Write-Host "Run $run matched $($gpu.Count) GPU frames and $($detail.Count) subpasses"
     }
-    $test = $plugin.GetType('WeatherSurfaces.MaterialTest')
-    $hold = $test.GetField('HoldMs',$all).GetRawConstantValue()
-    $at = $test.GetMethod('At',$all)
-    $sequence = @(0,1,0,2,0,3,0,4,0,5,0,6,0,7,0,8,0,8,0,7,0,6,0,5,0,4,0,3,0,2,0,1,0,0)
-    for ($i=0; $i -lt $sequence.Length; $i++) {
-        foreach ($offset in 0,($hold-1)) {
-            $params = @([double]($i*$hold+$offset),[int]0)
-            if ($at.Invoke($null,$params) -ne $sequence[$i] -or $params[1] -ne $i) { throw "Bad material phase $i" }
-        }
-    }
-    # Simulate a running test inside this isolated process, without a game or waiting a minute.
-    $flags = [Reflection.BindingFlags]'NonPublic,Public,Instance'
+    # What the overlay leaves out in normal play and in a recording: nothing. (What a test leaves out is looked at in tools\one-test-check.ps1.)
     $mode = $trace.GetMethod('MaterialMode',$all)
     if ($mode.Invoke($null,@()) -ne 16) { throw 'Normal play must use wind projection' }
-    $trace.GetMethod('Begin',$all).Invoke($null,@([string]$dir,$true,$false,$false,$false,$false)) | Out-Null
-    $trace.GetMethod('Next',$all).Invoke($null,@([long]1,[long]0,[long]0))
-    $session = $trace.GetField('_active',$all).GetValue($null)
-    $started = $session.GetType().GetField('Started',$flags)
-    $started.SetValue($session,[long]([Diagnostics.Stopwatch]::GetTimestamp()-2*[Diagnostics.Stopwatch]::Frequency))
-    if ($mode.Invoke($null,@()) -ne 17) { throw 'Bypass must retain wind projection' }
-    $trace.GetMethod('Stop',$all).Invoke($null,@('stop')) | Out-Null
-    if ($mode.Invoke($null,@()) -ne 16) { throw 'Stop left a material bypass active' }
-    $trace.GetMethod('Start',$all).Invoke($null,@([string]$dir)) | Out-Null
-    if ($mode.Invoke($null,@()) -ne 16) { throw 'Normal recording changed the picture' }
-    $trace.GetMethod('Stop',$all).Invoke($null,@('stop')) | Out-Null
-    $installer = $plugin.GetType('WeatherSurfaces.ShaderInstaller')
-    $installer.GetField('<Active>k__BackingField',$all).SetValue($null,$true)
-    $installer.GetField('<Fingerprint>k__BackingField',$all).SetValue($null,'offline')
-    $installer.GetMethod('NoteLoaded',$all).Invoke($null,@())
-    $plugin.GetType('WeatherSurfaces.ShelterFeed').GetField('<Ready>k__BackingField',$all).SetValue($null,$true)
-    $trace.GetMethod('Begin',$all).Invoke($null,@([string]$dir,$true,$false,$false,$false,$false)) | Out-Null
-    $session = $trace.GetField('_active',$all).GetValue($null)
-    $update = $trace.GetMethod('CheckMaterialTest',$all)
-    if ($null -ne $update.Invoke($null,@())) { throw 'Comparison ended too soon' }
-    $started.SetValue($session,[long]([Diagnostics.Stopwatch]::GetTimestamp()-60*[Diagnostics.Stopwatch]::Frequency))
-    if ($update.Invoke($null,@()) -notmatch 'Recording stopped' -or $trace.GetProperty('On',$all).GetValue($null) -or
-        $perf.GetField('Enabled',$all).GetValue($null)) { throw 'Timed stop failed' }
-    $trace.GetMethod('Begin',$all).Invoke($null,@([string]$dir,$true,$true,$false,$false,$false)) | Out-Null
-    $session = $trace.GetField('_active',$all).GetValue($null)
-    $trace.GetMethod('Next',$all).Invoke($null,@([long]1,[long]0,[long]0))
-    $selectors = @(0,9,10,11,12,13,14,2,8)
-    for ($i=0; $i -lt 33; $i++) {
-        $seconds = ($i+0.5)*$hold/1000
-        $started.SetValue($session,[long]([Diagnostics.Stopwatch]::GetTimestamp()-$seconds*[Diagnostics.Stopwatch]::Frequency))
-        if ($mode.Invoke($null,@()) -ne $selectors[$sequence[$i]]) { throw "Bad shelter phase $i" }
+    $set = $plugin.GetType('WeatherSurfaces.FrameTest').GetMethod('Set',$all)
+    foreach ($pair in @(1,17),@(2,22),@(4,23),@(7,24),@(0,16)) {
+        $set.Invoke($null,@([int]$pair[0])) | Out-Null
+        if ($mode.Invoke($null,@()) -ne $pair[1]) { throw "Leaving out $($pair[0]) gives the overlay $($mode.Invoke($null,@())), not $($pair[1])" }
     }
-    $trace.GetMethod('Stop',$all).Invoke($null,@('stop')) | Out-Null
-    if ($mode.Invoke($null,@()) -ne 16 -or $trace.GetProperty('TestingShelter',$all).GetValue($null)) { throw 'Shelter test did not restore normal play' }
-    Write-Host 'Shelter selectors and reset passed'
-    $trace.GetMethod('Begin',$all).Invoke($null,@([string]$dir,$true,$false,$false,$false,$true)) | Out-Null
-    $session = $trace.GetField('_active',$all).GetValue($null)
-    $trace.GetMethod('Next',$all).Invoke($null,@([long]1,[long]0,[long]0))
-    for ($i=0; $i -lt 33; $i++) {
-        $seconds = ($i+0.5)*$hold/1000
-        $started.SetValue($session,[long]([Diagnostics.Stopwatch]::GetTimestamp()-$seconds*[Diagnostics.Stopwatch]::Frequency))
-        if ($mode.Invoke($null,@()) -ne 16*($i%2)) { throw "Bad projection phase $i" }
-    }
-    $started.SetValue($session,[long]([Diagnostics.Stopwatch]::GetTimestamp()-60*[Diagnostics.Stopwatch]::Frequency))
-    if ($update.Invoke($null,@()) -notmatch 'Recording stopped' -or $trace.GetProperty('TestingDirections',$all).GetValue($null) -or
-        $mode.Invoke($null,@()) -ne 16) { throw 'Projection test did not restore normal play' }
-    Write-Host 'Projection selectors, automatic stop and reset passed'
-    $pixel = $trace.GetProperty('PixelSession',$all)
-    foreach ($isPixel in $false,$true) {
-        $trace.GetMethod('Begin',$all).Invoke($null,@([string]$dir,$true,$false,$true,$isPixel,$false)) | Out-Null
-        $trace.GetMethod('Next',$all).Invoke($null,@([long]1,[long]0,[long]0))
-        $session = $trace.GetField('_active',$all).GetValue($null)
-        $started.SetValue($session,[long]([Diagnostics.Stopwatch]::GetTimestamp()-2*[Diagnostics.Stopwatch]::Frequency))
-        if ($mode.Invoke($null,@()) -ne 15 -or ($pixel.GetValue($null) -gt 0) -ne $isPixel) { throw 'Map test selection failed' }
-        $started.SetValue($session,[long]([Diagnostics.Stopwatch]::GetTimestamp()-8*[Diagnostics.Stopwatch]::Frequency))
-        if ($mode.Invoke($null,@()) -ne 0 -or $null -ne $update.Invoke($null,@())) { throw 'Expected normal rendering while draining' }
-        $started.SetValue($session,[long]([Diagnostics.Stopwatch]::GetTimestamp()-10*[Diagnostics.Stopwatch]::Frequency))
-        if (($null -ne $update.Invoke($null,@())) -ne $isPixel) { throw 'Unexpected map test duration' }
-        $trace.GetMethod('Stop',$all).Invoke($null,@('stop')) | Out-Null
-        if ($pixel.GetValue($null) -ne 0 -or $mode.Invoke($null,@()) -ne 16) { throw 'Pixel test did not stop' }
-    }
-    Write-Host 'Pixel and surface comparison isolation, drain and timed stop passed'
-    Write-Host 'Material order, phase boundaries, cancellation, normal recording and timed stop passed'
+    Write-Host 'What the overlay is told to leave out, and wind projection kept, passed'
 } finally {
     $timer.GetMethod('Release',$all).Invoke($null,@())
     $device.Dispose()

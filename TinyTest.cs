@@ -332,7 +332,7 @@ void main(uint3 at : SV_DispatchThreadID)
         }
 
         /// <summary>The middle one of its times, ms; not a number if there was no answer.</summary>
-        internal double Took(int n) => MemoryTest.Median(Looks[n].Took);
+        internal double Took(int n) => FrameSums.Middle(Looks[n].Took);
 
         private static void Free(Batch batch)
         {

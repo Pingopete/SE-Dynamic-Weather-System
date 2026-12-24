@@ -448,7 +448,7 @@ public static class WsMenuCheck
                 string shown = (string)wrap.Invoke(null, new object[] { statusText.ToString(), columns });
                 if (shown.Split('\n').Length != 2 || shown.Contains("precipitation 100%") != (air && here)
                     || !shown.Contains(split ? "Near and far clouds" : "Classic clouds")
-                    || !shown.Contains(recording ? "Recording performance" : "Recording off"))
+                    || shown.Contains("The test runs") != recording)
                     Fault("Unexpected compact status for case " + mask + " " + shown);
             }
         }

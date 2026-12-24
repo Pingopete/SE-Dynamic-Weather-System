@@ -107,7 +107,7 @@ namespace WeatherSurfaces
                 case "snow":
                     if (option == "test")
                     {
-                        Say(SnowDeep.Test());
+                        Say("Use /ws test");
                         break;
                     }
 
@@ -283,38 +283,14 @@ namespace WeatherSurfaces
                         Say(Faults.Status().Replace("\r", "").Replace("\n", " "));
                     break;
 
-                case "perf":
-                    // (These four held the maps of the fall against the lines gone along through the blocks before there were maps. The game's shaders have not got those
-                    // lines any more: only being there they took room that made all that is done to blocks a third dearer. Shaders\FallLeft.hlsl, FALL_BY_MAPS.)
-                    if (option == "shelter" || option == "faces" || option == "pixels" || option == "directions")
-                    {
-                        Say("There is nothing left to compare: the old way of finding rain shelter is gone from the game's shaders. Use /ws perf materials or frame.");
-                        break;
-                    }
-                    if (option == "stop" || option == "start" || option == "flash" || option == "materials" || option == "mark" || option == "status" || option == "frame" || option == "levels" || option == "watch")
-                    {
-                        Say(PerfTrace.Command(option, args));
-                        break;
-                    }
-                    if (option != null && option != "on" && option != "off")
-                    {
-                        Say("Use /ws perf frame, levels, watch, on, off, start, flash, materials, mark <text>, status or stop.");
-                        break;
-                    }
-                    if (PerfTrace.On && option != "on")
-                    {
-                        Say(PerfTrace.Stop("off"));
-                        Perf.Enabled = false;
-                        break;
-                    }
-                    if (PerfTrace.On)
-                        PerfTrace.Aloud();
-                    Perf.Enabled = option == null ? !Perf.Enabled : option == "on";
-                    Say(Perf.Enabled ? "Timing on: slow work, late frames and late game updates go to the game log, with a summary every ten seconds, and the graphics card's time on each part of the plugin's drawing." : "Timing off.");
+                case "test":
+                    Say(OneTest.Command(option));
                     break;
 
+                // (The many tests that came before the one: OneTest.cs.)
+                case "perf":
                 case "memory":
-                    Say(MemoryTest.Command(option));
+                    Say("Use /ws test");
                     break;
 
                 case "windmap":
@@ -425,7 +401,7 @@ namespace WeatherSurfaces
                     break;
 
                 default:
-                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | planet | weather [numbers] | perf on|off | memory [test|stop] | retry | menu | reload | hotreload | status");
+                    Say("Commands: /ws <0-1> | off | fill | clear | snow | dust | rain | wind [deg|auto|calm] | speed <m/s>|auto | fall <m/s>|auto | build | fade | scatter | probe | drops size|amount|bend|push|mist|frost|film|peak <n> | shelter on|off | terrain on|off | debug | ground off|1-5 | farshadow volume|shift on|off | planet | weather [numbers] | test [stop] | retry | menu | reload | hotreload | status");
                     break;
             }
         }

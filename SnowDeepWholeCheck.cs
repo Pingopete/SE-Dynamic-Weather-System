@@ -311,7 +311,7 @@ namespace WeatherSurfaces
             Expect("the effects over it are told how high it stands", share > 0.95f && shareEye > 0.95f && Math.Abs(told - there0) < 0.06f && Math.Abs(toldEye - thereEye) < 0.06f, "at the feet " + F(told) + " m of snow (the map has " + F(there0) + "), the eye " + F(toldEye) + " m over it (" + F(thereEye) + ")");
             if (brief)
                 return Ended();
-            _say("---- what /ws snow test would write here ----");
+            _say("---- what the test in the game would write here ----");
             foreach (string line in SnowDeep.Tell().Split('\n'))
                 _say("        " + line.TrimEnd());
             _say("----");

@@ -286,9 +286,6 @@ namespace WeatherSurfaces
                 // how far the gusty air has been carried and how gusty it is, for the grass shader
                 // to work the gusts out blade by blade.
                 Gusts.Update(WeatherState.WindDirection * WeatherState.WindSpeedSteady, camera);
-                if (PerfTrace.On)
-                    PerfTrace.Put("weather_shown", "behind_ms,wind_ms,wind_way_deg,gust_strength,cold_air,rain_here", AsShown.BehindMs, WeatherState.WindSpeedSteady,
-                        Math.Atan2(Vector3.Dot(WeatherState.WindDirection, WeatherState.East), Vector3.Dot(WeatherState.WindDirection, WeatherState.North)) * 180.0 / Math.PI, Gusts.Strength, Sky.NewHere?.Outflow ?? 0f, WeatherState.RainHere);
                 if (_windVec >= 0)
                 {
                     float lean = MathHelper.Clamp(WeatherState.WindSpeedLocal / 25f, 0f, 1f) * 0.9f * MathHelper.Clamp(WeatherState.GrassBend, 0f, 3f);

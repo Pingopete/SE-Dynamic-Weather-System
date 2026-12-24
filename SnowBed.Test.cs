@@ -211,7 +211,7 @@ namespace WeatherSurfaces
                 + (100.0 * unknown / points).ToString("0.0", plain) + " % not known (" + points + " points)");
         }
 
-        /// <summary>All of the test, for the file that /ws snow test writes: one line for each distance.</summary>
+        /// <summary>All of the test, for the test in the game (PerfRows.cs): one line for each distance.</summary>
         internal static string Tell()
         {
             CultureInfo plain = CultureInfo.InvariantCulture;

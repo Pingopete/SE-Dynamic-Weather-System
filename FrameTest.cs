@@ -5,8 +5,8 @@ using System.Threading;
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// What `/ws perf frame` leaves out, when, and for how long. The recording (PerfTrace.cs) owns the test: it says once a
-    /// frame, before anything is drawn, what this frame goes without, and everything is back the moment the recording ends,
+    /// The second part of the test in the game (OneTest.cs): what is left out, when, and for how long. The test says once a
+    /// frame, before anything is drawn, what this frame goes without, and everything is back the moment the test ends,
     /// whatever ended it. No setting is touched and no shader is changed: each part asks Skips where it hands its work over,
     /// keeps what it made last, and the shaders see the same numbers as when that part is off.
     /// </summary>
@@ -19,9 +19,10 @@ namespace WeatherSurfaces
 
         internal sealed class Trial
         {
-            internal readonly string Name, Says, Key;       // (Key: the row of the PERFORMANCE page a trial of `/ws perf levels` is about; null in the frame test and for all rows together)
+            internal readonly string Name, Says, Key;       // (Key: the row of the PERFORMANCE page a trial is about, held at its lowest; null for a part of ours that is left out)
             internal readonly int Skip, CatchUpMs, Card, Held;      // (Held: what PerfPage.Hold is told for as long as the trial lasts; 0: nothing)
             internal readonly bool Whole;
+            internal bool Mode0 => Skip == 0 && Held == 0;      // the picture as it is, which the others are held against
 
             internal Trial(string name, int skip, int catchUpMs, int card, string says, bool whole = false, int held = 0, string key = null)
             {
@@ -49,12 +50,8 @@ namespace WeatherSurfaces
         internal static readonly Trial[] Trials =
         {
             new Trial("full", 0, 0, 0, "Everything drawn."),
-            new Trial("surface effects on objects", Objects, 0, Older | Newer, "Wet, snow and dust on blocks and characters, with their rain shelter. The objects are still drawn."),
-            new Trial("surface effects on terrain", Terrain, 0, Older | Foliage, "Wet, snow and dust on the ground. The ground is still drawn."),
-            new Trial("lighting: sun colour by place", SunByPlace, 0, Lighting, "The sun's colour worked out for each place. The sky light by place needs it and goes with it. Terrain and plants then read the one sky light for all and the plain daylight in their place, so what is saved is the difference."),
-            new Trial("lighting: sky light by place", LocalSky, 0, Lighting, "The sky's light worked out for each place on terrain and plants. The one sky light for all and the plain daylight are read in its place, so what is saved is the difference."),
-            new Trial("lighting: bounce light read", LatticeRead, 0, Lighting, "Reading the bounce light on every lit pixel. Mirrored light is then worked out the way it is without bounce light (five more reads of the sky's light), so what is saved is the difference."),
-            new Trial("lighting: all of ours", SunByPlace | LocalSky | LatticeRead | SkyLight, 0, Lighting, "The three above and our sky light and mirrors. The game's own surrounding light is worked out in their place, so what is saved is the difference."),
+            new Trial("surface effects", Objects | Terrain | Panes, 0, Older | Newer | Foliage, "Wet, snow and dust on the ground, on blocks, characters and glass, with their rain shelter. The things themselves are still drawn."),
+            new Trial("lighting: all of ours", SunByPlace | LocalSky | LatticeRead | SkyLight, 0, Lighting, "The sun's colour and the sky's light worked out for each place, the bounce light read on every lit pixel, our sky light and mirrors. The game's own surrounding light is worked out in their place, so what is saved is the difference."),
             new Trial("bounce light refresh", LatticeRun, CatchUp, Setup | End, "Bringing the bounce light up to date. The last one is still read."),
             new Trial("cloud drawing", Clouds, CatchUp, OurSky, "Near cloud rays, the far cloud map and the rain in the air. The last picture of them is still laid over the world."),
             new Trial("cloud maps refresh", Maps, CatchUp, OurSky, "Redrawing the cloud maps. The last ones are still read and still move with the wind."),
@@ -77,18 +74,16 @@ namespace WeatherSurfaces
             public int Mode;
         }
 
-        /// <summary>A test from its first hold to its last: the frame test (`/ws perf frame`), or the rows of the PERFORMANCE page held at their lowest in turn (`/ws perf levels`, PerfPage.Course).</summary>
+        /// <summary>From the first hold to the last: parts of ours left out in turn, and rows of the PERFORMANCE page held at their lowest.</summary>
         internal sealed class Course
         {
             internal readonly Trial[] Trials;
             internal readonly Hold[] Holds;
             internal readonly double DurationMs;
-            internal readonly bool Levels;
 
-            internal Course(Trial[] trials, bool levels)
+            internal Course(Trial[] trials)
             {
                 Trials = trials;
-                Levels = levels;
                 Holds = Plan(trials);
                 DurationMs = Holds[Holds.Length - 1].Start + Holds[Holds.Length - 1].Length + DrainMs;
             }
@@ -97,9 +92,36 @@ namespace WeatherSurfaces
             internal int At(double elapsedMs) => Find(Holds, elapsedMs);
         }
 
-        internal static readonly Course Frame = new Course(Trials, false);
-        internal static readonly Hold[] Holds = Frame.Holds;
-        internal static readonly double DurationMs = Frame.DurationMs;
+        internal static readonly Course Frame = new Course(Trials);     // (all of ours and no row of the page: what the checks and an old recording are held against)
+
+        /// <summary>No test has a longer course than this: it is to end within two and a half minutes, and the picture changes all the while.</summary>
+        internal const double MostMs = 72000;
+
+        /// <summary>
+        /// The course for the test as things stand: the parts of ours that have work to do (what falls, and the drops on glass, only while something falls),
+        /// as many of `rows` as there is time for, and last everything of ours together. The first of `rows` go first.
+        /// </summary>
+        internal static Course For(List<Trial> rows, bool falling, bool drops, double most = MostMs)
+        {
+            var take = new List<Trial>();
+            foreach (Trial trial in Trials)
+                if (!trial.Whole && (falling || (trial.Skip & (VolumeRain | Falls)) == 0 || (trial.Skip & Clouds) != 0) && (drops || (trial.Skip & Drops) == 0))
+                    take.Add(trial);
+            Trial last = Trials[Trials.Length - 1];
+            double left = most - DrainMs - HoldMs - Of(last);
+            foreach (Trial trial in take) left -= trial.Mode0 ? 0.0 : Of(trial);
+            foreach (Trial row in rows)
+                if (Of(row) <= left)
+                {
+                    left -= Of(row);
+                    take.Add(row);
+                }
+            take.Add(last);
+            return new Course(take.ToArray());
+        }
+
+        // How long a trial makes the course: two holds of it, the full hold after each, and what the picture needs to settle in all four.
+        private static double Of(Trial trial) => 4 * HoldMs + 2 * trial.CatchUpMs;
 
         // Full, then a trial, and so on to the last; then the same trials the other way round, each again with a full hold on either side.
         private static Hold[] Plan(Trial[] list)
@@ -120,9 +142,6 @@ namespace WeatherSurfaces
 
             return holds.ToArray();
         }
-
-        /// <summary>Which hold a moment lies in, or -1 past the last.</summary>
-        internal static int At(double elapsedMs) => Find(Holds, elapsedMs);
 
         private static int Find(Hold[] holds, double elapsedMs)
         {
@@ -151,7 +170,10 @@ namespace WeatherSurfaces
         internal static void Set(int skip) => Volatile.Write(ref _skip, skip);
         internal static void Clear() => Volatile.Write(ref _skip, 0);
 
-        /// <summary>The overlay's own switch for this frame (MaterialTest.Names has the numbers).</summary>
+        /// <summary>What the overlay's own switch leaves out, by its number (Overlay.hlsli).</summary>
+        internal static readonly string[] MaterialNames = { "full", "opaque objects", "rain paths", "rain paths and room maps", "wet finish", "snow and dust", "terrain", "glass", "all overlays" };
+
+        /// <summary>The overlay's own switch for this frame (MaterialNames has the numbers).</summary>
         internal static int Material
         {
             get
@@ -164,7 +186,7 @@ namespace WeatherSurfaces
         /// <summary>A part that is asked to rest but has nothing of its last frame to go on showing says so, and draws. The trial is then marked and not counted.</summary>
         internal static void Refused(string part)
         {
-            if (PerfTrace.On) PerfTrace.Put("frame_refused", part);
+            PerfTrace.Put("frame_refused", part);
         }
     }
 }

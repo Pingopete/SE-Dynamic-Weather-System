@@ -7,9 +7,9 @@ using Device = SharpDX.Direct3D11.Device;
 namespace WeatherSurfaces
 {
     /// <summary>
-    /// For "/ws perf flash": while that recording runs, the light of the finished sky picture (after cloud, air, rain and drops are laid over the world, before the game's exposure and bloom) as the mean
+    /// For the parts of the test in the game that record everything (OneTest.cs): the light of the finished sky picture (after cloud, air, rain and drops are laid over the world, before the game's exposure and bloom) as the mean
     /// of each of 16 x 9 parts, every frame. The card works them out into a picture of 16 x 9 pixels, which is copied and read some frames later, when it is there: nothing is waited for, and a frame whose
-    /// copy finds no free place is left out. Nothing here runs or is made without that recording.
+    /// copy finds no free place is left out. Nothing here runs or is made outside those parts.
     /// </summary>
     internal static unsafe class FlashGrid
     {
@@ -106,7 +106,7 @@ float4 PSFlashGrid(float4 at : SV_Position) : SV_Target
             {
                 _failed = true;
                 PerfTrace.Put("missing", "flash picture");
-                Plugin.Log("/ws perf flash: the light of the picture could not be read; the rest is recorded. " + ex.Message);
+                Plugin.Log("The test: the light of the picture could not be read; the rest is recorded. " + ex.Message);
                 Release();
             }
         }
@@ -185,7 +185,7 @@ float4 PSFlashGrid(float4 at : SV_Position) : SV_Target
         internal static string Check(Device device, string folder, int frames)
         {
             const string whole = "float4 VSFlashCheck(uint n : SV_VertexID) : SV_Position { return float4(n == 2 ? 3 : -1, n == 1 ? 3 : -1, 0, 1); }";
-            string said = PerfTrace.StartFlash(folder);
+            string said = PerfTrace.Start(folder, true);
             using (var built = ShaderBin.Compile(whole, "VSFlashCheck", "vs_5_0"))
             using (var vs = new VertexShader(device, built.Bytecode))
             using (var picture = new Texture2D(device, new Texture2DDescription { Width = 640, Height = 360, ArraySize = 1, MipLevels = 1, Format = Format.R11G11B10_Float, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource }))

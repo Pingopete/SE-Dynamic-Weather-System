@@ -238,7 +238,7 @@ namespace WeatherSurfaces
         private static bool _patched;
 
         // Made off to the side. (It takes the best part of a second. The one that fetches is made too as soon as the other is there, though nobody may want it: the row works as soon as it is
-        // moved, and `/ws perf levels` does not measure the full picture for most of the row's first hold.)
+        // moved, and the test in the game (OneTest.cs) does not measure the full picture for most of the row's first hold.)
         internal static bool LightingReady(Device device, int which)
         {
             if (device == null)

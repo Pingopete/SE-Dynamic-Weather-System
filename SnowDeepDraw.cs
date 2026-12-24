@@ -907,7 +907,7 @@ namespace WeatherSurfaces
             _crustRead = null;
         }
 
-        /// <summary>For `/ws snow test` (game thread): lines of its own.</summary>
+        /// <summary>For the test in the game (PerfRows.cs; game thread): lines of its own.</summary>
         internal static void Test(StringBuilder into)
         {
             into.AppendLine(Status);
@@ -922,7 +922,7 @@ namespace WeatherSurfaces
             }
 
             into.AppendLine("light: " + (_byMoon ? "the moon's" : "the sun's") + ", counts " + _counts.ToString("0.00", CultureInfo.InvariantCulture) + ", shadow drawn in this frame: " + (_shaded >= 0 ? "yes" : "no") + ", crust picture: " + (_crust != null ? "there" : "not there"));
-            into.AppendLine("the card's time: /ws perf, the lines that begin with \"3D snow\"");
+            into.AppendLine("the card's time: in the test, the lines that begin with \"3D snow\"");
         }
 
         private static string Off(float metres) => metres.ToString("0.0", CultureInfo.InvariantCulture);

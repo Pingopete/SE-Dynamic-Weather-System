@@ -24,7 +24,7 @@ namespace WeatherSurfaces
     {
         internal const int Slot = 83;               // Overlay.hlsli, WS_KeptWet
         internal const int Things = 1 + Scene.MaxEntries;
-        private const double KeepSeconds = 20.0;    // the pictures are let go when they have not been wanted for so long: /ws perf levels asks for them a second at a time
+        private const double KeepSeconds = 20.0;    // the pictures are let go when they have not been wanted for so long: the test in the game asks for them a second at a time
 
         // The fourth colour target of the shaders that draw blocks. (ShaderOverride adds it after the game's own writer and the foliage marker, which it keeps. Not the
         // skinned and the terrain's: they do not keep anything. With nothing bound there what is written goes nowhere.)

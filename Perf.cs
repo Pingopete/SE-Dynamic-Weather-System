@@ -27,16 +27,22 @@ namespace WeatherSurfaces
         private static int _slowInWindow;
         private static int _gc0, _gc1, _gc2;
 
-        /// <summary>Off unless asked for with "/ws perf on". Off, each timer is one test and nothing is logged.</summary>
+        /// <summary>On only while a test wants every timer (OneTest.cs, GameTest.cs). Off, each timer is one test and nothing is logged.</summary>
         public static volatile bool Enabled;
 
-        /// <summary>The timers run for the watch alone (PerfTrace.Frame.cs): nothing of theirs goes to the log.</summary>
+        /// <summary>The timers run for the test in the game (OneTest.cs): nothing of theirs goes to the log.</summary>
         public static volatile bool Quiet;
 
         public static long Now()
         {
             return Stopwatch.GetTimestamp();
         }
+
+        /// <summary>A made-up clock, for the check that takes the test through its whole course outside the game.</summary>
+        internal static Func<long> TestClock;
+
+        /// <summary>The clock the test in the game goes by: the frame's and the update's marks, its parts, its rows.</summary>
+        internal static long Tick() => TestClock != null ? TestClock() : Stopwatch.GetTimestamp();
 
         /// <summary>Records that `name` took from `started` until now. Logs it at once if it was over `slowMs`.</summary>
         public static void Took(string name, long started, double slowMs = 4.0)
@@ -133,15 +139,15 @@ namespace WeatherSurfaces
         /// <summary>Render thread, once a frame, first thing.</summary>
         public static void FrameMark()
         {
-            if (!Enabled)
+            if (!Enabled && PerfTrace.Level == PerfTrace.Off)
                 return;
 
-            long now = Stopwatch.GetTimestamp();
+            long now = Tick();
             long last = _lastFrame;
             _lastFrame = now;
             long spent = System.Threading.Interlocked.Exchange(ref _renderSpent, 0);
             PerfTrace.Next(now, last, spent);
-            if (last == 0)
+            if (last == 0 || !Enabled)
                 return;
 
             double ms = (now - last) * 1000.0 / Stopwatch.Frequency;
@@ -163,10 +169,10 @@ namespace WeatherSurfaces
         /// <summary>Game thread, once an update, first thing.</summary>
         public static void UpdateMark()
         {
-            if (!Enabled)
+            if (!Enabled && PerfTrace.Level == PerfTrace.Off)
                 return;
 
-            long now = Stopwatch.GetTimestamp();
+            long now = Tick();
             long last = _lastUpdate;
             _lastUpdate = now;
             long spent = _gameSpent;
@@ -176,6 +182,8 @@ namespace WeatherSurfaces
 
             double ms = (now - last) * 1000.0 / Stopwatch.Frequency;
             FrameLimits.Update(ms);
+            if (!Enabled)
+                return;
             if (ms > 40.0 && ms < 5000.0 && MayLogGap(now))
                 Plugin.Log("Hitch: the game went " + ms.ToString("0", CultureInfo.InvariantCulture) + " ms between two updates (usual 16.7). This plugin's work in the update before: "
                     + (spent * 1000.0 / Stopwatch.Frequency).ToString("0.0", CultureInfo.InvariantCulture) + " ms.");

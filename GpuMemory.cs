@@ -320,7 +320,7 @@ namespace WeatherSurfaces
                 string full = " " + Full(card) + ".";
                 return _told
                     ? Size(pushed) + " of the game's data has been pushed out of the card into the PC's own memory" + (at - _turned > Long + 2.0 ? " for " + (at - _turned).ToString("0", CultureInfo.InvariantCulture) + " s now" : "")
-                        + ". Whatever is drawn with it is much slower until it is back." + full + " To see what it is: /ws memory test."
+                        + ". Whatever is drawn with it is much slower until it is back." + full + " To see what it is: /ws test."
                     : "what was pushed out of the card is back on it: under 100 MB is left, after " + (_turned - _began).ToString("0", CultureInfo.InvariantCulture) + " s with up to " + Size(_most) + " out." + full;
             }
         }
@@ -409,17 +409,6 @@ namespace WeatherSurfaces
             return p;
         }
 
-        /// <summary>
-        /// As it is at this moment, not a second ago, for `/ws memory test`: what is pushed out of the card, by Windows' own count, and
-        /// the whole card. -1 when that cannot be read. (What lies in the PC's memory on purpose is from the last reading: it hardly changes.)
-        /// </summary>
-        internal static long PushedNow(out CardGauge.Reading card)
-        {
-            card = CardGauge.Read();
-            var last = _last;
-            return card.There && last != null && last.Card ? Math.Max(0, card.Main - last.SharedUsed) : -1;
-        }
-
         internal static string Full(CardGauge.Reading card) => "The card holds " + Size(card.Fill) + " of the " + Size(card.Usable) + " that can be used";
 
         /// <summary>For the menu, in one line: how full the card is and what was pushed out of it.</summary>
@@ -431,7 +420,7 @@ namespace WeatherSurfaces
             return "The card holds " + Size(now.True.Fill) + " of " + Size(now.True.Usable) + " usable. Pushed out: " + (now.Pushed > PushedOut.Much ? Size(now.Pushed) + "." : "next to nothing.");
         }
 
-        /// <summary>The largest textures of the plugin's own that a shader can read, for `/ws memory test`. Any thread.</summary>
+        /// <summary>The largest textures of the plugin's own that a shader can read, for the test in the game. Any thread.</summary>
         internal static List<KeyValuePair<string, Resource>> Largest(int most, long least)
         {
             var found = new List<KeyValuePair<string, Resource>>();

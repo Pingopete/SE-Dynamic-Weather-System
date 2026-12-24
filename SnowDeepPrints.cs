@@ -80,7 +80,7 @@ namespace WeatherSurfaces
             Drifts(device, context, frame, FallShadow.Drawn);
         }
 
-        /// <summary>For `/ws snow test` (game thread): lines of its own.</summary>
+        /// <summary>For the test in the game (PerfRows.cs; game thread): lines of its own.</summary>
         internal static void Test(StringBuilder into)
         {
             into.AppendLine(Status);

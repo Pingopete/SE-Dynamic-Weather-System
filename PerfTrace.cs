@@ -1,22 +1,62 @@
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Threading;
 
 namespace WeatherSurfaces
 {
-    // One optional recording per logic generation. Render and game hooks only enqueue numeric
-    // events. No file I/O, waits for GPU results or formatting under the producer lock.
-    internal static partial class PerfTrace
+    // The recorder of the one test (OneTest.cs): numeric rows, handed over by the game's threads and written by a thread of its own. Nobody who
+    // hands one over opens a file, waits for the card or makes a text.
+    //
+    // THE FILE. Tab-separated, one row to a line, packed (.gz) when the test writes it; the first line names the columns:
+    //
+    //   elapsed_ms  frame  thread  kind  name  a  b  c  d  e  f
+    //
+    // An empty cell is a number that was not known. Where a kind has several numbers its name lists what a to f are, by commas. The kinds:
+    //
+    //   start, end          name: the build; why it ended                     a: load number; rows dropped
+    //   part, part_end      name: clean, costs, detail, walk, clean again     a: how long it was to last, ms. Only frames between the two count
+    //   clean               name: the part. One row a frame of a clean part (kept in memory, written when all is over)
+    //                       a: the frame's time  b: drawing  c: standing in Present  d: held up by the card  e: other waits, all ms
+    //   clean_game          name: the part. One row an update of the game     a: time since the last  b: its own work, ms  c: 1 if frames wait for it
+    //   clean_sum           name: the part   a, b, c: collections of the three kinds  d: metres moved  e: degrees turned  f: the clock's speed (least)
+    //   clean_more          name: the part   a: the clock's speed (most)  b: frame cap  c: VSync  d: 1 if the window was not in front  e: frames not kept
+    //   frame_test          name: what is left out or held (FrameTest)        a: hold  b: trial  c: ms into the hold  d: ms thrown away  e: its length  f: how many holds
+    //   trial               name: what a trial was, "name|key|card|skip|held|what it says"   a: trial  b: 1 if judged by the whole frame
+    //   frame, limits, game the frame's time, what it waited for, the game thread (costs, detail, walk)
+    //   stage, window       a: ms on the card between two points of the frame (costs, detail, walk)
+    //   gpu, detail, pass   a: ms on the card of one of our passes, a part of one, one of the game's passes (detail, walk)
+    //   cpu, update         a: ms of one of our jobs on a thread of the game's; all of them in one update
+    //   setting             name: "key=value", every setting as the test began
+    //   setting_was         name: "key: before, now", what has changed since the test before
+    //   say                 name: "about: a line of text" (what the card holds, the planet, the weather, faults ...)
+    //   texture             name: a large texture   a: bytes   b: ms of the small reading test   c: 1 if it lies in the PC's memory
+    //   memory, card_memory once a second, bytes
+    //   any other           rows of the parts themselves, and those of PerfRows.cs: the name says what the numbers are
+    //
+    // tools/perf-report.js reads it, OneTestReport.FromFile makes the test's report of it again.
+    internal static class PerfTrace
     {
+        /// <summary>What is measured now. Off: nothing, in every ordinary frame. Clean: the time of each frame, into memory (OneTest.Clean.cs). Costs: the few card timers that tell where the frame goes. All: everything.</summary>
+        internal const int Off = 0, Clean = 1, Costs = 2, All = 3;
+
         private static Session _active;
+        private static volatile int _level;
         private static volatile string _status = "No recording yet.";
-        private static long _frame;
-        internal static bool On => Volatile.Read(ref _active) != null;
+        private static long _frame, _rows;
+
+        internal static int Level => _level;
+        internal static bool On => _level == All;
+        internal static bool Timed => _level >= Costs;
         internal static long Frame => Interlocked.Read(ref _frame);
         internal static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
+
+        /// <summary>Rows taken since the plugin was loaded: for the check that counts them.</summary>
+        internal static long Rows => Interlocked.Read(ref _rows);
 
         // Optional breakdowns inside an existing CPU call. Zero is the disabled
         // sentinel so a normal frame never pays for these clock reads or trace writes.
@@ -28,194 +68,96 @@ namespace WeatherSurfaces
             start = now;
         }
 
-        internal static string Command(string option, string[] args)
+        // ---- who starts and ends it ---------------------------------------------------------------------------------------
+
+        /// <summary>For the checks outside the game: everything, into a plain file in that folder, until Stop.</summary>
+        internal static string Start(string directory, bool flash = false)
+        {
+            var s = new Session(Path.Combine(directory, NewName()), false) { Flash = flash, WasEnabled = Perf.Enabled };
+            if (Interlocked.CompareExchange(ref _active, s, null) != null) return "Already recording.";
+            if (flash) FlashGrid.Again();
+            Perf.Enabled = true;
+            _level = All;
+            s.Begin();
+            return "Recording to " + s.Name + ".";
+        }
+
+        internal static string Stop(string reason)
         {
             Session s = Volatile.Read(ref _active);
-            if (option == "watch") return Watch(s, args.Length > 2 ? args[2].ToLowerInvariant() : null);
-            // The watch makes way for a recording: it need not be stopped first.
-            string ended = "";
-            if (s != null && s.Watching && option != "mark" && option != "status" && option != "stop")
-            {
-                Finish(s, "a recording began");
-                ended = "The watch has ended. ";
-                s = null;
-            }
-            return ended + Order(option, args, s);
-        }
-
-        private static string Order(string option, string[] args, Session s)
-        {
-            switch (option)
-            {
-                case "start":
-                    if (s != null) return "Already recording " + s.Name;
-                    return Start(Path.Combine(DataFolder.Weather, "perf"));
-                case "directions":
-                case "pixels":
-                case "faces":
-                case "shelter":
-                case "materials":
-                    if (s != null) return "Already recording. Use /ws perf stop first.";
-                    if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
-                        return "Wait for the built-in overlay and shader reload to finish before testing materials.";
-                    if (option == "pixels" && !RainPixels.Supported)
-                        return "Pixel capture unavailable. See the Weather Surfaces log for the missing render hooks.";
-                    return Begin(Path.Combine(DataFolder.Weather, "perf"), true, option == "shelter",
-                        option == "faces" || option == "pixels", option == "pixels", option == "directions");
-                case "flash":
-                    if (s != null) return "Already recording. Use /ws perf stop first.";
-                    return StartFlash(Path.Combine(DataFolder.Weather, "perf"));
-                case "frame":
-                    if (s != null) return "Already recording. Use /ws perf stop first.";
-                    if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
-                        return "Wait for the built-in overlay and shader reload to finish before testing the frame.";
-                    return BeginFrameTest(Path.Combine(DataFolder.Weather, "perf"));
-                case "levels":
-                    if (s != null) return "Already recording. Use /ws perf stop first.";
-                    if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
-                        return "Wait for the built-in overlay and shader reload to finish before testing the PERFORMANCE page.";
-                    return BeginLevelsTest(Path.Combine(DataFolder.Weather, "perf"));
-                case "mark":
-                    if (s == null) return "Start with /ws perf start.";
-                    string label = args.Length > 2 ? string.Join(" ", args, 2, args.Length - 2) : "mark";
-                    label = label.Substring(0, Math.Min(100, label.Length)).Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
-                    s.Add(new Entry { Frame = Frame, Kind = "mark", Name = label });
-                    return "Marked " + label;
-                case "status":
-                    return s == null ? _status : s.Watching ? "Watching for a part of the frame that gets slower (dropped " + s.Dropped + ")." : "Recording " + s.Name + " (dropped " + s.Dropped + ")";
-                case "stop":
-                    return Stop("stop");
-                default:
-                    return "Use /ws perf frame, levels, watch, start, flash, materials, mark <text>, status, stop, on or off.";
-            }
-        }
-
-        internal static string Start(string directory) => Begin(directory, false);
-
-        private static string Begin(string directory, bool materials, bool shelter = false, bool faces = false, bool pixels = false, bool directions = false)
-            => Open(directory, new Session { Materials = materials, Shelter = shelter, Faces = faces, Pixels = pixels, Directions = directions });
-
-        /// <summary>Ten seconds, with the light of the finished sky picture by parts, frame by frame (FlashGrid.cs).</summary>
-        internal static string StartFlash(string directory)
-        {
-            FlashGrid.Again();
-            return Open(directory, new Session { Flash = true });
-        }
-
-        private static string Open(string directory, Session s)
-        {
-            if (Interlocked.CompareExchange(ref _active, s, null) != null) return "Already recording.";
-            try
-            {
-                Perf.Enabled = true;
-                s.Begin(directory);
-                if (s.Flash)
-                    return "Recording the flash for ten seconds. Hold the view at which the sky flashes. Cancel with /ws perf stop.";
-                if (s.Watching)
-                    return "Watching. When a part of the frame gets slower and stays so, it is said here and saved with the 20 seconds before it. It times every frame as a recording does, so end it when done: /ws perf watch off. Leaving the world ends it too.";
-                if (s.Frames)
-                    return (s.Course.Levels ? "Performance levels started. Hold this view for " : "Frame test started. Hold this view for ") + Math.Ceiling(s.Course.DurationMs / 1000.0).ToString("0", CultureInfo.InvariantCulture)
-                        + (s.Course.Levels ? " seconds. Each row of the PERFORMANCE page goes to its lowest for a second and comes back by itself. Your settings are not touched. Cancel with /ws perf stop."
-                            : " seconds. Parts of the picture switch off for a second each and come back by themselves. Cancel with /ws perf stop.");
-                if (s.Directions)
-                    return "Comparing rain shadows with normal rendering for 59 seconds. Keep this view still. Cancel with /ws perf stop.";
-                if (s.Pixels)
-                    return "Counting rain map hits and fallback reasons. Hold this view for 9 seconds. Cancel with /ws perf stop.";
-                if (s.Faces)
-                    return "Block wetness test started. Hold this view for 59 seconds. Surface maps alternate with normal rendering. Cancel with /ws perf stop.";
-                if (s.Materials)
-                    return (s.Shelter ? "Shelter" : "Material") + " test started. Hold this view for 59 seconds. Effects switch off briefly and return automatically. Cancel with /ws perf stop.";
-                return "Recording to WeatherSurfaces\\perf\\" + s.Name + ". Use /ws perf stop to finish.";
-            }
-            catch
-            {
-                if (ReferenceEquals(Interlocked.CompareExchange(ref _active, null, s), s)) Restore(s);
-                throw;
-            }
-        }
-
-        // The test belongs to this recording alone. Nothing is written to
-        // settings or carried across stop, writer failure or hot reload.
-        internal const double FlashMs = 10000;
-        internal static bool TakingFlash => Volatile.Read(ref _active)?.Flash == true;
-        internal static bool TestingShelter => Volatile.Read(ref _active)?.Shelter == true;
-        internal static bool TestingFaces => Volatile.Read(ref _active)?.Faces == true;
-        internal static bool TestingDirections => Volatile.Read(ref _active)?.Directions == true;
-        internal static long PixelSession
-        {
-            get
-            {
-                var s = Volatile.Read(ref _active);
-                return s != null && s.Pixels && Frame >= s.FirstFrame ? s.Started : 0;
-            }
-        }
-
-        internal static int MaterialMode()
-        {
-            var s = Volatile.Read(ref _active);
-            // Bit 4 selects projection, independent of the low four material switches.
-            // Only explicit comparisons with the old trace need its original path.
-            if (s != null && s.Frames) return RainDirections.Selector | FrameTest.Material;
-            if (s == null || !s.Materials || Frame < s.FirstFrame) return RainDirections.Selector;
-            double elapsed = Ms(Stopwatch.GetTimestamp() - s.Started);
-            if (s.Pixels) return elapsed >= 500 && elapsed < 7000 ? RainFaces.Selector : 0;
-            int mode = MaterialTest.At(elapsed, out int phase);
-            s.Add(new Entry { Frame = Frame, Kind = "material", Name = s.Directions ? (mode == 0 ? "trace reference" : "wind projection") :
-                s.Faces ? (mode == 0 ? "pixel reference" : "surface map") : (s.Shelter ? MaterialTest.ShelterNames : MaterialTest.Names)[mode],
-                A = phase, B = mode, C = elapsed - phase * MaterialTest.HoldMs });
-            if (s.Faces) return mode == 0 ? 0 : RainFaces.Selector;
-            if (s.Directions) return mode == 0 ? 0 : RainDirections.Selector;
-            return s.Shelter ? MaterialTest.ShelterMode(mode) : (RainDirections.Selector | mode);
-        }
-
-        internal static string CheckMaterialTest()
-        {
-            var s = Volatile.Read(ref _active);
-            if (s != null && s.Flash && Ms(Stopwatch.GetTimestamp() - s.Started) >= FlashMs) return Finish(s, "flash complete");
-            if (s != null && s.Frames) return CheckFrameTest(s);
-            if (s == null || !s.Materials) return null;
-            if (!ShaderInstaller.CanTestMaterials || !ShelterFeed.Ready)
-                return Finish(s, "material test interrupted");
-            if (Ms(Stopwatch.GetTimestamp() - s.Started) < (s.Pixels ? 9000 : MaterialTest.DurationMs)) return null;
-            if (s.Pixels) return Finish(s, "pixels complete");
-            if (s.Directions) return Finish(s, "directions complete");
-            return Finish(s, s.Faces ? "faces complete" : s.Shelter ? "shelter complete" : "materials complete");
-        }
-
-        internal static string Stop(string reason) => Finish(Volatile.Read(ref _active), reason);
-
-        private static string Finish(Session s, string reason)
-        {
             if (s == null || !ReferenceEquals(Interlocked.CompareExchange(ref _active, null, s), s)) return _status;
-            Restore(s);
-            _status = s.Watching ? "The watch is ending." : "Finishing " + s.Name;
-            s.Finish(reason);
-            if (s.Watching) return "The watch has ended.";
+            _level = Off;
+            Perf.Enabled = s.WasEnabled;
+            _status = "Finishing " + s.Name;
+            s.Finish(reason, null);
             return "Recording stopped. " + s.Name + " (dropped " + s.Dropped + ")";
         }
+
+        private static string NewName() => "flight-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tsv";
+
+        /// <summary>The test takes the recorder. Nothing is opened or begun before the test asks for more than the clean timing, or ends. False: it is taken.</summary>
+        internal static bool Take(Session s) => Interlocked.CompareExchange(ref _active, s, null) == null;
+
+        /// <summary>The test says what is measured from here on. Only while the recorder is that test's.</summary>
+        internal static void Go(Session s, int level)
+        {
+            if (!ReferenceEquals(Volatile.Read(ref _active), s)) return;
+            if (level >= Costs) s.Begin();
+            s.Rest(level < Costs);
+            _level = level;
+        }
+
+        /// <summary>The test lets it go: nothing is measured any more, and the writer ends with what `last` still has to say.</summary>
+        internal static void Leave(Session s, string reason, Action<Session.Writes> last)
+        {
+            if (!ReferenceEquals(Interlocked.CompareExchange(ref _active, null, s), s)) return;
+            _level = Off;
+            s.Begin();
+            s.Finish(reason, last);
+        }
+
+        internal static bool TakingFlash => _level == All && Volatile.Read(ref _active)?.Flash == true;
+
+        /// <summary>The overlay's switch for this frame: how the shelter is looked up, and what the test leaves out just now (FrameTest.Material).</summary>
+        internal static int MaterialMode() => RainDirections.Selector | FrameTest.Material;
+
+        // ---- rows ---------------------------------------------------------------------------------------------------------
 
         // FrameMark runs before any passes. A frame's interval is known at the NEXT mark.
         internal static void Next(long now, long previous, long spent)
         {
             long id = Interlocked.Increment(ref _frame);
+            if (_level == Clean)
+            {
+                OneTest.CleanFrame(now);
+                return;
+            }
             Session s = Volatile.Read(ref _active);
             if (s == null || previous < s.Started) return;
             Put("frame", "interval_ms,render_hooks_ms,gen0,gen1,gen2", Ms(now - previous), Ms(spent),
                 GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), frame: id - 1);
         }
 
+        /// <summary>Drawing thread, once a frame, straight after the frame is counted and before anything of it is drawn.</summary>
+        internal static void BeginFrame()
+        {
+            if (_level != Off) OneTest.FrameBegins();
+            // (The PERFORMANCE page's steps for this frame, as set or as held just now.)
+            PerfPage.NextFrame();
+        }
+
         internal static void Put(string kind, string name, double a = double.NaN, double b = double.NaN,
             double c = double.NaN, double d = double.NaN, double e = double.NaN, double f = double.NaN, long frame = -1)
         {
+            if (_level < Costs) return;
             var s = Volatile.Read(ref _active);
             if (s == null) return;
-            if (MemoryTest.Running && kind == "stage" && name == "legacy geometry and materials") MemoryTest.Ground(a);
             long id = frame < 0 ? Frame : frame;
             if (id < s.FirstFrame) return; // stale GPU answers from a previous session
             s.Add(new Entry { Frame = id, Kind = kind, Name = name, A = a, B = b, C = c, D = d, E = e, F = f });
         }
 
-        private struct Entry
+        internal struct Entry
         {
             public long Frame, Tick;
             public int Thread;
@@ -223,58 +165,82 @@ namespace WeatherSurfaces
             public double A, B, C, D, E, F;
         }
 
-        private sealed partial class Session
+        internal sealed class Session
         {
-            internal bool Flash, Materials, Shelter, Faces, Pixels, Directions, Frames, Watching;
-            internal readonly long Started = Stopwatch.GetTimestamp(), FirstFrame = Frame + 1;
-            internal bool WasEnabled = Perf.Enabled;
-            internal readonly string Name = NewName();
-            private static string NewName() => "flight-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)
-                + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tsv";
+            /// <summary>A row written by the writer itself: before the first of the game's, or after the last.</summary>
+            internal delegate void Writes(string kind, string name, double a = double.NaN, double b = double.NaN, double c = double.NaN, double d = double.NaN, double e = double.NaN, double f = double.NaN, long frame = 0);
+
+            internal bool Flash, WasEnabled;
+            internal readonly long Started = Perf.Tick(), FirstFrame = PerfTrace.Frame + 1;
+            internal readonly string Path, Name;
+
+            /// <summary>The writer's thread: what stands at the head of the file, every row as it is written, and what is done when the file is closed (why it ended, what went wrong or null; the answer is for the log).</summary>
+            internal Action<Writes> Head;
+            internal OneTestReport Reader;
+            internal Func<string, string, string> Done;
+
+            private readonly bool _packed;
             private readonly object _gate = new object();
             private Entry[] _pending = new Entry[8192], _batch = new Entry[8192];
             private int _count;
+            private bool _begun, _resting;
+            private volatile bool _dry = true;
             private string _end;
+            private Action<Writes> _last;
             internal int Dropped;
-            private const string Head = "elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf";
-            private const long Limit = 256L * 1024 * 1024;
+            private const string Columns = "elapsed_ms\tframe\tthread\tkind\tname\ta\tb\tc\td\te\tf";
+            private const long Limit = 512L * 1024 * 1024;
 
-            internal void Begin(string directory)
+            internal Session(string path, bool packed)
             {
-                if (Watching)
+                Path = path;
+                Name = System.IO.Path.GetFileName(path);
+                _packed = packed;
+            }
+
+            /// <summary>Everything handed over so far is written, and the writer sleeps until it is woken.</summary>
+            internal bool Asleep => !_begun || (_resting && _dry);
+
+            /// <summary>For the check, whose made-up seconds go by faster than the writer looks up: how many rows are still to be written, and the writer is woken for them.</summary>
+            internal int Behind { get { lock (_gate) { if (_count > 0) Monitor.Pulse(_gate); return _count; } } }
+
+            internal void Begin()
+            {
+                lock (_gate)
                 {
-                    BeginWatch(directory);
-                    return;
+                    if (_begun) return;
+                    _begun = true;
                 }
-                Directory.CreateDirectory(directory);
-                var output = new FileStream(Path.Combine(directory, Name), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536);
-                try
+                new Thread(Write) { IsBackground = true, Name = "Weather Surfaces performance log", Priority = Perf.TestClock == null ? ThreadPriority.BelowNormal : ThreadPriority.Normal }.Start();       // (under the game's threads; a check has no game, and waits for it)
+            }
+
+            internal void Rest(bool rest)
+            {
+                lock (_gate)
                 {
-                    Add(new Entry { Frame = Frame, Kind = "start", Name = Plugin.BuildStamp ?? "offline", A = Plugin.LoadGeneration });
-                    // (The air worked out over several frames and the rain carried on are the first to ask after when something flashes. The frame tests say it at the head of their table.)
-                    if (Flash)
-                        Add(new Entry { Frame = Frame, Kind = "mark", Name = "PERFORMANCE page: " + (Stands ?? "full quality") });
-                    new Thread(() => Write(output)) { IsBackground = true, Name = "Weather Surfaces performance log",
-                        Priority = ThreadPriority.BelowNormal }.Start();
+                    if (_resting == rest) return;
+                    _resting = rest;
+                    _dry = false;
+                    Monitor.Pulse(_gate);
                 }
-                catch { output.Dispose(); throw; }
             }
 
             internal void Add(Entry row)
             {
+                Interlocked.Increment(ref _rows);
                 lock (_gate)
                 {
                     if (_end != null) return;
                     if (_count == _pending.Length) { Dropped++; return; }
-                    row.Tick = Stopwatch.GetTimestamp();
+                    row.Tick = Perf.Tick();
                     row.Thread = Thread.CurrentThread.ManagedThreadId;
                     _pending[_count++] = row;
                 }
             }
 
-            internal void Finish(string reason)
+            internal void Finish(string reason, Action<Writes> last)
             {
-                lock (_gate) { _end = reason; Monitor.Pulse(_gate); }
+                lock (_gate) { _last = last; _end = reason; Monitor.Pulse(_gate); }
             }
 
             // No per-sample numeric strings on the .NET Framework. Four fractional digits in ms.
@@ -295,80 +261,98 @@ namespace WeatherSurfaces
                 writer.Write(_digits, pos, _digits.Length - pos);
             }
 
-            private void Line(TextWriter w, in Entry r) => Line(w, in r, Started);
-
-            private void Line(TextWriter w, in Entry r, long zero)
+            private void Line(TextWriter w, in Entry r)
             {
-                Number(w, Ms(r.Tick - zero)); w.Write('\t'); Number(w, r.Frame); w.Write('\t');
+                Number(w, Ms(r.Tick - Started)); w.Write('\t'); Number(w, r.Frame); w.Write('\t');
                 Number(w, r.Thread); w.Write('\t'); w.Write(r.Kind); w.Write('\t'); w.Write(r.Name);
                 w.Write('\t'); Number(w, r.A); w.Write('\t'); Number(w, r.B); w.Write('\t'); Number(w, r.C);
                 w.Write('\t'); Number(w, r.D); w.Write('\t'); Number(w, r.E); w.Write('\t'); Number(w, r.F);
-                w.WriteLine();
+                w.Write('\n');
+                Reader?.Take(r.Frame, r.Kind, r.Name, r.A, r.B, r.C, r.D, r.E, r.F);
             }
 
-            // Where our data really lies, by Windows' own count (CardGauge.cs): what is in the PC's memory and was not put there on purpose was pushed out of the card.
-            private static Entry CardMemory(GpuMemory.Reading m) => new Entry { Tick = Stopwatch.GetTimestamp(), Frame = PerfTrace.Frame, Kind = "card_memory",
-                Name = "pushed_out_bytes,own_card_bytes,own_pc_bytes,card_fill_bytes,card_size_bytes,game_textures_bytes",
-                A = m.True.There ? m.Pushed : -1, B = m.True.There ? m.True.Card : -1, C = m.True.There ? m.True.Main : -1, D = m.True.There ? m.True.Fill : -1, E = m.True.There ? m.True.Size : -1, F = GameTextures.Now };
+            private static string Plain(string text) => text == null ? "" : text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
 
-            private void Write(FileStream output)
+            private void Write()
             {
-                string result, end = null;
-                FrameSums sums = Frames ? new FrameSums(Course) { Stands = Stands } : null;
+                string end = null, wrong = null;
                 try
                 {
-                    using (output)
-                    using (var w = new StreamWriter(output, new UTF8Encoding(false), 32768))
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path) ?? ".");
+                    using (var output = new FileStream(Path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536))
+                    using (Stream into = _packed ? new GZipStream(output, CompressionLevel.Fastest) : (Stream)output)
+                    using (var w = new StreamWriter(into, new UTF8Encoding(false), 32768))
                     {
-                        w.WriteLine(Head);
+                        Writes own = (kind, name, a, b, c, d, e, f, frame) =>
+                            Line(w, new Entry { Tick = Perf.Tick(), Frame = frame > 0 ? frame : Frame, Kind = kind, Name = Plain(name), A = a, B = b, C = c, D = d, E = e, F = f });
+                        w.Write(Columns);
+                        w.Write('\n');
+                        own("start", Plugin.BuildStamp ?? "offline", Plugin.LoadGeneration);
+                        Head?.Invoke(own);
                         long lastMemory = 0;
                         while (true)
                         {
                             int n;
+                            bool rests;
                             lock (_gate)
                             {
-                                if (_end == null) Monitor.Wait(_gate, 200);
+                                // (While the clean timing runs this thread does not so much as look up.)
+                                if (_end == null && _count == 0 && _resting && _dry)
+                                    while (_end == null && _resting) Monitor.Wait(_gate);
+                                else if (_end == null && !_resting) Monitor.Wait(_gate, 200);
                                 var swap = _pending; _pending = _batch; _batch = swap;
                                 n = _count; _count = 0; end = _end;
+                                rests = _resting;
                             }
                             for (int i = 0; i < n; i++) Line(w, in _batch[i]);
-                            if (sums != null) Sum(sums, n);
-                            var m = GpuMemory.Last;
+                            GpuMemory.Reading m = rests ? null : GpuMemory.Last;
                             if (m != null && lastMemory != m.Stamp)
                             {
                                 lastMemory = m.Stamp;
-                                Line(w, new Entry { Tick = Stopwatch.GetTimestamp(), Frame = Frame, Kind = "memory",
-                                    Name = "own_bytes,local_bytes,budget_bytes,shared_bytes,private_bytes,age_ms",
-                                    A = m.Ours, B = m.Card ? m.LocalUsed : -1, C = m.Card ? m.LocalBudget : -1,
-                                    D = m.Card ? m.SharedUsed : -1, E = m.Private, F = Ms(Stopwatch.GetTimestamp() - m.Stamp) });
-                                Entry card = CardMemory(m);
-                                Line(w, card);
-                                sums?.Take(card.Frame, card.Kind, card.Name, card.A, card.B, card.C, card.D, card.E, card.F);
+                                own("memory", "own_bytes,local_bytes,budget_bytes,shared_bytes,private_bytes,age_ms", m.Ours, m.Card ? m.LocalUsed : -1, m.Card ? m.LocalBudget : -1,
+                                    m.Card ? m.SharedUsed : -1, m.Private, Ms(Stopwatch.GetTimestamp() - m.Stamp));
+                                // Where our data really lies, by Windows' own count (CardGauge.cs): what is in the PC's memory and was not put there on purpose was pushed out of the card.
+                                own("card_memory", "pushed_out_bytes,own_card_bytes,own_pc_bytes,card_fill_bytes,card_size_bytes,game_textures_bytes", m.True.There ? m.Pushed : -1, m.True.There ? m.True.Card : -1,
+                                    m.True.There ? m.True.Main : -1, m.True.There ? m.True.Fill : -1, m.True.There ? m.True.Size : -1, GameTextures.Now);
                             }
-                            w.Flush();
+                            if (n > 0) w.Flush();
+                            if (rests && n == 0) _dry = true;
                             if (end == null && output.Position < Limit) continue;
                             if (end == null)
                             {
                                 end = "size limit";
                                 lock (_gate) { _end = end; Dropped += _count; }
                             }
-                            Line(w, new Entry { Tick = Stopwatch.GetTimestamp(), Frame = Frame, Kind = "end", Name = end, A = Dropped });
-                            result = "Saved " + Name + " (" + end + ", dropped " + Dropped + ").";
+                            _last?.Invoke(own);
+                            own("end", end, Dropped);
                             break;
                         }
                     }
                 }
                 catch (Exception ex)
                 {
-                    result = "Recording failed: " + ex.Message;
-                    if (sums != null) Say("The test ended. " + result);
-                    sums = null;
+                    wrong = ex.Message;
                 }
-                if (ReferenceEquals(Interlocked.CompareExchange(ref _active, null, this), this)) Restore(this);
-                if (sums != null) result += " " + Tell(sums, output.Name, end);
+                string result = wrong != null ? "Recording failed: " + wrong : "Saved " + Name + " (" + end + ", dropped " + Dropped + ").";
+                // (A plain recording whose file broke lets go by itself. The test sees to its own end.)
+                if (Done == null && ReferenceEquals(Interlocked.CompareExchange(ref _active, null, this), this))
+                {
+                    _level = Off;
+                    Perf.Enabled = WasEnabled;
+                }
+                try { if (Done != null) result = Done(end, wrong) ?? result; }
+                catch (Exception ex) { result += " " + ex.Message; }
                 _status = result;
                 try { Plugin.Log(result); } catch { }
             }
         }
+
+        // ---- what is said in the chat --------------------------------------------------------------------------------------
+
+        private static readonly ConcurrentQueue<string> Said = new ConcurrentQueue<string>();
+        internal static void Say(string text) => Said.Enqueue(text);
+
+        /// <summary>Game thread: the next line for the chat, or null.</summary>
+        internal static string NextSaid() => Said.TryDequeue(out string text) ? text : null;
     }
 }

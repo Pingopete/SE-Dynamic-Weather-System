@@ -98,7 +98,7 @@ namespace WeatherSurfaces
             SnowBed.Ask(context, depth, faces, frame, SnowDeep.Numbers);
         }
 
-        /// <summary>For `/ws snow test` (game thread): lines of its own.</summary>
+        /// <summary>For the test in the game (PerfRows.cs; game thread): lines of its own.</summary>
         internal static void Test(StringBuilder into) => into.Append(SnowBed.Tell()).AppendLine(EyeTell());
 
         /// <summary>All of it on the card is let go of. May be called when there is nothing.</summary>

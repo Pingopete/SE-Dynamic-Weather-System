@@ -344,7 +344,7 @@ namespace WeatherSurfaces
 
         internal static string Status => View == null ? "nothing carved" : ShapesStatus + ", " + MapStatus;
 
-        /// <summary>For `/ws snow test` (game thread).</summary>
+        /// <summary>For the test in the game (PerfRows.cs; game thread).</summary>
         internal static void Test(StringBuilder into)
         {
             into.AppendLine((Faults.SnowCarve.Stopped ? Faults.Brief(Faults.SnowCarve) : Status) + "; " + (_set?.Many ?? 0).ToString(CultureInfo.InvariantCulture) + " things given");

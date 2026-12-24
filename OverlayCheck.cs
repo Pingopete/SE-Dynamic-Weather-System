@@ -1448,7 +1448,7 @@ namespace WeatherSurfaces
                 string builtIn = Settings.Snapshot(), rained = null;
                 int failed = 0, compared = 0, drawn = 0;
                 bool materialTest = only == "material-test";
-                var seenMode = new bool[MaterialTest.Names.Length];
+                var seenMode = new bool[FrameTest.MaterialNames.Length];
                 var watch = Stopwatch.StartNew();
                 said.AppendLine().AppendLine("scenes (" + Views.Length + " views each, " + Wide + " x " + Tall + "; every number the overlay hands on, as 32-bit numbers):");
                 foreach (Case test in Cases)
@@ -1605,7 +1605,7 @@ namespace WeatherSurfaces
                     for (int mode = 1; mode < seenMode.Length; mode++)
                     {
                         if (!seenMode[mode]) failed++;
-                        said.AppendLine(MaterialTest.Names[mode] + (seenMode[mode] ? " changed and restored" : " did not change"));
+                        said.AppendLine(FrameTest.MaterialNames[mode] + (seenMode[mode] ? " changed and restored" : " did not change"));
                     }
                 bool probeFoliage = string.IsNullOrEmpty(only) || string.Equals(only, "foliage", StringComparison.OrdinalIgnoreCase);
                 if (probeFoliage)

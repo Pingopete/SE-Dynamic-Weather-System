@@ -86,7 +86,7 @@ namespace WeatherSurfaces
                 SnowDeep.Apply(_harmony);
                 WorldStore.Apply(_harmony);
                 GameTextures.Apply();
-                GroundArrays.Apply(_harmony);
+                GroundArrays.Apply();
                 // VanillaWeather.Apply(_harmony) is left out on purpose: the game's own weather is to run
                 // exactly as the game has it for now. The code is still in VanillaWeather.cs.
 
@@ -130,12 +130,12 @@ namespace WeatherSurfaces
             }
 
             PollShaderCheck();
-            MemoryTest.Update(InWorld());
-            string materialResult = (InWorld() ? null : PerfTrace.LeftWorld()) ?? PerfTrace.CheckMaterialTest();
-            if (materialResult != null)
-                MyAPIGateway.Utilities?.ShowMessage("WeatherSurfaces", materialResult);
-            for (string said = PerfTrace.NextSaid(); said != null; said = PerfTrace.NextSaid())
-                MyAPIGateway.Utilities?.ShowMessage("WeatherSurfaces", said);
+            if (OneTest.Awake)
+            {
+                OneTest.Update(InWorld());
+                for (string said = PerfTrace.NextSaid(); said != null; said = PerfTrace.NextSaid())
+                    MyAPIGateway.Utilities?.ShowMessage("WeatherSurfaces", said);
+            }
             ShaderMemo.Tick();
             NoteShelter();
             Commands.TryRegister();
@@ -301,16 +301,17 @@ namespace WeatherSurfaces
             _disposed = true;
             try
             {
-                // (First, with the patches still in: a texture of the game's that is not proven yet goes back, and its texture memory is its own again.)
-                MemoryTest.Unload(_unloadingForReload ? "hot reload" : "unload");
+                // (First, with the patches still in: a test that runs ends and puts everything back on, and the game's texture memory is its own again.)
+                OneTest.End(_unloadingForReload ? "the plugin was reloaded" : "the plugin was closed", true);
+                PerfTrace.Stop(_unloadingForReload ? "hot reload" : "closed");        // (a check's own recording; the test's has let go by now)
                 GameTextures.Restore();
             }
             catch (Exception ex)
             {
-                Log("unload: the memory test could not be ended: " + ex.Message);
+                Log("unload: the test could not be ended: " + ex.Message);
             }
 
-            PerfTrace.Stop(_unloadingForReload ? "hot reload" : "unload");
+            PerfTrace.Stop("unload");
 
             try
             {
@@ -338,7 +339,6 @@ namespace WeatherSurfaces
                 Lightning.Stop();
                 WeatherMap.Shutdown();
                 Log("unload: menu closed, chat unregistered; removing game patches");
-                GroundArrays.Unhooked();    // (before they go, not after: a change of the game's in between would be missed)
                 _harmony?.UnpatchAll(HarmonyId);
                 Log("unload: patches removed; releasing render resources");
                 MoonShadow.Release();

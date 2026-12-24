@@ -347,9 +347,9 @@ namespace WeatherSurfaces
             if (WeatherState.GroundView != 0)
                 on.Add("Ground fault view (SETTINGS)");
             if (WeatherState.FarShadowNoVolume > 0.5f)
-                on.Add("Far shadow test: no light volume (SETTINGS)");
+                on.Add("Far shadow test: no light volume (/ws farshadow)");
             if (WeatherState.FarShiftOff > 0.5f)
-                on.Add("Far shadow test: far-ground shift off (SETTINGS)");
+                on.Add("Far shadow test: far-ground shift off (/ws farshadow)");
             if (WeatherState.SkyShow != 0)
                 on.Add("Show is not Cloud (GLOBAL)");
             if (WeatherState.DebugView)
