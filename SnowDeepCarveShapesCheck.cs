@@ -81,6 +81,13 @@ namespace WeatherSurfaces
                 Cost(@"LegacyContent\PZK_Coockie_monster_hull");
             }
 
+            if (Asked("built"))
+            {
+                Blocks();
+                Whole_(@"LegacyContent\LargeShipRedQS1", 60);
+                Whole_(@"LegacyContent\PZK_Coockie_monster_hull", 60);
+            }
+
             if (Asked("life"))
                 SnowDeepCarve.TestLife(Expect);
 
@@ -260,7 +267,61 @@ namespace WeatherSurfaces
         // ---- the reading itself, off a grid of the game's own classes -----------------------------------------------------
 
         // The game's grid, blocks and tiles, as far as they can be put together with no world: what Read (SnowDeepCarve.Shapes.Grids.cs) goes through. Its underside must be the same as that of the list above.
-        private static void Cost(string prefab)
+        private static void Cost(string prefab) => Whole_(prefab, 0);
+
+        // Somebody builds on it for so many seconds, three blocks a second put on and taken off: no update may take over a millisecond for it.
+        private static void Built(MyCubeGrid grid, string name, int seconds)
+        {
+            var set = grid.GetBlocks();
+            Sandbox.Game.Entities.Cube.MySlimBlock[] all = set.ToArray();
+            var took = new List<(double, double, string)>();
+            Own();
+            // (Two seconds before it counts: the ship is known by then, and the runtime has made its machine code of what reads it, once in a game.)
+            void Build(int n) { var block = all[n / 2 * 97 % all.Length]; if (n % 2 == 0) set.Remove(block); else set.Add(block); }
+            SnowDeepCarve.TestBuilt(grid, 2, 1000, Build, Own, took, out _, out _);
+            double once = took.Max(t => t.Item2);
+            took.Clear();
+            GC.Collect();
+            AppDomain.MonitoringIsEnabled = true;
+            long before = AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize;
+            int second = GC.CollectionCount(2), first = GC.CollectionCount(0);
+            // (Another block each time: first one goes, then it is there again.)
+            SnowDeepCarve.TestBuilt(grid, seconds, 20, Build, Own, took, out int made, out int reads);
+            long passing = AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize - before;
+            took.Sort((x, y) => x.Item2.CompareTo(y.Item2));
+            double most = took[took.Count - 1].Item2, clock = took.Max(t => t.Item1);
+            string Of((double, double, string) t) => F(t.Item2) + " (" + F(t.Item1) + " by the clock; update " + t.Item3 + ")";
+            Expect(name + " built on for " + seconds + " s", most < 1.0, all.Length + " blocks, 3 changes a second: read " + reads + " times, " + made + " undersides made; of " + took.Count + " updates the longest had the processor for " + F(most) + " ms, 99 of 100 under " + F(took[took.Count * 99 / 100].Item2) + "; by the clock, other programs beside it, " + F(clock) + " at the most, " + took.Count(t => t.Item1 > 1.0) + " over one millisecond; "
+                + F(passing / 1048576.0, "0") + " MB of passing memory in all, " + (GC.CollectionCount(0) - first) + " clearings, " + (GC.CollectionCount(2) - second) + " of them whole; (the first look at it at all, once in a game: " + F(once) + " ms)");
+            _say("      the longest: " + string.Join("; ", Enumerable.Reverse(took).Take(4).Select(Of)));
+            _say("      by the clock: " + string.Join("; ", took.OrderByDescending(t => t.Item1).Take(4).Select(Of)));
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern IntPtr GetCurrentThread();
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool QueryThreadCycleTime(IntPtr thread, out ulong cycles);
+        private static double _cycles;          // of the processor's own clock in a millisecond
+
+        // Milliseconds this thread has had the processor.
+        private static double Own()
+        {
+            if (_cycles == 0.0)
+            {
+                // (The most of many short tries: in some of them it has to wait for others.)
+                for (int n = 0; n < 200; n++)
+                {
+                    QueryThreadCycleTime(GetCurrentThread(), out ulong a);
+                    long t = Stopwatch.GetTimestamp();
+                    while (Stopwatch.GetTimestamp() - t < Stopwatch.Frequency / 2000) { }
+                    QueryThreadCycleTime(GetCurrentThread(), out ulong b);
+                    _cycles = Math.Max(_cycles, (b - a) * (double)Stopwatch.Frequency / (Stopwatch.GetTimestamp() - t) / 1000.0);
+                }
+            }
+
+            QueryThreadCycleTime(GetCurrentThread(), out ulong now);
+            return now / _cycles;
+        }
+
+        private static void Whole_(string prefab, int seconds)
         {
             XElement from = XDocument.Load(Game + @"Data\Prefabs\" + prefab + ".sbc").Descendants("CubeGrid").OrderByDescending(g => g.Element("CubeBlocks").Elements().Count()).First();
             List<SnowDeepCarve.SkinPiece> pieces = Put(from, out float size, out int blocks, out _, out _);
@@ -318,6 +379,12 @@ namespace WeatherSurfaces
 
             Set(grid, "m_min", min);
             Set(grid, "m_max", max);
+            if (seconds > 0)
+            {
+                Built(grid, Path.GetFileName(prefab), seconds);
+                return;
+            }
+
             // (Several times: other programs run beside this. The middle one of the worst updates counts.)
             var worsts = new List<double>();
             SnowDeepCarve.SkinJob job = null;

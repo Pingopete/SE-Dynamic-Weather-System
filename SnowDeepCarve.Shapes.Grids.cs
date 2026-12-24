@@ -365,6 +365,69 @@ namespace WeatherSurfaces
             one.Parts.AddRange(parts);
         }
 
+        /// <summary>
+        /// (Outside the game only.) A grid is built on for so many seconds, sixty updates a second by the clock, a block every `each` updates: what each update takes of the game's thread to read it and to hand it to the
+        /// worker, which works beside it as in the game. In `took`: milliseconds by the clock, those the processor was at it (`own`: of this thread, so far), and what was done.
+        /// </summary>
+        internal static void TestBuilt(MyCubeGrid grid, int seconds, int each, Action<int> build, Func<double> own, List<(double, double, string)> took, out int made, out int reads)
+        {
+            LeaveAll();
+            var one = new One { Grid = grid, What = grid, Side = Vector3.Down };
+            one.Hull.Leaves = 0.04f;
+            int madeThen = _made, blocks = 0;
+            reads = 0;
+            var clock = Stopwatch.StartNew();
+            for (int n = 0; n < seconds * 60; n++)
+            {
+                while (clock.Elapsed.TotalSeconds < n / 60.0)
+                    System.Threading.Thread.Sleep(1);
+                if (n > 0 && n % each == 0)
+                {
+                    build(blocks++);
+                    Changes(one);
+                }
+
+                int had = GC.CollectionCount(0);
+                string did = "";
+                double mine = own();
+                long started = Stopwatch.GetTimestamp();
+                _look++;
+                Rest();
+                if (_survey == null && one.Coming == null && Due(one))
+                {
+                    Begin(one);
+                    did += " begins";
+                    reads++;
+                }
+
+                if (_survey != null)
+                {
+                    _until = started + (long)(0.00012 / Tick);
+                    GoOn();
+                    did += _survey == null ? " reads to the end" : " reads";
+                }
+
+                Mould works = _working;
+                Work();
+                did += works == _working ? "" : _working != null ? " gives work" : " takes work";
+                double by = (Stopwatch.GetTimestamp() - started) * Tick * 1000.0;
+                took.Add((by, own() - mine, n + ":" + did + (GC.CollectionCount(0) != had ? " garbage" : "")));
+                // (The drawing thread takes what is made, and the next look sets it in the place of the one before.)
+                if (one.Coming != null && one.Coming.Job == null && _working != one.Coming && !Waiting.Contains(one.Coming))
+                {
+                    Free(one.Hull.Mould);
+                    one.Hull.Mould = one.Coming;
+                    one.Coming = null;
+                    lock (_card)
+                        _card.Make.Clear();
+                }
+            }
+
+            _working?.Work?.Wait();
+            made = _made - madeThen;
+            LeaveAll();
+        }
+
         /// <summary>(Outside the game only.) Reads a grid as it would be read, so many milliseconds at a time, and gives what the worker would get. `worstCleaned`: the longest update of those in which the runtime cleared away garbage meanwhile.</summary>
         internal static SkinJob TestRead(MyCubeGrid grid, double slice, out double all, out double worst, out double worstCleaned, out int slices, out int pieces)
         {

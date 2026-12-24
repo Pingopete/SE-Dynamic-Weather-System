@@ -855,14 +855,14 @@ namespace WeatherSurfaces
                             void All(string tag, Vector3 from, Vector3 at_, float lens) { filled = false; Show(from, at_, lens, scene.Replace(":", "-") + "-" + tag + "-" + sky.Name + ".png", ref bright_); say("  " + scene + " " + tag + ": " + SnowDeepCarve.Status); }
                             if (scene.StartsWith("rover"))
                             {
-                                All("behind", E(-2.6f, -8.2f, 2.3f), E(0.2f, -1.0f, 0.4f), 62f);
-                                All("side", E(-6.2f, 1.6f, 1.75f), E(0f, 0.0f, 0.6f), 62f);
-                                All("track", E(-1.9f, -13.0f, 1.9f), E(-1.0f, -7.5f, 0.1f), 62f);
+                                All("behind", E(-3.6f, -11.0f, 3.0f), E(0.2f, -1.6f, 0.4f), 62f);
+                                All("side", E(-8.4f, 2.2f, 2.2f), E(0f, -0.4f, 0.6f), 62f);
+                                All("track", E(-2.8f, -14.5f, 2.1f), E(-1.5f, -8.0f, 0.1f), 62f);
                             }
                             else if (scene.StartsWith("plough"))
                             {
-                                All("front", E(-4.2f, 6.4f, 2.4f), E(0f, 2.2f, 0.4f), 60f);
-                                All("behind", E(-3.4f, -8f, 2.6f), E(0.6f, 0.5f, 0.3f), 62f);
+                                All("front", E(-5.4f, 9.2f, 3.0f), E(0f, 2.8f, 0.4f), 60f);
+                                All("behind", E(-4.4f, -10.5f, 3.2f), E(0.6f, 0.5f, 0.3f), 62f);
                             }
                             else if (scene.StartsWith("ship"))
                             {

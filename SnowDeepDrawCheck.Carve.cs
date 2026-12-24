@@ -87,14 +87,14 @@ namespace WeatherSurfaces
                 float wide = (high.Z - low.Z) / slices;
                 for (int n = 0; n < slices; n++)
                 {
-                    // (Its middle nine tenths: what sticks out throws none.)
+                    // (Well inside it, or its own faces would lie in its shadow; a wheel is round, about its Y.)
                     var in_ = of.Points.Where(p => p.Z >= low.Z + n * wide && p.Z <= low.Z + (n + 1) * wide).ToArray();
                     if (in_.Length < 20)
                         continue;
                     float[] x = in_.Select(p => p.X).OrderBy(v => v).ToArray(), y = in_.Select(p => p.Y).OrderBy(v => v).ToArray();
                     int k = in_.Length / 20;
                     Vector3 l = new Vector3(x[k], y[k], low.Z + n * wide), h = new Vector3(x[x.Length - 1 - k], y[y.Length - 1 - k], low.Z + (n + 1) * wide);
-                    shape.Boxes.Add(new[] { 0.5f * (l + h), Vector3.Max(0.5f * (h - l) - 0.03f, new Vector3(0.02f)) });
+                    shape.Boxes.Add(new[] { 0.5f * (l + h), 0.5f * (h - l) * (slices == 1 ? new Vector3(0.68f, 0.85f, 0.68f) : new Vector3(0.82f, 0.82f, 1f)) });
                 }
 
                 shape.Skin = new CarveSkin { Many = of.Under.Corners.Length, Low = of.Under.Low, High = of.Under.High, Vertices = Buffer.Create(device, BindFlags.VertexBuffer, of.Under.Points), Indices = Buffer.Create(device, BindFlags.IndexBuffer, of.Under.Corners) };
@@ -114,6 +114,14 @@ namespace WeatherSurfaces
                     throw new InvalidOperationException("the rover has " + wheels.Length + " wheels");
                 _wheels = wheels.Select(w => Real(w.w, device, held, 1, Dark)).ToArray();
                 _seats = wheels.Select(w => w.Item2).ToArray();
+                // (The prefab was saved as it hung over on one side: here all four stand alike, upright.)
+                float high = _seats.Average(w => w.Translation.Y), back = 0.5f * (_seats[0].Translation.Z + _seats[1].Translation.Z), front = 0.5f * (_seats[2].Translation.Z + _seats[3].Translation.Z);
+                for (int k = 0; k < 4; k++)
+                {
+                    float side = Math.Sign(_seats[k].Up.X);
+                    _seats[k] = new Matrix(0f, side, 0f, 0f, side, 0f, 0f, 0f, 0f, 0f, -1f, 0f, _seats[k].Translation.X, high, k < 2 ? back : front, 1f);
+                }
+
                 _radius = 0.5f * (_wheels[0].Skin.High.X - _wheels[0].Skin.Low.X);
                 _blade = new Shape().Pulled(new[] { new Vector2(-0.30f, 0f), new Vector2(-0.08f, 0.10f), new Vector2(0.02f, 0.45f), new Vector2(-0.10f, 1.0f), new Vector2(0.0f, 1.0f), new Vector2(0.12f, 0.45f), new Vector2(0.0f, 0.02f) }, -2.1f, 2.1f, Steel, true);
                 _blade.Boxes.Add(new[] { new Vector3(0f, 0.5f, 0f), new Vector3(2.05f, 0.46f, 0.02f) });
