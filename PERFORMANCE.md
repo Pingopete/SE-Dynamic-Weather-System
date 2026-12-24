@@ -1,7 +1,7 @@
 # The test
 
 `/ws test`, or RUN TEST on the PERFORMANCE page, starts the one test there is.
-The same button and `/ws test stop` end it. Nothing is chosen. It takes some
+Opening any menu ends it, and so does `/ws test stop`. Nothing is chosen. It takes some
 2 minutes and 20 seconds, and a line at the top of the screen says what is going on,
 what to do and how long is left: stand still, but for one part of 15 seconds in
 which you walk and look round as you like.
