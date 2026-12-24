@@ -70,6 +70,7 @@ namespace WeatherSurfaces
         private double _paceMost;           // as fast as it may run until the next hand-over, not to come to the newest step before there is another
         private double _needs = 0.2;        // seconds of the player's time from the first of some steps to their being handed over, as it has been of late
         private long _worksSince;           // when the first step was begun that has not been handed over yet (0: there is none)
+        private long _handTook;             // how long the last hand-over of something new took
         private long _handed, _looked;      // when the weather was last handed over, and when the ground and the settings were last looked at
         private bool _set;                  // the owner has set something that the weather goes by, and has not been shown it yet
 
@@ -136,8 +137,11 @@ namespace WeatherSurfaces
             float speed = Speed;
             Runs(speed, now, false);
 
+            // (Steps for a fifth of a second to a hand-over. If that takes long itself, for twice as long as it does besides: or a hand-over of a quarter of a second left room for one step
+            // between it and the next, and the weather went at 640 where 2,000 was set and the model could do as much.)
             int done = 0;
-            while (generation == _generation && speed > 0f && (done == 0 || now - _handed < second / 5)
+            long until = _handed + second / 5 + 2L * Math.Min(_handTook, second / 2);
+            while (generation == _generation && speed > 0f && (done == 0 || now < until)
                 && Conditions.Stands(_key, _seed, now, out double shown, out _) && _clock - shown < Ahead(speed))
             {
                 if (_worksSince == 0L)
@@ -191,6 +195,8 @@ namespace WeatherSurfaces
                 Diag.Weather.At("WeatherMap.HandOver", true);
                 _time.Handed();
                 now = _time.Now;
+                if (news)
+                    _handTook = now - _handed;
                 if (_worksSince != 0L)
                 {
                     _needs = Math.Max(_needs + 0.5 * ((now - _worksSince) / (double)second - _needs), 0.2);
