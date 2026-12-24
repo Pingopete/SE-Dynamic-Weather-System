@@ -36,7 +36,7 @@ namespace WeatherSurfaces
             CloudInterval was = null;
             var off = new List<float>[3]; var grows = new List<float>[3]; var climbs = new List<float>[3]; var away = new List<float>[3]; var jumps = new List<float>[3];
             for (int k = 0; k < 3; k++) { off[k] = new List<float>(); grows[k] = new List<float>(); climbs[k] = new List<float>(); away[k] = new List<float>(); jumps[k] = new List<float>(); }
-            double made = 0; int makes = 0;
+            double made = 0; int makes = 0; var ours = new double[3, 3]; var rules = new double[3, 3];
             for (double at = 0; at < minutes * 60.0; at += gap)
             {
                 // (What is shown runs behind the model, so the later end is known.)
@@ -49,6 +49,14 @@ namespace WeatherSurfaces
                 one.MakeFollowing(rule, from, to, foot, reach, 500f, was);
                 made += watch.Elapsed.TotalMilliseconds; makes++;
                 var plain = new CellSet(); rule.Find(to, foot, reach, plain);
+                for (int k = 0; k < 3; k++)
+                    for (int n = 0; n < one.B.Count[k]; n++)
+                    {
+                        // (How much there is of it, against what the rule has at the same moment: what keeps a cloud from changing at once must not make more of them, or fewer.)
+                        ref Cell now = ref one.B.Cells[k][n]; ref Cell bare = ref plain.Cells[k][n];
+                        ours[k, 0] += now.Radius * (double)now.Radius; ours[k, 1] += now.Spread * (double)now.Spread; ours[k, 2] += now.Rain * (double)now.Radius * now.Radius;
+                        rules[k, 0] += bare.Radius * (double)bare.Radius; rules[k, 1] += bare.Spread * (double)bare.Spread; rules[k, 2] += bare.Rain * (double)bare.Radius * bare.Radius;
+                    }
                 for (int k = 0; k < 3; k++)
                     for (int n = 0; n < one.A.Count[k]; n++)
                     {
@@ -69,7 +77,7 @@ namespace WeatherSurfaces
             var said = new StringBuilder();
             string Of(List<float> v) { if (v.Count == 0) return "-"; float[] s = v.ToArray(); Array.Sort(s); return string.Join(" ", new[] { 0.5, 0.95, 0.99, 1.0 }.Select(p => s[(int)(p * (s.Length - 1))].ToString("0.0", c))); }
             for (int k = 2; k >= 0; k--)
-                said.Append("  " + sizes[k] + ": " + off[k].Count + " seen; off its wind, m/s " + Of(off[k]) + "; widens or narrows, m/s " + Of(grows[k]) + "; climbs or sinks, m/s " + Of(climbs[k]) + "; from the rule's own place, m " + Of(away[k]) + "; jump between two intervals, m " + Of(jumps[k]) + "\n");
+                said.Append("  " + sizes[k] + ": " + off[k].Count + " seen; off its wind, m/s " + Of(off[k]) + "; widens or narrows, m/s " + Of(grows[k]) + "; climbs or sinks, m/s " + Of(climbs[k]) + "; from the rule's own place, m " + Of(away[k]) + "; jump between two intervals, m " + Of(jumps[k]) + "; of what the rule has: towers " + (100 * ours[k, 0] / Math.Max(rules[k, 0], 1)).ToString("0", c) + " %, sheets " + (100 * ours[k, 1] / Math.Max(rules[k, 1], 1)).ToString("0", c) + " %, rain " + (100 * ours[k, 2] / Math.Max(rules[k, 2], 1)).ToString("0", c) + " %\n");
             return said.Append("  ms an interval " + (made / makes).ToString("0.0", c) + "\n").ToString();
         }
     }

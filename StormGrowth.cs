@@ -75,11 +75,11 @@ namespace WeatherSurfaces
                 // when it is well short of the end of its nominal lifetime.
                 if (old.Radius > 0.1f * rule.Spacing[Large] && cell.Radius < old.Radius)
                     cell.Ragged = Math.Max(cell.Ragged, 1f - cell.Radius / old.Radius);
-                // (It swells at half the pace at which it may fall in: 19 m/s up and 9 out are as fast as the strongest towers get on.)
-                float up = AirRules.CellsKeep > 0f ? 0.5f : 1f;
-                cell.Height = Approach(old.Height, cell.Height, cell.Height > old.Height ? up * height : height);
-                cell.Radius = Approach(old.Radius, cell.Radius, cell.Radius > old.Radius ? up * width : width);
-                cell.Spread = Approach(old.Spread, cell.Spread, cell.Spread > old.Spread ? up * width : width);
+                // (It swells and falls in at 19 m/s up and 9 out at the most, as fast as the strongest towers get on, and faster only where it would not be gone in time.)
+                float pace = AirRules.CellsKeep > 0f ? 0.5f : 1f, last = AirRules.CellsKeep > 0f ? Math.Min(seconds / (float)Math.Max(cell.Ends - next.Clock + seconds, 1e-3), 1f) : 0f;
+                cell.Height = Approach(old.Height, cell.Height, Math.Max(pace * height, last * (old.Height - cell.Height)));
+                cell.Radius = Approach(old.Radius, cell.Radius, Math.Max(pace * width, last * (old.Radius - cell.Radius)));
+                cell.Spread = Approach(old.Spread, cell.Spread, Math.Max(pace * width, last * (old.Spread - cell.Spread)));
                 cell.Body = Approach(old.Body, cell.Body, height);
                 cell.Filled = Approach(old.Filled, cell.Filled, change);
                 cell.Vigour = Approach(old.Vigour, cell.Vigour, change);

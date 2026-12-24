@@ -113,6 +113,7 @@ namespace WeatherSurfaces
         public static float TryRuns = 0.8f;                         // how fast air that runs together low down fills the air above it: as fast as air that sinks dries it (TryHighSink). It is what gives the equator its cloud (any cloud there 42 to 44 %, at 25 to 35 degrees 44 to 40)
         public static float TryShare = 1f;                          // broad lift fills the air by a share of what it holds (dry air stays dry), and not by the same everywhere
         public static float TryPool = 9f, TryDries = 0.3f;          // K of the cold air under a storm at the most, and the share of the low air's water that its downdraughts take
+        public static float Draws = 1f, DrawsWide = 1.6f;           // share of the water a storm rains out that it has drawn in with the low air round it, and how far round it that air comes from, in depths (0: all of it from right under it, as it was)
         public static float WarmsWide = 2.5f;                       // depths: how far round a storm the warmth of its rain has spread through the air above by the time it is over (0: all of it in the one coarse cell over it, as it was)
         public static float TryGust = 1.5f, TryGustEdge = 3f;       // rising air where that cold air pushes out under the warm, and how steeply it has to end for all of it (K a km, on planets up to the stock radius: Rims)
         // lows that live on rain: broad slow waves of the trades

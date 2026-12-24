@@ -120,7 +120,7 @@ namespace WeatherSurfaces
         /// </summary>
         internal void StormsTook(CellSet set)
         {
-            float per = Dt / Crossing, near = 1f - (float)Math.Exp(-Dt / 300.0), dries = 1f - (float)Math.Exp(-Dt / 900.0);
+            float per = Dt / Crossing, near = 1f - (float)Math.Exp(-Dt / 300.0), dries = 1f - (float)Math.Exp(-Dt / 900.0), draws = AirRules.DrawsWide > 0f ? AirRules.Draws : 0f;
             for (int n = 0; n < set.Count[2]; n++)
             {
                 ref Cell cell = ref set.Cells[2][n];
@@ -146,8 +146,8 @@ namespace WeatherSurfaces
                         float pool = cell.Pool * (1f - Ease(0.15f, 1f, along)), core = cell.Rain * (1f - Ease(0.6f, 1.1f, off / Math.Max(cell.Radius, 1f)));
                         if (pool <= 0f && core <= 0f) continue;
                         float q = Damp[i], ch = Chill[i], rs = Math.Min(q / Full(Ts[i]), 1f);
-                        float dch = Math.Max(AirRules.TryPool * (0.35f + 0.65f * (1f - rs)) * 1.6f * pool - ch, 0f) * near, dq = -q * Math.Min(3.2f * core * per + AirRules.TryDries * pool * dries, 0.5f);
-                        fell += q * Math.Min(3.2f * core * per, 0.5f) * Cos[y] * Step * Step * R * R;
+                        float dch = Math.Max(AirRules.TryPool * (0.35f + 0.65f * (1f - rs)) * 1.6f * pool - ch, 0f) * near, rains = q * Math.Min(3.2f * core * per, 0.5f), dq = -Math.Min((1f - draws) * rains + q * AirRules.TryDries * pool * dries, 0.5f * q);
+                        fell += rains * Cos[y] * Step * Step * R * R;
                         if (AirRules.TryAloft > 0f)
                         {
                             int up = (y >> 2) * CW + (x >> 2);
@@ -159,7 +159,37 @@ namespace WeatherSurfaces
                         if (SinceKept == 0) { DampKept[i] = q + dq; ChillKept[i] = ch + dch; } else { DampSince[i] += dq; ChillSince[i] += dch; }
                         Soil[i] = Math.Min(Soil[i] + 3f * Sat(3.2f * core) * per, 1f);
                     }
+                if (draws > 0f) Drawn(cell.Way, lat, draws * fell);
                 Warms(cell.Way, lat, fell * 2.5f / 3f / per);
+            }
+        }
+
+        // The water that rains out of a storm has not lain under it: the tower draws in the low air from all round, and drier air from above sinks into its place. So what falls is taken from the country round the storm as far as
+        // that inflow reaches (DrawsWide), from each place by what it holds: the same water as before, but the next storm beside this one finds less of it. `water`: g/kg times square metres.
+        private void Drawn(Vector3 way, float lat, float water)
+        {
+            if (water <= 0f) return;
+            float reach = Math.Max(AirRules.DrawsWide * Depth / R, 1.5f * Step), whole = 0f;
+            Place(way, W, H, out float px, out float py);
+            int far = (int)(reach / Step) + 1, wide = Math.Min((int)(reach / (Step * Math.Max((float)Math.Cos(lat), 0.05f))) + 1, W / 2 - 1), mx = (int)Math.Round(px), my = (int)Math.Round(py), y0 = Math.Max(my - far, 0), y1 = Math.Min(my + far, H - 1), n = 0;
+            int most = (y1 - y0 + 1) * (2 * wide + 1);
+            if (_warmsAt.Length < most) { _warmsAt = new int[most]; _warmsBy = new float[most]; }
+            for (int y = y0; y <= y1; y++)
+                for (int dx = -wide; dx <= wide; dx++)
+                {
+                    int i = ((mx + dx) & (W - 1)) + y * W;
+                    float w = 1f - (Globe.Way(i & (W - 1), y) - way).LengthSquared() / (reach * reach);
+                    if (w <= 0f) continue;
+                    _warmsAt[n] = i; _warmsBy[n++] = w; whole += w * Damp[i] * Cos[y];
+                }
+            whole *= Step * Step * R * R;
+            if (whole <= 0f) return;
+            float share = Math.Min(water / whole, 0.25f);
+            for (int k = 0; k < n; k++)
+            {
+                int i = _warmsAt[k]; float dq = -Damp[i] * share * _warmsBy[k];
+                Damp[i] += dq;
+                if (SinceKept == 0) DampKept[i] = Damp[i]; else DampSince[i] += dq;
             }
         }
 
