@@ -74,6 +74,8 @@ int SnowGroundSlice(float2 p, float rim, out float next)
     return -1;
 }
 float SnowGroundIn(float2 p, int k) { return SnowGroundAt.SampleLevel(SnowRound, float3(p / (SNOW_GROUND_CELLS * s_ground[k].z), k), 0); }
+// (Cells that are not known hold 0 in both maps: so the height by the mark is the mean of those that are known. Without that a place a hundredth of the way into such a cell leaned to the frame's own nought.)
+float SnowGroundBy(float2 p, int k, float mark) { return SnowGroundIn(p, k) / max(mark, 0.5); }
 float2 SnowMarkIn(float2 p, int k) { return SnowMarkAt.SampleLevel(SnowRound, float3(p / (SNOW_GROUND_CELLS * s_ground[k].z), k), 0); }
 
 // How high the ground stands. `known`: 1 only where all four cells round the place are known; else do not go by it.
@@ -83,11 +85,14 @@ float SnowGroundHigh(float2 p, out float known)
     float next;
     int k = s_have.x < 0.5 ? -1 : SnowGroundSlice(p, 0.0, next);
     if (k < 0) return 0.0;
-    float high = SnowGroundIn(p, k);
-    known = SnowMarkIn(p, k).x > 0.99 ? 1.0 : 0.0;
+    float mark = SnowMarkIn(p, k).x, high = SnowGroundBy(p, k, mark);
+    known = mark > 0.99 ? 1.0 : 0.0;
     // (Into the next coarser one before it ends, or the sheet would have a step there.)
-    [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5 && SnowMarkIn(p, k + 1).x > 0.99)
-        high = lerp(high, SnowGroundIn(p, k + 1), next);
+    [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5)
+    {
+        mark = SnowMarkIn(p, k + 1).x;
+        if (mark > 0.99) high = lerp(high, SnowGroundBy(p, k + 1, mark), next);
+    }
     return high;
 }
 
@@ -112,6 +117,25 @@ float SnowGround(float2 p, out float sure)
         }
     }
     return high;
+}
+
+// The mean of the ground up to 90 cm round about (the game's ground is flat pieces about a metre wide: thinly covered, their edges would show in low light), by square `k`; `own` is how high it stands at the place itself.
+// By twos that lie opposite, and only where both are known: a place that is not known holds no height, and one such cell among eight looks once stood as four spikes in the snow round it.
+float SnowGroundPair(float2 p, float2 to, int k, float own)
+{
+    float a = SnowMarkIn(p + to, k).x, b = SnowMarkIn(p - to, k).x;
+    return min(a, b) > 0.99 ? SnowGroundBy(p + to, k, a) + SnowGroundBy(p - to, k, b) : 2.0 * own;
+}
+float SnowGroundRound(float2 p, int k, float own)
+{
+    return 0.14 * (SnowGroundPair(p, float2(0.42, 0.16), k, own) + SnowGroundPair(p, float2(-0.16, 0.42), k, own)) + 0.11 * (SnowGroundPair(p, float2(0.52, 0.73), k, own) + SnowGroundPair(p, float2(-0.73, 0.52), k, own));
+}
+// What so much snow really lies on: it evens out the ground's own edges as far as there is snow to fill them; never so low that the ground would look out, and no edge where that begins. And whatever the maps
+// say, never higher over the ground than as much again as lies there, and 20 cm: this is what no fault in them can get past.
+float SnowBedUnder(float ground, float even, float lies)
+{
+    float least = ground - 0.65 * lies, over = even - least;
+    return min(lerp(ground, least + 0.5 * (over + sqrt(over * over + 0.16 * lies * lies)), saturate(lies / 0.045)), ground + lies + 0.2);
 }
 
 // How much of the ground there is the planet's own snow, 0 to 1.

@@ -358,6 +358,7 @@ namespace WeatherSurfaces
                 BinsView = new ShaderResourceView(device, _bins);
             }
 
+            OnCard(now.InBins);
             fixed (uint* bins = now.InBins)
                 context.UpdateSubresource(new SharpDX.DataBox((IntPtr)bins, Bins * 4, 0), _bins, 0);
             if (now.Many > 0)
