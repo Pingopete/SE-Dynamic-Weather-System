@@ -33,7 +33,8 @@ namespace WeatherSurfaces
 
         // How bare the painted snow is to be (Shaders\Snow3dLies.hlsl, SnowBareTo; Overlay.hlsli, WS_Bare): laid out as the others.
         internal const int BareSlot = 50;
-        private static ShaderResourceView _bareView, _bareWasView;
+        internal static ShaderResourceView BareView;
+        private static ShaderResourceView _bareWasView;
         private static Texture2D _bare, _bareWas;
         private static UnorderedAccessView _bareInto;
         private static bool _covers;                               // something covers the snow near by or has done so since the maps were made
@@ -44,7 +45,7 @@ namespace WeatherSurfaces
             for (int n = 0; n < 12; n++)
                 rows[n] = 0f;
             SnowFrame frame = SnowDeep.Now;
-            if (_bareView == null || !_covers || !_whole || frame == null || frame.Fade <= 0f)
+            if (BareView == null || !_covers || !_whole || frame == null || frame.Fade <= 0f)
                 return;
             // (As far as the sheet stands at its full height: where that goes down the paint is all there is to be seen.)
             rows[0] = frame.Eye.X; rows[1] = frame.Eye.Y; rows[2] = 1f / Math.Min(SnowDeepDraw.Whole(frame), 110f); rows[3] = frame.Fade;
@@ -55,7 +56,7 @@ namespace WeatherSurfaces
         /// <summary>The picture for it, on whatever draws the ground.</summary>
         internal static void BindPaint(PixelShaderStage stage)
         {
-            ShaderResourceView bare = _bareView;
+            ShaderResourceView bare = BareView;
             if (bare != null && _covers)
                 stage.SetShaderResource(BareSlot, bare);
         }
@@ -373,7 +374,7 @@ namespace WeatherSurfaces
             form.BindFlags = BindFlags.ShaderResource | BindFlags.UnorderedAccess;
             _bare = GpuMemory.Made(new Texture2D(device, form), "SnowDeepLies.bare");
             _bareInto = new UnorderedAccessView(device, _bare);
-            _bareView = new ShaderResourceView(device, _bare);
+            BareView = new ShaderResourceView(device, _bare);
             _covers = false;
             Array.Clear(FilledAt, 0, FilledAt.Length);
             Array.Clear(Carved, 0, Carved.Length);
@@ -426,12 +427,12 @@ namespace WeatherSurfaces
 
         private static void ReleaseStands()
         {
-            foreach (IDisposable one in new IDisposable[] { StandsView, _standsInto, _stands, _stoodView, _stood, _bareView, _bareInto, _bare, _bareWasView, _bareWas })
+            foreach (IDisposable one in new IDisposable[] { StandsView, _standsInto, _stands, _stoodView, _stood, BareView, _bareInto, _bare, _bareWasView, _bareWas })
                 one?.Dispose();
             StandsView = _stoodView = null;
             _standsInto = null;
             _stands = _stood = null;
-            _bareView = _bareWasView = null;
+            BareView = _bareWasView = null;
             _bareInto = null;
             _bare = _bareWas = null;
             _covers = false;

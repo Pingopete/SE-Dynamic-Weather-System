@@ -515,6 +515,10 @@ namespace WeatherSurfaces
                         extra[ShelterFeed.SnowLightIndex] = extra[ShelterFeed.SnowLightIndex + 1] = Asked("WS_DEEP_LIGHT", 1f);
                         extra[ShelterFeed.SnowLightIndex + 2] = Asked("WS_DEEP_SPARKLE", 0.5f);
                         extra[ShelterFeed.SnowLightIndex + 3] = 1f;
+                        // (Where the 3D snow is cleared the paint goes too.)
+                        if (real && depth > 0f && Asked("WS_DEEP_BARE", 1f) > 0f)
+                            fixed (float* first = extra)
+                                SnowDeepLies.Paint(first + ShelterFeed.Land2Index);
                         Give(_extraBuffer, extra);
                         c.PixelShader.Set(with);
                         c.PixelShader.SetConstantBuffer(0, _frameBuffer);
@@ -524,6 +528,7 @@ namespace WeatherSurfaces
                             c.PixelShader.SetShaderResource(n, made[n].From);
                         c.PixelShader.SetConstantBuffer(ShelterFeed.ConstantSlot, _extraBuffer);
                         c.PixelShader.SetShaderResource(ShelterFeed.RecordSlot, _record);
+                        SnowDeepLies.BindPaint(c.PixelShader);
                         c.Draw(3, 0);
                     }
 
@@ -611,14 +616,17 @@ namespace WeatherSurfaces
                     groundIs = ReadFloats(from, 512, 512, Format.R32_Float);
                 GroundLow = groundIs.Min() - 1f;
                 GroundTop = groundIs.Max() + 1f;
-                if (blocks)
+                void Models(params int[] without)
                 {
-                    Vector4[] corners = BlockModels(GroundOf);
+                    Vector4[] corners = BlockModels(GroundOf, without);
                     modelCorners = corners.Length / 2;
                     var rows = Keep(held, new Buffer(device, new BufferDescription(corners.Length * 16, ResourceUsage.Default, BindFlags.ShaderResource, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 16)));
                     c.UpdateSubresource(corners, rows);
                     modelsAt = Keep(held, new ShaderResourceView(device, rows));
                 }
+
+                if (blocks)
+                    Models();
 
                 bool right = true;
                 {
@@ -672,6 +680,36 @@ namespace WeatherSurfaces
                                 string name = Path.Combine(folder, stand.Name + "-" + sky.Name + "-" + F(100f * depth, "0") + "cm.png");
                                 Shown(seen, deepAt, sky, look, view, near, bright, wide, high, name);
                                 say("  " + name + ": " + SnowDeepDraw.PatchCount + " patches, " + broken + " out of range");
+                                // ($env:WS_DEEP_GONE=1: the half block and the hallway are taken away, and then so many millimetres fall.)
+                                if (blocks && real && depth > 0f && Asked("WS_DEEP_GONE", 0f) > 0f)
+                                {
+                                    float had = 0f;
+                                    grids[1] = new SnowDeepPrintsCheck.MadeGrid(grids[1].World, grids[1].Size, grids[1].Dims);
+                                    grids[3] = new SnowDeepPrintsCheck.MadeGrid(grids[3].World, grids[3].Size, grids[3].Dims);
+                                    Models(1, 3);
+                                    foreach (float fell in new[] { 0f, 5f, 80f })
+                                    {
+                                        FallShadow.Made = null;
+                                        SnowDeepPrints.PutFilled(0.001 * (fell - had));
+                                        had = fell;
+                                        for (int n = 0, still = 0; n < 4000 && still < 60; n++)
+                                        {
+                                            snow.Number = ++count;
+                                            StepAll(snow);
+                                            still = SnowDeepDraw.LastMade == 0 && !SnowDeepPrints.DriftsWait ? still + 1 : 0;
+                                        }
+
+                                        c.ClearState();
+                                        Numbers2(sky, depth, true);
+                                        Drawn(stand, sky, depth);
+                                        Lit(sky, depth);
+                                        seen = LightCheck.Read(device, lit.Picture, wide, high);
+                                        Shown(seen, ReadFloats(depthPicture, wide, high, Format.R32_Typeless), sky, look, view, near, bright, wide, high, name.Replace(".png", "-taken-away-" + F(fell, "0") + "mm.png"));
+                                    }
+
+                                    filled = false;
+                                    Models();
+                                }
                             }
                         else if (what.StartsWith("blown-", StringComparison.Ordinal))
                             // Snow blown over it (SnowDeepStands.Test.cs).

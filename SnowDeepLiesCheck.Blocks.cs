@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using SharpDX.Direct3D;
 using SharpDX.Direct3D11;
 using VRage.Game.Models;
@@ -43,6 +44,25 @@ namespace WeatherSurfaces
         }
 
         private static float[] Now() => Read(_device, _c, SnowDeepLies.View)[0];
+        // How bare the painted snow is to be there (SnowDeepLies.BareView).
+        private static float Bare(float x, float y)
+        {
+            using (var picture = SnowDeepLies.BareView.ResourceAs<Texture2D>())
+            {
+                Texture2DDescription form = picture.Description;
+                form.Usage = ResourceUsage.Staging; form.BindFlags = BindFlags.None; form.CpuAccessFlags = CpuAccessFlags.Read;
+                using (var read = new Texture2D(_device, form))
+                {
+                    _c.CopyResource(picture, read);
+                    var one = new float[1];
+                    SharpDX.DataBox box = _c.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                    Marshal.Copy(box.DataPointer + ((int)Math.Floor(y / 0.25f) & 255) * box.RowPitch + ((int)Math.Floor(x / 0.25f) & 255) * 4, one, 0, 1);
+                    _c.UnmapSubresource(read, 0);
+                    return one[0];
+                }
+            }
+        }
+
         private static float Of(float[] map, float x, float y) => map[(((int)Math.Floor(x / 0.25f) & 255) + ((int)Math.Floor(y / 0.25f) & 255) * 256) * 2];
         private static string Cm(params float[] all) => string.Join(" ", all.Select(v => F(100 * v)));
 
@@ -134,11 +154,18 @@ namespace WeatherSurfaces
                 for (int n = 1; n < line.Count; n++) steepest = Math.Max(steepest, line[n] - line[n - 1]);
                 Expect("bare under it, whole a metre off, and a slope between", line[0] + line[3] == 0f && line[line.Count - 1] > 0.95f * Of(bare, px + 2.875f, py) && steepest < 0.8f * Of(bare, px, py), "steepest " + F(Math.Atan(steepest / 0.25) * 180 / Math.PI, "0") + " degrees");
 
+                Expect("the painted snow goes with it: none under the block, all of it where the snow stands", Bare(px, py) == 1f && Bare(px + 2.875f, py) == 0f && Bare(px + 9f, py) == 0f, F(Bare(px, py)) + ", at its foot " + F(Bare(px + 1.375f, py)) + ", 1.6 m off " + F(Bare(px + 2.875f, py)));
+
                 // ---- taken away again: a hole that stays, fills with what falls, and is whole in the end
                 Stand(new object[] { new int[1] }, Base(false)); Frames(24);
                 float[] hole = Now();
                 Expect("a block taken away leaves its place empty, the snow round it standing", Equal(hole, set, out apart), "other by " + F(100 * apart) + " cm at most");
-                SnowDeepPrints.PutFilled(0.10); Frames(24);
+                float gone = Bare(px, py);
+                SnowDeepPrints.PutFilled(0.005); Frames(24);
+                float part = Bare(px, py);
+                SnowDeepPrints.PutFilled(0.005); Frames(24);
+                Expect("the ground is bare in the hole, half hidden after 5 mm of new snow and hidden after 10", gone == 1f && Math.Abs(part - 0.5f) < 0.01f && Bare(px, py) < 0.001f, F(gone) + ", " + F(part) + ", " + F(Bare(px, py)));
+                SnowDeepPrints.PutFilled(0.09); Frames(24);
                 float[] some = Now();
                 Expect("ten centimetres of new snow fill it by ten", Math.Abs(Of(some, px, py) - 0.10f) < 0.006f, Cm(Of(some, px, py)) + " cm in the middle");
                 SnowDeepPrints.PutFilled(2.0); Frames(24);
@@ -152,6 +179,9 @@ namespace WeatherSurfaces
                 bool early = asked > 0;
                 Frames(60); whole = Of(Now(), px, py);
                 SnowDeepLies.EmptiedTo = null;
+                float mine = Bare(px, py);
+                SnowDeepPrints.PutFilled(0.003); Frames(3200);
+                Expect("the ground is bare in a hole that is the carving's too, and snowed over there as well", mine == 1f && Math.Abs(Bare(px, py) - 0.7f) < 0.01f, F(mine) + ", after 3 mm more " + F(Bare(px, py)));
                 Expect("carving is told of a hole once, half a second after, and has it alone from then on", asked == 1 && !early && holeSeen && whole == Of(bare, px, py), "asked " + asked + " times; the depth there again " + F(100 * whole) + " cm");
 
                 // ---- held for placing, held for pasting, projected: those never get as far as the list of what stands here
@@ -219,6 +249,7 @@ namespace WeatherSurfaces
                 Stand(); Frames(1);
                 Vector3 there = _at.In(old.Out(new Vector3(px, py, 0f))), beside = _at.In(old.Out(new Vector3(px + 5f, py, 0f)));
                 Frames(24);
+                Expect("and so does what is bare of the paint", Bare(there.X, there.Y) == 1f && Bare(beside.X, beside.Y) == 0f, F(Bare(there.X, there.Y)) + " and beside it " + F(Bare(beside.X, beside.Y)));
                 Expect("a kilometre on, by other measures: the hole lies where it lay", Of(Now(), there.X, there.Y) == 0f && Of(Now(), beside.X, beside.Y) > 0.3f, Cm(Of(Now(), there.X, there.Y), Of(Now(), beside.X, beside.Y)) + " cm in it and beside it");
                 _at = old; _at.Laid = next.Laid + 1; _at.Number = next.Number + 1;
                 SnowDeepStubs.Fill(_device, _c, _at, "gdp");
