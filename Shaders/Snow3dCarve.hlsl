@@ -66,6 +66,19 @@ Low VSSkin(float3 v : POSITION)
     return o;
 }
 float PSUnder(Low i) : SV_Target { return i.p.z; }
+// Its edges as lines of their own. (Not the card's own way of drawing only edges: that goes by the slope of the whole face, and for one that stands upright it comes out far under the thing.)
+[maxvertexcount(6)] void GSEdges(triangle Low i[3], inout LineStream<Low> to)
+{
+    [unroll] for (int n = 0; n < 3; n++)
+    {
+        Low a = i[n], b = i[(n + 1) % 3];
+        a.a = b.a = float4(min(a.p.z, b.p.z), max(a.p.z, b.p.z), 0.0, 0.0);
+        to.Append(a);
+        to.Append(b);
+        to.RestartStrip();
+    }
+}
+float PSEdges(Low i) : SV_Target { return clamp(i.p.z, i.a.x, i.a.y); }
 
 struct Bone { float4 a, b, at; };                // ends, radius in a.w; at as o_at
 StructuredBuffer<Bone> Bones : register(t7);

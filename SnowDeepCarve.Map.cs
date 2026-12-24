@@ -51,10 +51,11 @@ namespace WeatherSurfaces
         private static Buffer _things, _fields, _work, _bones, _went, _numbersNow, _tell, _one;
         private static ComputeShader _under, _across, _along, _into, _spread, _bank, _clear, _fill, _finer, _kept, _anew;
         private static VertexShader _skinVertex, _boneVertex;
-        private static PixelShader _skinPixel, _bonePixel;
+        private static PixelShader _skinPixel, _edgePixel, _bonePixel;
+        private static GeometryShader _edges;
         private static InputLayout _layout;
         private static BlendState _least;
-        private static RasterizerState _whole, _lines;
+        private static RasterizerState _whole;
         private static SamplerState _round, _clamped;
 
         [StructLayout(LayoutKind.Sequential)] private struct OneThing { public Vector4I At, First; public Vector4 Way, About, Box; }
@@ -702,6 +703,7 @@ namespace WeatherSurfaces
             context.ClearRenderTargetView(_firstDrawn, new SharpDX.Mathematics.Interop.RawColor4(1e6f, 0f, 0f, 0f));
             context.OutputMerger.SetBlendState(_least);
             context.Rasterizer.SetViewport(0, 0, Cells, Cells);
+            context.Rasterizer.State = _whole;
             context.GeometryShader.Set(null);
             context.HullShader.Set(null);
             context.DomainShader.Set(null);
@@ -712,7 +714,6 @@ namespace WeatherSurfaces
                 input.PrimitiveTopology = PrimitiveTopology.TriangleList;
                 context.VertexShader.Set(_skinVertex);
                 context.VertexShader.SetConstantBuffer(2, _one);
-                context.PixelShader.Set(_skinPixel);
                 for (int n = 0; n < _drawnMany; n++)
                 {
                     ref Skins one = ref ToDraw[n];
@@ -721,10 +722,12 @@ namespace WeatherSurfaces
                     input.SetVertexBuffers(0, new VertexBufferBinding(one.Skin.Vertices, 12, 0));
                     input.SetIndexBuffer(one.Skin.Indices, Format.R32_UInt, 0);
                     // (Once more as lines: a blade on edge, thinner than a cell, covers no middle of one.)
-                    context.Rasterizer.State = _whole;
+                    context.PixelShader.Set(_skinPixel);
                     context.DrawIndexed(one.Skin.Many, 0, 0);
-                    context.Rasterizer.State = _lines;
+                    context.GeometryShader.Set(_edges);
+                    context.PixelShader.Set(_edgePixel);
                     context.DrawIndexed(one.Skin.Many, 0, 0);
+                    context.GeometryShader.Set(null);
                     one.Skin = null;
                 }
 
@@ -736,7 +739,6 @@ namespace WeatherSurfaces
             {
                 input.InputLayout = null;
                 input.PrimitiveTopology = PrimitiveTopology.TriangleStrip;
-                context.Rasterizer.State = _whole;
                 context.Rasterizer.SetScissorRectangle(0, 0, Cells, Cells);
                 context.VertexShader.Set(_boneVertex);
                 context.VertexShader.SetShaderResource(7, _bonesFrom);
@@ -904,6 +906,8 @@ namespace WeatherSurfaces
                 into.Add(new[] { text, name, "cs_5_0" });
             into.Add(new[] { text, "VSSkin", "vs_5_0" });
             into.Add(new[] { text, "PSUnder", "ps_5_0" });
+            into.Add(new[] { text, "GSEdges", "gs_5_0" });
+            into.Add(new[] { text, "PSEdges", "ps_5_0" });
             into.Add(new[] { text, "VSBone", "vs_5_0" });
             into.Add(new[] { text, "PSBone", "ps_5_0" });
         }
@@ -926,6 +930,10 @@ namespace WeatherSurfaces
                 _boneVertex = new VertexShader(device, built.Bytecode);
             using (ShaderBin.Built built = ShaderBin.Compile(text, "PSUnder", "ps_5_0"))
                 _skinPixel = new PixelShader(device, built.Bytecode);
+            using (ShaderBin.Built built = ShaderBin.Compile(text, "GSEdges", "gs_5_0"))
+                _edges = new GeometryShader(device, built.Bytecode);
+            using (ShaderBin.Built built = ShaderBin.Compile(text, "PSEdges", "ps_5_0"))
+                _edgePixel = new PixelShader(device, built.Bytecode);
             using (ShaderBin.Built built = ShaderBin.Compile(text, "PSBone", "ps_5_0"))
                 _bonePixel = new PixelShader(device, built.Bytecode);
 
@@ -968,8 +976,6 @@ namespace WeatherSurfaces
             cuts.IsScissorEnabled = true;
             cuts.IsDepthClipEnabled = false;
             _whole = new RasterizerState(device, cuts);
-            cuts.FillMode = FillMode.Wireframe;
-            _lines = new RasterizerState(device, cuts);
             SamplerStateDescription how = SamplerStateDescription.Default();
             how.Filter = Filter.MinMagMipLinear;
             how.AddressU = how.AddressV = how.AddressW = TextureAddressMode.Wrap;
@@ -992,7 +998,7 @@ namespace WeatherSurfaces
         {
             if (_map != null)
                 foreach (IDisposable one in new IDisposable[] { View, _mapInto, _firstDrawn, _firstInto, _firstFrom, _secondInto, _secondFrom, _thingsFrom, _fieldsFrom, _workFrom, _bonesFrom, _wentInto, _map, _first, _second, _things, _fields, _work, _bones, _went,
-                    _numbersNow, _tell, _one, _under, _across, _along, _into, _spread, _bank, _clear, _fill, _finer, _kept, _anew, _skinVertex, _boneVertex, _skinPixel, _bonePixel, _layout, _least, _whole, _lines, _round, _clamped })
+                    _numbersNow, _tell, _one, _under, _across, _along, _into, _spread, _bank, _clear, _fill, _finer, _kept, _anew, _skinVertex, _boneVertex, _skinPixel, _bonePixel, _layout, _least, _whole, _edges, _edgePixel, _round, _clamped })
                     one?.Dispose();
             foreach (Asked ask in Asks)
             {
