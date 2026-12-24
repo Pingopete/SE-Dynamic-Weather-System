@@ -70,6 +70,15 @@ namespace WeatherSurfaces
             return seen;
         }
 
+        /// <summary>What the carving left at places of the finest slice, metres. (For the depth's check.)</summary>
+        internal static float[] Left(Device device, params Vector2[] at)
+        {
+            Seen seen = Look(device, 0);
+            var left = new float[at.Length];
+            for (int n = 0; n < at.Length; n++) left[n] = seen.X(at[n].X, at[n].Y);
+            return left;
+        }
+
         private static long _number;
         private static SnowFrame Next(SnowFrame of, Vector3 eye, float seconds) => new SnowFrame
         {
