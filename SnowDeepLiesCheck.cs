@@ -195,7 +195,7 @@ namespace WeatherSurfaces
                     return new[] { now[At(50f, 0f)], now[At(58f, 0f)], now[At(50f, 8.5f)], now[At(42f, 0f)], now[At(63f, 0f)], now[At(50f, 13f)] };
                 }
 
-                float[] under = Roofed(1f), young = Roofed(0f);
+                float[] young = Roofed(0f), under = Roofed(1f);      // (in this order: what has been under a roof stays empty)
                 Expect("none under a roof, all of it three metres outside", under[0] + under[1] + under[2] + under[3] == 0f && under[4] > 0.2f && under[5] > 0.2f, string.Join(" ", under.Select(v => F(100 * v))) + " cm");
                 Expect("a grid that is only passing takes none away", young.All(v => v > 0.2f), string.Join(" ", young.Select(v => F(100 * v))) + " cm");
                 // The frame of measure laid anew, a little aside and turned: the whole map in that frame, the snow where it was, by the table of the frame before.

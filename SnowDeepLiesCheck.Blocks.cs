@@ -252,7 +252,7 @@ namespace WeatherSurfaces
                 if (hardware)
                     Costs(paste, less);
 
-                Real(px + 0.07f, py + 0.04f, ground, bare);
+                Real(px + 0.0013f, py + 0.0017f, ground, bare);
                 Expect("the card is well", _device.DeviceRemovedReason.Success);
                 FallShadow.Made = null;
                 FallShadow.Release();
@@ -331,6 +331,28 @@ namespace WeatherSurfaces
                 return;
             }
 
+            // The same hallway in many places and turned: never anything within its walls. (Only a line that runs in the very plane between two of its parts, to a tenth of a millimetre, finds its way through: the shared shadow's own, and no two frames are ever so laid but by a check.)
+            SnowDeepPrintsCheck.MadeGrid hall = RealGrid(MatrixD.Identity, RealBlocks[3][1]);
+            float leaks = 0f; int where = -1;
+            for (int n = 0; n < 24; n++)
+            {
+                float dx = 0.0013f + n % 6 * 0.0625f, dy = 0.0017f + n / 6 * 0.0625f, turn = n < 12 ? 0f : 0.13f * n;
+                Vector3 east = _at.East * (float)Math.Cos(turn) + _at.North * (float)Math.Sin(turn);
+                MatrixD world = MatrixD.CreateWorld(Vector3D.Zero, (Vector3D)Vector3.Cross(_at.Up, east), (Vector3D)_at.Up);
+                world.Translation = _at.Out(new Vector3(px + dx, py + dy, ground - 0.05f)) - 1.25 * (world.Right + world.Backward);
+                hall.World = world;
+                Stand(); Frames(16); SnowDeepPrints.PutFilled(2.0); Frames(16);
+                Stand(hall); Frames(16);
+                float[] map = Now();
+                for (float v = -1f; v <= 1f; v += 0.25f)
+                    for (float u = -1f; u <= 1f; u += 0.25f)
+                    {
+                        float c = (float)Math.Cos(turn), s = (float)Math.Sin(turn), left = Of(map, px + dx + u * c - v * s, py + dy + u * s + v * c);
+                        if (left > leaks) { leaks = left; where = n; }
+                    }
+            }
+
+            Expect("a hallway in 24 places and ways: nothing within its walls", leaks == 0f, F(100 * leaks) + " cm at most (place " + where + ")");
             foreach (string[] one in RealBlocks)
             {
                 Stand(); Frames(24); SnowDeepPrints.PutFilled(2.0); Frames(24);
@@ -360,7 +382,7 @@ namespace WeatherSurfaces
                     _say(row);
                 }
 
-                if (one[0].Contains("hallway"))
+                if (one[0].Contains("hallway") || one[0].Contains("catwalk"))
                 {
                     for (int y = 3; y >= 0; y--) _say("    parts, floor by floor: " + string.Join(" | ", Enumerable.Range(0, 4).Select(z => string.Join("", Enumerable.Range(0, 4).Select(x => BlockCover.Get(g.Cells, 0, x + 4 * y + 16 * z))))));
                     for (float y = 1.375f; y > -1.5f; y -= 0.25f) _say("    " + string.Join(" ", Enumerable.Range(0, 12).Select(k => F(100f * Of(map, px - 1.375f + 0.25f * k, py + y), "0").PadLeft(3))));
