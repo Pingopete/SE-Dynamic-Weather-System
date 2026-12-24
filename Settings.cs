@@ -114,8 +114,8 @@ namespace WeatherSurfaces
                         continue;
                     }
                     if (key == "horizonPlumeKm") hasPlumeKm = true;
-                    int looks = Array.FindIndex(CloudLooks.Keys, k => key == "wxEdge" + k + "Small");
-                    if (looks >= 0 && CloudLooks.HadSmall(looks))
+                    int looks = CloudLooks.SmallOf(key);
+                    if (looks >= 0)
                     {
                         small[looks] = Clamp(line.Substring(split + 1), 1f, 0f, 3f);
                         continue;
@@ -146,7 +146,10 @@ namespace WeatherSurfaces
                     continue;
                 float value = ByKey[ice].GetNumber();
                 if (!edges.Contains("wxEdgeAnvil" + suffix))
+                {
                     ByKey["wxEdgeAnvil" + suffix].SetNumber(value);
+                    edges.Add("wxEdgeAnvil" + suffix);
+                }
                 if (i < 3 && !edges.Contains("wxEdgeCrown" + suffix))
                 {
                     ByKey["wxEdgeCrown" + suffix].SetNumber(value);

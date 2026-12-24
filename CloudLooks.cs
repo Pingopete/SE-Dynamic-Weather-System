@@ -170,7 +170,16 @@ namespace WeatherSurfaces
 
         /// <summary>The slider an older settings file has for how far a look's fine noise reached, and which looks had it.</summary>
         private static string SmallKey(int look) => "wxEdge" + Keys[look] + "Small";
-        public static bool HadSmall(int look) => look != 0 && !High(look);
+        private static bool HadSmall(int look) => look != 0 && !High(look);
+        /// <summary>Whose slider of that kind a name is, -1 for any other name.</summary>
+        public static int SmallOf(string key)
+        {
+            if (key.StartsWith("wxEdge", StringComparison.Ordinal) && key.EndsWith("Small", StringComparison.Ordinal))
+                for (int k = 0; k < Looks; k++)
+                    if (HadSmall(k) && key == SmallKey(k))
+                        return k;
+            return -1;
+        }
 
         private static float[] Ones()
         {

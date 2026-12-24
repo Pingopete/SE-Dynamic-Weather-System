@@ -248,6 +248,9 @@ float EdgeMoves(float3 rel, float3 wind, float3 up, float4 edge, float rise, flo
     return -clamp(bite * edge.y, -1.0, 1.0) * edge.z * 0.2 * edge.x * seen;
 }
 
+// How strong a look's edges are, by the stronger of its two noises: next to nothing is bare cloud. (0.83: as built the large noise is the stronger one for every look.)
+float EdgeStrong(int look) { return max(edgeOne[look].y, 0.83 * min(edgeTwo[look].y, 8.0 * edgeTwo[look].z)); }
+
 float EdgeSeen(float away, float width) { return saturate(2.0 - away / (width * 40.0)); }
 
 // How much of each look there is at a place: sheet, heap, tower, ice, ragged. They come to 1.
@@ -495,12 +498,12 @@ float CloudAt(float3 p, bool fine, float away, out Place a, out float free, out 
     }
 
     // (Drawn in coarse cells its face is as soft as a cell is wide, up to a point, and no thicker than that of bare cloud: a hard outline that goes through a cell is there in one frame and gone in the next.)
-    float coarse = saturate(edgeOne[first].y * 4.0);
+    float coarse = saturate(EdgeStrong(first) * 4.0);
     hard = max(exp(solid), coarse * min(1.5 * EdgeCell, 60.0 * nestH.z));
     opacity = opacity > 1.0 ? lerp(opacity, 1.0, saturate(EdgeCell / 8.0)) : opacity;
     // (Fog, and the thinnest of sheets, can be seen into: a third as thick as cloud where the sheet is only a fiftieth of the weather's depth high.)
     // (With the strength of its look at 0 a sheet is bare cloud, and no thinner than that.)
-    opacity *= lerp(1.0, lerp(0.33, 1.0, saturate((a.floor0.y / nestH.x - 0.02) / 0.05)), looks[0] * saturate(edgeOne[0].y * 4.0));
+    opacity *= lerp(1.0, lerp(0.33, 1.0, saturate((a.floor0.y / nestH.x - 0.02) / 0.05)), looks[0] * saturate(EdgeStrong(0) * 4.0));
     crease = min(crease, 1.0);
     [branch] if (nestX.z > 0.5)
         LookTint = TintOf(looks);

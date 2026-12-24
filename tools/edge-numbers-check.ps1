@@ -197,9 +197,10 @@ public static class WsEdgeNumbers
                     }
                 ReadWas(text.ToString());
                 Read(text.ToString());
-                numbers += Compare("made-up file " + n, null, 0f);
+                // (With a strength over 1 the fine noise's reach is multiplied in another order now: the last bit of it can differ.)
+                numbers += Compare("made-up file " + n, null, 2e-7f);
             }
-            Console.WriteLine(many + " made-up files: " + (_faults == wild ? "the same as before, bit for bit" : "not the same") + "; " + numbers + " numbers in all");
+            Console.WriteLine(many + " made-up files: " + (_faults == wild ? "the same as before, to the last bit of a number or one beside it" : "not the same") + "; " + numbers + " numbers in all");
 
             // ---- types and sliders come back, and an old preset puts the built types back
             var set = (float[][])_looks.GetField("Set", WsEdgeNumbers.All).GetValue(null);
@@ -305,7 +306,7 @@ foreach ($path in @((Join-Path $data "settings.txt")) + @(Get-ChildItem (Join-Pa
 }
 Copy-Item (Join-Path $GameBin "VRage.Math.dll") $work
 $program = Join-Path $work "edge-numbers-check.exe"
-Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAssemblies System, System.Core, (Join-Path $GameBin "VRage.Math.dll") -TypeDefinition $driver.Replace("//@WAS", $was)
+Add-Type -OutputType ConsoleApplication -OutputAssembly $program -ReferencedAssemblies System, System.Core, System.Xml, (Join-Path $GameBin "VRage.Math.dll"), (Join-Path $GameBin "VRage.Library.dll"), ([Reflection.Assembly]::Load("netstandard, Version=2.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51").Location) -TypeDefinition $driver.Replace("//@WAS", $was)
 $env:WS_EDGE_RANDOM = "$Random"
 & $program (Resolve-Path $PluginDll).Path $GameBin @files
 $code = $LASTEXITCODE
