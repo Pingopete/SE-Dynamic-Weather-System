@@ -46,7 +46,7 @@ float FaceBlown(float2 q, float side, float much, float deep, float t, float smo
 {
     float a = side * 0.39269908;
     float2 wind = float2(cos(a), sin(a)), w = float2(dot(q, wind), dot(q, float2(-wind.y, wind.x))) + side * 37.0;
-    float ripples = smoothstep(0.03, 0.30, much) * (1.0 - 0.55 * smoothstep(0.45, 0.90, much)), tongues = smoothstep(0.28, 0.85, much), drifts = smoothstep(0.02, 0.75, much);
+    float ripples = smoothstep(0.03, 0.30, much) * (1.0 - 0.55 * smoothstep(0.45, 0.90, much)), tongues = smoothstep(0.28, 0.85, much), drifts = smoothstep(0.02, 0.52, much);
 
     // Drifts: long tails down the wind with a sharper lee side; the harder it has blown the longer ones come to them.
     w.y += SnowLumps(w / 7.0) * 1.3;
@@ -117,7 +117,7 @@ float FaceShape(float2 q, float t, float deep, float lies, float4 face, float fi
 // The game's picture of a crust is two metres wide, and laid out like tiles it is the one thing that is seen again and again on even snow. So a place takes it from somewhere else in the picture, and turned
 // by quarters, by a number that goes up and down over some metres (FaceTile), and goes over into the next number's piece before the line between them.
 // `n`: the number. Gives where in the picture, a turn (0 to 3) aside from it.
-float FaceTile(float2 q) { return 3.4 * SnowLumps(q / 3.9 + 23.0) + 1.3 * SnowLumps(q / 1.7 + 5.0) + 16.0; }
+float FaceTile(float2 q) { return 5.0 * SnowLumps(q / 2.6 + 23.0) + 1.6 * SnowLumps(q / 1.2 + 5.0) + 16.0; }
 float FaceTurn(float n) { return floor(frac(n * 0.3819660 + 0.13) * 4.0); }
 float2 FaceTurned(float2 v, float turn) { return turn < 0.5 ? v : turn < 1.5 ? float2(-v.y, v.x) : turn < 2.5 ? -v : float2(v.y, -v.x); }
 float2 FacePlace(float2 u, float n) { return FaceTurned(u, FaceTurn(n)) + float2(frac(n * 0.7548777), frac(n * 0.5698403)); }

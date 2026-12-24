@@ -1,0 +1,235 @@
+// The surface of the 3D snow read on the processor (tools\snow-face-check.ps1, which puts the shader's own lines in where it says [both]).
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+
+public struct float2
+{
+    public float x, y;
+    public float2(float x, float y) { this.x = x; this.y = y; }
+    public static implicit operator float2(float v) { return new float2(v, v); }
+    public static float2 operator +(float2 a, float2 b) { return new float2(a.x + b.x, a.y + b.y); }
+    public static float2 operator -(float2 a, float2 b) { return new float2(a.x - b.x, a.y - b.y); }
+    public static float2 operator *(float2 a, float2 b) { return new float2(a.x * b.x, a.y * b.y); }
+    public static float2 operator /(float2 a, float2 b) { return new float2(a.x / b.x, a.y / b.y); }
+    public static float2 operator -(float2 a) { return new float2(-a.x, -a.y); }
+}
+public struct float4 { public float x, y, z, w; public float4(float x, float y, float z, float w) { this.x = x; this.y = y; this.z = z; this.w = w; } }
+
+public static class SnowFaceCheck
+{
+    public static float FACE_DIAL = 1f;
+    static float saturate(float v) { return v < 0f ? 0f : v > 1f ? 1f : v; }
+    static float min(float a, float b) { return a < b ? a : b; }
+    static float max(float a, float b) { return a > b ? a : b; }
+    static float exp(float v) { return (float)Math.Exp(v); }
+    static float sqrt(float v) { return (float)Math.Sqrt(v); }
+    static float sin(float v) { return (float)Math.Sin(v); }
+    static float cos(float v) { return (float)Math.Cos(v); }
+    static float atan2(float y, float x) { return (float)Math.Atan2(y, x); }
+    static float floor(float v) { return (float)Math.Floor(v); }
+    static float frac(float v) { return v - (float)Math.Floor(v); }
+    static float fmod(float a, float b) { return a % b; }
+    static float lerp(float a, float b, float s) { return a + (b - a) * s; }
+    static float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+    static float smoothstep(float a, float b, float v) { v = saturate((v - a) / (b - a)); return v * v * (3f - 2f * v); }
+
+    static uint Mixed(uint x, uint y) { unchecked { uint h = x * 73856093u ^ y * 19349663u; h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; return h; } }
+    static float Way(uint h, float x, float y) { double a = (h & 0xFFFFFFu) / 16777215.0 * 6.2831853; return (float)(Math.Sin(a) * x + Math.Cos(a) * y); }
+    // (As in SnowDeep.hlsli.)
+    public static float SnowLumps(float2 p)
+    {
+        float ix = floor(p.x), iy = floor(p.y), fx = p.x - ix, fy = p.y - iy, sx = fx * fx * fx * (fx * (fx * 6f - 15f) + 10f), sy = fy * fy * fy * (fy * (fy * 6f - 15f) + 10f);
+        uint u = (uint)((int)ix + 1000000), v = (uint)((int)iy + 1000000);
+        float a = Way(Mixed(u, v), fx, fy), b = Way(Mixed(u + 1u, v), fx - 1f, fy), c = Way(Mixed(u, v + 1u), fx, fy - 1f), d = Way(Mixed(u + 1u, v + 1u), fx - 1f, fy - 1f);
+        return 1.5f * lerp(lerp(a, b, sx), lerp(c, d, sx), sy);
+    }
+
+/*[both]*/
+
+    // ---- the checks ----------------------------------------------------------------------------------------------------
+
+    static bool _right;
+    static string F(double v, string form) { return v.ToString(form, CultureInfo.InvariantCulture); }
+    static void Expect(string what, bool holds, string said) { Console.WriteLine((holds ? "  ok      " : "  FAULT   ") + what + (said.Length > 0 ? ": " + said : "")); _right &= holds; }
+
+    // The finished height, as Snow() of Snow3dSheet.hlsl has it with nothing standing about and no prints.
+    public static float Height(float2 q, float t, float deep, float4 face)
+    {
+        // (The depth's own unevenness, Snow3dLies.hlsl, in the finest of its maps.)
+        deep *= 1f + 0.14f * SnowLumps(q / 23f + 7.7f) + 0.10f * SnowLumps(q / 6.1f + 3.1f) + 0.06f * SnowLumps(q / 2.2f + 5.3f);
+        float lies = deep + FaceShape(q, t, deep, deep, face, 1f) * saturate(deep / 0.03f);
+        return 0.5f * (lies + sqrt(lies * lies + 0.0001f)) - 0.005f;
+    }
+
+    // What Snow3dLies.hlsl makes of the record's numbers on level ground.
+    public static float4 Placed(float2 q, float4 face)
+    {
+        float much = sqrt(face.x * face.x + face.y * face.y);
+        if (much <= 0.004f) return face;
+        float quiet = smoothstep(-0.50f, 0.25f, SnowLumps(q / 26f + 1.7f) + 0.6f * SnowLumps(q / 9.5f + 4.2f)), by = lerp(lerp(0.15f, 1f, quiet), 1f, smoothstep(0.55f, 1f, much));
+        return new float4(face.x * by, face.y * by, face.z, 0f);
+    }
+
+    // The surface as it was before (a567c05), by the wind of the last minutes alone: 0.8 is what the test pictures of 23 December were drawn with, that the owner liked.
+    static float Before(float2 q, float t, float deep, float blows)
+    {
+        deep *= 1f + 0.14f * SnowLumps(q / 23f + 7.7f) + 0.10f * SnowLumps(q / 6.1f + 3.1f) + 0.06f * SnowLumps(q / 2.2f + 5.3f);
+        float2 wind = new float2(cos(0.9f), sin(0.9f)), w = new float2(dot(q, wind), dot(q, new float2(-wind.y, wind.x)));
+        float lies = deep, open = lies;
+        w.y += SnowLumps(w / 7.0f) * 1.3f;
+        float a = SnowLumps(w / new float2(11.0f, 3.6f) + 5.0f), more = SnowLumps(w / new float2(5.0f, 1.7f) + 17.0f), shape = (1f - sqrt(a * a + 0.01f)) * (0.6f + 0.4f * SnowLumps(q / 21.0f)) - 0.42f + 0.2f * more;
+        lies += min(deep * 1.15f, 0.42f) * shape * blows * FaceHolds(1.7f, t);
+        float cuts = smoothstep(-0.25f, 0.45f, SnowLumps(q / 3.7f + 3.0f) + 0.35f * more), thick = saturate(lies / 0.08f);
+        if (t < 0.12f) { float cut = SnowLumps(w / new float2(1.5f, 0.33f) + 31.0f); lies += 0.030f * (1f - sqrt(cut * cut + 0.006f) - 0.55f) * cuts * thick * blows * FaceHolds(0.33f, t); }
+        if (t < 0.02f) lies += (0.0032f * SnowLumps(w / new float2(0.11f, 0.05f)) * lerp(0.35f, 1f, cuts) * FaceHolds(0.05f, t) + 0.0012f * SnowLumps(q / 0.021f) * FaceHolds(0.021f, t)) * thick;
+        lies = lerp(open, lies, saturate(deep / 0.03f));
+        return 0.5f * (lies + sqrt(lies * lies + 0.0001f)) - 0.005f;
+    }
+
+    class Weather { public string Name; public float Much, Side, Thaw, Was = -1f; }
+
+    static float[] Field(float wide, float t, int n, float2 from, float deep, float4 face)
+    {
+        var made = new float[n * n];
+        Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = 3 }, y =>
+        {
+            for (int x = 0; x < n; x++)
+            {
+                float2 q = from + new float2((x + 0.5f) * wide / n, (y + 0.5f) * wide / n);
+                made[x + y * n] = face.w < 0f ? Before(q, t, deep, -1f - face.w) : Height(q, t, deep, Placed(q, face));
+            }
+        });
+        return made;
+    }
+
+    static float[] Fine(float[] of, int n, int by)
+    {
+        var sums = new double[(n + 1) * (n + 1)];
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) sums[x + 1 + (y + 1) * (n + 1)] = of[x + y * n] + sums[x + (y + 1) * (n + 1)] + sums[x + 1 + y * (n + 1)] - sums[x + y * (n + 1)];
+        var made = new float[n * n];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                int a = Math.Max(x - by, 0), b = Math.Min(x + by + 1, n), c = Math.Max(y - by, 0), d = Math.Min(y + by + 1, n);
+                made[x + y * n] = (float)(of[x + y * n] - (sums[b + d * (n + 1)] - sums[a + d * (n + 1)] - sums[b + c * (n + 1)] + sums[a + c * (n + 1)]) / ((b - a) * (d - c)));
+            }
+        return made;
+    }
+
+    // How alike a field is to itself so many cells on: 1 the same, 0 nothing to do with it.
+    static double Alike(float[] of, int n, int dx, int dy)
+    {
+        double a = 0, b = 0, aa = 0, bb = 0, ab = 0; int many = 0;
+        for (int y = 0; y + dy < n; y++)
+            for (int x = 0; x + dx < n; x++) { double u = of[x + y * n], v = of[x + dx + (y + dy) * n]; a += u; b += v; aa += u * u; bb += v * v; ab += u * v; many++; }
+        double va = aa / many - a / many * (a / many), vb = bb / many - b / many * (b / many);
+        return (ab / many - a / many * (b / many)) / Math.Sqrt(Math.Max(va * vb, 1e-30));
+    }
+
+    public static bool Run()
+    {
+        _right = true;
+        // (The numbers are those that -What record comes to for the same weathers.)
+        var weathers = new[]
+        {
+            new Weather { Name = "BEFORE, wind 4 m/s", Was = 0.10f }, new Weather { Name = "BEFORE, the test pictures' wind", Was = 0.80f }, new Weather { Name = "calm fall" }, new Weather { Name = "an hour at 12", Much = 0.41f, Side = 0.9f }, new Weather { Name = "long storm", Much = 0.92f, Side = 0.9f },
+            new Weather { Name = "new snow on it", Much = 0.08f, Side = 0.9f }, new Weather { Name = "thawed", Much = 0.05f, Side = 0.9f, Thaw = 0.96f },
+        };
+        const int n = 768;
+        const float wide = 60f, cell = wide / n;
+        foreach (float deep in new[] { 0.25f, 0.5f, 0.05f, 1f })
+            foreach (Weather one in weathers)
+            {
+                if (deep == 0.5f && one.Was < 0f) continue;
+                var face = new float4(one.Much * cos(one.Side), one.Much * sin(one.Side), one.Thaw, one.Was < 0f ? 0f : -1f - one.Was);
+                float[] far = Field(wide, 0.04f, n, new float2(-431f, 212f), deep, face), near = Field(10f, 0.01f, n, new float2(-431f, 212f), deep, face);
+                double mean = far.Average(v => (double)v), spread = Math.Sqrt(far.Average(v => (v - mean) * (v - mean))), least = Math.Min(far.Min(), near.Min()), most = far.Max();
+                // (Slopes over 4 cm, degrees.)
+                var steep = new List<double>();
+                for (int y = 2; y < n - 2; y += 3)
+                    for (int x = 2; x < n - 2; x += 3) { double c = 10f / n, a = (near[x + 2 + y * n] - near[x - 2 + y * n]) / (4 * c), b = (near[x + (y + 2) * n] - near[x + (y - 2) * n]) / (4 * c); steep.Add(Math.Atan(Math.Sqrt(a * a + b * b)) * 57.29578); }
+                steep.Sort();
+                // (The quietest and the liveliest 5 m of it: how much their heights spread about a plane of their own is what the eye calls smooth or rough.)
+                var rough = new List<double>();
+                for (int by = 0; by < 11; by++)
+                    for (int bx = 0; bx < 11; bx++)
+                    {
+                        double s = 0, ss = 0; int many = 0;
+                        for (int y = 0; y < 63; y += 2)
+                            for (int x = 0; x < 63; x += 2) { double v = far[bx * 64 + x + 1 + (by * 64 + y + 1) * n] - 0.25 * (far[bx * 64 + Math.Max(x - 6, 0) + 1 + (by * 64 + y + 1) * n] + far[bx * 64 + x + 7 + (by * 64 + y + 1) * n]) * 2; s += v; ss += v * v; many++; }
+                        rough.Add(Math.Sqrt(Math.Max(ss / many - s / many * (s / many), 0)));
+                    }
+                rough.Sort();
+                string name = F(100 * deep, "0") + " cm, " + one.Name;
+                Expect(name, (one.Was >= 0f || least > 0.15 * deep) && most < 2.1 * deep && steep[steep.Count * 99 / 100] < 52,
+                    "heights spread " + F(100 * spread, "0.0") + " cm, " + F(100 * least, "0.0") + " to " + F(100 * most, "0.0") + "; slope in the middle " + F(steep[steep.Count / 2], "0.0") + ", 99 of 100 under " + F(steep[steep.Count * 99 / 100], "0") + " degrees; fine shapes from "
+                    + F(1000 * rough[7], "0.0") + " mm in the quietest places to " + F(1000 * rough[rough.Count - 8], "0.0") + " in the liveliest");
+                if (deep != 0.25f) continue;
+                // (Its fine shapes, less the mean of the 2 m round about: large ones are few in 60 m and alike by chance.)
+                double again = 0; string at = "";
+                float[] fine = Fine(far, n, 13);
+                for (int d = 38; d < n * 3 / 5; d += 5)
+                    foreach (int turn in new[] { 0, 1, 2 }) { double v = Alike(fine, n, turn == 1 ? 0 : d, turn == 0 ? 0 : d); if (v > again) { again = v; at = F(d * cell, "0.0") + " m " + (turn == 0 ? "east" : turn == 1 ? "north" : "both"); } }
+                Expect("  it does not come again within 3 to 36 m", again < 0.20, "at the most " + F(again, "0.00") + " alike (1: the same), " + at);
+            }
+
+        // The height at a place does not know where the camera is: only the size of the cells changes with distance, and what that leaves out comes in by degrees.
+        double jump = 0, sum = 0; int count = 0;
+        for (int k = 0; k < 4000; k++)
+        {
+            var q = new float2(37f + k * 0.0137f * 7f, -19f + k * 0.0031f * 11f);
+            var face = Placed(q, new float4(0.5f, 0.4f, 0f, 0f));
+            for (float t = 0.005f; t < 0.3f; t *= 2f) { double d = Math.Abs(Height(q, t, 0.25f, face) - Height(q, 2f * t, 0.25f, face)); jump = Math.Max(jump, d / Math.Max(t, 0.01)); sum += d; count++; }
+        }
+        Expect("from one size of cells to the next (gone over to by degrees with distance)", sum / count < 0.004, F(1000 * sum / count, "0.0") + " mm on the mean, at the most " + F(jump, "0.0") + " times the width of a cell");
+
+        // What a small step of the record changes (0.02, SnowDeepLies.Reworked), and a wind that turns round by and by: no leap anywhere.
+        double step = 0, turned = 0;
+        for (int k = 0; k < 20000; k++)
+        {
+            var q = new float2((k % 141) * 0.43f, (k / 141) * 0.43f);
+            float much = 0.05f + 0.9f * (k % 97) / 97f, side = (k % 61) / 61f * 6.2831853f - 3.1415927f, w = 0.02f / much;
+            step = Math.Max(step, Math.Abs(Height(q, 0.02f, 0.25f, new float4(much * cos(side), much * sin(side), 0f, 0f)) - Height(q, 0.02f, 0.25f, new float4((much + 0.02f) * cos(side), (much + 0.02f) * sin(side), 0f, 0f))));
+            if (much > 0.1f) turned += Math.Abs(Height(q, 0.02f, 0.25f, new float4(much * cos(side), much * sin(side), 0f, 0f)) - Height(q, 0.02f, 0.25f, new float4(much * cos(side + w), much * sin(side + w), 0f, 0f)));
+        }
+        Expect("one step of the record", step < 0.02, "at the most " + F(1000 * step, "0.0") + " mm; when the wind turns by one step " + F(1000 * turned / 20000, "0.0") + " mm on the mean");
+
+        // The dial.
+        FACE_DIAL = 0f;
+        float[] even = Field(20f, 0.03f, 256, new float2(5f, 5f), 0.25f, new float4(0.6f, 0.2f, 0f, 0f));
+        FACE_DIAL = 2f;
+        float[] twice = Field(20f, 0.03f, 256, new float2(5f, 5f), 0.25f, new float4(0.6f, 0.2f, 0f, 0f));
+        FACE_DIAL = 1f;
+        float[] once = Field(20f, 0.03f, 256, new float2(5f, 5f), 0.25f, new float4(0.6f, 0.2f, 0f, 0f));
+        Func<float[], double> Spread = f => { double m = f.Average(v => (double)v); return 100 * Math.Sqrt(f.Average(v => (v - m) * (v - m))); };
+        Expect("the dial at 0, 1 and 2", Spread(even) < 0.5 * Spread(once) && Spread(twice) > 1.3 * Spread(once) && twice.Min() > 0.03, F(Spread(even), "0.0") + ", " + F(Spread(once), "0.0") + ", " + F(Spread(twice), "0.0") + " cm of spread (at 0 only the depth's own unevenness)");
+
+        // The picture of the crust: a made-up one two metres wide that repeats, laid as it was and as it is.
+        const int side_ = 512;
+        var tile = new float[64 * 64];
+        var dice = new Random(5);
+        for (int k = 0; k < tile.Length; k++) tile[k] = (float)dice.NextDouble() - 0.5f;
+        Func<float2, float> Picked = u => { float x = frac(u.x) * 64f, y = frac(u.y) * 64f; int i = (int)x & 63, j = (int)y & 63; return tile[i + j * 64]; };
+        var was = new float[side_ * side_]; var now = new float[side_ * side_];
+        for (int y = 0; y < side_; y++)
+            for (int x = 0; x < side_; x++)
+            {
+                float2 q = new float2(100f + x * 0.03125f, 40f + y * 0.03125f), u = q / 2f;
+                float l = FaceTile(q), first = floor(l);
+                was[x + y * side_] = Picked(u);
+                now[x + y * side_] = lerp(Picked(FacePlace(u, first)), Picked(FacePlace(u, first + 1f)), FaceNext(l));
+            }
+        double wasMost = 0, nowMost = 0;
+        for (int d = 64; d < 448; d += 64) foreach (int turn in new[] { 0, 1, 2 }) { wasMost = Math.Max(wasMost, Alike(was, side_, turn == 1 ? 0 : d, turn == 0 ? 0 : d)); nowMost = Math.Max(nowMost, Alike(now, side_, turn == 1 ? 0 : d, turn == 0 ? 0 : d)); }
+        Expect("the crust's picture, 2 m wide, does not come again at 2 to 14 m", nowMost < 0.25, "as it was laid " + F(wasMost, "0.00") + " alike, now " + F(nowMost, "0.00"));
+
+        // Turned back as it was turned.
+        bool back = true;
+        for (float k = 0f; k < 4f; k++) { float2 v = FaceTurned(FaceTurned(new float2(0.3f, 0.7f), k), fmod(4f - k, 4f)); back &= Math.Abs(v.x - 0.3f) + Math.Abs(v.y - 0.7f) < 1e-6f; }
+        Expect("its pieces are turned back as they were turned", back, "");
+        return _right;
+    }
+}
