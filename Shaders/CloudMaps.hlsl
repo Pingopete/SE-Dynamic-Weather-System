@@ -126,8 +126,9 @@ Drawn VSDomes(uint corner : SV_VertexID, uint which : SV_InstanceID)
     float2 middle1 = float2(dot(way, passE1.xyz), dot(way, passN1.xyz)) * R, over = float2(dot(lean, passE1.xyz), dot(lean, passN1.xyz)) * height;
     float out1 = radius * (1.0 + one.waist) + reach;
     // (Drawn with a narrow rim, the outline noise can still push the dome out: by no more than the wide one has room for.)
+    // (Its heads stick out of it as well, by up to a third of its width: nearly always by far less. What is lost for it is some of the outermost of the rim beside a few of them: falls-check -Parts rims.)
     if (drawn < reach)
-        out1 = min(out1, (radius * (1.0 + one.waist) + drawn) * WarpRoom(reach, radius, 1.0 - smoothstep(0.8, 1.9, HeadSize * max(min(height, radius), 1.0) / SpotHolds(OutOn(way)))));
+        out1 = min(out1, (radius * (1.0 + one.waist) + drawn + 0.05 * min(height, radius)) * WarpRoom(reach, radius, 1.0 - smoothstep(0.8, 1.9, HeadSize * max(min(height, radius), 1.0) / SpotHolds(OutOn(way)))));
     float2 low = middle1 + min(over, 0.0) - out1, high = middle1 + max(over, 0.0) + out1;
     float2 spot = float2(corner & 1 ? high.x : low.x, corner & 2 ? high.y : low.y) / passX.y;
     // Test the radius after both fades. A sub-texel remnant could leave a tall sliver,
@@ -439,17 +440,23 @@ Texture2DArray<float4> SpanFrom : register(t63);        // (for the blocks that 
 // The wide rim of the domes, out of a coarse drawing of it, for one height pass of a square: laid down before the domes themselves are drawn over it with their narrow one. Far from a cloud the maps hold only a smooth
 // distance, and that is as good from few spots; but drawn into all of them it was nearly all that the maps cost (23 December 2026). It is held to no nearer than the narrow rim ends, so nothing
 // within that is changed by it. The rain has no wide rim: only the drawing over it has any.
+float4 RimAt(float2 uv, float layer)
+{
+    float4 far = SpanFrom.SampleLevel(Smooth, float3(uv, layer), 0);
+    return far > -0.985 * passX.z ? min(far, -passN.x) : -4000.0 * nestH.z;        // (nothing: as the maps are cleared to)
+}
+
 Targets PSSpread(float4 at : SV_Position)
 {
     float2 uv = clamp(at.xy / passX.w * passN.y, 0.5, passN.y - 0.5) / passN.z;
     Targets o;
-    o.s0 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 0.0), 0), -passN.x);
-    o.s1 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 1.0), 0), -passN.x);
-    o.s2 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 2.0), 0), -passN.x);
-    o.s3 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 3.0), 0), -passN.x);
-    o.s4 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 4.0), 0), -passN.x);
-    o.s5 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 5.0), 0), -passN.x);
-    o.s6 = min(SpanFrom.SampleLevel(Smooth, float3(uv, 6.0), 0), -passN.x);
+    o.s0 = RimAt(uv, 0.0);
+    o.s1 = RimAt(uv, 1.0);
+    o.s2 = RimAt(uv, 2.0);
+    o.s3 = RimAt(uv, 3.0);
+    o.s4 = RimAt(uv, 4.0);
+    o.s5 = RimAt(uv, 5.0);
+    o.s6 = RimAt(uv, 6.0);
     o.what = float4(SpanFrom.SampleLevel(Smooth, float3(uv, 7.0), 0).xyz, 0.0);
     return o;
 }

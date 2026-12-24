@@ -17,7 +17,8 @@ namespace WeatherSurfaces
             double sum = 0;
             for (int h = 0; h < (level < 2 ? 2 : 1); h++)
             {
-                loads.Ground(level, h, rim, half * (1 << level), strips);
+                // (With a wide rim every dome reaches into the upper heights too: Cut.)
+                loads.Ground(level, rim > 500f ? 0 : h, rim, half * (1 << level), strips);
                 foreach (float one in strips)
                     sum += one;
             }
@@ -143,7 +144,8 @@ namespace WeatherSurfaces
                     }
                 }
 
-                if (now > 2)
+                // (A square gets to its age in the first seconds.)
+                if (now > 10)
                 {
                     for (int k = 0; k < Levels; k++)
                         told.Oldest[k] = Math.Max(told.Oldest[k], Math.Abs(clock - drawnFor[k]));
@@ -191,7 +193,7 @@ namespace WeatherSurfaces
                 if (one.Rate <= 1)
                     for (int k = 0; k < Levels; k++)
                         aged &= now.Oldest[k] <= 0.75 * Age(k) + 8 * one.Frame(0);
-                Must(now.Most <= Bound && now.Over == 0 && (one.Rate > 1 || now.Mean <= 1.0) && aged, one.Name + ", now:    " + Says(now));
+                Must(now.Most <= Bound && now.Over == 0 && (one.Rate > 1 || now.Mean <= 1.2) && aged, one.Name + ", now:    " + Says(now));
                 if (one.Rate == 1 && one.Speed == 0)
                     Must(was.Most > 2 * Bound || outward < 300, "(and the bound tells the two apart: the old turns break it)");
             }

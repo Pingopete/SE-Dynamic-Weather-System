@@ -90,8 +90,8 @@ namespace WeatherSurfaces
         {
             const float half = 3200f, outward = 1249.17f, stands = 121f;       // the owner's edges of that evening
             Say("Rims of " + N(outward) + " m (any edge) and " + N(stands) + " m (heaps and towers). Millions of spots drawn over in the five squares, whole, with a rim of 131.6, 333.6 and 1249 m:");
-            CloudInterval most = null;
-            int which = 0;
+            CloudInterval most;
+            int which = 0, dearest = 0;
             foreach (int scene in new[] { 2, 3, 4, 8, 14 })
             {
                 Scene(scene, Middle, CellRule.StockDepth);
@@ -108,9 +108,10 @@ namespace WeatherSurfaces
                 }
 
                 Say("  " + ConditionScenes.Names[scene].PadRight(26) + " " + now.DomeCount.ToString().PadLeft(6) + " domes, planet " + N(Planets.Now.LowGround, "0") + " m:" + line);
-                if (most == null || now.DomeCount > most.DomeCount)
+                int spots = (int)(100 * MapWork.Spots(now.Loads, 0, half, CloudMaps.WideRim(half, 0, outward)));
+                if (spots > dearest)
                 {
-                    most = now;
+                    dearest = spots;
                     which = scene;
                 }
             }

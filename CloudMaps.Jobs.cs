@@ -137,9 +137,11 @@ namespace WeatherSurfaces
             PutPass(context, view, level, job, texels, groundLift, trail, from, coarse ? 0f : near);
             // (The wide rim is laid over whatever is there; over the lower half's last layer, which both halves share, as the greater of the two.)
             bool lays = step.Kind == MapWork.Kind.Lay, clears = step.First && (lays ? step.Half > 0 : coarse || !rim);
+            // (The coarse drawing begins at the end of its rim and not far below it: what is read between two of its spots stays right up to there. PSSpread makes nothing of that again.)
+            float clear = coarse ? -WideRim(level, job.Outward) : nothing;
             if (clears)
                 for (int n = 0; n < SliceLayers - 1; n++)
-                    context.ClearRenderTargetView(targets[n], new RawColor4(nothing, nothing, nothing, nothing));
+                    context.ClearRenderTargetView(targets[n], new RawColor4(clear, clear, clear, clear));
             if (clears && !lays && (coarse || step.Half == 0))
                 context.ClearRenderTargetView(targets[SliceLayers - 1], new RawColor4(0f, 0f, 0f, 0f));
             context.OutputMerger.SetBlendState(lays && step.Half == 0 ? null : _most);

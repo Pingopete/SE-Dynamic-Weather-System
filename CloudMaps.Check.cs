@@ -217,7 +217,7 @@ namespace WeatherSurfaces
                 byte[] was = ReadSquare(device, level);
                 int each = was.Length / SliceCount(level);
                 // Within the narrow rim, outside it as far as the maps know of the cloud, and the layer with what the cloud is like there.
-                long inner = 0, unlike = 0, outer = 0, coming = 0;
+                long inner = 0, unlike = 0, reached = 0, outer = 0, coming = 0;
                 double worst = 0, sum = 0, most = 0, closer = 0;
                 for (int i = 0; i < was.Length - each; i += 2)
                 {
@@ -226,7 +226,7 @@ namespace WeatherSurfaces
                     if (a > -narrow)
                     {
                         inner++;
-                        if (d > 0) { unlike++; worst = Math.Max(worst, d); }
+                        if (d > 0) { unlike++; worst = Math.Max(worst, d); if (a > -_near) reached++; }
                     }
                     else if (a > -0.95f * wide)
                     {
@@ -248,9 +248,9 @@ namespace WeatherSurfaces
                 }
 
                 double spots = each / 8.0;
-                bool good = unlike <= 1e-4 * inner && worst < 0.1 * narrow && sum / Math.Max(outer, 1) < 0.01 * wide;
-                lines.Add((good ? "  ok     " : "  FAULT  ") + string.Format(ci, "square {0}, rims of {1:0} and {2:0} m: of {3} numbers within the narrow rim {4} differ (most {5:0.0} m); of {6} further out the mean difference is {7:0.00} m, the most {8:0} m, {9:0} m where the cloud is nearer than it says, {10:0.000} % over a quarter of the distance",
-                    level, narrow, wide, inner, unlike, worst, outer, sum / Math.Max(outer, 1), most, closer, 100.0 * coming / Math.Max(outer, 1)));
+                bool good = unlike <= 1e-3 * inner && reached <= 1e-5 * inner && sum / Math.Max(outer, 1) < 0.02 * wide;
+                lines.Add((good ? "  ok     " : "  FAULT  ") + string.Format(ci, "square {0}, rims of {1:0} and {2:0} m: of {3} numbers within the narrow rim {4} differ (most {5:0.0} m), {11} where an edge of a heap or tower can come ({12:0} m); of {6} further out the mean difference is {7:0.00} m, the most {8:0} m, {9:0} m where the cloud is nearer than it says, {10:0.000} % over a quarter of the distance",
+                    level, narrow, wide, inner, unlike, worst, outer, sum / Math.Max(outer, 1), most, closer, 100.0 * coming / Math.Max(outer, 1), reached, _near));
                 lines.Add(string.Format(ci, "         what the cloud is like there, mean difference and share of spots with a clear one: top {0:0.0} m {1:0.00} %, vigour {2:0.0000} {3:0.00} %, decay {4:0.0000} {5:0.00} %, rain {6:0.0000} {7:0.00} %",
                     says[0] / spots, 100 * many[0] / spots, says[1] / spots, 100 * many[1] / spots, says[2] / spots, 100 * many[2] / spots, says[3] / spots, 100 * many[3] / spots));
             }

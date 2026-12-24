@@ -687,7 +687,7 @@ namespace WeatherSurfaces
         internal static float NearRim(float half, int level, float outward, float near, float big)
         {
             float wide = WideRim(half, level, outward), narrow = Math.Max(Math.Max(8f * half * (1 << level) / Texels, 1.15f * near), 100f * big) + 10f;
-            return narrow < 0.7f * wide ? narrow : wide;
+            return narrow < 0.5f * wide ? narrow : wide;
         }
 
         private static void PutPass(DeviceContext context, ConditionsView view, int level, in Job job, int texels, float groundLift, float trail, int from = 0, float drawn = 0f)

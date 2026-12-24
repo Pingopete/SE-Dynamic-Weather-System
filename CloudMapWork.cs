@@ -88,10 +88,11 @@ namespace WeatherSurfaces
         internal const double FineAge = 0.175;
 
         /// <summary>What one piece should cost at the most, and what all of them in a frame, milliseconds on the graphics card these were measured on (an RTX 5080). Late: when a square is half as old again as it may be, or has to be drawn anew.</summary>
-        internal const float Piece = 0.5f, Least = 0.5f, Most = 1.0f, Late = 1.5f;
+        internal const float Piece = 0.5f, Least = 0.5f, Most = 1.0f, Late = 1.6f;
 
-        // What a million spots cost in each square, both halves alike. From the owner's recordings of 21 and 23 December, by the area sum of Ground for a sky like theirs (falls-check -Parts maps says both).
-        internal static readonly float[] PerMillion = { 0.0136f, 0.0136f, 0.0136f, 0.0136f, 0.0136f };
+        // What a million spots cost in each square, milliseconds. Worked out: the owner's recordings of 21 and 23 December (the innermost 2.2 ms with a rim of 131.6 m and 34 with 1249, the next 1.9 and 19.6, then 1.2 and
+        // 4.6, 0.8 and 1.8, 0.35 and 0.96) over the area sum of Ground for a made-up sky of heaps like theirs (falls-check -Parts maps); the dearer of the two in each.
+        internal static readonly float[] PerMillion = { 0.55f, 0.38f, 0.4f, 0.34f, 0.27f };
         // The corners of ninety thousand domes, for each piece (guessed); laying the wide rim down in one half; and bringing a finished square over with its sheets and its blocks (measured: 0.3, with the copy guessed at 0.1).
         internal const float Corners = 0.05f, LayMs = 0.08f, ShowMs = 0.4f;
 
@@ -170,17 +171,22 @@ namespace WeatherSurfaces
         {
             int best = -1;
             pressing = 0;
+            double most = 0;
+            for (int k = 0; k < Levels; k++)
+                pressing = Math.Max(pressing, Pressing(k, clock, dt, needs[k], off[k]));
+            // (With the clock so fast that all of them are many times too old, the wide ones no longer wait sixteen times as long as the innermost but only four times: a cloud's whole life can pass in a second there.)
+            double even = Math.Max(0, Math.Min(1, (Math.Log(Math.Max(pressing, 1), 2) - 3) / 3)) * 0.5;
             for (int k = 0; k < Levels; k++)
             {
                 double one = Pressing(k, clock, dt, needs[k], off[k]);
-                if (one > pressing)
+                if (one >= 1 && one * Math.Pow(2, even * k) > most)
                 {
-                    pressing = one;
+                    most = one * Math.Pow(2, even * k);
                     best = k;
                 }
             }
 
-            return pressing >= 1 ? best : -1;
+            return best;
         }
 
         /// <summary>What may be spent this frame, milliseconds: as much as keeps the squares as young as they should be, spread evenly.</summary>
