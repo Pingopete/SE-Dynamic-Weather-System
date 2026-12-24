@@ -334,7 +334,7 @@ float4 PSStandsTold(VOut i) : SV_Target
             string name = stand.Name + "-" + sky.Name + "-" + F(100f * depth, "0") + "cm";
             SnowDeepStands.TestWind = way;
             using (var test = new Sky.StandsTest(device))
-            using (var plain = new Paper(device, wide, high, Format.R32G32B32A32_Float))
+            using (var plain = new Paper(device, wide, high, lit.Picture.Description.Format))      // (the same format: a copy between two is not made, and nothing says so)
             {
                 test.Survey(c, snow, ground);
                 c.ClearState();
@@ -466,12 +466,26 @@ float4 PSStandsTold(VOut i) : SV_Target
                     }
                 }
                 else
+                {
+                    Vector3[] without = LightCheck.Read(device, lit.Picture, wide, high);
                     for (int n = 0; n < (int)Sky.TestStandsFrames; n++)
                     {
                         c.CopyResource(plain.Picture, lit.Picture);
+                        if (n == 1)
+                        {
+                            // (That each frame begins with the picture without blown snow, not with the frame before.)
+                            Vector3[] first = LightCheck.Read(device, lit.Picture, wide, high);
+                            double worst = 0.0;
+                            for (int k = 0; k < first.Length; k++)
+                                worst = Math.Max(worst, (first[k] - without[k]).Length());
+                            say("  " + name + ": the second frame begins with the plain picture, off by at most " + F(worst, "0.0000"));
+                            right &= worst == 0.0;
+                        }
+
                         Over(what != "blown-filmbefore", Sky.TestStandsSecond + n / 30.0, (int)Sky.TestStandsMean);
                         Shown(LightCheck.Read(device, lit.Picture, wide, high), depths, sky, look, view, near, bright, wide, high, Path.Combine(folder, name + "-" + n.ToString("0000", CultureInfo.InvariantCulture) + ".png"));
                     }
+                }
             }
 
             return right;
