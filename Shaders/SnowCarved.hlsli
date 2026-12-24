@@ -39,12 +39,19 @@ float2 SnowCarvedEven(float2 p, float t)
     return (SnowCarvedLook(lo, t) * a.x + SnowCarvedLook(float2(hi.x, lo.y), t) * b.x) * a.y + (SnowCarvedLook(float2(lo.x, hi.y), t) * a.x + SnowCarvedLook(hi, t) * b.x) * b.y;
 }
 
+// What stands there of it, by what is heaped and what may lie. (The dial of the footprints: at half of it things press half as deep. The lip where a wall comes out of the snow is worn round, over eight centimetres of height.)
+float SnowCarvedStands(float2 had, float lies)
+{
+    float up = had.y * s_dials.x, left = lerp(0.0, had.x - lies, min(s_dials.x, 1.0)), lip = min(0.08, 0.4 * lies), near_ = max(lip - abs(up - left), 0.0);
+    return min(up, left) - 0.25 * near_ * near_ / lip;
+}
+
 // How much higher or lower the snow stands for it, metres, where `lies` lies without it.
 float SnowCarved(float2 p, float t, float lies)
 {
     if (s_spare[3].x < 0.5 || lies < 0.004) return 0.0;
     float2 had = SnowCarvedLook(p, t);
-    [branch] if (had.x > lies + had.y && had.y < 0.001) return 0.0;
+    [branch] if (had.x > (t < 0.03 ? lies + had.y : SNOW_CARVED_NONE - 1.0) && had.y < 0.001) return 0.0;
     // (It crumbles: no edge is a clean line, no bank smooth, as with the prints. Its cells are far wider than that. At the bottom only downwards: snow must never lie on what goes through it.)
     [branch] if (t < 0.03)
     {
@@ -55,8 +62,9 @@ float SnowCarved(float2 p, float t, float lies)
         had.y = max(had.y * (1.0 + 0.2 * some * clods) + 0.022 * some * clods * saturate(had.y / 0.06), 0.0);
         had.x -= some * min(0.18 * had.x, 0.012) * saturate(0.5 + clods);
     }
-    // (The dial of the footprints: at half of it things press half as deep.)
-    // (The lip where a wall comes out of the snow is worn round, over eight centimetres of height.)
-    float up = had.y * s_dials.x, left = lerp(0.0, had.x - lies, min(s_dials.x, 1.0)), lip = min(0.08, 0.4 * lies), near_ = max(lip - abs(up - left), 0.0);
-    return min(up, left) - 0.25 * near_ * near_ / lip;
+    // (A cell as wide as a wall is thick holds the mean of what stands in it: or a wall that runs aslant goes in steps of whole cells, and from low down each is metres long.)
+    else
+        return 0.25 * (SnowCarvedStands(SnowCarvedLook(p + t * float2(0.25, 0.25), t), lies) + SnowCarvedStands(SnowCarvedLook(p + t * float2(-0.25, 0.25), t), lies)
+            + SnowCarvedStands(SnowCarvedLook(p + t * float2(0.25, -0.25), t), lies) + SnowCarvedStands(SnowCarvedLook(p - t * 0.25, t), lies));
+    return SnowCarvedStands(had, lies);
 }
