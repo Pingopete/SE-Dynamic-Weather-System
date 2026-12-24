@@ -61,6 +61,12 @@ namespace WeatherSurfaces
                         return;
                     }
 
+                    if (what == "sizes")
+                    {
+                        Sizes();
+                        return;
+                    }
+
                     if (what == "blocks")
                     {
                         Blocks(true);
@@ -78,6 +84,7 @@ namespace WeatherSurfaces
                     SeenThrough();
                     GlassTurns();
                     Blocks(false);
+                    Sizes();
                     GustBursts(null);
                 }
                 catch (Exception ex)

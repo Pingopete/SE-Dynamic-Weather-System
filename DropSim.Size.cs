@@ -18,6 +18,9 @@ namespace WeatherSurfaces
     // much as brings back, once read, the number, the extent and the slope that it has at full size (Shaped, below; the sums are in tools\drop-size-fit.js). It costs a few sums a drop on the processor and nothing on the card.
     //
     // Under half, where nearly every drop would be smaller than a pixel, only some of them are drawn, larger, with as much water on the glass between them (Shaped.Soft).
+    //
+    // How large the drops of each set are is set by itself (SURFACE, Near, Middle and Far drop size): the set's square is then worked out in longer or shorter lengths, with fewer larger drops or more smaller ones in it
+    // (Sheet.Coarser). And the square of the outermost set is no wider than drops are seen (Sheet.Square), so that its pixels lie closer together.
     internal static unsafe partial class DropSim
     {
         internal static int SizeAt(int full, int step) => step <= 0 ? full : (int)(full * PerfPage.DropMaps.Values[step] / Resolution / 4f + 0.5f) * 4;
@@ -39,6 +42,8 @@ namespace WeatherSurfaces
             public int Resolution;                  // pixels across a map
             public Shaped Shaped;                   // how drops are drawn into maps smaller than the full ones; null at full size
             public float Coarser;                   // how many times larger its drops are than the level's own, and by its square fewer
+            public float Square;                    // how wide its square is against the level's own, at the most 1
+            public bool Widened;                    // its square has just been made wider, and what came in is not all filled yet
             public float Shown = 1f;                // how much of its square is in use, from none to all: it grows out of the level inside it, and shrinks back into it
             public int Steps;                       // how many it has been through since its maps were made from nothing
 
@@ -51,27 +56,31 @@ namespace WeatherSurfaces
             {
                 _set = set;
                 _level = level;
-                Lay(set.Full, 1f);
+                Lay(set.Full, 1f, 1f);
             }
 
             /// <summary>Metres of the grid from the camera to the edge of the square.</summary>
-            public float HalfSide => _set.Reach * Scales[_level];
+            public float HalfSide => _set.Reach * Wide;
+
+            /// <summary>How many times wider its square is than the nearest level's.</summary>
+            public float Wide => Scales[_level] * Square;
 
             public long Bytes => Maps == null ? 0 : 4L * Resolution * Resolution * _set.SliceCount;
 
-            public void Lay(int size, float coarser)
+            public void Lay(int size, float coarser, float square)
             {
                 Resolution = size;
                 Coarser = coarser;
+                Square = square;
                 Scale = Scales[_level] * coarser;
-                Period = _set.Period / coarser;
-                Reach = _set.Reach / coarser;
+                Period = _set.Period * square / coarser;
+                Reach = _set.Reach * square / coarser;
                 InversePeriod = 1f / Period;
                 HashSide = _set.HashSide;
-                while (HashSide * coarser > _set.HashSide * 1.01f) HashSide /= 2;       // (a bucket must not be narrower than drops reach: Touching looks no further than the next one)
+                while (HashSide * coarser > _set.HashSide * square * 1.01f) HashSide /= 2;       // (a bucket must not be narrower than drops reach: Touching looks no further than the next one)
                 HashScale = HashSide / Period;
-                float wider = (float)_set.Full / size / coarser;
-                Shaped = size == _set.Full && coarser == 1f || TestPlain ? null : new Shaped(_set.OnlyAxis < 0 ? wider : Math.Min(wider, 2f), size);       // (the visor's drops have more than twice the pixels to begin with)
+                float wider = (float)_set.Full / size / coarser * square;
+                Shaped = wider < Shaped.Finer || TestPlain ? null : new Shaped(_set.OnlyAxis < 0 ? wider : Math.Min(wider, 2f), size);       // (the visor's drops have more than twice the pixels to begin with)
             }
 
             public void Release()
@@ -93,8 +102,23 @@ namespace WeatherSurfaces
         {
             public bool[] Use;          // by level
             public int[] Size;
-            public float[] Coarser;
+            public float[] Coarser, Square;
+            public float[] Times;       // how many times as large as ever the drops of each level are: what is set, held to what its map can show
             public float Begins, Ends;  // metres from the camera where drops begin to fade out, and where the last are gone
+
+            /// <summary>How far out a level's square goes, metres.</summary>
+            public float HalfSide(int level) => Reach * Scales[level] * Square[level];
+
+            /// <summary>The level that one of the rows for the drops' size is for: 0 the innermost there is, 2 the outermost, 1 the one between. None: -1.</summary>
+            public int LevelOf(int row)
+            {
+                int first = Array.IndexOf(Use, true), last = Last;
+                if (row == 0) return first;
+                if (row == 2) return last > first ? last : -1;
+                for (int level = first + 1; level < last; level++)
+                    if (Use[level]) return level;
+                return -1;
+            }
 
             public long Bytes(int maps)
             {
@@ -118,7 +142,7 @@ namespace WeatherSurfaces
             public bool Like(in Plan other)
             {
                 for (int level = 0; level < Use.Length; level++)
-                    if (Use[level] != other.Use[level] || Use[level] && (Size[level] != other.Size[level] || Coarser[level] != other.Coarser[level]))
+                    if (Use[level] != other.Use[level] || Use[level] && (Size[level] != other.Size[level] || Coarser[level] != other.Coarser[level] || Square[level] != other.Square[level]))
                         return false;
                 return true;
             }
@@ -133,12 +157,18 @@ namespace WeatherSurfaces
         // A level that has to do the work of the one inside it as well, which is not there, has drops of so much of its own size (and as many more). They would look too large so near.
         private const float Stands = 0.6f;
 
-        /// <summary>Which levels of the windows' maps there are at these steps of the four rows, and what they are like.</summary>
-        internal static Plan PlanOf(int maps, int far, int sets, int fade)
+        // The largest a level's drops are made: its square is then two fifths as wide, in their lengths, as the full one, a little less than the visor's.
+        private const float Largest = 5f;
+
+        // The outermost square goes on past where the last drops are gone by the share of it over which a set fades out at its edge (the overlay's 0.2 of 1.85).
+        private const float EdgeFades = 0.2f / Reach;
+
+        /// <summary>Which levels of the windows' maps there are at these steps of the four rows, and what they are like. `inner`, `between`, `outer`: how many times larger than ever the drops of the innermost, the middle and the outermost set are to be.</summary>
+        internal static Plan PlanOf(int maps, int far, int sets, int fade, float inner = 1f, float between = 1f, float outer = 1f)
         {
             float begins = PerfPage.DropFade.Values[fade], ends = begins + MathHelper.Clamp(0.5f * begins, 1f, 5f);
             int count = (int)PerfPage.DropSets.Values[sets];
-            var plan = new Plan { Use = new bool[Levels], Size = new int[Levels], Coarser = new float[Levels], Begins = begins, Ends = ends };
+            var plan = new Plan { Use = new bool[Levels], Size = new int[Levels], Coarser = new float[Levels], Square = new[] { 1f, 1f, 1f }, Times = new[] { 1f, 1f, 1f }, Begins = begins, Ends = ends };
             float near = Reach * Scales[0], middle = Reach * Scales[1], finer = TestFiner > 0f ? TestFiner : Stands;
             float[] finest = { 1f, 1f, 1f };
             plan.Use[0] = true;
@@ -180,10 +210,32 @@ namespace WeatherSurfaces
                 plan.Begins = Math.Min(plan.Begins, 0.6f * last);
             }
 
+            // Its square need not go on for much further than that.
+            float needs = plan.Ends / (1f - EdgeFades) / last;
+            if (plan.Last > 0 && needs < 0.97f)
+                plan.Square[plan.Last] = needs;
+
+            for (int row = 0; row < 3; row++)
+            {
+                int level = plan.LevelOf(row);
+                if (level < 0)
+                    continue;
+                float by = row == 0 ? inner : row == 1 ? between : outer, own = finest[level], square = plan.Square[level], pixels = (float)Resolution / plan.Size[level] * square;
+                if (by == 1f)
+                    continue;
+
+                // Not smaller than the pixels of its map let them be seen: past that a map shows fewer drops and no smaller ones (Shaped.Soft). And no more of them than the outer of two sets has at its own size, which is
+                // about what there is room for (MaxSitting) and time for.
+                float least = pixels / own > Shaped.Soft ? own : Math.Min(own, Math.Max(Stands * square, pixels / (Shaped.Soft - 0.001f)));
+                plan.Coarser[level] = MathHelper.Clamp(own * by, least, Math.Max(own, Largest * square));
+                plan.Times[level] = plan.Coarser[level] / own;
+            }
+
             return plan;
         }
 
         private static int _keyAsked = -1;
+        private static Vector3 _sizesAsked;
         private static Plan _asked;
 
         // For one body of water, as the rows are set now.
@@ -192,19 +244,30 @@ namespace WeatherSurfaces
             int maps = PerfPage.At(PerfPage.DropMaps);
             if (!ReferenceEquals(set, _main))
             {
-                plan = new Plan { Use = new[] { true }, Size = new[] { VisorSizeAt(maps) }, Coarser = new[] { 1f } };
+                plan = new Plan { Use = new[] { true }, Size = new[] { VisorSizeAt(maps) }, Coarser = new[] { 1f }, Square = new[] { 1f } };
                 return;
             }
 
             int far = PerfPage.At(PerfPage.DropFar), sets = PerfPage.At(PerfPage.DropSets), fade = PerfPage.At(PerfPage.DropFade);
             int key = maps + 16 * (far + 16 * (sets + 16 * (fade + 16 * ((TestNearOnly ? 1 : 0) + 2 * (int)(TestFiner * 100f)))));
-            if (key != _keyAsked)
+            var sizes = new Vector3(WeatherState.RainDropNear, WeatherState.RainDropMiddle, WeatherState.RainDropFar);
+            if (key != _keyAsked || sizes != _sizesAsked)
             {
-                _asked = PlanOf(maps, far, sets, fade);
+                _asked = PlanOf(maps, far, sets, fade, sizes.X, sizes.Y, sizes.Z);
                 _keyAsked = key;
+                _sizesAsked = sizes;
             }
 
             plan = _asked;
+        }
+
+        /// <summary>For the menu: whether there is a set for that row now (0 near, 1 middle, 2 far), and how many times as large as ever its drops are, which its map may hold short of what is set.</summary>
+        internal static bool Sized(int row, out float times)
+        {
+            Plan plan = PlanOf(PerfPage.At(PerfPage.DropMaps), PerfPage.At(PerfPage.DropFar), PerfPage.At(PerfPage.DropSets), PerfPage.At(PerfPage.DropFade), WeatherState.RainDropNear, WeatherState.RainDropMiddle, WeatherState.RainDropFar);
+            int level = plan.LevelOf(row);
+            times = level < 0 ? 1f : plan.Times[level];
+            return level >= 0;
         }
 
         /// <summary>What both bodies of water take on the card with the rows at these steps, bytes.</summary>
@@ -220,14 +283,17 @@ namespace WeatherSurfaces
         internal static bool Here(int level) => Main.Here(level);
 
         /// <summary>How far out a level's square goes, metres.</summary>
-        internal static float HalfSide(int level) => Reach * Scales[level];
+        internal static float HalfSide(int level) => Main.Sheets[level].HalfSide;
 
-        /// <summary>From where on out a level is read, metres: a little inside the edge of the one before it. Nothing before it: from the camera on.</summary>
+        /// <summary>Over how much of its reach a level goes over into the next, from its edge inwards: at the least the fifth of a metre and a half that it always was.</summary>
+        internal static float Blends => MathHelper.Clamp(WeatherState.RainDropBlend, EdgeFades, 0.95f);
+
+        /// <summary>From where on out a level is read, metres: some way inside the edge of the one before it. Nothing before it: from the camera on.</summary>
         internal static float ReadFrom(int level)
         {
             for (int inner = level - 1; inner >= 0; inner--)
                 if (Main.Here(inner) && Main.Sheets[inner].Shown >= 1f)
-                    return Reach * Scales[inner] * 0.8f;
+                    return HalfSide(inner) * Math.Min(1f - Blends, 0.8f);
             return -1f;
         }
 
@@ -239,20 +305,20 @@ namespace WeatherSurfaces
                 if (Main.Here(level))
                 {
                     at = level;
-                    if (far <= Reach * Scales[level]) break;
+                    if (far <= HalfSide(level)) break;
                 }
 
             return at;
         }
 
-        // ---- for the shader (ws_sets, ws_setPixel, ws_setCoarser) ----------------------------------------------------------------
+        // ---- for the shader (ws_sets, ws_setPixel, ws_setCoarser, ws_setWide) -----------------------------------------------------
 
         private static float _begins, _ends;
 
         /// <summary>Where the last of the drops are gone, metres from the camera.</summary>
         internal static float EndsAt => _ends > 0f ? _ends : 15f;
 
-        internal static void Fill(float* f)
+        internal static void Fill(float* f, float* wide)
         {
             Set set = Main;
             bool made = set.Maps != null && _ends > 0f;
@@ -274,8 +340,11 @@ namespace WeatherSurfaces
                 inner = Math.Max(inner, reach);
                 f[level] = reach;
                 f[4 + level] = sheet.Period / sheet.Resolution;
-                f[8 + level] = sheet.Coarser;
+                f[8 + level] = sheet.Coarser / sheet.Square;
+                wide[level] = sheet.Wide;
             }
+
+            wide[3] = Blends;
 
             f[3] = made ? _ends : 15f;
             f[7] = 1f / (made ? _ends - _begins : 5f);
@@ -355,7 +424,7 @@ namespace WeatherSurfaces
             bool ready = true;
             for (int level = 0; level < Levels; level++)
                 ready &= !_given.Use[level] || set.Sheets[level].Maps != null && set.Sheets[level].Steps >= Begun;
-            float outermost = 0f, stays = HalfSide(_given.Last);
+            float outermost = 0f, stays = _given.HalfSide(_given.Last);
             for (int level = 0; level < Levels; level++)
             {
                 Sheet sheet = set.Sheets[level];
@@ -373,6 +442,13 @@ namespace WeatherSurfaces
             }
 
             float ends = Math.Min(_given.Ends, outermost), begins = _given.Ends <= outermost ? _given.Begins : Math.Min(_given.Begins, 0.6f * outermost);
+            foreach (Sheet sheet in set.Sheets)
+            {
+                // (Not out over glass whose drops are not there yet.)
+                if (set.Sharpens <= 0) sheet.Widened = false;
+                if (sheet.Widened) ends = Math.Min(ends, _ends);
+            }
+
             _ends = Toward(_ends, ends, FadeGoes * seconds);
             _begins = Math.Min(Toward(_begins, begins, FadeGoes * seconds), 0.8f * _ends);
         }
@@ -430,6 +506,8 @@ namespace WeatherSurfaces
             {
                 _given = plan;
                 _planned = true;
+                _begins = plan.Begins;
+                _ends = plan.Ends;
                 for (int level = 0; level < Levels; level++)
                     if (!plan.Use[level]) set.Sheets[level].Shown = 0f;
             }
@@ -437,8 +515,6 @@ namespace WeatherSurfaces
             while (!FitOne(set, plan)) { }
             if (ReferenceEquals(set, _main))
             {
-                _begins = plan.Begins;
-                _ends = plan.Ends;
                 for (int level = 0; level < Levels; level++)
                     if (plan.Use[level]) set.Sheets[level].Shown = 1f;
             }
@@ -453,10 +529,16 @@ namespace WeatherSurfaces
             {
                 Sheet sheet = set.Sheets[level];
                 bool use = plan.Use[level], has = sheet.Maps != null;
-                if (use ? has && sheet.Resolution == plan.Size[level] && sheet.Coarser == plan.Coarser[level] : !has || set.IdleSeconds <= 0f && sheet.Shown > 0f)
+                if (use ? has && sheet.Resolution == plan.Size[level] && sheet.Coarser == plan.Coarser[level] && sheet.Square == plan.Square[level] : !has || set.IdleSeconds <= 0f && sheet.Shown > 0f)
                     continue;
 
-                _givesBack = GivesBackAfter;
+                // A square is made narrower only when nothing is seen any more of what it is to lose.
+                if (use && has && plan.Square[level] < sheet.Square && set.IdleSeconds <= 0f && Seen(set, level, plan.HalfSide(level)))
+                    continue;
+
+                // (The drops alone, larger or smaller: their maps stay.)
+                bool drops = use && has && sheet.Resolution == plan.Size[level] && sheet.Square == plan.Square[level];
+                if (!drops) _givesBack = GivesBackAfter;
                 if (set.IdleSeconds > 0f)
                 {
                     ReleaseMaps(set);
@@ -476,11 +558,18 @@ namespace WeatherSurfaces
                         return false;
                     }
 
+                    if (drops)
+                    {
+                        Regrow(set, level, plan.Coarser[level]);
+                        Plugin.Log(what + "drops " + (Scales[level] * sheet.Coarser).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " times the nearest set's own.");
+                        return false;
+                    }
+
                     if (has)
-                        Resize(set, level, plan.Size[level], plan.Coarser[level]);
+                        Resize(set, level, plan.Size[level], plan.Coarser[level], plan.Square[level]);
                     else
                     {
-                        MakeMaps(_device, set, sheet, plan.Size[level], plan.Coarser[level]);
+                        MakeMaps(_device, set, sheet, plan.Size[level], plan.Coarser[level], plan.Square[level]);
                         set.Put(level, false);
                         set.Put(level, true);
                         sheet.Shown = 0f;
@@ -505,18 +594,81 @@ namespace WeatherSurfaces
             return true;
         }
 
-        private static void Resize(Set set, int level, int size, float coarser)
+        // Whether drops are seen further out than that, or an outer level comes in before a narrower one would have gone.
+        private static bool Seen(Set set, int level, float half)
+        {
+            if (!ReferenceEquals(set, _main)) return false;
+            for (int outer = level + 1; outer < set.Levels; outer++)
+                if (set.Sheets[outer].Maps != null) return true;
+            return _ends > half;
+        }
+
+        // Drops of another size on the same maps. What the maps show stays, until each in its turn is drawn afresh.
+        private static void Regrow(Set set, int level, float coarser)
+        {
+            Sheet sheet = set.Sheets[level];
+            float scale = sheet.Scale;
+            sheet.Lay(sheet.Resolution, coarser, sheet.Square);
+            for (int map = level * 3; map < level * 3 + 3; map++)
+                if (set.Planes[map] != null && set.Planes[map].Placed)
+                {
+                    set.Jobs[map].Recut(set.Planes[map], sheet, scale / sheet.Scale);
+                    set.Anew[map] = true;
+                }
+
+            set.Sharpens = Sharpest;
+        }
+
+        // What is kept of one map's picture in one whose square is wider or narrower: the part that lies in both, piece by piece, as each repeats over another length. `half`: of that part, metres; the rest as in Wipe.
+        private static void Kept(ref int used, Vector2 centre, float half, float wasPeriod, float period)
+        {
+            Vector2 from = centre - new Vector2(half), to = centre + new Vector2(half);
+            float baseU = (float)Math.Floor(from.X / period), baseV = (float)Math.Floor(from.Y / period);
+            float wasU = (float)Math.Floor(from.X / wasPeriod), wasV = (float)Math.Floor(from.Y / wasPeriod);
+            for (int su = 0; su < 2; su++)
+                for (int sv = 0; sv < 2; sv++)
+                {
+                    float x0 = Math.Max(from.X, (baseU + su) * period), x1 = Math.Min(to.X, (baseU + su + 1f) * period);
+                    float y0 = Math.Max(from.Y, (baseV + sv) * period), y1 = Math.Min(to.Y, (baseV + sv + 1f) * period);
+                    if (x1 <= x0 || y1 <= y0)
+                        continue;
+                    for (int n = 0; n < 6; n++)
+                    {
+                        float x = n == 1 || n == 2 || n == 4 ? x1 : x0, y = n == 2 || n == 4 || n == 5 ? y1 : y0;
+                        Put(ref used, x / period - baseU - su, y / period - baseV - sv, x / wasPeriod - wasU, y / wasPeriod - wasV, 0f, 0f);
+                    }
+                }
+        }
+
+        private static void Resize(Set set, int level, int size, float coarser, float square)
         {
             Device device = _device;
             Sheet sheet = set.Sheets[level];
             Texture2D old = sheet.Maps;
             RenderTargetView[] oldTargets = sheet.Targets;
             ShaderResourceView oldView = sheet.View;
-            float scale = sheet.Scale;
+            float scale = sheet.Scale, wasSquare = sheet.Square, wasPeriod = set.Period * sheet.Wide, wasHalf = sheet.HalfSide;
             var slices = new ShaderResourceView[3];
             try
             {
-                MakeMaps(device, set, sheet, size, coarser);
+                MakeMaps(device, set, sheet, size, coarser, square);
+                int kept = 0;
+                var first = new int[4];
+                if (square != wasSquare)
+                {
+                    for (int axis = 0; axis < 3; axis++)
+                    {
+                        Plane plane = set.Planes[level * 3 + axis];
+                        if (plane != null && plane.Placed)
+                            Kept(ref kept, new Vector2(plane.LastX, plane.LastY) * scale, Math.Min(wasHalf, sheet.HalfSide), wasPeriod, set.Period * sheet.Wide);
+                        first[axis + 1] = kept;
+                    }
+
+                    if (square > wasSquare) sheet.Widened = true;
+                    fixed (Vertex* vertices = Flat)
+                        Upload(Flats[_glassSlot], vertices, kept * sizeof(Vertex), null, 0, "flat", _glassSlot);
+                }
+
                 _context.InputAssembler.PrimitiveTopology = PrimitiveTopology.TriangleList;
                 _context.InputAssembler.InputLayout = null;
                 _context.Rasterizer.State = _raster;
@@ -530,8 +682,12 @@ namespace WeatherSurfaces
                     int map = level * 3 + axis;
                     if (sheet.Targets[axis] == null)
                         continue;
-                    if (sheet.Scale != scale && set.Planes[map].Placed)
+                    if ((sheet.Scale != scale || square != wasSquare) && set.Planes[map].Placed)
+                    {
                         set.Jobs[map].Recut(set.Planes[map], sheet, scale / sheet.Scale);
+                        if (square > wasSquare && set.Planes[map].Filled <= 0f) set.Planes[map].Filled = wasHalf / sheet.Scale;
+                    }
+
                     // (One that nothing reads, or that is to be cleared anyway, begins clear.)
                     if (!set.Planes[map].Placed || set.Wipe[map])
                     {
@@ -544,9 +700,19 @@ namespace WeatherSurfaces
                     one.Texture2DArray.FirstArraySlice = set.SliceOf(map);
                     one.Texture2DArray.ArraySize = 1;
                     slices[axis] = new ShaderResourceView(device, old, one);
+                    if (square != wasSquare)
+                        _context.ClearRenderTargetView(sheet.Targets[axis], new SharpDX.Mathematics.Interop.RawColor4(0, 0, 0, 0));
                     _context.OutputMerger.SetRenderTargets(sheet.Targets[axis]);
                     _context.PixelShader.SetShaderResource(0, slices[axis]);
-                    _context.Draw(3, 0);
+                    if (square != wasSquare)
+                    {
+                        _context.InputAssembler.InputLayout = _flatLayout;
+                        _context.InputAssembler.SetVertexBuffers(0, new VertexBufferBinding(Flats[_glassSlot], sizeof(Vertex), 0));
+                        _context.VertexShader.Set(_vsFlat);
+                        _context.Draw(first[axis + 1] - first[axis], first[axis]);
+                    }
+                    else
+                        _context.Draw(3, 0);
                     set.Anew[map] = true;
                     set.Sharpens = Sharpest;
                 }
@@ -588,6 +754,49 @@ namespace WeatherSurfaces
             }
 
             /// <summary>
+            /// The glass that a map takes in all at once when its square is made wider: given what so much rain leaves on glass (Reckon), like the strips that come in as the camera moves, but all round.
+            /// </summary>
+            private void SeedRound(Plane plane)
+            {
+                float inner = plane.Filled, reach = _sheet.Reach;
+                plane.Filled = 0f;
+                if (inner >= reach)
+                    return;
+                Reckon(plane, true);
+                float area = 4f * (reach * reach - inner * inner);
+                if (plane.SizesKnown == 0)
+                    return;
+                int seed = (int)(plane.Dense * area), runs = (int)(plane.DenseRuns * area);
+                for (int n = 0; n < seed && (plane.FreeCount > 0 || plane.Used < MaxSitting); n++)
+                    if (Round(inner, reach, out float x, out float y))
+                        AddSitting(plane, x, y, plane.Sizes[Rng.Next(plane.SizesKnown)], 0.6f + 0.8f * (float)Rng.NextDouble());
+                for (int n = 0, had = plane.MovingCount; n < runs && had > 0 && plane.MovingCount < _movingLimit; n++)
+                    if (Round(inner, reach, out float x, out float y))
+                    {
+                        Drop drop = plane.Moving[Rng.Next(had)];
+                        drop.X = x;
+                        drop.Y = y;
+                        drop.Phase = (float)Rng.NextDouble();
+                        drop.KinkLeft = 0f;
+                        plane.Moving[plane.MovingCount++] = drop;
+                    }
+            }
+
+            // Somewhere between the two squares. False: the rain has not got there.
+            private bool Round(float inner, float outer, out float x, out float y)
+            {
+                do
+                {
+                    x = ((float)Rng.NextDouble() * 2f - 1f) * outer;
+                    y = ((float)Rng.NextDouble() * 2f - 1f) * outer;
+                }
+                while (Math.Abs(x) < inner && Math.Abs(y) < inner);
+                x += _centre.X;
+                y += _centre.Y;
+                return _shadeLate == null || Rng.NextDouble() < Shade(_shadeLate, x, y);
+            }
+
+            /// <summary>
             /// The drops of a map whose level goes over to larger and fewer ones, or back: `by` is what a length on the glass is to be multiplied with. Those that stay are where they were on the glass. Of so many in each hand's breadth
             /// some are let go; or others come in beside them, of sizes that are there already.
             /// </summary>
@@ -595,12 +804,16 @@ namespace WeatherSurfaces
             {
                 _sheet = sheet;
                 float keeps = by * by, x0 = plane.LastX * by, y0 = plane.LastY * by, reach = sheet.Reach;
+                plane.Filled *= by;
+                if (plane.Filled > 0f) reach = Math.Min(reach, plane.Filled);
                 int count = 0;
                 for (int i = 0; i < plane.Used; i++)
                 {
                     Bead bead = plane.Sitting[i];
                     if (bead.R <= 0f || by < 1f && Rng.NextDouble() >= keeps) continue;
-                    plane.Sitting[count] = new Bead { X = bead.X * by, Y = bead.Y * by, R = bead.R };
+                    float x = bead.X * by, y = bead.Y * by;
+                    if (Math.Abs(x - x0) > sheet.Reach || Math.Abs(y - y0) > sheet.Reach) continue;
+                    plane.Sitting[count] = new Bead { X = x, Y = y, R = bead.R };
                     plane.Grip[count++] = plane.Grip[i];
                 }
 
@@ -746,6 +959,7 @@ float4 PSRubSmall(SmallOut i) : SV_Target
             // seen it covers many times the glass it should. So every drop is given a round of two pixels at least, and only as many are drawn as leave as much of the glass under water: the larger ones first, and each
             // for as long as it lives (its grip says which). The overlay reads such a map more softly (WS_SOFT_PIXEL), so that a drop is round and slides from pixel to pixel without a step.
             internal const float Soft = 2.2f;
+            internal const float Finer = 1.1f;      // (and pixels hardly wider than on the full maps, or finer, need nothing done)
             private const float LeastSoft = 1f, LowestSoft = 0.55f, LineSoft = 0.9f;
             private const float ShareSits = 0.75f, ShareRuns = 0.5f, Lifts = 1.8f;     // (of the drops as large as a pixel, how many: tools\drop-soft-fit.js for the sitting ones; the running ones by overlay-check.ps1 -Only drop-rows)
             private const float LeastRuns = 0.5f, MoreRuns = 1.2f;       // (the narrowest running ones, most of what light rain has, fewer still: at a sixth they had 2.3 times the glass under water that there is at full)

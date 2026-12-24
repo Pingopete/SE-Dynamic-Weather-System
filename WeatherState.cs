@@ -66,6 +66,12 @@ namespace WeatherSurfaces
         /// <summary>Rain: size of the drops. 1 is the normal size.</summary>
         public static float RainDropSize = 0.5816f;
 
+        /// <summary>Rain on windows: how many times larger than ever the drops of the nearest, the middle and the furthest set of water maps are (DropSim.PlanOf). 1 is as they are by themselves.</summary>
+        public static float RainDropNear = 1f, RainDropMiddle = 1f, RainDropFar = 1f;
+
+        /// <summary>And over how much of a set's reach its drops give way to those of the next, from its edge inwards (DropSim.Blends).</summary>
+        public static float RainDropBlend = 0.6f;
+
         /// <summary>
         /// Rain: how strongly a surface holds on to drops. Every drop's speed is divided by it, and a drop
         /// needs that much more push to start moving at all. 1 is normal; higher is stickier and slower.

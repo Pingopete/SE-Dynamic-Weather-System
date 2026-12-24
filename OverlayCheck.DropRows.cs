@@ -268,7 +268,7 @@ namespace WeatherSurfaces
                 new Mix { Name = "1 set", Sets = 2 }, new Mix { Name = "defaults" }, new Mix { Name = "1 set, a sixth", Sets = 2, Maps = 6 }, new Mix { Name = "3 sets, from 3 m", Fade = 7 }, new Mix { Name = "2 sets, from 5 m", Sets = 1, Fade = 5 },
                 new Mix { Name = "1 set, from 1 m", Sets = 2, Fade = 9 }, new Mix { Name = "2 sets, a quarter", Sets = 1, Maps = 5 }, new Mix { Name = "defaults" },
             };
-            var numbers = new float[12];
+            var numbers = new float[16];
             bool ok = true;
             said.AppendLine().AppendLine("the rows moved while it rains (sets at the end; the longest it took; the largest step of where drops end in a frame, m; most drops, and least and most of what the first set there is had under water at the frames after, %):");
             float ended = 15f;
@@ -284,7 +284,7 @@ namespace WeatherSurfaces
                     Rain(1f, 1.01f / 60f);
                     DropSim.Fit(_device);
                     System.Threading.Thread.Sleep(8);
-                    fixed (float* f = numbers) DropSim.Fill(f);
+                    fixed (float* f = numbers) DropSim.Fill(f, f + 12);
                     if (frame > 0 || n > 0) jump = Math.Max(jump, Math.Abs(numbers[3] - ended));
                     ended = numbers[3];
                     float outermost = Math.Max(numbers[0], Math.Max(numbers[1], numbers[2]));

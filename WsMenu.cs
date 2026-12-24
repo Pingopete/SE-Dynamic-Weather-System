@@ -114,6 +114,7 @@ namespace WeatherSurfaces
         // inside a click, which would pull the list of controls out from under the game's input loop.
         private bool _rebuild;
         private bool _cloudModeAtLayout, _statusDetails, _faultAtLayout;
+        private int _sizesAtLayout;
         private int _statusTick;
         private string _statusCache;
         private int _builtType = -1;
@@ -248,6 +249,7 @@ namespace WeatherSurfaces
         {
             base.RecreateControls(constructor);
             _cloudModeAtLayout = WeatherState.CloudDrawNew;
+            _sizesAtLayout = SizeRows();
 
             KeepScroll();
             if (_nameBox != null)
@@ -693,6 +695,29 @@ namespace WeatherSurfaces
                     "Wind at which drops on surfaces run as streaks.");
                 AddSlider(ref y, "Drop size", 0.4f, 3f, 2, () => WeatherState.RainDropSize, v => WeatherState.RainDropSize = v, 0.5816f, null,
                     "Size of drops on surfaces. 1 is normal.");
+                if (DropSim.Sized(0, out _))
+                {
+                    AddSlider(ref y, "Near drop size (x)", 0.5f, 5f, 2, () => WeatherState.RainDropNear, v => WeatherState.RainDropNear = v, 1f, null,
+                        "Drops on windows close by, against their usual size: larger and fewer, or smaller and more. " + (DropSim.Sized(2, out _) ? "It goes for windows within 2 metres. With 2 sets of drop maps, about 5 makes them as large as those further off." : "With the sets as they are now, it goes for all windows.") + SizeHeld);
+                    SizeShown(0);
+                }
+
+                if (DropSim.Sized(1, out _))
+                {
+                    AddSlider(ref y, "Middle drop size (x)", 0.5f, 3f, 2, () => WeatherState.RainDropMiddle, v => WeatherState.RainDropMiddle = v, 1f, null,
+                        "The same for windows from 2 to 5 metres off." + SizeHeld);
+                    SizeShown(1);
+                }
+
+                if (DropSim.Sized(2, out _))
+                {
+                    AddSlider(ref y, "Far drop size (x)", 0.3f, 2f, 2, () => WeatherState.RainDropFar, v => WeatherState.RainDropFar = v, 1f, null,
+                        "The same for windows further off than that. With 2 sets of drop maps, smaller ones need \"Drops fade from\" (Performance) set nearer: the far map then covers less and is finer." + SizeHeld);
+                    SizeShown(2);
+                    AddSlider(ref y, "Drop size blend", 0.1f, 0.95f, 2, () => WeatherState.RainDropBlend, v => WeatherState.RainDropBlend = v, 0.6f, null,
+                        "How gradually drops change size as you walk up to a window. Low: within a step, about 2 metres off. High: all the way to the glass.");
+                }
+
                 AddSlider(ref y, "Size spread", 0f, 2f, 2, () => WeatherState.RainSpread, v => WeatherState.RainSpread = v, 0.4583f, null,
                     "How different drops are in size. 0: alike. 2: running drops to 9 mm.");
                 AddSlider(ref y, "Small drop grip", 0f, 2f, 2, () => WeatherState.RainSmallGrip, v => WeatherState.RainSmallGrip = v, 1.7247f, null,
@@ -737,6 +762,24 @@ namespace WeatherSurfaces
                     "Draw drops only on glass. Cheaper.");
             }
         }
+
+        // The sizes of drops by set (DropSim.Sized). What is written beside the slider is the size there is: a map can stop short of what is set.
+        private const string SizeHeld = " At \"min\" or \"max\" the map can show no smaller or no larger ones.";
+
+        private void SizeShown(int row)
+        {
+            SliderBinding slider = _sliders[_sliders.Count - 1];
+            slider.Live = true;
+            slider.Show = () =>
+            {
+                float set = row == 0 ? WeatherState.RainDropNear : row == 1 ? WeatherState.RainDropMiddle : WeatherState.RainDropFar;
+                DropSim.Sized(row, out float times);
+                return times.ToString("0.00", CultureInfo.InvariantCulture) + (times > set + 0.005f ? " min" : times < set - 0.005f ? " max" : "");
+            };
+        }
+
+        // Which of those rows there are.
+        private static int SizeRows() => (DropSim.Sized(0, out _) ? 1 : 0) + (DropSim.Sized(1, out _) ? 2 : 0) + (DropSim.Sized(2, out _) ? 4 : 0);
 
         // Everything under WEATHER SYSTEMS. Clouds and storm systems will be set up here.
         private void WeatherPage(ref float y)
@@ -1520,7 +1563,7 @@ namespace WeatherSurfaces
 
             // Rebuild the visible rows after a mode change from the menu, a preset or a chat command.
             // Screen size changes also require new hint wrapping.
-            if (_rebuild || WeatherState.CloudDrawNew != _cloudModeAtLayout || HintScreen() != _hintRoomUsed
+            if (_rebuild || WeatherState.CloudDrawNew != _cloudModeAtLayout || HintScreen() != _hintRoomUsed || _builtGroup == (int)MenuPage.Surface && SizeRows() != _sizesAtLayout
                 || (_builtGroup == GroupStatus && !_statusDetails && Faults.Any != _faultAtLayout))
             {
                 _rebuild = false;

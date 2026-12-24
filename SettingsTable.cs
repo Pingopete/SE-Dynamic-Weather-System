@@ -405,6 +405,10 @@ namespace WeatherSurfaces
             Number("scatter", nameof(WeatherState.Scatter), () => WeatherState.Scatter, v => WeatherState.Scatter = v, 0.3885f, 0f, 1f);
             Number("probe", nameof(WeatherState.Probe), () => WeatherState.Probe, v => WeatherState.Probe = v, 0.3882f, 0.1f, 2f);
             Number("rainDropSize", nameof(WeatherState.RainDropSize), () => WeatherState.RainDropSize, v => WeatherState.RainDropSize = v, 0.5816f, 0.4f, 3f).Slider(MenuPage.Surface, "Drop size", 0.4f, 3f, 2);
+            Number("rainDropNear", nameof(WeatherState.RainDropNear), () => WeatherState.RainDropNear, v => WeatherState.RainDropNear = v, 1f, 0.5f, 5f).Slider(MenuPage.Surface, "Near drop size (x)", 0.5f, 5f, 2);
+            Number("rainDropMiddle", nameof(WeatherState.RainDropMiddle), () => WeatherState.RainDropMiddle, v => WeatherState.RainDropMiddle = v, 1f, 0.5f, 3f).Slider(MenuPage.Surface, "Middle drop size (x)", 0.5f, 3f, 2);
+            Number("rainDropFar", nameof(WeatherState.RainDropFar), () => WeatherState.RainDropFar, v => WeatherState.RainDropFar = v, 1f, 0.3f, 2f).Slider(MenuPage.Surface, "Far drop size (x)", 0.3f, 2f, 2);
+            Number("rainDropBlend", nameof(WeatherState.RainDropBlend), () => WeatherState.RainDropBlend, v => WeatherState.RainDropBlend = v, 0.6f, 0.1f, 0.95f).Slider(MenuPage.Surface, "Drop size blend", 0.1f, 0.95f, 2);
             Number("rainDropAmount", nameof(WeatherState.RainDropAmount), () => WeatherState.RainDropAmount, v => WeatherState.RainDropAmount = v, 15f, 0f, 20f).Slider(MenuPage.Surface, "Drops landing", 0f, 20f, 2).AutoBy(nameof(WeatherState.RainDropAmountAuto));
             Switch("rainDropAmountAuto", nameof(WeatherState.RainDropAmountAuto), () => WeatherState.RainDropAmountAuto, v => WeatherState.RainDropAmountAuto = v, true);
             Number("rainBend", nameof(WeatherState.RainBend), () => WeatherState.RainBend, v => WeatherState.RainBend = v, 1.139f, 0f, 3f).Slider(MenuPage.Surface, "Glass bending", 0f, 3f, 2);

@@ -66,6 +66,7 @@ namespace WeatherSurfaces
         /// every length multiplied by its scale: its square is that much wider and its drops that
         /// much larger, which is what its pixels can show at the distance it is seen from. Drops
         /// travel at the same real speed on every level. Must match WS_SIM_SCALES in Overlay.hlsli.
+        /// (That is a level as it is by itself. Its drops can be set larger or smaller, and the last level's square is often narrower: Sheet.Coarser and Sheet.Square.)
         /// </summary>
         public const int Levels = 3;
         public static readonly float[] Scales = { 1f, 2.85f, 8.11f };
@@ -159,6 +160,7 @@ namespace WeatherSurfaces
             public float Rest;          // for so many seconds on end the square has stayed where it was (see RestSeconds)
             public float ShortX, ShortY;    // where the square was when it was found short
             public bool Renewed;        // since then it has gone further than it is wide: all it holds has been laid as on a map begun anew
+            public float Filled;        // its square was made wider: so far out it holds drops, and what lies beyond is yet to be given some (SeedRound). 0: all of it does
             public readonly Drop[] Moving = new Drop[MaxMoving];
             public int MovingCount;
 
@@ -176,7 +178,7 @@ namespace WeatherSurfaces
             {
                 Used = FreeCount = Count = Cursor = MovingCount = 0;
                 Landing = 0f;
-                HiddenSeconds = Rest = 0f;
+                HiddenSeconds = Rest = Filled = 0f;
                 Placed = Thin = Renewed = false;
                 Seeding = SeedingRuns = Dense = DenseRuns = 0f;
                 SizesKnown = 0;
@@ -1131,6 +1133,7 @@ float4 PSRub(DropOut i) : SV_Target
                     if (_trace) Charge(ref stamp, ref Arrivals);
                     if (All)
                     {
+                        if (plane.Filled > 0f) SeedRound(plane);
                         // (What this step has listed so far is among them.)
                         _stampCount = 0;
                         Bead[] beads = plane.Sitting;
@@ -2082,7 +2085,7 @@ float4 PSRub(DropOut i) : SV_Target
                 _set.Put(level, plan.Use[level]);
                 sheet.Shown = plan.Use[level] ? 1f : 0f;
                 if (plan.Use[level])
-                    MakeMaps(device, _set, sheet, plan.Size[level], plan.Coarser[level]);
+                    MakeMaps(device, _set, sheet, plan.Size[level], plan.Coarser[level], plan.Square[level]);
             }
 
             if (ReferenceEquals(_set, _main))
@@ -2092,7 +2095,7 @@ float4 PSRub(DropOut i) : SV_Target
         }
 
         // (The level has the new ones only once all of them are there: if one cannot be made, it still has those it had.)
-        private static void MakeMaps(Device device, Set set, Sheet sheet, int size, float coarser)
+        private static void MakeMaps(Device device, Set set, Sheet sheet, int size, float coarser, float square)
         {
             Texture2D maps = null;
             ShaderResourceView view = null;
@@ -2140,7 +2143,7 @@ float4 PSRub(DropOut i) : SV_Target
             sheet.Maps = maps;
             sheet.Targets = targets;
             sheet.View = view;
-            sheet.Lay(size, coarser);
+            sheet.Lay(size, coarser, square);
         }
 
         // What both bodies of water share: shaders, buffers, states.

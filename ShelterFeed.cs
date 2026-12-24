@@ -82,7 +82,7 @@ namespace WeatherSurfaces
         internal const int Land2Index = WetIndex + 8;        // the far square, after the two vectors of wet settings: its place, east, north, then its cells
         private const int LandVectors = 3 + SquareSide * SquareSide / 4 + 2 + 3 + SquareSide * SquareSide / 4;     // (and two more after the cells of the first: how far off wet ground shines, and how much of it stands in puddles)
         internal const int WetIndex = LandIndex + 12 + SquareSide * SquareSide;
-        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors + 1 + GroundRecord.FillVectors + 1 + 3 + PuddleShore.Vectors + 1;
+        private const int TailVectors = 1 + 1 + Scene.MaxEntries + 1 + 1 + MotionVectors * 3 + 1 + 3 + 1 + Lights.Max * 3 + 1 + LandVectors + MaterialVectors + 1 + GroundRecord.FillVectors + 1 + 3 + PuddleShore.Vectors + 1 + 1;
         private const int AirIndex = RainIndex + 4;
         private const int MotionIndex = AirIndex + 4;
         private const int MotionMIndex = MotionIndex + MotionVectors * 4;
@@ -105,6 +105,7 @@ namespace WeatherSurfaces
         internal const int SetsIndex = SnowLightIndex + 4;     // the three sets of water maps, three vectors (DropSim.Fill)
         internal const int ShoreIndex = SetsIndex + 12;     // the edge of puddles and the wind on them (PuddleShore.cs)
         internal const int RippleIndex = ShoreIndex + PuddleShore.Vectors * 4;   // rings of rain in puddles (Ripples.cs)
+        internal const int SetWideIndex = RippleIndex + 4;     // the sets of water maps once more (DropSim.Fill)
         private static readonly Lights.Lamp[] Lamps = new Lights.Lamp[Lights.Max];
         internal const int FlowIndex = PlanetIndex + 4;
         private const int RainIndex = FlowIndex + 4 + Scene.MaxEntries * 4;
@@ -126,7 +127,7 @@ namespace WeatherSurfaces
             At("ws_wetOn", WetOnIndex), At("ws_snowOn", SnowOnIndex), At("ws_dustOn", DustOnIndex), At("ws_loose", LooseIndex), At("ws_look", LookIndex), At("ws_lies", LiesIndex),
             At("ws_near", NearIndex), At("ws_nearWay", NearIndex + 4), At("ws_nearAt", NearIndex + 8), At("ws_high", HighIndex), At("ws_flat", FlatIndex), At("ws_slopes", SlopesIndex), At("ws_snowLight", SnowLightIndex),
             At("ws_sets", SetsIndex), At("ws_setPixel", SetsIndex + 4), At("ws_setCoarser", SetsIndex + 8),
-            At("ws_shore", ShoreIndex), At("ws_shoreAt", ShoreIndex + 4), At("ws_shoreGone", ShoreIndex + 36), At("ws_shoreWind", ShoreIndex + 68), At("ws_shoreGust", ShoreIndex + 76), At("ws_ripples", RippleIndex),
+            At("ws_shore", ShoreIndex), At("ws_shoreAt", ShoreIndex + 4), At("ws_shoreGone", ShoreIndex + 36), At("ws_shoreWind", ShoreIndex + 68), At("ws_shoreGust", ShoreIndex + 76), At("ws_ripples", RippleIndex), At("ws_setWide", SetWideIndex),
         };
 
         private static KeyValuePair<string, int> At(string name, int index)
@@ -949,7 +950,7 @@ namespace WeatherSurfaces
             f[SimIndex + 9] = DropSim.Reach;
             f[SimIndex + 10] = DropSim.Period / DropSim.Resolution;     // (only a shader from before there were three below reads it)
             f[SimIndex + 11] = grain;
-            DropSim.Fill(f + SetsIndex);
+            DropSim.Fill(f + SetsIndex, f + SetWideIndex);
             f[MoreIndex] = WeatherState.RainFrostHold;
 
             // Lamps near the camera, for glints in drops on glass: where each is from the camera, how

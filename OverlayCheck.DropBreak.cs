@@ -16,20 +16,20 @@ namespace WeatherSurfaces
         // How much of the drops the overlay shows so far off, by its own sums (WS_Rain), and what of that comes from each set.
         private static float Shows(float* sets, float far, float[] of)
         {
-            float x = DropSim.Scales[0], y = DropSim.Scales[1], z = DropSim.Scales[2];
-            float scale = x, reaches = sets[0];
+            float* wide = sets + 12;
+            float scale = wide[0], reaches = sets[0], begins = 0f;
             int set = 0, next = sets[1] > 0f ? 1 : 2;
-            if (far >= sets[0]) { scale = y; reaches = sets[1]; set = 1; next = 2; }
-            if (far >= Math.Max(sets[0], sets[1])) { scale = z; reaches = sets[2]; set = 2; next = 3; }
+            if (far >= sets[0]) { scale = wide[1]; reaches = sets[1]; begins = sets[0]; set = 1; next = 2; }
+            if (far >= Math.Max(sets[0], sets[1])) { scale = wide[2]; reaches = sets[2]; set = 2; next = 3; }
             float inside = MathHelper.Clamp((reaches - far) / (0.2f * scale), 0f, 1f), close = MathHelper.Clamp((sets[3] - far) * sets[7], 0f, 1f);
             for (int n = 0; n < 3; n++) of[n] = 0f;
             if (inside <= 0f || close <= 0f)
                 return 0f;
             float share = 1f;
-            if (inside < 1f && next < 3 && sets[next] > 0f)
+            if (next < 3 && sets[next] > 0f)
             {
-                share = inside;
-                inside = MathHelper.Lerp(MathHelper.Clamp((sets[next] - far) / (0.2f * DropSim.Scales[next]), 0f, 1f), 1f, inside);
+                share = MathHelper.Clamp((reaches - far) / Math.Max(Math.Min(wide[3] * reaches, reaches - begins), 1e-3f), 0f, 1f);
+                inside = share >= 1f ? inside : MathHelper.Lerp(MathHelper.Clamp((sets[next] - far) / (0.2f * wide[next]), 0f, 1f), 1f, share);
                 of[next] = (1f - share) * inside * close;
             }
 
@@ -42,8 +42,14 @@ namespace WeatherSurfaces
 
         private static float[] ShownBy(DropSim.Plan plan)
         {
-            var sets = new float[12];
-            for (int level = 0; level < 3; level++) sets[level] = plan.Use[level] ? DropSim.HalfSide(level) : 0f;
+            var sets = new float[16];
+            for (int level = 0; level < 3; level++)
+            {
+                sets[level] = plan.Use[level] ? plan.HalfSide(level) : 0f;
+                sets[12 + level] = DropSim.Scales[level] * plan.Square[level];
+            }
+
+            sets[15] = DropSim.Blends;
             sets[3] = plan.Ends;
             sets[7] = 1f / (plan.Ends - plan.Begins);
             var of = new float[3];
@@ -84,7 +90,7 @@ namespace WeatherSurfaces
                             if (count < 1 || count > 3 - sets) wrong(name + count + " sets");
                             for (int level = 0; level < 3; level++)
                                 if (plan.Use[level] && (plan.Size[level] > DropSim.SizeAt(DropSim.Resolution, maps) || plan.Size[level] < 384 || plan.Size[level] % 4 != 0)) wrong(name + "size " + plan.Size[level]);
-                            if (plan.Ends > DropSim.HalfSide(plan.Last) + 0.001f || plan.Begins >= plan.Ends * 0.85f || plan.Ends - plan.Begins < 0.6f) wrong(name + "from " + plan.Begins + " to " + plan.Ends);
+                            if (plan.Ends > plan.HalfSide(plan.Last) + 0.001f || plan.Begins >= plan.Ends * 0.85f || plan.Ends - plan.Begins < 0.6f) wrong(name + "from " + plan.Begins + " to " + plan.Ends);
                             float[] shown = ShownBy(plan);
                             for (int n = 0; n < Fars; n++)
                             {
@@ -98,7 +104,7 @@ namespace WeatherSurfaces
 
             // Moved at random.
             SetWeather(new Case { Falls = 1f });
-            var numbers = new float[12];
+            var numbers = new float[16];
             var of = new float[3];
             int seed = 1;
             int.TryParse(Environment.GetEnvironmentVariable("WS_SEED") ?? "1", out seed);
@@ -129,8 +135,10 @@ namespace WeatherSurfaces
                 }
 
                 for (int rows = dice.Next(3) + 1; rows > 0; rows--)
-                    switch (dice.Next(4))
+                    switch (dice.Next(6))
                     {
+                        case 4: WeatherState.RainDropNear = 0.5f + 4.5f * (float)Math.Pow(dice.NextDouble(), 2.0); break;
+                        case 5: WeatherState.RainDropMiddle = 0.5f + 2.5f * (float)dice.NextDouble(); WeatherState.RainDropFar = 0.3f + 1.7f * (float)dice.NextDouble(); break;
                         case 0: mix.Maps = dice.Next(PerfPage.DropMaps.Last + 1); break;
                         case 1: mix.Far = dice.Next(PerfPage.DropFar.Last + 1); break;
                         case 2: mix.Sets = dice.Next(PerfPage.DropSets.Last + 1); break;
@@ -139,7 +147,7 @@ namespace WeatherSurfaces
 
                 SetRows(mix);
                 name += " to " + mix.Maps + mix.Far + mix.Sets + mix.Fade;
-                DropSim.Plan plan = DropSim.PlanOf(mix.Maps, mix.Far, mix.Sets, mix.Fade);
+                DropSim.Plan plan = DropSim.PlanOf(mix.Maps, mix.Far, mix.Sets, mix.Fade, WeatherState.RainDropNear, WeatherState.RainDropMiddle, WeatherState.RainDropFar);
                 floor.Add(ShownBy(plan));
                 bool whole = go % 4 == 3 || go == goes - 1;
                 int run = whole ? 170 : 1 + dice.Next(45), settled = -1;
@@ -155,7 +163,7 @@ namespace WeatherSurfaces
                     System.Threading.Thread.Sleep(6);
                     fixed (float* f = numbers)
                     {
-                        DropSim.Fill(f);
+                        DropSim.Fill(f, f + 12);
                         for (int n = 0; n < Fars; n++)
                         {
                             float now = Shows(f, FarOf(n), of), least = 1f;
@@ -187,7 +195,7 @@ namespace WeatherSurfaces
                         if (numbers[level] > 0f && since >= 12)
                             for (int axis = 0; axis < 3; axis++)
                                 if (DropSim.Main.Planes[level * 3 + axis]?.Placed != true) wrong(name + ", frame " + frame + ": set " + (level + 1) + " is shown and one of its maps has not begun");
-                        there &= plan.Use[level] ? sheet.Maps != null && sheet.Resolution == plan.Size[level] && sheet.Coarser == plan.Coarser[level] && sheet.Shown >= 1f : sheet.Maps == null;
+                        there &= plan.Use[level] ? sheet.Maps != null && sheet.Resolution == plan.Size[level] && sheet.Coarser == plan.Coarser[level] && sheet.Square == plan.Square[level] && sheet.Shown >= 1f : sheet.Maps == null;
                     }
 
                     if (there && settled < 0) settled = frame;
@@ -207,9 +215,11 @@ namespace WeatherSurfaces
             said.AppendLine().AppendLine("moved badly (seed " + seed + "): " + all + " settings looked at; " + goes + " moves in " + frames + " frames, " + paused + " of them paused, " + reloads + " loaded anew; at the most " + longest + " frames to get there; the driest any distance was against the settings on either side "
                 + N(driest, "0.00") + ", the most that changed anywhere in a frame " + N(pop, "0.00") + " (of one set " + N(turn, "0.00") + "), the end of the drops " + N(jump, "0.00") + " m");
 
+            // (The sizes of drops are as the last move left them, for the first setting; then as they are by themselves.)
             // What is on the glass after all that, against the same setting from a fresh start.
             for (int go = 0; go < 6; go++)
             {
+                if (go > 0) WeatherState.RainDropNear = WeatherState.RainDropMiddle = WeatherState.RainDropFar = 1f;
                 if (go > 0) mix = new Mix { Maps = dice.Next(7), Far = dice.Next(8), Sets = dice.Next(3), Fade = dice.Next(10) };
                 var wet = new double[2, 3];
                 for (int fresh = 0; fresh < 2; fresh++)
