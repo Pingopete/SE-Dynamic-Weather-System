@@ -43,8 +43,8 @@ namespace WeatherSurfaces
         }
 
         private static float[] Now() => Read(_device, _c, SnowDeepLies.View)[0];
-        private static float Of(float[] map, float x, float y) => map[(((int)Math.Floor(x / 0.25f) & 255) + ((int)Math.Floor(y / 0.25f) & 255) * 256) * 2];
-        internal static float LiesAt(Device device, DeviceContext context, float x, float y) => Of(Read(device, context, SnowDeepLies.View)[0], x, y);
+        internal static float Of(float[] map, float x, float y) => map[(((int)Math.Floor(x / 0.25f) & 255) + ((int)Math.Floor(y / 0.25f) & 255) * 256) * 2];
+        internal static float[] LiesAll(Device device, DeviceContext context) => Read(device, context, SnowDeepLies.View)[0];
         private static string Cm(params float[] all) => string.Join(" ", all.Select(v => F(100 * v)));
 
         // The made-up ground's heights, in cells of 20 cm.

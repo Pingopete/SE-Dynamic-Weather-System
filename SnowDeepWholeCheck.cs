@@ -251,7 +251,7 @@ namespace WeatherSurfaces
 
             // (What the depth has there: metres that lie, in cells of 25 cm.)
             Vector3 hutAt = frame.In(_first.Out(new Vector3(highest, 0f)));
-            float lies = SnowDeepLiesCheck.LiesAt(_device, _c, hutAt.X, hutAt.Y);
+            float lies = SnowDeepLiesCheck.Of(SnowDeepLiesCheck.LiesAll(_device, _c), hutAt.X, hutAt.Y);
             for (float s = 3.5f; s < 7f; s += 0.3f) behind = Math.Max(behind, Over(tops, frame, hutX + 3.7f + 0.8f * s, hutY - 2.5f + 0.6f * s));
             Expect("none in the hut, more of it in its lee", within < 0.02 && behind > Deep + 0.05, F(within) + " m at the most within (at " + F(highest.X - hutX - 3.7f, "0.0") + " " + F(highest.Y - hutY + 2.5f, "0.0") + " from its middle, where the depth has " + F(lies) + " m lying; the bed there " + F(Bed(highest.X, highest.Y) - High(highest.X, highest.Y)) + " m over the made ground), up to " + F(behind) + " behind it");
             var steps = who.Stood.Where(p => p.Y < 5.5f).Select(p => (double)(In(p.X, p.Y, 0f) - Math.Max(Over(tops, frame, p.X + 0.45f, p.Y), Over(tops, frame, p.X - 0.45f, p.Y)))).OrderBy(v => v).ToList();
@@ -259,6 +259,24 @@ namespace WeatherSurfaces
 
             // (WS_WHOLE_BRIEF=1: no further than the hut, the steps and what the effects are told.)
             bool brief = Environment.GetEnvironmentVariable("WS_WHOLE_BRIEF") == "1";
+            if (brief)
+            {
+                _say("  the hut, 9 by 7 m about its middle, every half a metre, north up: centimetres that lie by the depth's map / that stand over the bed");
+                float[] all = SnowDeepLiesCheck.LiesAll(_device, _c);
+                for (float v = 3.5f; v >= -3.5f; v -= 0.5f)
+                {
+                    string row = "   ";
+                    for (float u = -4.5f; u <= 4.5f; u += 0.5f)
+                    {
+                        float x = hutX + 3.7f + u, y = hutY - 2.5f + v;
+                        Vector3 p = frame.In(_first.Out(new Vector3(x, y, 0f)));
+                        row += (F(100f * SnowDeepLiesCheck.Of(all, p.X, p.Y), "0") + "/" + F(100.0 * (Over(tops, frame, x, y) + High(x, y) - Bed(x, y)), "0")).PadLeft(8);
+                    }
+
+                    _say(row);
+                }
+            }
+
             // ---- what is seen of it, from the open, from a cave, from under a slope ----
             if (!brief)
             {
