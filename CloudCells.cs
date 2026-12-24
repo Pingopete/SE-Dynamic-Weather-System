@@ -171,7 +171,7 @@ namespace WeatherSurfaces
             double length = Math.Min(0.75 * rule.Life[0], Math.Max(10.0, Math.Min(Math.Max(0.5, 5.0 * _took) * rate, 400.0)));
             // (Where the weather has just been brought round to a moved control and what is shown glides over to it, no longer than to the end of the glide, which is no straight line.)
             long turned = WeatherTurned.Number;
-            bool loose = _turned != turned || WeatherTurned.Glides(clock);
+            bool loose = _turned != turned || WeatherTurned.Glides(clock, rate);
             _turned = turned;
             length = WeatherTurned.Within(clock, length);
             into.Number = ++_numbers;

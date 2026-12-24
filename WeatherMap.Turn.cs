@@ -529,7 +529,11 @@ namespace WeatherSurfaces
         }
 
         /// <summary>Whether what is shown is still gliding over at this clock: then clouds change as fast as the control has them, and are not held to the pace of rising air (StormGrowth.Keeps).</summary>
-        public static bool Glides(double clock) => clock < Volatile.Read(ref _ends);
+        public static bool Glides(double clock, double rate)
+        {
+            double left = Volatile.Read(ref _ends) - clock;
+            return left > 0.0 && left < 3.0 * Math.Max(rate, 1.0);      // (a glide lasts two seconds of the player's; farther off than that it is another planet's clock)
+        }
 
         /// <summary>How long a stretch of the weather's time that begins at this clock may be (`length`, as a rule): it ends where the glide does, if that is a good part of it away.</summary>
         public static double Within(double clock, double length)
