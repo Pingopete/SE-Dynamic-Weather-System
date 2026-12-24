@@ -358,13 +358,33 @@ void SprayPiece(float a, float b, float2 at0, float2 at1, float t0, float t1, fl
 #define SPRAY_FIRST 3.0
 #define SPRAY_FURTHER 1.1765       // (240 metres in all)
 
+// Whether what grows at a place, `over` metres over the ground, is a trunk or a bush and no grass: that stands on, higher than grass gets, as far off. (The game's pictures of the surfaces have one mark for all that grows.)
+bool SprayStandsOn(float3 at, float over)
+{
+    float3 above = DropInView(at + fallsUp.xyz * (max(1.3, over + 0.4) - over));
+    [branch] if (above.z < 0.3)
+        return false;
+    float near = SprayNear((int2)floor((0.5 + float2(0.5, -0.5) * above.xy / (above.z * lens.xy)) * spraySize.xy));
+    return near > 0.0 && abs(1.0 / near - above.z) < 0.6;
+}
+
 // How much of the layer over the ground a look goes through. `solid`: how far off what is seen is, metres, and `low`: whether that is ground or grows on it, so that if it does not stand high it does not end the look: the ground does.
-float4 SprayAlong(float3 dir, float solid, bool low)
+// `grows`: it is no bare ground.
+float4 SprayAlong(float3 dir, float solid, bool low, bool grows)
 {
     SprayLook l = SprayLookAlong(dir);
-    float passes = 0.0;
+    float passes = 0.0, further = 8.0;       // (and how many times as far off as what is seen the look goes on past it at the most)
     [branch] if (low)
-        passes = 1.0 - smoothstep(0.9, 1.6, SprayUnder(l, min(solid, 240.0)).x);
+    {
+        float over = SprayUnder(l, min(solid, 240.0)).x;
+        passes = 1.0 - smoothstep(0.9, 1.6, over);
+        [branch] if (grows && passes > 0.0 && solid < 240.0)
+        {
+            // (A trunk ends it, but for a little at its foot: the grass before it has that much of the haze behind it.)
+            if (SprayStandsOn(dir * solid, over))
+                further = 1.4;
+        }
+    }
     float3 through = 0.0;
     float lowest = 1e3, under = 0.0, t0 = 0.0, t1 = SPRAY_FIRST, ends = 0.0;
     float2 at0 = SprayUnder(l, 0.0);
@@ -382,7 +402,7 @@ float4 SprayAlong(float3 dir, float solid, bool low)
             {
                 SprayPiece(a, min(b, solid), at0, at1, t0, t1, counts, through, lowest);
                 [branch] if (b > solid && passes > 0.0)
-                    SprayPiece(max(a, solid), b, at0, at1, t0, t1, counts * passes * saturate((8.0 - 0.5 * (max(a, solid) + b) / solid) / 5.0), through, lowest);        // (a blade right before one's eyes has the haze behind it)
+                    SprayPiece(max(a, solid), b, at0, at1, t0, t1, counts * passes * saturate((further - 0.5 * (max(a, solid) + b) / solid) / min(further - 1.0, 5.0)), through, lowest);        // (a blade right before one's eyes has the haze behind it)
             }
             if (at1.x < 0.0 && ends == 0.0 && (passes > 0.0 || b <= solid))
                 ends = lerp(at0.y, at1.y, meets);
@@ -393,7 +413,7 @@ float4 SprayAlong(float3 dir, float solid, bool low)
         t0 = t1;
         at0 = at1;
         t1 *= SPRAY_FURTHER;
-        if (under > 0.6 || t0 > solid * (passes > 0.0 ? 8.0 : 1.0) || at0.x > 40.0 && l.rises > 0.0)
+        if (under > 0.6 || t0 > solid * (passes > 0.0 ? further : 1.0) || at0.x > 40.0 && l.rises > 0.0)
             break;
     }
     // (No longer a way through it than over any other surface.)
@@ -437,7 +457,7 @@ uint SprayOf(int2 place, out float has, out float4 passes)
     float what = sprayMore.x > 0.5 && !sea && near > 0.0 ? SprayLies.Load(int3(pixel, 0)).a : 0.0;
     [branch] if (land)
     {
-        passes = SprayAlong(SprayWorld(v) / length(v), near > 0.0 ? max(away, 0.05) : 1e6, what > 0.15);
+        passes = SprayAlong(SprayWorld(v) / length(v), near > 0.0 ? max(away, 0.05) : 1e6, what > 0.15, what < 0.5);
         if (what > 0.15)
             return SprayPacked(near, 1.0, 0.0);         // (what lies on the ground is in that)
     }

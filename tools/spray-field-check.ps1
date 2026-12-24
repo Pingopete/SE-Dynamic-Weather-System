@@ -87,7 +87,7 @@ function Get-Class([string]$path, [string]$class) {
     foreach ($m in [regex]::Matches($t, "(?m)^static const float (\w+) = ([^;]+);")) { $code += "const float " + $m.Groups[1].Value + " = " + $m.Groups[2].Value + ";`n" }
     foreach ($m in [regex]::Matches($t, "(?m)^struct (\w+) \{ ([^}]*)\};")) { $code += "public struct " + $m.Groups[1].Value + " { " + [regex]::Replace($m.Groups[2].Value, "(float\d?|bool|uint) ", 'public $1 ') + "}`n" }
     $land = $t.Contains("SprayAlong(")
-    foreach ($n in "SprayPacked", "SprayUnpacked", "SprayNear", "SprayWay", "SprayWorld", "SprayPixel", "SprayDrawn", "SprayOver", "SprayLeans", "SprayStands", "SprayHasLand", "CSSprayLand", "SprayLookAlong", "SprayUnder", "SprayPiece", "SprayAlong", "SpraySlope", "SprayOf",
+    foreach ($n in "SprayPacked", "SprayUnpacked", "SprayNear", "SprayWay", "SprayWorld", "SprayPixel", "SprayDrawn", "SprayOver", "SprayLeans", "SprayStands", "SprayHasLand", "CSSprayLand", "SprayLookAlong", "SprayUnder", "SprayPiece", "SprayStandsOn", "SprayAlong", "SpraySlope", "SprayOf",
         "SprayLong", "SprayBefore", "SprayDown", "SprayAtWork", "CSSprayNear", "SprayBack", "CSSprayLight", "SprayBetween", "PSSpray") { $code += Get-Part $t $n }
     $code = [regex]::Replace($code, "\[(branch|loop|unroll|numthreads[^\]]*)\]\s*", "")
     $code = [regex]::Replace($code, " : SV_\w+", "")
@@ -257,20 +257,22 @@ public abstract class Field : Lang {
 }
 
 // What is measured of a film of the haze.
-public class Film { public int W, H, Count; float[] _sum; List<float[]> _last = new List<float[]>(); float[] _mean; double _flicker, _raw, _level; float[] _was; double[] _step = new double[4]; long[] _steps = new long[4]; double[] _stepAvg = new double[4]; public List<float> Worst = new List<float>(); long _n;
+public class Film { public int W, H, Count; float[] _sum; List<float[]> _last = new List<float[]>(); float[] _mean; double _flicker, _raw, _level; float[] _was; double[] _step = new double[4]; long[] _steps = new long[4]; double[] _stepAvg = new double[4]; double _rough, _roughAvg; public List<float> WorstRaw = new List<float>(); public List<float> Worst = new List<float>(); long _n;
     public Film(int w, int h) { W = w; H = h; }
     public void Add(float4[] v) { var a = new float[W * H]; for (int n = 0; n < a.Length; n++) a[n] = v[n].x; Count++;
-        if (_was != null) for (int n = 0; n < a.Length; n++) _raw += Math.Abs(a[n] - _was[n]); _was = a;
+        if (_was != null) for (int n = 0; n < a.Length; n++) { float d = Math.Abs(a[n] - _was[n]); _raw += d; if (n % 7 == 0) WorstRaw.Add(d); } _was = a; _rough += Rough(a);
         Steps(a, _step, true); _last.Add(a); if (_last.Count > 8) _last.RemoveAt(0); if (_last.Count < 8) return;
         var m = new float[W * H]; foreach (var one in _last) for (int n = 0; n < m.Length; n++) m[n] += one[n] / 8f;
-        Steps(m, _stepAvg, false);
+        Steps(m, _stepAvg, false); _roughAvg += Rough(m);
         for (int n = 0; n < m.Length; n++) _level += m[n]; _n++;
         if (_mean != null) { for (int n = 0; n < m.Length; n += 1) { float d = Math.Abs(m[n] - _mean[n]); _flicker += d; if (n % 7 == 0) Worst.Add(d); } } _mean = m; }
     // (A place of four pixels goes from its middle: the border between two is where x or y leaves 2 behind when divided by 4.)
     void Steps(float[] a, double[] into, bool count) { for (int y = 1; y < H; y++) for (int x = 1; x < W; x++) { int n = x + y * W; into[x & 3] += Math.Abs(a[n] - a[n - 1]); into[y & 3] += Math.Abs(a[n] - a[n - W]); if (count) { _steps[x & 3]++; _steps[y & 3]++; } } }
+    // How uneven it is across the picture by the size of a place: how far a pixel is off the mean of those four to the left and to the right of it.
+    double Rough(float[] a) { double all = 0; for (int y = 0; y < H; y++) for (int x = 4; x < W - 4; x++) { int n = x + y * W; all += Math.Abs(a[n] - .5f * (a[n - 4] + a[n + 4])); } return all / H / (W - 8); }
     // The mean of it; how much a pixel changes from frame to frame, raw and after eight frames' mean, and what 99 in 100 are under; the step at the borders and the mean of those inside, raw and after eight.
-    public double[] Said() { Worst.Sort(); double p = W * (double)H; double b = _step[2] / _steps[2], c = (_step[0] / _steps[0] + _step[1] / _steps[1] + _step[3] / _steps[3]) / 3, f = Count / (double)_n, d = _stepAvg[2] / _steps[2] * f, e = (_stepAvg[0] / _steps[0] + _stepAvg[1] / _steps[1] + _stepAvg[3] / _steps[3]) / 3 * f;
-        return new double[] { _level / p / _n, _raw / p / (Count - 1), _flicker / p / Math.Max(_n - 1, 1), Worst.Count > 0 ? Worst[Worst.Count * 99 / 100] : 0, b, c, d, e }; }
+    public double[] Said() { Worst.Sort(); WorstRaw.Sort(); double p = W * (double)H; double b = _step[2] / _steps[2], c = (_step[0] / _steps[0] + _step[1] / _steps[1] + _step[3] / _steps[3]) / 3, f = Count / (double)_n, d = _stepAvg[2] / _steps[2] * f, e = (_stepAvg[0] / _steps[0] + _stepAvg[1] / _steps[1] + _stepAvg[3] / _steps[3]) / 3 * f;
+        return new double[] { _level / p / _n, _raw / p / (Count - 1), _flicker / p / Math.Max(_n - 1, 1), Worst.Count > 0 ? Worst[Worst.Count * 99 / 100] : 0, b, c, d, e, WorstRaw[WorstRaw.Count * 99 / 100], _rough / Count, _roughAvg / Math.Max(_n, 1) }; }
     static byte Tone(double v) { v = Math.Max(v, 0); v = v / (v + .9) * 1.9; return (byte)Math.Min(255, 255 * Math.Pow(Math.Min(v, 1), 1 / 2.2)); }
     public static void Save(string file, int w, int h, float4[][] all, Field f, int px, int py, int enlarge) { using (var b = new System.Drawing.Bitmap(w * all.Length * enlarge, h * 2 * enlarge)) { for (int k = 0; k < all.Length; k++) for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { float4 v = all[k][x + y * w]; float s = f.ShadeAt(px + x, py + y); bool sky = f.LookAt(px + x, py + y) <= 0f, bare = f.LiesAt(px + x, py + y) > .5f;
             double r = sky ? .42 : bare ? .035 : .05 * s, g = sky ? .45 : bare ? .035 : .085 * s, l = sky ? .5 : bare ? .025 : .03 * s; if (s > 2.5f) { r = g = l = .5; } var alone = System.Drawing.Color.FromArgb(Tone(v.x * .42), Tone(v.y * .44), Tone(v.z * .47)); var over = System.Drawing.Color.FromArgb(Tone(r * (1 - v.w) + v.x * .42 * .8), Tone(g * (1 - v.w) + v.y * .44 * .8), Tone(l * (1 - v.w) + v.z * .47 * .8));
@@ -304,7 +306,7 @@ if ($Motion) {
             if ($Out -and $n % $o.every -eq 0) { $order = if ($v.Count -gt 1) { [float4[][]]@($v[1], $v[0]) } else { [float4[][]]@(, $v[0]) }; [Film]::Save((Join-Path $Out ("$how-{0:00}.png" -f [int]($n / $o.every))), [int]$o.wide, [int]$o.high, $order, $a, [int]$o.px, [int]$o.py, [int]$o.enlarge) }
         }
         for ($k = 0; $k -lt $films.Count; $k++) { $r = $films[$k].Said(); $p = { param($q) ($q * 100).ToString("0.000", [Globalization.CultureInfo]::InvariantCulture) }
-            Write-Output ("{0,-5} {1,-6}: haze {2} % on the mean; a pixel changes from frame to frame by {3}, and after eight frames' mean by {4} (99 in 100 by less than {5}); the step from pixel to pixel at the borders of places {6}, inside them {7} ({8:0.0} times); after eight {9} and {10} ({11:0.0} times)" -f $how, $(if ($k) { "theirs" } else { "mine" }), (& $p $r[0]), (& $p $r[1]), (& $p $r[2]), (& $p $r[3]), (& $p $r[4]), (& $p $r[5]), ($r[4] / [Math]::Max($r[5], 1e-9)), (& $p $r[6]), (& $p $r[7]), ($r[6] / [Math]::Max($r[7], 1e-9))) }
+            Write-Output ("{0,-5} {1,-6}: haze {2} % on the mean. A pixel changes from frame to frame by {3} (99 in 100 by less than {4}), after eight frames' mean by {5} ({6}). Uneven by the size of a place {7}, after eight {8}. The step from pixel to pixel at the borders of places {9} times that inside them, after eight {10}" -f $how, $(if ($k) { "theirs" } else { "mine" }), (& $p $r[0]), (& $p $r[1]), (& $p $r[8]), (& $p $r[2]), (& $p $r[3]), (& $p $r[9]), (& $p $r[10]), ($r[4] / [Math]::Max($r[5], 1e-9)).ToString("0.00"), ($r[6] / [Math]::Max($r[7], 1e-9)).ToString("0.00")) }
     }
     exit 0
 }
