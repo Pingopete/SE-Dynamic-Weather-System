@@ -376,6 +376,7 @@ namespace WeatherSurfaces
             ListView = BinsView = null;
             _list = null;
             _bins = null;
+            _making = _ready = null;
             _listedLaid = -1;       // (made and handed over anew when it comes back)
             _cardLaid = _toldLaid = _listLaid = -1;
             _listWaits = 0;

@@ -362,7 +362,7 @@ namespace WeatherSurfaces
                 // (Up at once, down over half a second: a turn of the head comes in jerks.)
                 _mapLift = Math.Max(lift, _mapLift - 2.0 * seconds);
                 double work = DrawContract.MapWork(lid, _nearWork, filling, pixels, _mapLift);
-                // (The PERFORMANCE page's "Cloud refresh": photographs are kept so many times as long, and so are given that much less a frame. Not while the map has yet to fill.)
+                // (The PERFORMANCE page's "Far cloud refresh": photographs are kept so many times as long, and so are given that much less a frame. Not while the map has yet to fill.)
                 double longer = PerfPage.Value(PerfPage.CloudRefresh);
                 if (plan != null)
                     plan.Longer = longer;
@@ -374,6 +374,10 @@ namespace WeatherSurfaces
             }
 
             private static double _mapLift = 1.0;
+
+            /// <summary>(Offline, TestRefreshTurns: the map begun anew, so that one flight leaves nothing to the next. And what it keeps to: the width of a place, and the plan's own time.)</summary>
+            internal static void TestForget() { _map?.Plan.Forget(); _mapLift = 1.0; NearEase = 1f; _nearWork = _mapWork = 0.0; _mapDearer = 1.3; }
+            internal static double TestFine => _map?.Plan.FineNow ?? 0.0;
             private static Vector3D _aheadWas;
 
             /// <summary>Pass 14: what the near rays' PSDraw reads besides what the sky's drawing always reads (on), and lets go of it again (off).</summary>

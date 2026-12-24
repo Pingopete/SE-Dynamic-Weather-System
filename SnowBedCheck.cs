@@ -355,7 +355,10 @@ namespace WeatherSurfaces
         private static Vector3D _centre;
         private static SnowFrame _frame;
 
-        internal static bool Run(string content, bool card, string folder, Action<string> say)
+        internal static bool Run(string content, bool card, string folder, Action<string> say) => InWorld(content, card, folder, say, null);
+
+        /// <summary>This world without its own trials, for another check (SnowDeepWholeCheck.cs), which is given the card, where the camera stands, the planet's middle and how high the ground is by the frame laid there.</summary>
+        internal static bool InWorld(string content, bool card, string folder, Action<string> say, Func<Device, Vector3D, Vector3D, Func<double, double, double>, bool> then)
         {
             _say = say;
             _failed = 0;
@@ -377,7 +380,10 @@ namespace WeatherSurfaces
                 _from = new Query(_device, new QueryDescription { Type = QueryType.Timestamp });
                 _to = new Query(_device, new QueryDescription { Type = QueryType.Timestamp });
                 Build();
-                Plays();
+                if (then == null)
+                    Plays();
+                else if (!then(_device, Corner + _foot, Corner + _centre, Ground))
+                    _failed++;
                 SnowBed.Rest();
                 Must(SnowBed.High == null && SnowBed.PiecesNow == 0, "switched off, nothing is left of it");
             }

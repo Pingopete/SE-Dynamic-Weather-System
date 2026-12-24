@@ -126,6 +126,7 @@ namespace WeatherSurfaces
             public long RipeSeen;                       // the last frame it was in view
             public long Wanted;                         // the last frame it was put in the list
             public Node[] Round;                        // (directions) the eight leaves round it on its level, found when first asked for (RoundOf)
+            public long DrawnFrame; public int DrawnAt; // (under full rate) the last frame it was drawn in, and its record then
             public long RoundFrame;                     // the frame RoundNearest was worked out in
             public double RoundNearest;                 // the nearest cloud that may stand in the leaves round it, 1/m (NearestRound)
             public long NearOnly;                       // (directions) the last frame the walk found all of its cloud nearer than the map begins: the near rays have it
@@ -406,6 +407,7 @@ namespace WeatherSurfaces
                 if (_shots.Count > 0) ForgetShots(false);
                 Live = true;
                 _lastTime = v.Time;
+                Followed = 0;
                 Count = ShotCount = BallLeaves = DirectionLeaves = NetLeaves = Walked = 0;
                 Asked = Took = Urgent = 0;
                 Empty = 1;
@@ -510,6 +512,7 @@ namespace WeatherSurfaces
             long t2 = Stopwatch.GetTimestamp();
             Diag.Draw.At("MapPlan.Plan: records");
             Lay();
+            if (Longer > 1) Besides();
             double back = 0;
             int counted = 0;
             for (int k = 0; k < Count; k++)
@@ -570,12 +573,15 @@ namespace WeatherSurfaces
             if (_intervals.Count >= 8)
             {
                 _intervals.Sort();
-                double t = Math.Max(0.25, Math.Min(1.0, _intervals[_intervals.Count / 2]));
+                // (Under full rate by what the age would be at full: the map begins where it always did, for its photographs bear the longer slide (CloudDrawMapLate.hlsl). Begun further off for their age, the near rays had twice the work over a field of heaps, and all that was saved was lost again.)
+                double t = Math.Max(0.25, Math.Min(1.0, _intervals[_intervals.Count / 2] / Longer));
                 Pace += Math.Max(-step, Math.Min(4 * step, t - Pace));
             }
             if (_v.Fine > 0) return;
             int leaves = BallLeaves + DirectionLeaves;
             double perSecond = work / dt, waits = perSecond > 0 ? _backlog / perSecond : 1e9;
+            // (Under full rate everything waits so many times as long, and is meant to: the places are not made wider for it.)
+            if (Longer > 1) waits /= Longer;
             double want = _fineAuto * Math.Sqrt(Math.Max(leaves / 900.0, Math.Min(waits / 0.33, 4)));
             // (Coarser than 2.8 only while leaves in view are given back to the near rays for want of photographs: see GivenBack.)
             bool givesBack = GivenBack > GiveBackMost && _v.Moving.LengthSquared() > FastFlight * FastFlight;
@@ -850,7 +856,8 @@ namespace WeatherSurfaces
             else slid = (h * across / t + wind) / s.G;
             // Taken when the map began much nearer than it does now (the camera has sped up since): it holds cloud that goes by too fast to be shown from a photograph. Laid on all
             // the same, the top of a deck close by went to pieces in level slabs for a second after a start (16 December). The near rays have it until it is taken again.
-            good = Math.Max(0, Math.Min(1, (MostSlide - slid) / (0.25 * MostSlide)));
+            // (Under full rate cloud is followed through the photograph and those beside it, CloudDrawMapLate.hlsl: it may slide so many times as far before the near rays must have it.)
+            good = Math.Max(0, Math.Min(1, ((Longer > 1 ? MostSlide * Longer : MostSlide) - slid) / (0.25 * MostSlide)));
             if (_v.Cut && good > 0)
             {
                 double s3, s1, began = 0;
@@ -902,7 +909,8 @@ namespace WeatherSurfaces
             // (How many times further the nearest cloud slides than the reckoned: never less than as reckoned.)
             double k = Math.Max(1, t * Math.Max(s.Nearest, NearestRound(s, n)));
             double ahead = Math.Max(Math.Abs(x) * k - s.LayX * Math.Sign(x), Math.Abs(y) * k - s.LayY * Math.Sign(y));
-            double edge = 32 * Math.Max(0, Math.Min(1, (ahead - 2.5) / 1.5));
+            // (Under full rate the photographs beside it stand in past its edge, and it is taken again only when its cloud has slid so much further.)
+            double edge = 32 * Math.Max(0, Math.Min(1, (ahead - (Longer > 1 ? 2.5 + Edge * (Longer - 1) : 2.5)) / 1.5));
             return Math.Min(was, Math.Max(left, edge));
         }
 
@@ -945,10 +953,105 @@ namespace WeatherSurfaces
                     if (dx == 0 && dy == 0) continue;
                     int nx = x + dx, ny = y + dy, nf = f;
                     if (nx < 0 || ny < 0 || nx >= side || ny >= side) LeafOf(Way(f, level, nx + 0.5, ny + 0.5), level, out nf, out nx, out ny);
-                    long key = KeyOf(true, nf, level, nx, ny);
+                    long key = KeyOf(DirsOf(n.Key), nf, level, nx, ny);
                     round[k++] = key == n.Key ? null : NodeOf(key);
                 }
             return n.Round = round;
+        }
+
+        /// <summary>Under full rate (Longer): for each leaf that must be followed the eight drawn beside it, their numbers + 1 (0: none), by which the picture finds cloud that has slid over a leaf's border (CloudDrawMapLate.hlsl).</summary>
+        public readonly uint[] Beside = new uint[MostLeaves * 8];
+        private readonly Node[] _drawnLeaf = new Node[MostLeaves];
+        private readonly Shot[] _drawnShot = new Shot[MostLeaves];
+
+        // The next record's leaf, and the photograph it is drawn with.
+        private void Drew(Node n, Shot s) { _drawnLeaf[Count] = n; _drawnShot[Count] = s; }
+
+        /// <summary>Under full rate: how many of the leaves in view must be followed (they stand first in Leaves then), and the rest once more, which are drawn as at full rate.</summary>
+        public int Followed;
+        public readonly MapLeaf[] Quiet = new MapLeaf[MostLeaves];
+        private readonly MapLeaf[] _inOrder = new MapLeaf[MostLeaves];
+        private readonly int[] _besideAt = new int[MostLeaves * 8], _placeOf = new int[MostLeaves];
+
+        private void Besides()
+        {
+            Followed = 0;
+            for (int i = 0; i < Count; i++)
+            {
+                Node n = _drawnLeaf[i];
+                if (Leaves[i].Ripe <= 0) continue;
+                // (While a photograph comes in there are two records of a leaf: the one that weighs more.)
+                if (n.DrawnFrame != _frame || Leaves[n.DrawnAt].Weight < Leaves[i].Weight) { n.DrawnFrame = _frame; n.DrawnAt = i; }
+            }
+            for (int i = 0; i < Count; i++)
+            {
+                // (First by the nearest there can be cloud in the map at all: standing still or walking, that settles nearly every leaf.)
+                if (Leaves[i].Ripe <= 0 || !Slides(_drawnShot[i], false, 0, 0)) continue;
+                Node[] round = RoundOf(_drawnLeaf[i]);
+                double nearest = 0, furthest = double.MaxValue;
+                bool told = DirsOf(_drawnLeaf[i].Key) && Limits(_drawnShot[i], ref nearest, ref furthest);
+                for (int k = 0; k < 8; k++)
+                {
+                    Node o = round[k];
+                    for (int up = 0; o != null && up < 3 && o.DrawnFrame != _frame; up++) o = o.Parent;
+                    bool drawn = o != null && o.DrawnFrame == _frame;
+                    _besideAt[8 * i + k] = drawn ? o.DrawnAt : -1;
+                    if (drawn && told) told = Limits(_drawnShot[o.DrawnAt], ref nearest, ref furthest);
+                }
+                if (told && (nearest <= 0 || !Slides(_drawnShot[i], true, nearest, furthest))) continue;
+                // (Halves, a little wide: the camera has gone since they were told. Less than nothing for the second: the picture finds the ends for itself. Never 0, which says: not followed.)
+                Leaves[i].Spare2 = new Bits { U = told ? Halves((float)(1100 * nearest), Math.Max((float)(900 * furthest), 1e-4f)) : Halves(0f, -1f) }.F;
+                Followed++;
+            }
+
+            if (Followed == 0) return;
+            int first = 0, then = Followed;
+            for (int i = 0; i < Count; i++)
+            {
+                int to = Leaves[i].Spare2 != 0 ? first++ : then++;
+                _placeOf[i] = to;
+                _inOrder[to] = Leaves[i];
+            }
+            for (int i = 0; i < Count; i++)
+                if (_placeOf[i] < Followed)
+                    for (int k = 0; k < 8; k++) Beside[8 * _placeOf[i] + k] = _besideAt[8 * i + k] < 0 ? 0 : (uint)_placeOf[_besideAt[8 * i + k]] + 1;
+            Array.Copy(_inOrder, Leaves, Count);
+            Array.Copy(_inOrder, Followed, Quiet, 0, Count - Followed);
+        }
+
+        // Whether the cloud of a photograph, or of those beside it, has slid so far that the picture must follow the line through them: by over a place and a half between the nearest of it and the furthest, or to
+        // the tile's edge (it may begin three and a half places from the middle: LayAhead). (Following costs more a pixel than looking up once; standing still, on foot and over cloud far below nearly no leaf wants it.)
+        private bool Slides(Shot s, bool told, double nearest, double furthest)
+        {
+            Node n = s.Node;
+            bool dirs = DirsOf(s.Key);
+            Vector3D moved = _v.Camera - s.Ck - s.Wind * (_weather - s.Weather);
+            if (moved.LengthSquared() < 1e-4) return false;
+            if (!dirs)
+            {
+                Vector3D to = n.N * _rp - _v.Camera;
+                double t = Math.Max(to.Length(), 1), c = Math.Max(0.15, -Vector3D.Dot(to, n.N) / t);
+                return (Tops(n.N) / c * moved.Length() / t + s.WindSpeed * (_weather - s.Weather)) / s.G > 2;
+            }
+            if (!told)
+            {
+                nearest = furthest = 0;
+                if (_v.Cut) { for (int k = 0; k < 8; k += 2) nearest += (s.Ends[k] - _v.Camera).Length(); nearest = 4 / Math.Max(nearest, 4); }
+                else return true;
+            }
+            TileTravel(n, moved, 1, out double x, out double y);
+            if (Math.Max(Math.Abs(x), Math.Abs(y)) * (nearest - furthest) > 1.5) return true;
+            double Off(double way, double lay) => Math.Max(Math.Abs(way * nearest - lay), Math.Abs(way * furthest - lay));
+            return Math.Max(Off(x, s.LayX), Off(y, s.LayY)) > 3.75;
+        }
+
+        private bool Limits(Shot s, ref double nearest, ref double furthest)
+        {
+            if (s == null || !Tells(s) || s.Untold) return false;
+            if (s.Nearest <= 0) return true;       // (nothing in it)
+            nearest = Math.Max(nearest, s.Nearest);
+            furthest = Math.Min(furthest, s.Furthest);
+            return true;
         }
 
         // The photographs asked for in each of the last frames, by the number the drawing gives its frames: the card tells some frames late what it found in them.
@@ -1204,7 +1307,7 @@ namespace WeatherSurfaces
         {
             Vector3D relative = _v.Moving;
             if (_v.Air != null) relative += _v.CameraWind - s.Wind * _v.Rate;
-            TileTravel(n, relative * (0.5 * Pace), dist, out double x, out double y);
+            TileTravel(n, relative * (0.5 * Pace * Longer), dist, out double x, out double y);
             s.LayX += (float)MathHelper.Clamp(Math.Round(x), 1 - Edge, Edge - 1);
             s.LayY += (float)MathHelper.Clamp(Math.Round(y), 1 - Edge, Edge - 1);
         }
@@ -1279,8 +1382,8 @@ namespace WeatherSurfaces
                     still = Good(a.Shot, a, w.Dirs, w.Dist);
                     if (still > 0) { got = a.Shot; break; }
                 }
-                if (got != null) { got.Seen = _frame; Record(ref Leaves[Count++], w.Key, w.Node, got, 1f, 2, still); }
-                else Record(ref Leaves[Count++], w.Key, w.Node, null, 1f, 3);
+                if (got != null) { got.Seen = _frame; Drew(w.Node, got); Record(ref Leaves[Count++], w.Key, w.Node, got, 1f, 2, still); }
+                else { Drew(w.Node, null); Record(ref Leaves[Count++], w.Key, w.Node, null, 1f, 3); }
                 }
                 finally { Ripen(w.Node, first); }
             }
@@ -1320,13 +1423,16 @@ namespace WeatherSurfaces
                     {
                         float before = (float)((1 - since / ComeIn) * usable);
                         prior.Seen = _frame;
+                        Drew(n, prior);
                         Record(ref Leaves[Count++], key, n, prior, before, prior == s.Was ? kind : 2, good);
+                        Drew(n, s);
                         Record(ref Leaves[Count++], key, n, s, 1 - before, kind, good);
                         return;
                     }
                 }
             }
             if (s.Was != null && since >= ComeIn) { Free(s.Was); s.Was = null; }
+            Drew(n, s);
             Record(ref Leaves[Count++], key, n, s, 1f, kind, good);
         }
 

@@ -195,3 +195,31 @@ float SnowLumps(float2 p)
 float3 SnowWorldWay(float3 v) { return v.x * s_east.xyz + v.y * s_north.xyz + v.z * s_up.xyz; }
 float3 SnowFromCamera(float3 p) { return SnowWorldWay(p - s_eye.xyz); }
 float3 SnowFrameWay(float3 v) { return float3(dot(v, s_east.xyz), dot(v, s_north.xyz), dot(v, s_up.xyz)); }
+
+// ---- how high the snow stands, for everything else that goes by a height ------------------------
+// The one answer for all effects that have to follow the snow (docs-research/refactor/snow3d/EFFECTS.md): in the frame's own shaders by SnowStands below, in all others by the picture that
+// Snow3dStands.hlsl makes of it (SnowStands.hlsli reads it), on the processor by SnowDeepStands.Over. It has the sheet's own fading in it: `share` is 1 where the sheet stands as high as the snow
+// lies, and goes to 0 as the sheet goes down into the painted snow with distance, near ground that is not known, and while it comes or goes. Whoever asks goes by its own height for the rest.
+#ifdef SNOW_TOP_READ
+// How far off a place counts as (Far and EndAt of Snow3dSheet.hlsl, line for line).
+float SnowOff(float2 p) { float2 d = p - s_eye.xy; return sqrt(dot(d, d) + max(s_east.w, 0.3) * max(s_east.w, 0.3)); }
+float SnowUp(float2 p) { return 1.0 - max(smoothstep(s_ends.x, s_ends.y, SnowOff(p)), 1.0 - s_fade.x); }
+// The finest square that is sure to be filled in there, no finer than `least`.
+float SnowTopSlice(float2 p, float least)
+{
+    float2 d = abs(p - s_eye.xy);
+    return min(max(floor(log2(max(max(d.x, d.y) / s_ends.w, 0.5))) + 1.0, max(least, ceil(s_spare[1].x))), SNOW_TOP_SLICES - 1.0);
+}
+float SnowTopHere(float2 p, float least) { return SnowTopIn(p, SnowTopSlice(p, least)); }
+float SnowStands(float2 p, float least, out float share)
+{
+    share = SnowUp(p);
+    [branch] if (share > 0.0)
+    {
+        float sure;
+        SnowGround(p, sure);
+        share *= sure;
+    }
+    return SnowTopHere(p, least);
+}
+#endif

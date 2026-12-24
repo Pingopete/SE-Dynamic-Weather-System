@@ -365,6 +365,12 @@ namespace WeatherSurfaces
                 EdgeDrips.Create(device, GustText);
 
             ShaderResourceView[] lines = KeptLines(kept);
+            if (TestStandsOn > 0f)
+            {
+                TestStandsRun(device);
+                return;
+            }
+
             if (TestSplash > 0f)
             {
                 TestSplashRun(device, context, use, want, axes, lines);

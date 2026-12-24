@@ -73,7 +73,7 @@ namespace WeatherSurfaces
                     () => { using (var includes = new GameIncludes { At = vanilla }) using (CompilationResult made0 = ShaderBytecode.Compile(File.ReadAllText(Path.Combine(vanilla, "Lighting", "LightSpot.hlsl")), "__pixel_shader", "ps_5_0", ShaderFlags.OptimizationLevel1, EffectFlags.None, null, includes, "LightSpot.hlsl")) spot = made0.Bytecode?.Data ?? throw new InvalidOperationException(made0.Message); },
                 }.Concat(kinds.Select((kind, n) => (Action)(() => built[n] = SnowBuilt(deep, kind.Item1, kind.Item2, "", kind.Item3.Length > 0 ? new[] { kind.Item3 } : new string[0])))).ToArray());
 
-                Device device = _device = Keep(held, new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None));
+                Device device = _device = TestDevice ?? Keep(held, new Device(hardware ? DriverType.Hardware : DriverType.Warp, DeviceCreationFlags.None));
                 DeviceContext c = _context = device.ImmediateContext;
                 say("on " + Card() + ", " + wide + " x " + high);
                 VertexShader VS(int n) => Keep(held, new VertexShader(device, built[n]));
@@ -666,6 +666,17 @@ namespace WeatherSurfaces
                                 Shown(seen, deepAt, sky, look, view, near, bright, wide, high, name);
                                 say("  " + name + ": " + SnowDeepDraw.PatchCount + " patches, " + broken + " out of range");
                             }
+                        else if (what.StartsWith("blown-", StringComparison.Ordinal))
+                            // Snow blown over it (SnowDeepStands.Test.cs).
+                            foreach (float depth in asked)
+                            {
+                                Vector3 up = new Vector3(0f, 0f, stand.Eye.Z < 1.6f ? depth : 0f);
+                                WeatherState.Snow3D = true;
+                                Placed(stand, sky, depth, eye + up, to);
+                                Drawn(stand, sky, depth);
+                                Lit(sky, depth);
+                                right &= Blown(what, device, c, stand, sky, depth, snow, view, look, near, bearing, GroundOf, lit, depthFrom, ReadFloats(depthPicture, wide, high, Format.R32_Typeless), wide, high, ref bright, folder, say);
+                            }
                         else if (what == "times")
                             foreach (float depth in asked)
                             {
@@ -728,7 +739,7 @@ namespace WeatherSurfaces
                                 Vector3[] first = LightCheck.Read(device, lit.Picture, wide, high);
                                 float key = Exposure(first, ReadFloats(depthPicture, wide, high, Format.R32_Typeless), sky.Key);
                                 SnowFrame had = snow;
-                                begins = new Vector2(37.313f, -21.747f);
+                                begins = new Vector2(Asked("WS_DEEP_BEGINS", 36f), -20f);       // (by whole cells of the coarsest map, as SnowDeep.Lay does it)
                                 filled = false;
                                 Vector3 moved = new Vector3(begins.X, begins.Y, 0f);
                                 if (!SnowDeepDraw.Keep(device, c, had))

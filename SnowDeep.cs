@@ -198,6 +198,8 @@ namespace WeatherSurfaces
             _drawn = false;
             if (!WeatherState.Snow3D && !_held)
                 return;
+            if (_held && _device != null)
+                SnowDeepStands.Begin(_device.ImmediateContext);
             long started = Perf.Now();
             try
             {
@@ -209,6 +211,8 @@ namespace WeatherSurfaces
                     return;
                 }
 
+                if (runs)
+                    Faults.Trip(Faults.Snow3D);
                 Device device = ShelterFeed.CurrentDevice();
                 if (device == null)
                     return;
@@ -235,7 +239,6 @@ namespace WeatherSurfaces
 
                 if (!Built() || !Visor.Camera(out Matrix view, out Matrix projection))
                     return;
-                Faults.Trip(Faults.Snow3D);
                 _held = true;
                 float seconds = _ticks == 0 ? 0f : (float)Math.Min((ticks - _ticks) / (double)System.Diagnostics.Stopwatch.Frequency, 0.1);
                 _ticks = ticks;
@@ -348,6 +351,15 @@ namespace WeatherSurfaces
         /// <summary>The frame of measure with its origin where the camera is: up is away from the planet's middle, north towards its pole. After another (`had`) its axes go on from that one's, so that what is cut by them lies as it did. (The planet's own axes are the world's: the game's planets do not turn.)</summary>
         internal static void Lay(SnowFrame frame, long planet, Vector3D middle, Vector3D camera, SnowFrame had = null)
         {
+            Vector2 on = Vector2.Zero;
+            if (had != null)
+            {
+                // (By whole cells of the coarsest map: near by every map's cells then lie where they lay, and steep edges look the same.)
+                Vector3 at = had.In(camera);
+                on = new Vector2((float)Math.Round(at.X / 4f), (float)Math.Round(at.Y / 4f)) * 4f;
+                camera = had.Out(new Vector3(on, at.Z));
+            }
+
             Vector3 up = Vector3.Normalize((Vector3)(camera - middle)), pole = Math.Abs(up.Y) > 0.999f ? Vector3.Right : Vector3.Up;
             frame.Laid = ++_laid;
             frame.Planet = planet;
@@ -359,8 +371,7 @@ namespace WeatherSurfaces
             if (had != null)
             {
                 frame.East = Vector3.Normalize(had.East - up * Vector3.Dot(had.East, up));
-                Vector3 at = had.In(camera);
-                frame.Shift = had.Shift + new Vector2(at.X, at.Y);
+                frame.Shift = had.Shift + on;
                 // (Many kilometres on a number no longer tells a centimetre: once in a long flight the patterns begin anew.)
                 if (Math.Abs(frame.Shift.X) + Math.Abs(frame.Shift.Y) > 8000f)
                     frame.Shift = Vector2.Zero;
@@ -397,6 +408,7 @@ namespace WeatherSurfaces
             {
                 try
                 {
+                    Faults.Trip(Faults.SnowPrints);
                     SnowDeepPrints.Step(device, context, frame);
                 }
                 catch (Exception ex)
@@ -616,6 +628,9 @@ namespace WeatherSurfaces
 
         // ---- shaders, letting go -----------------------------------------------------------------------------------
 
+        /// <summary>The picture of the snow's height for the effects over it (Sky.Stands.cs) failed: that stops the snow as any other part of it does.</summary>
+        internal static void StandsStopped(Exception ex) => Stopped(ex, "its height for the effects over it");
+
         /// <summary>Adds the shaders of all parts to the list of those that are built with the plugin (Sky.Shaders).</summary>
         internal static void Shaders(List<string[]> into)
         {
@@ -623,6 +638,8 @@ namespace WeatherSurfaces
             SnowDeepLies.Shaders(into);
             SnowDeepPrints.Shaders(into);
             SnowDeepDraw.Shaders(into);
+            SnowDeepStands.Shaders(into);
+            Sky.StandsShaders(into);
         }
 
         // (Built or fetched beside the game the first time it is switched on: a frame never waits for the compiler. After that each part finds its own ready made: ShaderBin.Compile.)
@@ -663,6 +680,8 @@ namespace WeatherSurfaces
             _held = false;
             _fade = _awake = 0f;
             _ticks = 0;
+            SnowDeepStands.Release();
+            Sky.StandsRelease();
             SnowDeepDraw.Release();
             SnowDeepPrints.Release();
             SnowDeepLies.Release();
@@ -706,6 +725,13 @@ namespace WeatherSurfaces
         /// <summary>`/ws snow test`: what could not be measured outside the game, into a file; the answer says where. Game thread.</summary>
         public static string Test()
         {
+            string path = System.IO.Path.Combine(ShaderInstaller.DataDir, "snow3d-test.txt");
+            System.IO.File.WriteAllText(path, Tell());
+            return (Now == null ? Status + " " : "") + "Written to " + path + ".";
+        }
+
+        internal static string Tell()
+        {
             var said = new StringBuilder();
             said.AppendLine("3D snow, test in the game, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
             said.AppendLine(Status);
@@ -727,9 +753,13 @@ namespace WeatherSurfaces
                 catch (Exception ex) { said.AppendLine("FAILED: " + ex.Message); }
             }
 
-            string path = System.IO.Path.Combine(ShaderInstaller.DataDir, "snow3d-test.txt");
-            System.IO.File.WriteAllText(path, said.ToString());
-            return (frame == null ? Status + " " : "") + "Written to " + path + ".";
+            if (frame != null)
+            {
+                float over = SnowDeepStands.Over(frame.Camera, out float share, out _, out _);
+                said.AppendLine().AppendLine("== the effects over it").AppendLine(share > 0f ? "told that the eye is " + over.ToString("0.00", CultureInfo.InvariantCulture) + " m over the snow" : "told nothing now (they ask only while snow is blown over the ground)");
+            }
+
+            return said.ToString();
         }
 
         private static string Three(Vector3 v) => v.X.ToString("0.00", CultureInfo.InvariantCulture) + " " + v.Y.ToString("0.00", CultureInfo.InvariantCulture) + " " + v.Z.ToString("0.00", CultureInfo.InvariantCulture);

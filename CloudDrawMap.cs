@@ -34,15 +34,15 @@ namespace WeatherSurfaces
         public const int ShotOutPlaces = MapPlan.MostShots * MapPlan.PlacesInTile;     // 207,360 uint4
 
         // Slots (near-far-plan.md 4): t66 the photographs of this frame, t70/t71 the store, t72 the leaves in view, t78 ShotOut read back by PSShot.
-        public const int SlotShots = 66, SlotStoreLight = 70, SlotStoreDistance = 71, SlotLeaves = 72, SlotShotIn = 78, PassConstants = 9;
+        public const int SlotShots = 66, SlotStoreLight = 70, SlotStoreDistance = 71, SlotLeaves = 72, SlotShotIn = 78, SlotRound = 83, PassConstants = 9;
 
         public readonly MapPlan Plan = new MapPlan();
 
         private Device _device;
         private VertexShader _leaf, _tile;
-        private PixelShader _cut, _far, _shot, _copy;
-        private Buffer _leaves, _shots, _shotOut, _pass;
-        private ShaderResourceView _leavesView, _shotsView, _shotOutView;
+        private PixelShader _cut, _far, _farLate, _shot, _copy;
+        private Buffer _leaves, _shots, _shotOut, _pass, _round, _quiet;
+        private ShaderResourceView _leavesView, _shotsView, _shotOutView, _roundView, _quietView;
         private UnorderedAccessView _shotOutInto;
         private Texture2D _light, _distance;
         private readonly RenderTargetView[] _lightInto = new RenderTargetView[Copies], _distanceInto = new RenderTargetView[Copies];
@@ -76,6 +76,17 @@ namespace WeatherSurfaces
                 return Texts.TryGetValue(sky, out string text) ? text : Texts[sky] = sky + "\n" + ShaderText.Get("CloudDrawMap.hlsl");
         }
 
+        // (The far picture under full rate, in a text of its own: CloudDrawMapLate.hlsl.)
+        private static string _lateOf, _lateText;
+        private static string LateText(string sky)
+        {
+            lock (Texts)
+            {
+                if (_lateOf != sky) { _lateText = TextOf(sky) + "\n" + ShaderText.Get("CloudDrawMapLate.hlsl"); _lateOf = sky; }
+                return _lateText;
+            }
+        }
+
         /// <summary>Adds the map's shaders to the list of those the build warms, for one of the sky's texts.</summary>
         internal static void Shaders(string sky, List<string[]> into)
         {
@@ -84,6 +95,7 @@ namespace WeatherSurfaces
                 string[] named = one.Split(':');
                 into.Add(new[] { TextOf(sky), named[0], named[1] });
             }
+            into.Add(new[] { LateText(sky), "PSFarLate", "ps_5_0" });
         }
 
         /// <summary>Makes the shaders and the store. The store is 170 MB: if it cannot be made, half of it, then none (the map is then not Ready).</summary>
@@ -111,10 +123,17 @@ namespace WeatherSurfaces
                 foreach (ShaderBin.Built b in built) b?.Dispose();
             }
 
+            using (ShaderBin.Built late = ShaderBin.Compile(LateText(sky), "PSFarLate", "ps_5_0"))
+                _farLate = new PixelShader(device, late.Bytecode);
+
             Buffer Structured(int count, int stride, BindFlags bind) =>
                 GpuMemory.Made(new Buffer(device, new BufferDescription(count * stride, ResourceUsage.Default, bind, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, stride)), "CloudDrawMap.Structured (plan)");
             _leaves = Structured(MapPlan.MostLeaves, 160, BindFlags.ShaderResource);
             _leavesView = new ShaderResourceView(device, _leaves);
+            _round = Structured(MapPlan.MostLeaves * 8, 4, BindFlags.ShaderResource);
+            _roundView = new ShaderResourceView(device, _round);
+            _quiet = Structured(MapPlan.MostLeaves, 160, BindFlags.ShaderResource);
+            _quietView = new ShaderResourceView(device, _quiet);
             _shots = Structured(MapPlan.MostShots, 160, BindFlags.ShaderResource);
             _shotsView = new ShaderResourceView(device, _shots);
             _shotOut = Structured(ShotOutPlaces, 16, BindFlags.ShaderResource | BindFlags.UnorderedAccess);
@@ -192,6 +211,11 @@ namespace WeatherSurfaces
             if (Plan.Count == 0 && Plan.ShotCount == 0) return;
             Diag.Draw.At("CloudDrawMap.PlanFrame: handing the plan to the card");
             c.UpdateSubresource(Plan.Leaves, _leaves);
+            if (Follows)
+            {
+                c.UpdateSubresource(Plan.Beside, _round);
+                c.UpdateSubresource(Plan.Quiet, _quiet);
+            }
             for (int i = 0; i < Plan.ShotCount; i++) _shotRecords[i] = Plan.Shots[i].Record;
             c.UpdateSubresource(_shotRecords, _shots);
         }
@@ -269,6 +293,9 @@ namespace WeatherSurfaces
             }
         }
 
+        // Under full rate, and only while some leaf's cloud has slid far.
+        private bool Follows => Plan.Longer > 1.0 && Plan.Followed > 0;
+
         /// <summary>Pass 8: the far picture, cleared and laid at full size (the sky's constants at b0 and its samplers must be bound by the caller).</summary>
         internal void Lay(DeviceContext c)
         {
@@ -284,11 +311,21 @@ namespace WeatherSurfaces
             c.InputAssembler.InputLayout = null;
             c.VertexShader.Set(_leaf);
             c.VertexShader.SetShaderResource(SlotLeaves, _leavesView);
-            c.PixelShader.Set(_far);
-            c.PixelShader.SetShaderResource(SlotLeaves, _leavesView);
             c.PixelShader.SetShaderResource(SlotStoreLight, _lightAll);
             c.PixelShader.SetShaderResource(SlotStoreDistance, _distanceAll);
-            c.DrawInstanced(96, Plan.Count, 0, 0);
+            if (Follows)
+            {
+                // (Those whose cloud has slid far, looked up along their lines; they stand first.)
+                c.PixelShader.Set(_farLate);
+                c.PixelShader.SetShaderResource(SlotLeaves, _leavesView);
+                c.PixelShader.SetShaderResource(SlotRound, _roundView);
+                c.DrawInstanced(96, Plan.Followed, 0, 0);
+                c.PixelShader.SetShaderResource(SlotRound, null);
+                c.VertexShader.SetShaderResource(SlotLeaves, _quietView);
+            }
+            c.PixelShader.Set(_far);
+            c.PixelShader.SetShaderResource(SlotLeaves, Follows ? _quietView : _leavesView);
+            c.DrawInstanced(96, Follows ? Plan.Count - Plan.Followed : Plan.Count, 0, 0);
             Leave(c);
         }
 
@@ -307,6 +344,11 @@ namespace WeatherSurfaces
             Utilities.Dispose(ref _cut);
             Utilities.Dispose(ref _addMost);
             Utilities.Dispose(ref _far);
+            Utilities.Dispose(ref _farLate);
+            Utilities.Dispose(ref _roundView);
+            Utilities.Dispose(ref _round);
+            Utilities.Dispose(ref _quietView);
+            Utilities.Dispose(ref _quiet);
             Utilities.Dispose(ref _shot);
             Utilities.Dispose(ref _copy);
             Utilities.Dispose(ref _leavesView);

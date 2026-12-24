@@ -101,7 +101,7 @@ namespace WeatherSurfaces
         }
 
         // Its lowest corner at a place of the frame, turned about the upright.
-        private static MatrixD Stands(SnowFrame frame, Vector3 at, float degrees)
+        internal static MatrixD Stands(SnowFrame frame, Vector3 at, float degrees)
         {
             double a = degrees * Math.PI / 180.0;
             Vector3 x = frame.East * (float)Math.Cos(a) + frame.North * (float)Math.Sin(a);
