@@ -32,7 +32,7 @@ RWTexture2D<uint> FirstTo : register(u1);
 RWTexture2D<uint> SecondTo : register(u2);
 RWStructuredBuffer<uint4> Went : register(u3);  // for each thing: how much, and where from, each times how much
 
-#define OVER 0.80                               // metres over the snow that the walls are made (banks stand against them)
+#define OVER 2.00                               // metres over the snow that the walls are made (banks stand against them)
 #define BANK 0.55                               // metres that what is pushed away spreads
 
 uint Put(float x, float y) { return f32tof16(x) | f32tof16(y) << 16; }
@@ -101,6 +101,27 @@ float PSBone(Low i) : SV_Target
 }
 
 // ---- how much snow each leaves -----------------------------------------------------------------
+// The sheet does not lie on the ground itself but on the mean of it round about, as far as snow fills it (Snow3dSheet.hlsl, CSSnowTop: these are its lines, and have to stay so). How much snow comes up to
+// the height `up` there, metres; so what is left ends where the thing ends, on a hump and in a hollow.
+float Round(float2 p, int k)
+{
+    float2 a = float2(0.42, 0.16), b = float2(-0.16, 0.42), c = float2(0.52, 0.73), d = float2(-0.73, 0.52);
+    return 0.14 * (SnowGroundIn(p + a, k) + SnowGroundIn(p - a, k) + SnowGroundIn(p + b, k) + SnowGroundIn(p - b, k)) + 0.11 * (SnowGroundIn(p + c, k) + SnowGroundIn(p - c, k) + SnowGroundIn(p + d, k) + SnowGroundIn(p - d, k));
+}
+float UpTo(float2 p, float ground, float up)
+{
+    float next, more = up - ground;
+    int k = SnowGroundSlice(p, 0.9, next);
+    [branch] if (k < 0 || more < -0.5 || more > 4.0) return more;
+    float even = Round(p, k), x = more;
+    [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5) even = lerp(even, Round(p, k + 1), next);
+    [unroll] for (int n = 0; n < 4; n++)
+    {
+        float l = max(x, 0.0), least = ground - 0.65 * l, over = even - least;
+        x = up - lerp(ground, least + 0.5 * (over + sqrt(over * over + 0.16 * l * l)), saturate(l / 0.045));
+    }
+    return x;
+}
 [numthreads(8, 8, 1)] void CSUnder(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID)
 {
     int4 work = Work[c_work.x + group.x];
@@ -134,7 +155,7 @@ float PSBone(Low i) : SV_Target
     {
         float known, ground = SnowGroundHigh(p, known), lies = known > 0.5 ? Lies(p).x : 0.0;
         // (A centimetre under it: the snow must never lie on what goes through it.)
-        float under = least - ground - 0.01;
+        float under = known > 0.5 ? UpTo(p, ground, least - 0.01) : 9.0;
         if (lies > 0.004 && under < lies + 0.3)
         {
             // (Where somebody wades the bottom is trodden: here more and there less.)
@@ -296,8 +317,8 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
     float2 p = ((float2)cell + 0.5) * t, had = Map(cell, k), lies = Lies(p);
     if (lies.x < 0.004) return;
     // (Half of the way round is free, so a good half of what went lies there again; the rest is pressed together, in powder more of it. Crumbly: here more and there less.)
-    float free_ = had.x > lies.x ? 1.0 : 0.0, crumbs = 1.0 + 0.45 * SnowLumps(p / 0.55 + 9.0) + 0.25 * SnowLumps(p / 0.17 + 3.0);
-    float y = had.y + sum * lerp(1.9, 1.35, lies.y) * free_ * crumbs, highest = 0.25 + 1.1 * lies.x;
+    float free_ = had.x > lies.x ? 1.0 : 0.0, crumbs = 1.0 + 0.4 * SnowLumps(p / 0.6 + 9.0) + 0.15 * SnowLumps(p / 0.19 + 3.0);
+    float y = had.y + sum * lerp(1.2, 0.85, lies.y) * free_ * crumbs, highest = 0.15 + 0.9 * lies.x;
     if (y > 0.6 * highest) y = lerp(had.y, y, saturate((highest - had.y) / (0.4 * highest)));
     // (It slides down where it stands steep, and evens out as long as something works in it.)
     float2 b0 = Map(cell + int2(1, 0), k), b1 = Map(cell - int2(1, 0), k), b2 = Map(cell + int2(0, 1), k), b3 = Map(cell - int2(0, 1), k);
@@ -340,7 +361,7 @@ float Spreads(int n, float t) { float k = max(1.0 - (n * t / BANK) * (n * t / BA
         if (some > 0.0) now.x += soft * (dot(x, w) / some - had.x);
         float lies = Lies(((float2)cell + 0.5) * SNOW_CARVED_CELL(k)).x;
         if (had.x < lies - 0.01) had.y = 0.0;
-        if (lies > 0.004 && now.x > lies + 1.0) now.x = SNOW_CARVED_NONE;
+        if (lies > 0.004 && now.x > lies + OVER + 0.5) now.x = SNOW_CARVED_NONE;
     }
     now.y = max(had.y + soft * (0.25 * dot(y, 1.0) - had.y) - 0.6 * more, 0.0);
     Write(cell, k, now);
