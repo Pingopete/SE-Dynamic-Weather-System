@@ -14,7 +14,7 @@ namespace WeatherSurfaces
     /// </summary>
     internal static class SnowDeepStubs
     {
-        internal const int GroundCells = 512, GroundSlices = 5, LiesCells = 256, LiesSlices = 3, DriftCells = 512, Bins = 128, TopCells = 1024, TopSlices = 8;
+        internal const int GroundCells = 512, GroundSlices = 5, LiesCells = 256, LiesSlices = 3, DriftCells = 512, Bins = 256, TopCells = 1024, TopSlices = 8;
         internal static float GroundCell(int slice) => 0.05f * (1 << slice);
         internal static float LiesCell(int slice) => 0.25f * (1 << (2 * slice));
         internal const float DriftCell = 0.125f, Bin = 0.5f, Finest = 0.005f;

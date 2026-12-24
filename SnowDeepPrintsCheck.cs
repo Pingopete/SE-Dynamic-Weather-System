@@ -18,7 +18,7 @@ namespace WeatherSurfaces
     /// 3D snow, prints and drifts outside the game (tools\snow-prints-check.ps1): made-up people and wheels go over the made-up ground through the same code as the game's own, made-up grids stand about.
     /// Numbers to go by, pictures (SnowDeepPrintsCheck, Shaders\Snow3dPrintsCheck.hlsl) and a film. Nothing in the game calls this.
     /// </summary>
-    internal static class SnowDeepPrintsCheck
+    internal static partial class SnowDeepPrintsCheck
     {
         private static bool _right;
         private static Action<string> _say;
@@ -290,6 +290,8 @@ namespace WeatherSurfaces
             Directory.CreateDirectory(folder);
             bool All(string one) => ("," + what + ",").Contains("," + one + ",");
             SnowDeepPrints.WindHeld = true;
+            if (All("models"))
+                Models();
             if (All("steps"))
                 Steps();
             if (!All("numbers") && !All("pictures") && !All("film") && !All("times"))
@@ -339,7 +341,7 @@ namespace WeatherSurfaces
                     worst = Math.Max(worst, least);
                 }
 
-                Expect(one.Item1 + " leaves one print to a step", Math.Abs(made[0] - who.Stood.Count) <= 2 && worst < 0.35, made[0] + " prints for " + who.Stood.Count + " steps, the furthest off its foot " + F(worst) + " m (the middle of the sole is 5.5 cm before the ankle)");
+                Expect(one.Item1 + " leaves one print to a step", Math.Abs(made[0] - who.Stood.Count) <= 2 && worst < 0.35, made[0] + " prints for " + who.Stood.Count + " steps, the furthest off its foot " + F(worst) + " m (the middle of the sole is 9.6 cm before the ankle)");
             }
 
             // Somebody who stands and shifts a little.
@@ -574,6 +576,19 @@ namespace WeatherSurfaces
 
                 _say("          wind " + speed + " m/s, along it past the hut from -9 to 12 m:" + line);
                 Expect("drifts are of a height snow can have", most < 1.0 && least > -0.3 && (speed == 0f || most > 0.12) && steepest < 2.0, F(least) + " to " + F(most) + " m, steepest " + F(steepest, "0.00"));
+                // The frame of measure laid anew: the sheet waits until the drifts are there again, and they are the same.
+                f = Camera(new Vector3(-1f, 2f, 1.7f), new Vector3(1f, 9f, 0f));
+                f.Laid++;
+                f.Seconds = 1f / 60f;
+                int waited = 0;
+                double worst = 0;
+                do Go(f, _about); while (!SnowDeepPrints.Ready && ++waited < 300);
+                Tops(f);
+                float[] again = Slice(3);
+                for (int k = 0; k < all.Length; k++)
+                    if (Math.Max(Math.Abs(Off(k % N, f.Eye.X / t3)), Math.Abs(Off(k / N, f.Eye.Y / t3))) <= 400)
+                        worst = Math.Max(worst, Math.Abs(again[k] - none[k] - (all[k] - none[k])));
+                Expect("the same drifts when the frame of measure is laid anew", worst < 0.03 && waited < 110, "after " + waited + " frames, at most " + F(worst) + " m otherwise");
                 string at = speed == 0f ? "calm" : "wind-10";
                 Shot("6-hut-lee-" + at, new Vector3(16f, 13f, 2.4f), new Vector3(8.5f, 11.5f, 0.2f), 150f, 20f);
                 Shot("7-hut-windward-" + at, new Vector3(-1.5f, 4.5f, 2f), new Vector3(6f, 11.5f, 0.2f), 150f, 20f);

@@ -1,5 +1,6 @@
 # 3D snow, prints and drifts, outside the game (SnowDeepPrintsCheck.cs). Run after building.
 #   -What steps      feet and wheels as numbers alone, no card (a second)
+#   -What models     the game's own body, steps, wheels and landing gear, read from its files
 #   -What numbers    prints and drifts over made-up ground: depth, rims, heights
 #   -What pictures   the same with pictures, into -Folder
 #   -What times      what they take (alone, through card.ps1)

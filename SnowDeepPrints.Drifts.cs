@@ -21,6 +21,8 @@ namespace WeatherSurfaces
         private const int StandsEach = 6, SoftEach = 6, DriftEach = 2, EmptyEach = 24;         // tiles a frame at the most, of one kind (one of the last takes 0.04 ms, measured 23 Dec)
         private const float StepHigh = 0.012f, StepShare = 0.05f, Again = 0.8f;                 // one step of the snow towards its new shape, and the seconds between two
         private const int Steps = 45;
+        // The coarsest heights that are told: those of 64 cm show neither drift nor ripple, and what is told with the last one is taken by the depth for new ground (it would make its map anew, tell us, and so on for ever).
+        private const int Coarsest = 6;
 
         private struct Tile
         {
@@ -31,6 +33,7 @@ namespace WeatherSurfaces
             public bool Edge;                   // made while some of what is round it was not known yet
             public int Steps;                   // steps still to go
             public float Next;                  // not before (seconds, _clock)
+            public float Deep;                  // SnowDeepLies.Most when it was last made
         }
 
         private static readonly Tile[] Held = new Tile[Tiles * Tiles];
@@ -39,13 +42,17 @@ namespace WeatherSurfaces
         private static float _clock;
         private static Texture2D _drift, _stands, _soft, _worked, _plain;
         private static ShaderResourceView _standsFrom, _softFrom;
-        private static UnorderedAccessView _standsInto, _softInto, _workedInto;
+        private static UnorderedAccessView _driftInto, _standsInto, _softInto, _workedInto;
         private static ComputeShader _csStands, _csSoft, _csDrift;
         private static Buffer _numbersNow, _part;
         private static SamplerState _round, _clamped;
         private static int _done;                           // tiles worked out since the start, for the test
         internal static int DriftsDone => _done;
         internal static bool DriftsWait;                    // something is still to be done
+        private static bool _whole = true;                  // the first drifts by this frame of measure are laid (or it took too long)
+        private static float _wholeBy;
+        /// <summary>False only while the first drifts by a new frame of measure are being made: the sheet waits for them, two seconds at the most. True when there are none to be made.</summary>
+        internal static bool Ready => _whole;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct Part
@@ -64,7 +71,7 @@ namespace WeatherSurfaces
         private static Vector3 _windLaid = Vector3.Forward, _windMean;
         private static bool _windKnown, _turning;
         private static float _blows;                        // how strongly it shapes the snow, 0 to 1, without the dial, as given to the shaders
-        private static int _sweep = 8;                      // the slice of the heights that is told next, after a change of the wind
+        private static int _sweep = Coarsest + 1;                      // the slice of the heights that is told next, after a change of the wind
         private static float _sweepNext, _blowNext, _dialThen = -1f;
 
         /// <summary>For the checks: this wind (world, metres a second) has blown for long.</summary>
@@ -97,7 +104,7 @@ namespace WeatherSurfaces
                 _turning = true;
             if (_turning)
                 goal = 0f;
-            if (_clock > _blowNext && _sweep > 7)
+            if (_clock > _blowNext && _sweep > Coarsest)
             {
                 float was = _blows;
                 if (_turning && _blows <= 0f)
@@ -123,7 +130,7 @@ namespace WeatherSurfaces
             }
 
             // (All the heights go by it. Told a slice at a time, so that no frame has them all to make.)
-            if (_sweep <= 7 && _clock >= _sweepNext)
+            if (_sweep <= Coarsest && _clock >= _sweepNext)
             {
                 Say(new Vector2(-1e5f), new Vector2(1e5f), _sweep, _sweep);
                 _sweep++;
@@ -274,7 +281,8 @@ namespace WeatherSurfaces
                         if (!tile.Held || tile.Empty || x > one.High.X + 1f || y > one.High.Y + 1f || x + TileWide < one.Low.X - 1f || y + TileWide < one.Low.Y - 1f)
                             continue;
                         tile.Stands = tile.Soft = true;
-                        tile.Steps = Math.Max(tile.Steps, 10);
+                        // (As many steps as so much more or less snow takes.)
+                        tile.Steps = Math.Max(tile.Steps, Math.Min(6 + (int)(Math.Abs(SnowDeepLies.Most - tile.Deep) / StepHigh), Steps));
                     }
                 }
 
@@ -314,6 +322,16 @@ namespace WeatherSurfaces
                 Array.Clear(Held, 0, Held.Length);
                 _standing.Clear();
                 _blocksThen = null;
+                // (What it held lies elsewhere by the new one.)
+                if (DriftView != null)
+                {
+                    context.ClearUnorderedAccessView(_driftInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 1f, 0f, 0f));
+                    context.ClearUnorderedAccessView(_standsInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 9f, 0f, 0f));
+                    context.ClearUnorderedAccessView(_softInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 0f, 0f, 0f));
+                }
+
+                _whole = false;
+                _wholeBy = _clock + 2f;
             }
 
             Look(frame, state);
@@ -321,8 +339,20 @@ namespace WeatherSurfaces
             if (fresh)
             {
                 if (_standing.Count == 0)
+                {
+                    _whole = true;
                     return;
+                }
+
                 Make(device, context);
+            }
+
+            // (By ground or snow that is not known yet they would only be made twice.)
+            if (!SnowDeepStubs.Squares_ && !(SnowDeepGround.Ready && SnowDeepLies.Ready))
+            {
+                _wholeBy = _clock + 2f;
+                DriftsWait = true;
+                return;
             }
 
             TakeUnder(frame.Laid);
@@ -447,6 +477,7 @@ namespace WeatherSurfaces
                     if (one.Empty || one.Steps <= 0)
                         continue;
                     waits = true;
+                    one.At1 |= frame.Fade <= 0f || !_whole;     // (nobody sees it yet)
                     if (one.Next > _clock && !one.At1 || drifts >= DriftEach)
                         continue;
                     drifts++;
@@ -461,12 +492,14 @@ namespace WeatherSurfaces
                     one.Edge = edge;
                     one.Steps = one.At1 ? 0 : one.Steps - 1;
                     one.At1 = false;
+                    one.Deep = one.Steps == 0 ? SnowDeepLies.Most : one.Deep;
                     one.Next = _clock + Again;
                     var low = new Vector2(one.At.X * TileWide, one.At.Y * TileWide);
-                    Say(low - 0.2f, low + TileWide + 0.2f, 0, 7);
+                    Say(low - 0.2f, low + TileWide + 0.2f, 0, Coarsest);
                 }
 
             DriftsWait = waits || stands + soft > 0;
+            _whole |= !DriftsWait || _clock > _wholeBy;
             if (given)
             {
                 SnowDeep.Unbind(context.ComputeShader);
@@ -497,8 +530,8 @@ namespace WeatherSurfaces
             _stands = Map(Cells, "stands");
             _soft = Map(Cells, "soft");
             _worked = Map(TileCells, "worked");
-            using (var into = new UnorderedAccessView(device, _drift))
-                context.ClearUnorderedAccessView(into, new SharpDX.Mathematics.Interop.RawVector4(0f, 1f, 0f, 0f));
+            _driftInto = new UnorderedAccessView(device, _drift);
+            context.ClearUnorderedAccessView(_driftInto, new SharpDX.Mathematics.Interop.RawVector4(0f, 1f, 0f, 0f));
             // Three tiles with nothing in them: nothing laid and all left, nothing that stands, and that evened out.
             var none = new uint[3][];
             var boxes = new SharpDX.DataBox[3];
@@ -546,10 +579,10 @@ namespace WeatherSurfaces
 
         private static void ReleaseDrifts()
         {
-            foreach (IDisposable one in new IDisposable[] { DriftView, _standsFrom, _softFrom, _standsInto, _softInto, _workedInto, _drift, _stands, _soft, _worked, _plain, _csStands, _csSoft, _csDrift, _numbersNow, _part, _round, _clamped })
+            foreach (IDisposable one in new IDisposable[] { DriftView, _standsFrom, _softFrom, _driftInto, _standsInto, _softInto, _workedInto, _drift, _stands, _soft, _worked, _plain, _csStands, _csSoft, _csDrift, _numbersNow, _part, _round, _clamped })
                 one?.Dispose();
             DriftView = _standsFrom = _softFrom = null;
-            _standsInto = _softInto = _workedInto = null;
+            _driftInto = _standsInto = _softInto = _workedInto = null;
             _drift = _stands = _soft = _worked = _plain = null;
             _csStands = _csSoft = _csDrift = null;
             _numbersNow = _part = null;
@@ -558,6 +591,7 @@ namespace WeatherSurfaces
             _standing.Clear();
             _blocksThen = null;
             _tilesLaid = -1;
+            _whole = true;
             lock (UnderChanged)
                 UnderChanged.Clear();
         }
