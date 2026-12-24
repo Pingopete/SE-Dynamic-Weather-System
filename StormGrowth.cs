@@ -75,11 +75,13 @@ namespace WeatherSurfaces
                 // when it is well short of the end of its nominal lifetime.
                 if (old.Radius > 0.1f * rule.Spacing[Large] && cell.Radius < old.Radius)
                     cell.Ragged = Math.Max(cell.Ragged, 1f - cell.Radius / old.Radius);
-                // (It swells and falls in at 19 m/s up and 9 out at the most, as fast as the strongest towers get on, and faster only where it would not be gone in time.)
-                float pace = AirRules.CellsKeep > 0f ? 0.5f : 1f, last = AirRules.CellsKeep > 0f ? Math.Min(seconds / (float)Math.Max(cell.Ends - next.Clock + seconds, 1e-3), 1f) : 0f;
-                cell.Height = Approach(old.Height, cell.Height, Math.Max(pace * height, last * (old.Height - cell.Height)));
-                cell.Radius = Approach(old.Radius, cell.Radius, Math.Max(pace * width, last * (old.Radius - cell.Radius)));
-                cell.Spread = Approach(old.Spread, cell.Spread, Math.Max(pace * width, last * (old.Spread - cell.Spread)));
+                // (It falls in by 19 m/s of height and 9 of width at the most, and swells by 27 and 12, which is as fast as the strongest towers get on; faster only where it would not be gone in time. Held to 19 and 9 on its way
+                // up as well, the storms of a quick front came too late for a fifth of their rain.)
+                bool keeps = AirRules.CellsKeep > 0f;
+                float grows = keeps ? 0.7f : 1f, goes = keeps ? 0.5f : 1f, last = keeps ? Math.Min(seconds / (float)Math.Max(cell.Ends - next.Clock + seconds, 1e-3), 1f) : 0f;
+                cell.Height = Approach(old.Height, cell.Height, cell.Height > old.Height ? grows * height : Math.Max(goes * height, last * (old.Height - cell.Height)));
+                cell.Radius = Approach(old.Radius, cell.Radius, cell.Radius > old.Radius ? grows * width : Math.Max(goes * width, last * (old.Radius - cell.Radius)));
+                cell.Spread = Approach(old.Spread, cell.Spread, cell.Spread > old.Spread ? grows * width : Math.Max(goes * width, last * (old.Spread - cell.Spread)));
                 cell.Body = Approach(old.Body, cell.Body, height);
                 cell.Filled = Approach(old.Filled, cell.Filled, change);
                 cell.Vigour = Approach(old.Vigour, cell.Vigour, change);
@@ -188,8 +190,8 @@ namespace WeatherSurfaces
                     float asks = Math.Max(Math.Max(Math.Abs(cell.Radius - old.Radius) / wide, Math.Abs(cell.Height - old.Height) / tall), Math.Max(Math.Abs(cell.Spread - old.Spread) / sheet, Math.Abs(cell.Body - old.Body) / tall));
                     asks = Math.Max(Math.Max(asks, Math.Abs(cell.Filled - old.Filled)), (cell.Lean - old.Lean).Length());
                     // (Its rain and its lightning go at their own pace, and are not held back with a cloud that has a long way to go.)
-                    cell.Rain = Approach(old.Rain, cell.Rain, change);
-                    cell.Charge = Approach(old.Charge, cell.Charge, change);
+                    cell.Rain = Approach(old.Rain, cell.Rain, 2f * change);
+                    cell.Charge = Approach(old.Charge, cell.Charge, 2f * change);
                     if (asks <= change) continue;
                     float part1 = Math.Min(Math.Max(change / asks, seconds / (float)Math.Max(cell.Ends - next.Clock + seconds, 1e-3)), 1f);
                     cell.Radius = old.Radius + (cell.Radius - old.Radius) * part1;
