@@ -332,25 +332,28 @@ namespace WeatherSurfaces
             tiles = 0;
             if (_fromPicture == null)
                 return hides;
-            Texture2DDescription d = _hidesPicture.Description, f = _fromPicture.Description;
-            d.Usage = f.Usage = ResourceUsage.Staging; d.BindFlags = f.BindFlags = BindFlags.None; d.CpuAccessFlags = f.CpuAccessFlags = CpuAccessFlags.Read;
+            Texture2DDescription d = _hidesPicture.Description, f = _fromPicture.Description, o = _passesPicture.Description;
+            d.Usage = f.Usage = o.Usage = ResourceUsage.Staging; d.BindFlags = f.BindFlags = o.BindFlags = BindFlags.None; d.CpuAccessFlags = f.CpuAccessFlags = o.CpuAccessFlags = CpuAccessFlags.Read;
             using (var read = new Texture2D(device, d))
             using (var readFrom = new Texture2D(device, f))
+            using (var readOver = new Texture2D(device, o))
             using (var count = new Buffer(device, new BufferDescription(Orders, ResourceUsage.Staging, BindFlags.None, CpuAccessFlags.Read, ResourceOptionFlags.None, 0)))
             {
                 context.CopyResource(_hidesPicture, read);
                 context.CopyResource(_fromPicture, readFrom);
+                context.CopyResource(_passesPicture, readOver);
                 context.CopyResource(_orders, count);
-                SharpDX.DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None), from = context.MapSubresource(readFrom, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
+                SharpDX.DataBox box = context.MapSubresource(read, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None), from = context.MapSubresource(readFrom, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None), land = context.MapSubresource(readOver, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
                 for (int y = 0; y < tall; y++)
                     for (int x = 0; x < wide; x++)
                     {
                         hides[x + y * wide] = ((byte*)box.DataPointer)[x + y * box.RowPitch] / 255f;
                         float root = (((uint*)((byte*)from.DataPointer + y * from.RowPitch))[x] >> 2 & 127) / 127f;
-                        deep[x + y * wide] = root * root * _deepest;
+                        deep[x + y * wide] = root > 0f ? root * root * _deepest : FromHalf(((ushort*)((byte*)land.DataPointer + y * land.RowPitch))[x * 4 + 2]);       // (over the ground: where the look comes down on it)
                     }
                 context.UnmapSubresource(read, 0);
                 context.UnmapSubresource(readFrom, 0);
+                context.UnmapSubresource(readOver, 0);
                 box = context.MapSubresource(count, 0, MapMode.Read, SharpDX.Direct3D11.MapFlags.None);
                 tiles = ((int*)box.DataPointer)[1];
                 context.UnmapSubresource(count, 0);
@@ -358,6 +361,8 @@ namespace WeatherSurfaces
 
             return hides;
         }
+
+        private static float FromHalf(ushort h) => (float)((h & 0x7C00) == 0 ? (h & 1023) / 1024.0 * Math.Pow(2, -14) : (1.0 + (h & 1023) / 1024.0) * Math.Pow(2, (h >> 10 & 31) - 15));      // (never under nought here)
 
         /// <summary>How many bytes of the card's memory it holds just now.</summary>
         internal static long Holds()

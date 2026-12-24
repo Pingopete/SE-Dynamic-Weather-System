@@ -384,7 +384,7 @@ float4 SprayAlong(float3 dir, float solid, bool low)
                 [branch] if (b > solid && passes > 0.0)
                     SprayPiece(max(a, solid), b, at0, at1, t0, t1, counts * passes * saturate((8.0 - 0.5 * (max(a, solid) + b) / solid) / 5.0), through, lowest);        // (a blade right before one's eyes has the haze behind it)
             }
-            if (at1.x < 0.0 && ends == 0.0)
+            if (at1.x < 0.0 && ends == 0.0 && (passes > 0.0 || b <= solid))
                 ends = lerp(at0.y, at1.y, meets);
             been = true;
         }

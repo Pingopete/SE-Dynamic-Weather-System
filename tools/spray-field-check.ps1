@@ -148,7 +148,7 @@ public abstract class Field : Lang {
     protected float4 fallsSide = new float4(1f, 0f, 0f, 0f), fallsNorth = new float4(0f, 0f, 1f, 0f);
     protected abstract int From(int2 place, out float has); protected abstract void Land(); protected abstract void Near(int3 g, int3 w); protected abstract void Light(int3 g, int3 w);
 
-    public int Wide = 960, Tall = 540; public float Grass = 0.5f; public float Hill = 1f; public bool Smoothed;
+    public int Wide = 1440, Tall = 816; public float Grass = 0.5f; public float Hill = 1f; public bool Smoothed;
     float3 _eye; float[] _depth; float[] _lies;
     // Gentle ground, metres. (x east, y up, z north.)
     public float Ground(float x, float z) { return Hill * (1.1f * (float)Math.Sin(x / 37.0 + 0.4) * (float)Math.Cos(z / 45.0) + 0.35f * (float)Math.Sin(x / 11.0 + z / 17.0) + 0.05f * (float)Math.Sin(x / 2.3) * (float)Math.Sin(z / 1.9)); }
