@@ -377,7 +377,8 @@ float4 SprayAlong(float3 dir, float solid, bool low, bool grows)
     [branch] if (low)
     {
         float over = SprayUnder(l, min(solid, 240.0)).x;
-        passes = 1.0 - smoothstep(0.9, 1.6, over);
+        // (What is seen well under the ground of the map is the wall of a cave or a tunnel: that ends it.)
+        passes = (1.0 - smoothstep(0.9, 1.6, over)) * smoothstep(-3.0, -1.5, over);
         [branch] if (grows && passes > 0.0 && solid < 240.0)
         {
             // (A trunk ends it, but for a little at its foot: the grass before it has that much of the haze behind it.)

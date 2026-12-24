@@ -4,6 +4,7 @@
 #   Streaks   that no place is off the mean of its two neighbours in the row: the haze knows nothing of blades. At height 1 and 4, looking level, 30 and 60 degrees down and up.
 #   Turned    that a line from the eye has the same haze before it whichever way the camera is turned, whether the ground it goes over is in the picture or not.
 #   Walked    that as the camera goes on by two centimetres at a time the haze goes on evenly.
+#   Cave      that from inside a cave under the field there is none on its walls, however thin the hill over it is.
 #   Bare      (with -Against) that over bare ground there is as much of it as by the other text.
 # The last line is SPRAY FIELD CHECK PASSED or SPRAY FIELD CHECK FAILED.
 #   -Shader: another text to try (git show <commit>:Shaders/Spray.hlsl > file).   -Against: one to hold the amounts against.   -Out: a folder for small grey pictures of the haze alone.
@@ -179,6 +180,8 @@ public abstract class Field : Lang {
     void Look(int x, int y, out float near, out float what, out float shade) {
         float3 way = new float3((x + .5f + ShiftX) / Wide * 2f - 1f, -((y + .5f + ShiftY) / Tall * 2f - 1f), 1f) * new float3(lens.x, lens.y, 1f), w = right.xyz * way.x + up.xyz * way.y - back.xyz * way.z;
         near = 0f; what = 0f; shade = 1f; float t = 0.3f, was = 0.3f, tree = 900f, treeShade = 1f;
+        // (In a cave: walls so far to both sides and behind, the end so far ahead, a floor at the feet and a roof overhead, all of it the planet's own ground.)
+        if (Cave > 0f) { float a = Math.Abs(w.x) > 1e-6f ? Cave / Math.Abs(w.x) : 1e9f, b = w.z > 1e-6f ? CaveLong / w.z : w.z < -1e-6f ? -Cave / w.z : 1e9f, c = w.y > 1e-6f ? 1.5f / w.y : w.y < -1e-6f ? -1.7f / w.y : 1e9f; near = 1f / Math.Min(a, Math.Min(b, c)); what = 1f; return; }
         // (Each tree: where it stands, how thick, how high the crown begins and how wide that is.)
         for (int n = 0; n + 4 < Trees.Length; n += 5) { float ox = _eye.x - Trees[n], oz = _eye.z - Trees[n + 1], foot = Ground(Trees[n], Trees[n + 1]), a = w.x * w.x + w.z * w.z, b = ox * w.x + oz * w.z, c = ox * ox + oz * oz, k = b * b - a * (c - Trees[n + 2] * Trees[n + 2]);
             if (k > 0f) { float at = (-b - (float)Math.Sqrt(k)) / a, high = _eye.y + w.y * at - foot; if (at > .3f && at < tree && high > -1f && high < Trees[n + 3] + 2f) { tree = at; treeShade = .4f + .3f * Dice((int)Math.Floor((_eye.x + w.x * at) * 9f), 5); } }
@@ -203,7 +206,7 @@ public abstract class Field : Lang {
     public bool Place(float3 dir, out float x, out float y) { float3 v = DropInView(dir); x = y = 0f; if (v.z < .05f) return false; x = ((v.x / v.z / lens.x * .5f + .5f) * Wide - 2.5f) / 4f; y = ((.5f - .5f * v.y / v.z / lens.y) * Tall - 2.5f) / 4f; return x >= 0f && y >= 0f && x < W - 1 && y < H - 1; }
 
     // The camera put down, and the maps of the ground round it. `down`, `turned`: degrees.
-    public float Haze = 2f; public float Off = -1f; public float4 Tried;
+    public float Haze = 2f, Cave = 0f, CaveLong = 5f; public float Off = -1f; public float4 Tried;
     public void Pose(float ex, float ez, float eyes, float turned, float down, float high) {
         W = Wide / 4; H = Tall / 4; double a = turned * Math.PI / 180, d = down * Math.PI / 180;
         _eye = new float3(ex, Ground(ex, ez) + eyes, ez);
@@ -346,6 +349,16 @@ foreach ($high in 1, 4) {
     $was = $null; $worst = 0.0; $jump = 0.0; $before = -1.0
     foreach ($n in 0..7) { $m = New-Object Mine; $m.Grass = 0; $m.Run((7.93 + 0.02 * $n), 5, 1.7, -40, 3, $high, $Threads); if ($was) { $d = $m.Differ($was); $worst = [Math]::Max($worst, $d) }; $was = $m.Hides }
     Say ($worst -lt 0.03) ("         on by two centimetres, eight times, over the border of the maps' own places: 999 in 1000 places differ from one picture to the next by less than $(& $f3 $worst)")
+}
+# In a cave under the hill, so many metres of it over the eye, the end wall so far ahead.
+foreach ($under in 6, 10, 20) {
+    $worst = 0.0; $where = ""
+    foreach ($long in 5, 15, 30) { foreach ($rise in 0, 25, 45) {
+        $m = New-Object Mine; $m.Wide = 640; $m.Tall = 360; $m.Haze = 2.0405; $m.Cave = 3; $m.CaveLong = $long; $m.Run(3, 5, (-$under), -10, (-$rise), 2.2866, $Threads)
+        $most = ($m.Hides | Measure-Object -Maximum).Maximum
+        if ($most -ge $worst) { $worst = $most; $where = "the wall $long m ahead, looking $rise up" }
+    } }
+    Say ($worst -lt 0.004) ("in a cave $under m under the hill: the haze hides at the most $(& $f3 $worst) ($where)")
 }
 if ($Against) {
     $edges = [single[]](8, 12, 17, 25, 40, 70, 120, 200)
