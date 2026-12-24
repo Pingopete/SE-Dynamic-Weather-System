@@ -22,6 +22,12 @@ static const float Skims[4] = { 0.5, 1.2, 2.4, 4.2 };
     float high = 0.0, wake = 0.0, gain = 0.0;
     [branch] if (SnowUp(p) > 0.0)
         high = SnowStands(p, least, share);
+    // (From high up the sheet goes on further than this picture does: the effects are back on the survey before its edge.)
+    if (id.z == 2)
+    {
+        float2 off = abs((float2)id.xy - 79.5);
+        share *= saturate((78.0 - max(off.x, off.y)) * 0.1);
+    }
     [branch] if (share > 0.002)
     {
         // Behind a crest the wind lets go of the snow and comes down on it again some way on: a line that falls one in five from every crest upwind, over how the ground itself falls (a hillside is no crest).

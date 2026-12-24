@@ -105,7 +105,7 @@ namespace WeatherSurfaces
             var part = new Part { Wind = new Vector4(wind, 0f, 0f), Low0 = low[0], Low1 = low[1], Low2 = low[2] };
             var read = new Read
             {
-                East = new Vector4(frame.East, SnowDeepDraw.Ends(frame) + 2f), North = new Vector4(frame.North, 0f), Up = new Vector4(frame.Up, 0f), Low0 = from[0], Low1 = from[1], Low2 = from[2],
+                East = new Vector4(frame.East, Math.Min(SnowDeepDraw.Ends(frame) + 2f, (0.5f * Cells - 2f) * Cell(Slices - 1))), North = new Vector4(frame.North, 0f), Up = new Vector4(frame.Up, 0f), Low0 = from[0], Low1 = from[1], Low2 = from[2],
             };
             context.UpdateSubresource(ref part, _part);
             context.UpdateSubresource(ref read, _read);
