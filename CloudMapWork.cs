@@ -241,28 +241,34 @@ namespace WeatherSurfaces
         internal float Ahead(double clock, double dt, int[] needs, double[] off, MapLoads loads, float half, Func<int, float> near, Func<int, float> wide)
         {
             int due = Next(clock + dt, dt, needs, off, out double pressing), at = At;
-            float allowance = Allowance(dt, pressing);
+            float allowance = Allowance(dt, pressing), spent = 0f, domes = 0f;
             List<Step> steps = Steps;
-            if (Level < 0)
+            bool other = Level < 0;
+            for (;;)
             {
-                if (due < 0)
-                    return 0f;
-                Cut(_peek, due, loads, half, near(due), wide(due), RimTexels(due));
-                steps = _peek;
-                at = 0;
-            }
+                if (other)
+                {
+                    if (due < 0)
+                        return domes;
+                    Cut(_peek, due, loads, half, near(due), wide(due), RimTexels(due));
+                    steps = _peek;
+                    at = 0;
+                }
 
-            float spent = 0f, domes = 0f;
-            for (; at < steps.Count; at++)
-            {
-                if (spent > 0f && spent + steps[at].Ms > allowance)
-                    break;
-                spent += steps[at].Ms;
-                if (steps[at].Kind != Kind.Show)
-                    domes += steps[at].Ms;
-            }
+                for (; at < steps.Count; at++)
+                {
+                    if (spent > 0f && spent + steps[at].Ms > allowance)
+                        return domes;
+                    spent += steps[at].Ms;
+                    if (steps[at].Kind != Kind.Show)
+                        domes += steps[at].Ms;
+                }
 
-            return domes;
+                // (Where there is room left after a square's last piece, the next is begun in the same frame. Not a third.)
+                if (other)
+                    return domes;
+                other = true;
+            }
         }
 
         /// <summary>How many spots a side the coarse drawing of the wide rim has.</summary>
