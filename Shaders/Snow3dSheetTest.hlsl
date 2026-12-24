@@ -74,3 +74,79 @@ Surfaces PSModels(Modelled v)
     i.n = normalize(dot(i.n, i.p - d_eye.xyz) > 0.0 ? -i.n : i.n);
     return PSBlocks(i);
 }
+// ---- things that go through the snow (SnowDeepDrawCheck.Carve.cs), drawn into the scene; and boxes that stand in for them where the sun and the sky are looked for.
+struct ThingCorner { float4 at, look; };        // look: colour, gloss
+StructuredBuffer<ThingCorner> ThingCorners : register(t20);
+struct ThingBox { float4 row[4]; };
+StructuredBuffer<ThingBox> ThingBoxes : register(t21);      // middle, and three half axes
+struct ThingDrawn { float4 at : SV_Position; float3 p : PLACE; nointerpolation float3 n : WAY; nointerpolation float4 look : LOOK; };
+ThingDrawn VSThing(uint id : SV_VertexID)
+{
+    uint a = id / 3 * 3;
+    float3 u = ThingCorners[a].at.xyz, v = ThingCorners[a + 1].at.xyz, w = ThingCorners[a + 2].at.xyz;
+    ThingDrawn o;
+    o.p = ThingCorners[id].at.xyz;
+    o.n = normalize(cross(v - u, w - u) + 1e-9);
+    o.look = ThingCorners[id].look;
+    o.at = Screen(o.p);
+    return o;
+}
+float ThingIn(float3 p, float3 d)
+{
+    uint many, bytes;
+    ThingBoxes.GetDimensions(many, bytes);
+    float best = 1e6;
+    [loop] for (uint k = 0; k < many; k++)
+    {
+        float3 m = ThingBoxes[k].row[0].xyz, o = p - m, inv, at;
+        [unroll] for (int j = 0; j < 3; j++) { float3 h = ThingBoxes[k].row[j + 1].xyz; float hh = dot(h, h), w = dot(d, h) / hh; at[j] = dot(o, h) / hh; inv[j] = 1.0 / (abs(w) < 1e-6 ? 1e-6 : w); }
+        float3 a = (-1.0 - at) * inv, b = (1.0 - at) * inv, lo = min(a, b), hi = max(a, b);
+        float from = max(max(lo.x, max(lo.y, lo.z)), 0.0), to = min(hi.x, min(hi.y, hi.z));
+        if (from < to) best = min(best, from);
+    }
+    return best;
+}
+float ThingShut(float3 p, float3 n)
+{
+    float shut = 0.0;
+    [loop] for (int d = 0; d < 24; d++)
+    {
+        float2 to;
+        sincos((d + 0.37) * 0.2617994, to.y, to.x);
+        float high = d % 3 == 0 ? 0.15 : d % 3 == 1 ? 0.6 : 2.0;
+        shut += saturate(1.0 - ThingIn(p + n * 0.02, normalize(float3(to, high))) / 2.0) / 24.0;
+    }
+    return shut;
+}
+Surfaces PSThing(ThingDrawn i)
+{
+    Surfaces o;
+    float3 n = i.n;
+    if (dot(n, i.p - d_eye.xyz) > 0.0) n = -n;
+    o.place = float4(World(n), dot(i.p - d_eye.xyz, d_ahead.xyz));
+    o.fine = float4(World(n), 1.0);
+    o.look = float4(i.look.rgb, 0.0);
+    // (What the snow round about throws back at its sides and from under it: nothing else here knows of that.)
+    o.rest = float4(i.look.a, 0.9, 0.05 + 0.10 * saturate(0.7 - n.z), 0.0);
+    return o;
+}
+float4 PSClearThings(float4 at : SV_Position) : SV_Target
+{
+    float depth = DepthAt.Load(int3(at.xy, 0));
+    if (depth <= 0.0) return 1.0;
+    float3 p = PlaceAt(at.xy, depth), aside = normalize(cross(d_sun.xyz, float3(0, 0, 1))), above = cross(aside, d_sun.xyz);
+    float clear = 0.0;
+    [loop] for (int j = 0; j < 16; j++)
+    {
+        float2 r = (float2(j % 4, j / 4) - 1.5) / 1.5 / d_sun.w;
+        clear += ThingIn(p + d_sun.xyz * 0.06 + float3(0, 0, 0.01), normalize(d_sun.xyz + aside * r.x + above * r.y)) < 1e5 ? 0.0 : 1.0 / 16.0;
+    }
+    return clear;
+}
+float4 PSCornerThings(float4 at : SV_Position) : SV_Target
+{
+    float depth = DepthAt.Load(int3(at.xy, 0));
+    if (depth <= 0.0) discard;
+    float3 p = PlaceAt(at.xy, depth);
+    return float4(1.0, 1.0, max(1.0 - 0.95 * ThingShut(p, float3(0, 0, 1)), 0.12), 1.0);
+}

@@ -63,7 +63,7 @@ namespace WeatherSurfaces
                 MakeWorld();
                 byte[] block = null, ours = null, now = null, spot = null;
                 var kinds = new[] { ("VSFull", "vs_5_0", ""), ("CSGround", "cs_5_0", ""), ("CSDrift", "cs_5_0", ""), ("CSGiveGround", "cs_5_0", ""), ("VSGround", "vs_5_0", ""), ("VSBlocks", "vs_5_0", ""), ("CSGiveMark", "cs_5_0", ""), ("PSGround", "ps_5_0", ""), ("PSBlocks", "ps_5_0", ""),
-                    ("CSGiveLies", "cs_5_0", ""), ("CSGiveDrift", "cs_5_0", ""), ("PSClear", "ps_5_0", ""), ("PSCorner", "ps_5_0", ""), ("VSModels", "vs_5_0", ""), ("PSModels", "ps_5_0", "") };
+                    ("CSGiveLies", "cs_5_0", ""), ("CSGiveDrift", "cs_5_0", ""), ("PSClear", "ps_5_0", ""), ("PSCorner", "ps_5_0", ""), ("VSModels", "vs_5_0", ""), ("PSModels", "ps_5_0", ""), ("VSThing", "vs_5_0", ""), ("PSThing", "ps_5_0", ""), ("PSClearThings", "ps_5_0", ""), ("PSCornerThings", "ps_5_0", "") };
                 var built = new byte[kinds.Length][];
                 Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 6 }, new Action[]
                 {
@@ -82,6 +82,8 @@ namespace WeatherSurfaces
                 VertexShader vsFull = _vs = VS(0), vsGround = VS(4), vsBlocks = VS(5);
                 ComputeShader csGround = CS(1), csDrift = CS(2), csGive = CS(3), csMark = CS(6), csLies = CS(9), csGiveDrift = CS(10);
                 PixelShader psGround = PS(7), psBlocks = PS(8), psClear = PS(11), psCorner = PS(12), psSpot = Keep(held, new PixelShader(device, spot));
+                VertexShader vsThing = VS(15);
+                PixelShader psThing = PS(16), psClearThings = PS(17), psCornerThings = PS(18);
                 PixelShader psBlock = Keep(held, new PixelShader(device, block)), psOurs = Keep(held, new PixelShader(device, ours)), litNow = Keep(held, new PixelShader(device, now));
                 Buffer Numbers(int bytes) => Keep(held, new Buffer(device, new BufferDescription(bytes, ResourceUsage.Default, BindFlags.ConstantBuffer, CpuAccessFlags.None, ResourceOptionFlags.None, 0)));
                 _frameBuffer = Numbers(22 * 16);
@@ -158,6 +160,7 @@ namespace WeatherSurfaces
                 Vector3 eyeNow = Vector3.Zero;
                 var squares = new Vector4[5];
                 bool real = Asked("WS_SNOW_REAL", 0f) > 0f;      // (the depth, the prints and the drifts are the real parts' then, over the same made-up ground)
+                bool carves = what == "carve" || what == "film" || what == "carvetimes";       // (things go through the snow: SnowDeepDrawCheck.Carve.cs)
                 bool filled = false;
                 WeatherSurfaces.SnowDeep.TestNumbers = n =>
                 {
@@ -406,7 +409,7 @@ namespace WeatherSurfaces
                     SnowDeepDraw.TestLight = new Vector4(sky.Beam, 1f);
                     SnowDeepLies.Most = depth;
                     SnowDeepLies.EyeHigh = Math.Max(eye.Z - GroundOf(eye.X, eye.Y), 0.3f);
-                    if (!real && SnowDeepPrints.BinsView == null)
+                    if (!real && SnowDeepPrints.BinsView == null && !carves)
                         SnowDeepStubs.Fill(device, c, snow, "p");
                     SnowDeepGround.View = given0.From;
                     SnowDeepGround.MarkView = given1.From;
@@ -462,6 +465,20 @@ namespace WeatherSurfaces
                     c.ClearState();
                 }
 
+                // The things of the carving's pictures (SnowDeepDrawCheck.Carve.cs): their corners, and boxes for their shadows.
+                Moving moving = null;
+                Buffer thingBuffer = null, boxBuffer = null;
+                ShaderResourceView thingFrom = null, boxFrom = null;
+                void GiveThings()
+                {
+                    foreach (IDisposable one in new IDisposable[] { thingFrom, boxFrom, thingBuffer, boxBuffer })
+                        one?.Dispose();
+                    thingBuffer = Buffer.Create(device, BindFlags.ShaderResource, moving.Corners.ToArray(), 0, ResourceUsage.Default, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 32);
+                    boxBuffer = Buffer.Create(device, BindFlags.ShaderResource, moving.Boxes.ToArray(), 0, ResourceUsage.Default, CpuAccessFlags.None, ResourceOptionFlags.BufferStructured, 64);
+                    thingFrom = new ShaderResourceView(device, thingBuffer);
+                    boxFrom = new ShaderResourceView(device, boxBuffer);
+                }
+
                 float[] extra = null;
                 void Sheet()
                 {
@@ -486,6 +503,13 @@ namespace WeatherSurfaces
                     Stage(vsFull, psClear, null, shade.Into);
                     c.PixelShader.SetShaderResource(4, depthFrom);
                     c.Draw(3, 0);
+                    if (boxFrom == null)
+                        return;
+                    c.PixelShader.Set(psClearThings);
+                    c.PixelShader.SetShaderResource(21, boxFrom);
+                    c.OutputMerger.SetBlendState(multiply);
+                    c.Draw(3, 0);
+                    c.OutputMerger.SetBlendState(null);
                 }
 
                 void Drawn(Stand stand, Snowy sky, float depth, bool alone = false)
@@ -499,6 +523,13 @@ namespace WeatherSurfaces
                     c.PixelShader.Set(blocks ? psModels : psBlocks);
                     c.VertexShader.SetShaderResource(3, modelsAt);
                     c.Draw(blocks ? modelCorners : 36 * 8, 0);
+                    if (thingFrom != null)
+                    {
+                        c.VertexShader.Set(vsThing);
+                        c.PixelShader.Set(psThing);
+                        c.VertexShader.SetShaderResource(20, thingFrom);
+                        c.Draw(moving.Corners.Count, 0);
+                    }
 
                     float[] numbers = MakeFrameConstants(fallen, view);
                     numbers[2] = wide;
@@ -535,6 +566,12 @@ namespace WeatherSurfaces
                         c.PixelShader.SetShaderResource(4, depthFrom);
                         c.PixelShader.SetShaderResource(5, made[0].From);
                         c.Draw(3, 0);
+                        if (boxFrom != null)
+                        {
+                            c.PixelShader.Set(psCornerThings);
+                            c.PixelShader.SetShaderResource(21, boxFrom);
+                            c.Draw(3, 0);
+                        }
                     }
 
                     Clear();
@@ -644,6 +681,204 @@ namespace WeatherSurfaces
                 foreach (Snowy sky in skies.Split(',').Select(name => DrawSkies.Concat(DeepSkies).Concat(Skies).First(one => one.Name == name)))
                 {
                     skyCells = Still(SnowSkyCells(sky), 8, 8, Format.R32G32B32A32_Float, 16);
+                    if (carves)
+                    {
+                        // Things go through the snow, sixty updates a second, carved by the part itself; then it is looked at. (Not by the made-up prints: feet press real ones.)
+                        moving = moving ?? new Moving(device, held, say) { Ground = GroundOf };
+                        SnowDeepCarve.TestReady = SnowDeepCarve.Wading = true;
+                        foreach (string scene in stands.Split(','))
+                        {
+                            float depth = asked[0];
+                            string[] named = scene.Split(':');
+                            if (named.Length > 1)
+                                depth = float.Parse(named[1], plain) / 100f;
+                            var step = new HashSet<long>();
+                            var feet = new List<Vector3[]>();
+                            SnowDeepCarve.Reset();
+                            SnowDeepCarve.Wading = true;
+                            SnowDeepPrints.Forget();
+                            depthNow = -1f;
+                            Vector2 Road(float s) => what == "film" ? new Vector2(8.3f + 0.07f * (s + 6f) + 0.6f * (float)Math.Sin(s / 5.0), -34f + s) : new Vector2(9f + 3.2f * (float)Math.Sin(s / 8.5), -34f + s);
+                            Vector2 Path(float s) => new Vector2(4.4f + 0.7f * (float)Math.Sin(s / 4.0), -26f + s);
+                            // One update of it: what stands where after `t` seconds.
+                            void Now(float t, bool draws)
+                            {
+                                CarveSet set = moving.Begin(snow, draws);
+                                feet.Clear();
+                                if (scene.StartsWith("rover") || what == "film")
+                                {
+                                    float s = what == "film" ? 3.6f * t - 5.5f : 8f * t;
+                                    moving.Rover(100, Road(s), Road(s + 0.1f) - Road(s - 0.1f), s);
+                                }
+                                if (scene.StartsWith("plough"))
+                                    moving.Plough(200, Road(2.2f * t + 6f), Road(2.2f * t + 6.1f) - Road(2.2f * t + 5.9f), 2.2f * t, 0.42f);
+                                if (scene.StartsWith("walk") || what == "film")
+                                    moving.Walker(300, Path, 1.4f * t + (what == "film" ? 0f : 4f), feet);
+                                if (scene.StartsWith("ship"))
+                                {
+                                    // (It comes in at 30 m/s, touches, and slides 50 m until it stands, turning a little.)
+                                    float all_ = 3.4f, k = MathHelper.Clamp(t / all_, 0f, 1f), s = 52f * (1f - (1f - k) * (1f - k)), y = -74f + s, turn = 0.35f * k * k, x = 9f + 1.5f * k;
+                                    float nose = 0f, tail = 0f, up = 5f * (float)Math.Pow(1f - k, 3.0) + 0.12f;
+                                    // (Smooth: it does not follow every bump.)
+                                    for (int j = -5; j <= 5; j++)
+                                    {
+                                        nose += GroundOf(x + 0.25f * j, y + 4f + j) / 11f;
+                                        tail += GroundOf(x + 0.25f * j, y - 4f + j) / 11f;
+                                    }
+
+                                    moving.Ship(400, new Vector3(x, y, 0.5f * (nose + tail) + up), new Vector3((float)Math.Sin(turn), (float)Math.Cos(turn), (nose - tail) / 8f + 0.03f * (1f - k)), Vector3.UnitZ);
+                                }
+
+                                foreach (Vector3[] foot in feet)
+                                    if (step.Add((long)foot[0].Z))
+                                        SnowDeepPrints.Press(new SnowDeepPrints.Kept { At = snow.Out(new Vector3(foot[0].X, foot[0].Y, GroundOf(foot[0].X, foot[0].Y))), Way = snow.East * foot[1].X + snow.North * foot[1].Y, Long = 0.169f, Wide = 0.075f, Press = 0.32f, Kind = SnowDeepPrints.Foot });
+                                SnowDeepCarve.Give(Asked("WS_CARVE_NONE", 0f) > 0f && t < Asked("WS_CARVE_NONE", 0f) ? SnowDeepCarve.Empty() : set);
+                                snow.Seconds = 1f / 60f;
+                                if (what == "carvetimes")
+                                    return;
+                                snow.Number = ++count;
+                                SnowDeepCarve.Step(device, c, snow);
+                                if (Faults.SnowCarve.Stopped)
+                                    throw new InvalidOperationException(Faults.Says(Faults.SnowCarve));
+                            }
+
+                            void Feet()
+                            {
+                                SnowDeepPrints.PutList(snow);
+                                SnowDeepPrints.HandList(device, c, snow);
+                            }
+
+                            void Show(Vector3 from, Vector3 at_, float lens, string name, ref float light)
+                            {
+                                var view_ = new Stand { Name = scene, Lens = lens };
+                                Placed(view_, sky, depth, from, at_ - from);
+                                Drawn(view_, sky, depth);
+                                Lit(sky, depth);
+                                Vector3[] seen = LightCheck.Read(device, lit.Picture, wide, high);
+                                float[] deepAt = ReadFloats(depthPicture, wide, high, Format.R32_Typeless);
+                                if (light == 0f)
+                                    light = Exposure(seen, deepAt, sky.Key);
+                                Shown(seen, deepAt, sky, look, view, near, light, wide, high, Path_(name));
+                            }
+
+                            string Path_(string name) => System.IO.Path.Combine(folder, name);
+                            Vector3 Up(float x, float y, float h) => new Vector3(x, y, GroundOf(x, y) + h);
+                            if (what == "film")
+                            {
+                                float light = 0f;
+                                int frames = (int)Asked("WS_DEEP_FRAMES", 510f), first = (int)Asked("WS_DEEP_FROM", 0f);
+                                Placed(new Stand { Name = scene, Lens = 70f }, sky, depth, Up(6.5f, -27f, 2f), new Vector3(0.3f, 1f, -0.2f));
+                                for (int n = 0; n < frames; n++)
+                                {
+                                    float t = n / 30f;
+                                    Now(t - 1f / 60f, false);
+                                    Now(t, true);
+                                    if (n < first)
+                                        continue;
+                                    Feet();
+                                    GiveThings();
+                                    if (n == frames - 1 && Asked("WS_DEEP_FRESH", 0f) > 0f)
+                                        SnowDeepDraw.Release();
+                                    // (The camera goes along beside the walker, a little behind, and looks at both.)
+                                    float gone = 1.4f * t;
+                                    Vector2 me = Path(gone - 3.6f), sees = Path(gone + 3.5f);
+                                    Show(Up(me.X + 2.0f, me.Y, 0f) * new Vector3(1f, 1f, 0f) + Vector3.UnitZ * (0.2f * (GroundOf(me.X + 2f, me.Y - 1f) + GroundOf(me.X + 2f, me.Y - 0.5f) + GroundOf(me.X + 2f, me.Y) + GroundOf(me.X + 2f, me.Y + 0.5f) + GroundOf(me.X + 2f, me.Y + 1f)) + 2.2f), Up(sees.X + 1.6f, sees.Y, 0.4f), 72f, "film-" + n.ToString("0000", plain) + ".png", ref light);
+                                }
+
+                                continue;
+                            }
+
+                            if (what == "carvetimes")
+                            {
+                                // The whole of 3D snow, all its parts (WS_SNOW_REAL=1), frame by frame at 60 updates a second: nothing moves; the rover and the man; and each frame drawn over what is before it, as in the game.
+                                if (!real)
+                                    throw new InvalidOperationException("the whole of it is timed with WS_SNOW_REAL=1");
+                                Vector2 eye2 = Road(18f);
+                                foreach (string who in new[] { "nothing moves", "rover and walker", "nothing moves, again" })
+                                {
+                                    bool goes = who.StartsWith("rover");
+                                    SnowDeepCarve.Give(SnowDeepCarve.Empty());
+                                    filled = false;
+                                    Placed(new Stand { Name = scene, Lens = 90f }, sky, depth, Up(eye2.X - 3f, eye2.Y - 6f, depth + 2f), new Vector3(0.2f, 1f, -0.2f));
+                                    var of = new[] { new List<double>(), new List<double>(), new List<double>(), new List<double>(), new List<double>(), new List<double>() };
+                                    int frames = (int)Asked("WS_DEEP_FRAMES", 180f);
+                                    for (int n = -20; n < frames; n++)
+                                    {
+                                        if (goes)
+                                        {
+                                            CarveSet set = moving.Begin(snow, false);
+                                            float t = (n + 20) / 60f, s = 8f * t;
+                                            moving.Rover(100, Road(s), Road(s + 0.1f) - Road(s - 0.1f), s);
+                                            feet.Clear();
+                                            moving.Walker(300, Path, 1.4f * t + 14f, feet);
+                                            foreach (Vector3[] foot in feet)
+                                                SnowDeepPrints.Press(new SnowDeepPrints.Kept { At = snow.Out(new Vector3(foot[0].X, foot[0].Y, GroundOf(foot[0].X, foot[0].Y))), Way = snow.East * foot[1].X + snow.North * foot[1].Y, Long = 0.169f, Wide = 0.075f, Press = 0.32f, Kind = SnowDeepPrints.Foot });
+                                            SnowDeepCarve.Give(set);
+                                        }
+
+                                        snow.Seconds = 1f / 60f;
+                                        snow.Number = ++count;
+                                        long begun = 0L, ended = 0L;
+                                        double maps = LightCheck.Timed(device, 1, () => { begun = System.Diagnostics.Stopwatch.GetTimestamp(); StepAll(snow); ended = System.Diagnostics.Stopwatch.GetTimestamp(); }, null);
+                                        if (Faults.SnowCarve.Stopped)
+                                            throw new InvalidOperationException(Faults.Says(Faults.SnowCarve));
+                                        if (n < 0)
+                                            continue;
+                                        Drawn(new Stand { Name = scene, Lens = 90f }, sky, 0f);
+                                        c.ClearState();
+                                        c.Flush();
+                                        double sheet = LightCheck.Timed(device, 1, Sheet, null), shades = LightCheck.Timed(device, 1, Shade, null), through = LightCheck.Timed(device, 1, Through, null);
+                                        if (Math.Min(maps, Math.Min(sheet, Math.Min(shades, through))) < 0.0)
+                                            continue;
+                                        double[] took = { maps, sheet, shades, through, maps + sheet + shades + through, (ended - begun) * 1000.0 / System.Diagnostics.Stopwatch.Frequency };
+                                        for (int k = 0; k < 6; k++) of[k].Add(took[k]);
+                                    }
+
+                                    foreach (List<double> one in of) one.Sort();
+                                    string Of3(int k) => of[k].Count == 0 ? "none" : F(of[k][of[k].Count / 2], "0.000") + " (99 of 100 under " + F(of[k][of[k].Count * 99 / 100], "0.000") + ")";
+                                    say("  " + wide + " x " + high + ", " + F(100f * depth, "0") + " cm, " + who + ", " + of[4].Count + " frames, ms on " + (hardware ? "the card" : "the processor (WARP: no measure)") + ": all " + Of3(4) + "; maps and heights " + Of3(0) + ", sheet " + Of3(1) + ", its shade " + Of3(2) + ", the light through " + Of3(3) + "; the drawing thread " + Of3(5) + "; " + SnowDeepCarve.Status);
+                                }
+
+                                continue;
+                            }
+
+                            float seconds = scene.StartsWith("rover") ? 2.6f : scene.StartsWith("plough") ? 6f : scene.StartsWith("ship") ? 3.6f : 6.35f;
+                            var end = scene.StartsWith("rover") ? Road(8f * seconds) : scene.StartsWith("plough") ? Road(2.2f * seconds + 6f) : scene.StartsWith("ship") ? new Vector2(10.5f, -22f) : Path(1.4f * seconds + 4f);
+                            Placed(new Stand { Name = scene, Lens = 70f }, sky, depth, Up(end.X - 2f, end.Y - 3f, 3f), new Vector3(0.3f, 1f, -0.2f));
+                            for (int n = 0; n <= (int)(60f * seconds); n++)
+                                Now(n / 60f, n == (int)(60f * seconds));
+                            Feet();
+                            GiveThings();
+                            SnowDeepDraw.Release();
+                            float bright_ = 0f;
+                            Vector3 E(float x, float y, float h) => Up(end.X + x, end.Y + y, h);
+                            void All(string tag, Vector3 from, Vector3 at_, float lens) { filled = false; Show(from, at_, lens, scene.Replace(":", "-") + "-" + tag + "-" + sky.Name + ".png", ref bright_); say("  " + scene + " " + tag + ": " + SnowDeepCarve.Status); }
+                            if (scene.StartsWith("rover"))
+                            {
+                                All("behind", E(-2.6f, -8.2f, 2.3f), E(0.2f, -1.0f, 0.4f), 62f);
+                                All("side", E(-6.2f, 1.6f, 1.75f), E(0f, 0.0f, 0.6f), 62f);
+                                All("track", E(-1.9f, -13.0f, 1.9f), E(-1.0f, -7.5f, 0.1f), 62f);
+                            }
+                            else if (scene.StartsWith("plough"))
+                            {
+                                All("front", E(-4.2f, 6.4f, 2.4f), E(0f, 2.2f, 0.4f), 60f);
+                                All("behind", E(-3.4f, -8f, 2.6f), E(0.6f, 0.5f, 0.3f), 62f);
+                            }
+                            else if (scene.StartsWith("ship"))
+                            {
+                                All("behind", E(-6f, -24f, 4.6f), E(-0.5f, -3f, 0.4f), 62f);
+                                All("side", E(-13f, 9f, 3.0f), E(0f, 0f, 0.6f), 62f);
+                            }
+                            else
+                            {
+                                All("behind", E(1.5f, -3.2f, 1.85f), E(0f, 0.2f, 0.45f), 58f);
+                                All("close", E(0.9f, -3.6f, 1.45f), E(-0.05f, -1.9f, 0.1f), 52f);
+                            }
+                        }
+
+                        continue;
+                    }
+
                     foreach (Stand stand in stands.Split(',').Select(name => DeepStands.Concat(BlockStands).First(one => one.Name == name)))
                     {
                         Vector3 eye = new Vector3(stand.Eye.X, stand.Eye.Y, GroundOf(stand.Eye.X, stand.Eye.Y) + stand.Eye.Z), to = new Vector3(stand.At.X, stand.At.Y, GroundOf(stand.At.X, stand.At.Y) + stand.At.Z) - eye;
@@ -863,7 +1098,10 @@ namespace WeatherSurfaces
                 lowWas.CopyTo(DeepLow, 0);
                 highWas.CopyTo(DeepHigh, 0);
                 WeatherSurfaces.SnowDeep.TestNumbers = null;
-                SnowDeepDraw.TestReady = false;
+                SnowDeepDraw.TestReady = SnowDeepCarve.TestReady = false;
+                SnowDeepCarve.Reset();
+                if (what == "carve" || what == "film")
+                    SnowDeepPrints.ReleaseForCheck();
                 SnowDeepDraw.TestDepth = SnowDeepDraw.TestCrust = null;
                 SnowDeepDraw.TestSun = Vector4.Zero;
                 SnowDeepDraw.Release();
