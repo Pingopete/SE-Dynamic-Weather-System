@@ -106,7 +106,7 @@ namespace WeatherSurfaces
             Expect("bare ground: " + Is(bare), Much(bare) == 0f);
 
             // Kept with the world.
-            var store = new Store { Key = 7, Radius = 60000f, Begun = true, Deep = new Depths(Cells) };
+            var store = new Store { Key = 7, Radius = 60000f, Begun = true, Deep = new Depths(Cells), Worked = WorkedBefore.Fallen };
             store.Deep.Water[5] = store.Deep.High[5] = 40f;
             store.Deep.Pack[5] = 150f;
             store.Deep.WorkE[5] = -0.4f;

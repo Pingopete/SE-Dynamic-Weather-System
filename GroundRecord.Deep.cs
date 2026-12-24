@@ -156,6 +156,7 @@ namespace WeatherSurfaces
             for (int n = 0; n < squares.Length; n++)
                 if (squares[n].There)
                     DeepSquare(ask, looks, n, model, lined, nothingFalls, by);
+            store.Worked |= Before(store, WindsOf(ask, looks, model, nothingFalls), OwnSnow(looks));
             for (int n = squares.Length - 1; n >= 0; n--)
                 if (squares[n].There)
                     DeepCarry(store, n);
@@ -217,6 +218,7 @@ namespace WeatherSurfaces
             float[] relief = lined ? looks.Surveyed.Relief : null;
             bool[] own = OwnSnow(looks);
             Winds winds = WindsOf(ask, looks, model, nothingFalls);
+            WorkedBefore before = Before(store, winds, own);
             for (int y = 0; y < Tall; y++)
             {
                 bool crossed = finer != null && y >= firstY && y < firstY + Square.Parents;
@@ -243,7 +245,7 @@ namespace WeatherSurfaces
                     if (here.Rain + here.Snow < Trace && deep.Water[at] <= 0f && deep.High[at] <= 0f)
                     {
                         if (own != null && own[at])
-                            WorkCell(deep, at, here, byHand, 0f, winds.At(at, LatCos[y] * LonCos[x], LatSin[y], LatCos[y] * LonSin[x]), here.Warmth, true, by);
+                            WorkCell(deep, at, here, byHand, 0f, winds.At(at, LatCos[y] * LonCos[x], LatSin[y], LatCos[y] * LonSin[x]), here.Warmth, true, by, before);
                         else
                             deep.WorkE[at] = deep.WorkN[at] = deep.Thaw[at] = 0f;
                         continue;
@@ -253,7 +255,7 @@ namespace WeatherSurfaces
                     if (lined)
                         SameAllUp(ref rise, hand, byHand, here);
                     float peaks = lined ? PeaksOf(rise.Ground, relief[at], rise.Degree) : 0f, laid = DeepCell(deep, at, here, byHand, store.Snow[at], store.Foot[at], store.Line[at], rise, peaks, lined, by);
-                    WorkCell(deep, at, here, byHand, laid, winds.At(at, LatCos[y] * LonCos[x], LatSin[y], LatCos[y] * LonSin[x]), deep.Water[at] > 0f || deep.High[at] <= 0f || !lined ? here.Warmth : (rise.Zero - peaks) / rise.Degree, own != null && own[at], by);
+                    WorkCell(deep, at, here, byHand, laid, winds.At(at, LatCos[y] * LonCos[x], LatSin[y], LatCos[y] * LonSin[x]), deep.Water[at] > 0f || deep.High[at] <= 0f || !lined ? here.Warmth : (rise.Zero - peaks) / rise.Degree, own != null && own[at], by, before);
                 }
             }
         }
@@ -271,6 +273,7 @@ namespace WeatherSurfaces
             float[] relief = lined ? looks.Surveyed.Relief : null;
             bool[] owns = OwnSnow(looks);
             Winds winds = WindsOf(ask, looks, model, nothingFalls);
+            WorkedBefore before = Before(store, winds, owns);
             for (int j = 0; j < Square.Side; j++)
             {
                 int row = one.Y + j;
@@ -306,7 +309,7 @@ namespace WeatherSurfaces
                     if (lined)
                         SameAllUp(ref rise, hand, byHand, here);
                     float peaks = lined ? PeaksOf(rise.Ground, Between(relief, seen, i, j), rise.Degree) : 0f, laid = DeepCell(deep, at, here, byHand, one.Snow[at], one.Foot[at], one.Line[at], rise, peaks, lined, by);
-                    WorkCell(deep, at, here, byHand, laid, winds.At(seen, i, j), deep.Water[at] > 0f || deep.High[at] <= 0f || !lined ? here.Warmth : (rise.Zero - peaks) / rise.Degree, own, by);
+                    WorkCell(deep, at, here, byHand, laid, winds.At(seen, i, j), deep.Water[at] > 0f || deep.High[at] <= 0f || !lined ? here.Warmth : (rise.Zero - peaks) / rise.Degree, own, by, before);
                 }
             }
         }
@@ -430,6 +433,7 @@ namespace WeatherSurfaces
             }
 
             store.Deep = deep;
+            store.Worked = WorkedBefore.None;
             foreach (Square one in store.Squares)
                 one.Deep = null;
         }
@@ -482,7 +486,7 @@ namespace WeatherSurfaces
                 to.Write(Square.Held * 4 * 3);
                 foreach (float[] field in one.Deep.All)
                     Put(to, field);
-                PackWorked(one, to);
+                PackWorked(store, one, to);
             }
         }
 

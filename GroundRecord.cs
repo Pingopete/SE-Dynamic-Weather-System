@@ -103,6 +103,7 @@ namespace WeatherSurfaces
             public Depths Deep;
             public double DeepPlayer, DeepPlanet, DeepOff;
             public int DeepPasses;
+            public WorkedBefore Worked;     // whose surface has had what the wind did to it before anybody kept count (GroundRecord.Worked.cs)
 
             public Looks Seen;              // what was known to be coming down on it when it was kept, until the first pass goes on from there
             public double Asked;            // (the game's thread) up to when the last pass that was begun is to move it on

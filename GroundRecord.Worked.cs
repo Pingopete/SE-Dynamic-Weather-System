@@ -13,7 +13,8 @@ namespace WeatherSurfaces
     // New snow buries both, by as much as falls; warmth and rain round off what the wind made. That is all: ripples, tongues, drifts, smooth new snow and dimpled old snow come of it by themselves.
     //
     // It goes by the wind of the conditions, as all of the record does, and near the camera by the wind that is set by hand if one is. Also where no snow is on record but the planet's own ground is snow.
-    // Moved on with the depth (every eighth pass), on the record's own thread; carried between the levels, and kept with the world: a world from before has an even surface, and the next wind works it.
+    // Moved on with the depth (every eighth pass), on the record's own thread; carried between the levels, and kept with the world. What nobody has kept count of (the snow there is at the beginning, a world
+    // from before) has been worked as by the wind of a rougher day than this one, from the same side (BeforeTimes).
     internal static partial class GroundRecord
     {
         internal const float MovesLoose = 5f, MovesSettled = 8f, MovesCrust = 9f, MovesWet = 6f;       // m/s near the ground from which wind moves snow: as it fell, settled; and so much more with a crust and when it is wet
@@ -58,8 +59,16 @@ namespace WeatherSurfaces
                 workE = workN = thaw = 0f;      // (not a number)
         }
 
+        internal const float BeforeTimes = 1.8f, BeforeDays = 0.5f;
+
+        [Flags]
+        internal enum WorkedBefore { None = 0, Fallen = 1, Own = 2 }        // (the planet's own snow may only be known later than the wind is)
+
+        // What of a planet's snow is yet to have that, now that the wind there is known.
+        private static WorkedBefore Before(Store store, in Winds winds, bool[] own) => winds.Old == null ? WorkedBefore.None : (WorkedBefore.Fallen | (own != null ? WorkedBefore.Own : WorkedBefore.None)) & ~store.Worked;
+
         // One cell. `warmth`: where its snow lies. `own`: the planet's own ground is snow there, settled, also with none on record.
-        private static void WorkCell(Depths deep, int at, in Weather here, float hand, float laid, Vector2 wind, float warmth, bool own, in Paces by)
+        private static void WorkCell(Depths deep, int at, in Weather here, float hand, float laid, Vector2 wind, float warmth, bool own, in Paces by, WorkedBefore before = WorkedBefore.None)
         {
             if (!own && deep.Water[at] <= 0f && deep.High[at] <= 0f)
             {
@@ -67,6 +76,8 @@ namespace WeatherSurfaces
                 return;
             }
 
+            if (before != WorkedBefore.None && (before & (deep.Water[at] > 0f || deep.High[at] > 0f ? WorkedBefore.Fallen : WorkedBefore.Own)) != 0)
+                Work(ref deep.WorkE[at], ref deep.WorkN[at], ref deep.Thaw[at], wind.X * BeforeTimes, wind.Y * BeforeTimes, 0f, 0f, warmth, 0f, BeforeDays, 1f);
             float rains = deep.Water[at] > 0f || own ? here.Rain : 0f;
             Work(ref deep.WorkE[at], ref deep.WorkN[at], ref deep.Thaw[at], wind.X, wind.Y, laid / Loose(warmth), Fresh(deep.Pack[at]), warmth, rains, by.Planet / 86400f, laid > 0f ? 1f + (HandPace - 1f) * hand : 1f);
         }
@@ -180,19 +191,23 @@ namespace WeatherSurfaces
             to.Thaw[at] = thaw / 16f;
         }
 
-        // Blocks of their own: a world without them has an even surface, and a plugin that does not know them passes over them.
+        // Blocks of their own: a world without them begins anew (Before), and a plugin that does not know them passes over them.
         private const string WorkedName = "worked", WorkedNames = "worked.";
 
         private static void PackWorked(Store store, BinaryWriter to)
         {
+            if (store.Worked == WorkedBefore.None)
+                return;
             to.Write(WorkedName);
             to.Write(Cells * 4 * 3);
             foreach (float[] field in store.Deep.Face)
                 Put(to, field);
         }
 
-        private static void PackWorked(Square one, BinaryWriter to)
+        private static void PackWorked(Store store, Square one, BinaryWriter to)
         {
+            if (store.Worked == WorkedBefore.None)
+                return;
             to.Write(WorkedNames + one.Level);
             to.Write(Square.Held * 4 * 3);
             foreach (float[] field in one.Deep.Face)
@@ -222,6 +237,8 @@ namespace WeatherSurfaces
             if (!right)
                 foreach (float[] field in into.Face)
                     Array.Clear(field, 0, field.Length);
+            else if (into == store.Deep)
+                store.Worked = WorkedBefore.Fallen | WorkedBefore.Own;
         }
     }
 }
