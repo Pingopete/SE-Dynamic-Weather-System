@@ -48,7 +48,9 @@ namespace WeatherSurfaces
                         {
                             case "card": Card(); break;
                             case "pacing":
-                                Scene(3, Middle, CellRule.StockDepth);
+                                // (In software a sky with fewer domes, taken to be so much the dearer: as many pieces, in a time that can be waited for.)
+                                Scene(Sky.TestHardware > 0.5f ? 3 : 8, Middle, CellRule.StockDepth);
+                                MapWork.TestDear = Sky.TestHardware > 0.5f ? 1f : 6f;
                                 Say(Sky.CheckPacing(Middle));
                                 break;
                             case "maps": TheMaps(); break;
@@ -65,7 +67,8 @@ namespace WeatherSurfaces
                             case "mixed": Mixed(); break;
                             case "gusts": GustField(); break;
                             case "forecast":
-                                Scene(3, Middle, CellRule.StockDepth);
+                                Scene(Sky.TestHardware > 0.5f ? 3 : 8, Middle, CellRule.StockDepth);
+                                MapWork.TestDear = Sky.TestHardware > 0.5f ? 1f : 6f;
                                 Say(Sky.CheckForecast(Middle));
                                 break;
                             default: Judge(false, "there is no part \"" + part + "\""); break;

@@ -96,6 +96,9 @@ namespace WeatherSurfaces
         // The corners of ninety thousand domes, for each piece (guessed); laying the wide rim down in one half; and bringing a finished square over with its sheets and its blocks (measured: 0.3, with the copy guessed at 0.1).
         internal const float Corners = 0.05f, LayMs = 0.08f, ShowMs = 0.4f;
 
+        /// <summary>Checks alone: how many times as dear everything is taken to be, so that a sky with few domes is cut into as many pieces as a full one.</summary>
+        internal static float TestDear = 1f;
+
         internal static double Age(int level) => FineAge * (1 << level);
 
         // ---- the squares ----
@@ -292,7 +295,7 @@ namespace WeatherSurfaces
         private void Strips(List<Step> into, Kind kind, int h, int level, float half, int texels)
         {
             const int wide = Texels / MapLoads.Strips;
-            float spot = 2f * half / texels, per = 1e-6f / (spot * spot);
+            float spot = 2f * half / texels, per = 1e-6f * TestDear / (spot * spot);
             int least = Texels / texels * 2;        // (no piece narrower than two spots of what it is drawn into)
             float spots = 0f;
             int left = 0;

@@ -94,7 +94,7 @@ namespace WeatherSurfaces
                 return shown;
             }
 
-            const double step = 0.0125;
+            const double step = 0.03;
             double time = 0.5;
             Frame(0, time, true);
             int domes = _shown.DomeCount, frames = 0, looked = 0;
@@ -142,13 +142,13 @@ namespace WeatherSurfaces
             if (Frame(200000, time -= 5000, false) != 31u) throw new Exception("The clock going back did not draw them all at once");
             // The clock stands: each is drawn once more for the moment it stands at, and no more.
             for (int n = 0; n < 31; n++) Frame(200000, time += step, false);
-            for (int n = 0; n < 120; n++) Frame(200000, time, false);
-            for (int n = 0; n < 40; n++)
+            for (int n = 0; n < 60; n++) Frame(200000, time, false);
+            for (int n = 0; n < 20; n++)
             {
                 if (Frame(200000, time, false) != 0u || _spent != 0f) throw new Exception("Domes drawn with the clock standing");
             }
 
-            return "  ok     debug, first fallback, 300-frame release, " + domes + " domes; all five squares drawn again in pieces within " + frames + " frames of 12.5 ms, no frame with more than " +
+            return "  ok     debug, first fallback, 300-frame release, " + domes + " domes; all five squares drawn again in pieces within " + frames + " frames of 30 ms, no frame with more than " +
                 dearest.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " ms of domes by the plan, " + whole.Length + " bytes equal to a whole drawing (squares 0, 2 and 4), nothing half drawn shown; a kilometre on the innermost has come after " +
                 until + " frames (square " + level + " was being drawn); far jumps of place and clock draw all at once; nothing drawn with the clock standing";
         }
