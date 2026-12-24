@@ -467,19 +467,22 @@ namespace WeatherSurfaces
             return line;
         }
 
-        /// <summary>How much of the haze is left over the ground round the camera, between forty and a hundred and fifty metres off, by the gusts there: 1 is as much as without them.</summary>
-        internal static float Left(Vector3 at, Vector3 east, Vector3 north, float inRain, float inHaze, float least)
+        /// <summary>How much of the haze the gusts leave over the ground before the camera, thirty to two hundred metres off: 1 is as much as without them. `rain`: how hard it rains without them there, 0 to 1; `inRain`: how much
+        /// more of it falls in a full gust, as a share, and `inHaze` the same of the haze; `least`: what is left of that in a lull; `needs`: as Splash haze needs rain. (By the sums of Spray.hlsl.)</summary>
+        internal static float Left(Vector3 at, Vector3 ahead, Vector3 aside, float rain, float inRain, float inHaze, float least, float needs)
         {
-            float sum = 0f;
+            float sum = 0f, even = Thick(rain, needs);
             for (int n = 0; n < 15; n++)
             {
-                double turn = n * 2.399963;       // (evenly round about)
-                float away = 40f + 110f * n / 14f, gust = Gusts.Signal(Gusts.Wrapped((Vector3D)(at + (east * (float)Math.Cos(turn) + north * (float)Math.Sin(turn)) * away), Gusts.Wrap));
-                sum += (float)Math.Pow(MathHelper.Clamp(1f + inRain * gust, 0f, 1.5f), 2.25) * Math.Max(1f + inHaze * gust, least);
+                double turn = (n % 5 - 2) * 0.29;
+                float away = n < 5 ? 40f : n < 10 ? 85f : 160f, gust = Gusts.Signal(Gusts.Wrapped((Vector3D)(at + (ahead * (float)Math.Cos(turn) + aside * (float)Math.Sin(turn)) * away), Gusts.Wrap));
+                sum += Thick(rain * Math.Max(1f + inRain * gust, 0f), needs) * Math.Max(1f + inHaze * gust, least);
             }
 
-            return sum / 15f;
+            return even > 0f ? sum / 15f / even : 1f;
         }
+
+        private static float Thick(float rain, float needs) => (float)Math.Pow(MathHelper.Clamp((rain - 0.12f) / 0.88f, 0f, 1f), 1.5 * 1.5 * needs);
     }
 
     internal static unsafe partial class Sky
@@ -495,7 +498,12 @@ namespace WeatherSurfaces
                 if (WeatherState.SplashHaze <= 0.001f || _flakes > 0.5f || !Planets.AirHere)
                     return;
                 float gusts = MathHelper.Clamp(WeatherState.SplashHazeGusts, 0f, 4f);
-                float left = SprayWatch.Left(new Vector3(data.HerePos.X - data.Gusty.X, data.HerePos.Y - data.Gusty.Y, data.HerePos.Z - data.Gusty.Z), rain.East, rain.North, data.Gusty.W * data.Lasts.Z * 1.6f, Spray.InGusts * data.Gusty.W * gusts, 0.1f * MathHelper.Clamp(2f - gusts, 0f, 1f));
+                float ripple = data.Gusty.W * data.Lasts.Z * 1.6f;
+                Vector3 over = Vector3.Cross(rain.East, rain.North), ahead = -new Vector3(data.Back.X, data.Back.Y, data.Back.Z);
+                ahead -= over * (Vector3.Dot(ahead, over) / Math.Max(over.LengthSquared(), 1e-6f));
+                ahead = ahead.LengthSquared() > 0.01f ? Vector3.Normalize(ahead) : rain.North;       // (looking right up or down: any way)
+                float left = SprayWatch.Left(new Vector3(data.HerePos.X - data.Gusty.X, data.HerePos.Y - data.Gusty.Y, data.HerePos.Z - data.Gusty.Z), ahead, Vector3.Cross(over, ahead), Math.Min(_hereAround / (1f + ripple), 1f), ripple,
+                    Spray.InGusts * data.Gusty.W * gusts, 0.1f * MathHelper.Clamp(2f - gusts, 0f, 1f), MathHelper.Clamp(WeatherState.SplashHazeRain, 0.1f, 5f));
                 string why = Spray.Many(_falls.W, _flakes) <= 0f ? "no falling drops were to be drawn (amount " + _falls.W.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ")"
                     : Faults.Spray.Stopped ? "an error had stopped it" : !RainDrops.HasLight(device) ? "the light of the drops was not there"
                     : state == null || state.Grounds[FallShadow.Straight * 2 + 1] == null && Planets.Now != null ? "the map of the ground round the camera was not there" : null;
