@@ -75,7 +75,15 @@ float Snow(float2 p, float t)
     lies = lerp(open, lies, saturate(deep / 0.03));
     lies = 0.5 * (lies + sqrt(lies * lies + 0.0001)) - 0.005;
     // (Pressed snow stays snow: a thin hard layer is left under a foot, or the smooth painted ground would look out with an edge round it.)
-    return max(lies + SnowPressed(p, t, lies), min(lies * 0.35, 0.018));
+    return max(lies + SnowPressed(p, t, lies), min(lies * 0.45, 0.024));
+}
+
+// The mean of the ground round about, and whether all of it is known. (The game's ground is flat pieces about a metre wide: thinly covered, their edges would show in low light.)
+float2 Around(float2 p, int k)
+{
+    float2 a = float2(0.42, 0.16), b = float2(-0.16, 0.42), c = float2(0.52, 0.73), d = float2(-0.73, 0.52);
+    float in_ = SnowGroundIn(p + a, k) + SnowGroundIn(p - a, k) + SnowGroundIn(p + b, k) + SnowGroundIn(p - b, k), out_ = SnowGroundIn(p + c, k) + SnowGroundIn(p - c, k) + SnowGroundIn(p + d, k) + SnowGroundIn(p - d, k);
+    return float2(0.14 * in_ + 0.11 * out_, min(min(SnowMarkIn(p + c, k).x, SnowMarkIn(p - c, k).x), min(SnowMarkIn(p + d, k).x, SnowMarkIn(p - d, k).x)));
 }
 
 RWTexture2DArray<float> TopTo : register(u0);
@@ -86,12 +94,20 @@ RWTexture2DArray<float> TopTo : register(u0);
     float t = SNOW_FINEST * exp2((float)part.z), sure;
     float2 p = ((float2)cell + 0.5) * t;
     float mesh = SnowGround(p, sure), lies = sure > 0.0 ? Snow(p, t) * sure : 0.0;
-    // (Snow evens out the ground's own edges: the mean of the ground 40 cm round about, as far as snow lies to fill it. Where it runs out it dips under the ground, so that it ends in a ragged line and not in a step.)
+    // (Snow evens out the ground's own edges: the mean of the ground up to 90 cm round about, as far as snow lies to fill it. Where it runs out it dips under the ground, so that it ends in a ragged line and not in a step.)
     float bed = mesh;
     [branch] if (lies > 0.002)
     {
-        float s0, s1, s2, s3, even = SnowGroundHigh(p + float2(0.4, 0.15), s0) + SnowGroundHigh(p + float2(-0.15, 0.4), s1) + SnowGroundHigh(p - float2(0.4, 0.15), s2) + SnowGroundHigh(p - float2(-0.15, 0.4), s3);
-        if (min(min(s0, s1), min(s2, s3)) > 0.0) bed = lerp(mesh, max(0.25 * even, mesh - 0.6 * lies), saturate(lies / 0.045));
+        float next;
+        int k = SnowGroundSlice(p, 0.9, next);
+        [branch] if (k >= 0)
+        {
+            float2 even = Around(p, k);
+            [branch] if (next > 0.0 && k + 1 < SNOW_GROUND_SLICES && s_ground[k + 1].w > 0.5) even = lerp(even, Around(p, k + 1), next);
+            // (Never so low that the ground would look out, and no edge where that begins.)
+            float least = mesh - 0.65 * lies, over = even.x - least;
+            if (even.y > 0.99) bed = lerp(mesh, least + 0.5 * (over + sqrt(over * over + 0.16 * lies * lies)), saturate(lies / 0.045));
+        }
     }
     // (Where the ground is not known there is no telling: a place well under everything, which the sheet has gone down from long before.)
     if (sure <= 0.0) mesh = bed = mesh - 0.2;
@@ -171,13 +187,14 @@ Kept PSSheet(Drawn i)
     float3 crust = SnowNormal.SampleBias(SnowRound, i.p.xy / 2.0 + frac(s_spare[1].yz / 2.0), 0.8).xyz * 2.0 - 1.0;
     n = normalize(n + float3(-crust.x, crust.y, 0.0) * ((1.0 - ends) * lerp(0.45, 0.2, saturate(far / 15.0))) / max(crust.z, 0.3));
     // What a hollow loses of the sky: how much higher it stands round about, at two distances.
+    // (By heights no coarser than 4 cm: feet are not in the next ones, and a trodden place would go dark at once where those begin.)
     float shut = 0.0;
     float near_ = LevelAt(far);
     [branch] if (near_ < 4.0)
     {
         [unroll] for (int r = 0; r < 2; r++)
         {
-            float away = (r == 0 ? 0.07 : 0.24) * exp2(max(near_ - 1.0, 0.0)), l = min(ceil(near_) + 1.0 + r, SNOW_TOP_SLICES - 1.0), up = 0.0;
+            float away = (r == 0 ? 0.07 : 0.24) * exp2(max(near_ - 1.0, 0.0)), l = min(floor(near_) + r, 3.0), up = 0.0;
             [unroll] for (int k = 0; k < 4; k++)
             {
                 float2 to = (k < 2 ? float2(0.92, 0.38) : float2(-0.38, 0.92)) * (k & 1 ? 1.0 : -1.0);
@@ -189,6 +206,8 @@ Kept PSSheet(Drawn i)
         shut *= saturate(4.0 - near_);
     }
     float ao = max(1.0 - 0.9 * shut, 0.15);
+    // (White walls throw the light on to each other: no hole in snow is black.)
+    ao /= 1.0 - 0.7 * (1.0 - ao);
     float3 v = float3(dot(n, s_right.xyz), dot(n, s_above.xyz), -dot(n, s_ahead.xyz));
     Kept o;
     o.a = float4(s_look.rgb, 0.0);
@@ -208,7 +227,7 @@ float3 PlaceAt(float2 at, float depth)
 // How far off a pixel is, as one byte: steps of three parts in a hundred, a quarter of a metre to 500 m. (The game's depth is near over far.)
 float Off(float3 p) { return saturate((log2(max(dot(p - s_eye.xyz, s_ahead.xyz), 0.25)) + 2.0) / 11.0); }
 
-#define STEPS 14
+#define STEPS 18
 float4 PSShade(float4 at : SV_Position) : SV_Target
 {
     int2 pixel = min((int2)at.xy * 2, (int2)s_screen.xy - 1);
@@ -236,50 +255,50 @@ float4 PSShade(float4 at : SV_Position) : SV_Target
         inside += (s - was) * (a <= 0.0 ? (b <= 0.0 ? 1.0 : a / (a - b)) : (b <= 0.0 ? b / (b - a) : 0.0));
         last = over;
         was = s;
-        s = s * 1.36 + 0.007;
+        s = s * 1.27 + 0.006;
         if (inside > 0.32 || over > reach) break;
     }
     // The light that comes through: where the sun itself falls it counts for little, and the less of the sun there is the more, up to somewhat over what level snow has of it. It goes by how
     // the place lies at large: so it begins gradually over a crest, with no line where the one ends and the other begins. None on what stands in the snow.
     float left = exp(-inside / 0.08), much = 0.0;
-    [branch] if (s_sunLight.w > 0.0 && left > 0.02 && p.z - here < 0.03 + 0.004 * far)
+    [branch] if (s_sunLight.w > 0.0 && left > 0.02 && p.z - here < 0.012 + 0.0025 * far)
     {
         float l0 = min(ceil(base) + 1.0, SNOW_TOP_SLICES - 1.0), t = SNOW_FINEST * exp2(l0);
         float3 n = normalize(float3(Top(p.xy - float2(t, 0), l0) - Top(p.xy + float2(t, 0), l0), Top(p.xy - float2(0, t), l0) - Top(p.xy + float2(0, t), l0), 2.0 * t));
         float faced = dot(n, s_sun.xyz), level = max(s_sun.z, 0.12);
         much = max(1.0 + 0.45 * smoothstep(0.0, 0.5, -faced) - saturate(faced) * lit / level, 0.0) * lerp(0.65, 1.0, 1.0 - lit);
-        much *= ReachAt.Load(int3(pixel, 0)) * (1.0 - ends) * s_fade.w * saturate(2.0 - (p.z - here) / (0.015 + 0.002 * far));
+        much *= ReachAt.Load(int3(pixel, 0)) * (1.0 - ends) * s_fade.w * saturate(2.0 - (p.z - here) / (0.006 + 0.00125 * far));
     }
     return float4(lerp(1.0, lit, (1.0 - ends) * s_fade.w), left, much / 1.5, off);
 }
 
 // From the one pixel in four to each: those round it that lie as far off as it does, by how near they are.
-float3 Spread(int2 pixel, out bool any_)
+float3 Spread(int2 pixel)
 {
-    float depth = DepthAt.Load(int3(pixel, 0));
-    any_ = depth > 0.0;
-    [branch] if (!any_) return float3(1, 0, 0);
     int2 b = pixel >> 1, odd = pixel & 1;
     float4 a0 = ShadeAt.Load(int3(b, 0));
     [branch] if (!any(odd)) return a0.xyz;
     int2 last = ((int2)s_screen.xy + 1) / 2 - 1;
-    float off = Off(PlaceAt(pixel + 0.5, depth));
     float4 a1 = ShadeAt.Load(int3(min(b + int2(odd.x, 0), last), 0)), a2 = ShadeAt.Load(int3(min(b + int2(0, odd.y), last), 0)), a3 = ShadeAt.Load(int3(min(b + odd, last), 0));
+    // (Where they are of one mind it is no matter which of them lies as far off.)
+    float3 apart = max(abs(a1.xyz - a0.xyz), max(abs(a2.xyz - a0.xyz), abs(a3.xyz - a0.xyz)));
+    [branch] if (max(apart.x, max(apart.y, apart.z)) < 0.03) return 0.25 * (a0.xyz + a1.xyz + a2.xyz + a3.xyz);
+    float depth = DepthAt.Load(int3(pixel, 0));
+    [branch] if (depth <= 0.0) return float3(1, 0, 0);
+    float off = Off(PlaceAt(pixel + 0.5, depth));
     float4 w = exp2(-abs(float4(a0.w, a1.w, a2.w, a3.w) - off) * 180.0) + 1e-6;
     return (a0.xyz * w.x + a1.xyz * w.y + a2.xyz * w.z + a3.xyz * w.w) / dot(w, 1.0);
 }
 float4 PSLay(float4 at : SV_Position) : SV_Target
 {
-    bool any_;
-    float lit = Spread((int2)at.xy, any_).x;
+    float lit = Spread((int2)at.xy).x;
     if (lit > 0.998) discard;
     return lit;
 }
 // (Its colour: the red goes first. Kept as one number, how much is left if 8 cm took all but the e-th part.)
 float4 PSThrough(float4 at : SV_Position) : SV_Target
 {
-    bool any_;
-    float3 shade = Spread((int2)at.xy, any_);
+    float3 shade = Spread((int2)at.xy);
     if (shade.y * shade.z < 0.01) discard;
     float3 left = pow(shade.y, 0.08 / float3(0.045, 0.054, 0.068));
     return float4(s_sunLight.rgb * left * (s_sunLight.w * shade.z * 1.5 * max(s_sun.z, 0.12)), 0.0);
