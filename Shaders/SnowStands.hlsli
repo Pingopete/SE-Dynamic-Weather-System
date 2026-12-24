@@ -20,7 +20,7 @@ float SnowStandsOver(float3 q, out float share, out float wake, out float gain)
         return 0.0;
     // (From one square to the next by the walk's own dice: one look is enough, and there is no line between them.)
     away *= 1.0 + 0.17 * standsDice;
-    float4 m = SnowStandsIn(d.xy, away < 14.8 ? 0 : away < 59.0 ? 1 : 2);
+    float4 m = SnowStandsIn(d.xy, away < 9.4 ? 0 : away < 38.0 ? 1 : 2);
     [branch] if (m.y < 0.004)
         return 0.0;
     m.xzw /= m.y;

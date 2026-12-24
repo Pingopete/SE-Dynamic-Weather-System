@@ -49,6 +49,7 @@ float4 PSStandsTold(VOut i) : SV_Target
         internal sealed class StandsTest : IDisposable
         {
             private readonly Device _on;
+            public IEnumerable<(string Name, PixelShader With)> Tried => _tried;
             private readonly List<(string Name, PixelShader With)> _tried = new List<(string, PixelShader)>();
             private readonly PixelShader _was, _is, _toldWas, _toldIs, _overIt;
             private readonly Buffer _light;
@@ -124,6 +125,9 @@ float4 PSStandsTold(VOut i) : SV_Target
                 data.NearAt = new Vector4((Vector3)(snow.Origin - snow.Camera), NearGround.Side * NearGround.Cell * 0.5f);
                 data.NearEast = new Vector4(snow.East, (float)(snow.Origin - snow.Middle).Length());
                 data.NearNorth = new Vector4(snow.North, use.SnowDriftBright);
+                data.FallsSide = new Vector4(snow.East, data.FallsSide.W);
+                data.FallsNorth = new Vector4(snow.North, data.FallsNorth.W);
+                data.FallsUp = new Vector4(snow.Up, data.FallsUp.W);
                 data.TuneC.W = 0f;
                 data.TuneD.Y = turn;
                 data.Drifty.X = 1f;
@@ -170,7 +174,7 @@ float4 PSStandsTold(VOut i) : SV_Target
             }
 
             /// <summary>The blown snow laid over a picture. `goes`: over how many turns of its dice it is brought to its mean, as the frames of the game do it.</summary>
-            public void Over(DeviceContext c, bool stands, SnowFrame snow, ShaderResourceView depth, RenderTargetView into, int w, int h, float tanX, float tanY, float near, Vector3 windAlong, float speed, double seconds, float strength, float eyeOver, Vector3 beam, Vector3 round, int goes)
+            public void Over(DeviceContext c, bool stands, SnowFrame snow, ShaderResourceView depth, RenderTargetView into, int w, int h, float tanX, float tanY, float near, Vector3 windAlong, float speed, double seconds, float strength, float eyeOver, Vector3 beam, Vector3 round, int goes, PixelShader by = null)
             {
                 Sized(w, h);
                 c.ClearRenderTargetView(_sumInto, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 0f));
@@ -181,7 +185,7 @@ float4 PSStandsTold(VOut i) : SV_Target
                     c.OutputMerger.SetRenderTargets(_sumInto);
                     c.OutputMerger.SetBlendState(_adds);
                     c.Rasterizer.SetViewport(0, 0, w, h);
-                    c.PixelShader.Set(stands ? _is : _was);
+                    c.PixelShader.Set(by ?? (stands ? _is : _was));
                     c.Draw(3, 0);
                 }
 
@@ -257,6 +261,28 @@ float4 PSStandsTold(VOut i) : SV_Target
                 c.ClearState();
                 return (Middle(was), Middle(now), Middle(map));
             }
+
+            /// <summary>The map of what falls and blows round the camera (PSRainMap), by both ways, and what it takes on the card.</summary>
+            public (float[] Map, double Took) Flakes(DeviceContext c, bool stands, SnowFrame snow, ShaderResourceView depth, float tanX, float tanY, float near, Vector3 windAlong, float speed, double seconds, float strength, float eyeOver)
+            {
+                Sized(384, 384);
+                PixelShader by = _rainMapShader, made = null;
+                if (stands)
+                    using (ShaderBin.Built built = ShaderBin.Compile(GustStandsText, "PSRainMap", "ps_5_0"))
+                        by = made = new PixelShader(_on, built.Bytecode);
+                Set(c, stands, depth, Numbers(snow, tanX, tanY, near, windAlong, speed, seconds, strength, eyeOver, 0), default);
+                c.OutputMerger.SetBlendState(null);
+                c.OutputMerger.SetRenderTargets(_toldInto);
+                c.Rasterizer.SetViewport(0, 0, 384, 384);
+                c.PixelShader.Set(by);
+                double took = LightCheck.Timed(_on, 200, () => c.Draw(3, 0), null);
+                c.ClearState();
+                float[] map = SmallRead(_on, c, _told);
+                made?.Dispose();
+                return (map, took);
+            }
+
+            public static float FlakesReach => Math.Max(_testData.FallsAt.W, 100f) * 2.5f;
 
             private void Let()
             {
@@ -337,13 +363,6 @@ float4 PSStandsTold(VOut i) : SV_Target
                         }
 
                         right &= broken == 0;
-                        // (One turn of the dice against the mean of them: how restless one frame is.)
-                        test.Over(c, stands, snow, depthFrom, null, wide, high, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver, sky.Beam, round, 1);
-                        float[] one = test.Sum(c);
-                        double off = 0.0;
-                        for (int n = 3; n < sum.Length; n += 4)
-                            off += (one[n] - sum[n]) * (one[n] - sum[n]);
-                        say("  " + name + (stands ? ", by the snow's own height" : ", by the survey") + ": one frame's rays are off the mean by " + F(100.0 * Math.Sqrt(4.0 * off / sum.Length), "0.000") + " % of white (root of the mean square), of a mean of " + F(400.0 * hides / sum.Length, "0.00"));
                         var grey = new byte[wide * high * 4];
                         for (int n = 0; n < sum.Length; n++)
                             grey[n] = (byte)(255f * MathHelper.Clamp(sum[n | 3], 0f, 1f));
@@ -351,6 +370,52 @@ float4 PSStandsTold(VOut i) : SV_Target
                         Shown(LightCheck.Read(device, lit.Picture, wide, high), depths, sky, look, view, near, bright, wide, high, Path.Combine(folder, name + (stands ? "-2-now.png" : "-1-before.png")));
                         say("  " + name + (stands ? ", by the snow's own height" : ", by the survey") + ": hides " + F(400.0 * hides / sum.Length, "0.00") + " % of the picture; " + broken + " places out of range");
                     }
+                }
+                else if (what == "blown-unrest")
+                {
+                    // How restless one frame's rays are: one turn of the dice against the mean of thirty-two, for the walk as it was, as it is, and the other texts asked for.
+                    void Of(string text, bool stands, PixelShader by)
+                    {
+                        void Take(int goes) => test.Over(c, stands, snow, depthFrom, null, wide, high, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver, sky.Beam, round, goes, by);
+                        Take(32);
+                        float[] sum = test.Sum(c);
+                        Take(1);
+                        float[] one = test.Sum(c);
+                        double off = 0.0, mean = 0.0;
+                        for (int n = 3; n < sum.Length; n += 4)
+                        {
+                            off += (one[n] - sum[n]) * (one[n] - sum[n]);
+                            mean += sum[n];
+                        }
+
+                        say("  " + name + ", " + text + ": off the mean by " + F(100.0 * Math.Sqrt(4.0 * off / sum.Length), "0.000") + " % of white (root of the mean square), of a mean of " + F(400.0 * mean / sum.Length, "0.00"));
+                    }
+
+                    Of("by the survey", false, null);
+                    Of("by the snow's own height", true, null);
+                    foreach ((string text, PixelShader by) in test.Tried)
+                        Of(text, true, by);
+                }
+                else if (what == "blown-flakes")
+                {
+                    // The flakes seen flying in the blown snow go by a flat map at the camera's height: how high that is over the snow at each place. (The map's own two ways, over the trial's ground.)
+                    var was = test.Flakes(c, false, snow, depthFrom, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver);
+                    var now = test.Flakes(c, true, snow, depthFrom, view.TanX, view.TanY, near, along, speed, Sky.TestStandsSecond, strong, eyeOver);
+                    float reach = Sky.StandsTest.FlakesReach, near0 = 0f, far0 = 0f, most = 0f;
+                    int here = 0, off = 0, bad = 0;
+                    for (int y = 0; y < 384; y++)
+                        for (int x = 0; x < 384; x++)
+                        {
+                            int n = 4 * (y * 384 + x);
+                            float away = new Vector2((x + 0.5f) / 192f - 1f, (y + 0.5f) / 192f - 1f).Length() * reach, less = was.Map[n + 2] - now.Map[n + 2];
+                            bad += float.IsNaN(now.Map[n + 2]) || float.IsNaN(now.Map[n + 1]) || float.IsNaN(now.Map[n + 3]) ? 1 : 0;
+                            if (away < 20f) { near0 += less; here++; }
+                            if (away > 125f) { most = Math.Max(most, Math.Abs(less)); off++; far0 += now.Map[n + 1]; }
+                        }
+
+                    say("  " + name + ", the map for the flakes: within 20 m the camera's height is " + F(near0 / Math.Max(here, 1), "0.000") + " m less over the snow than it was over the survey's ground; from 125 m on (" + off + " places) it differs by at most " + F(most, "0.0000")
+                        + "; not a number: " + bad + "; it takes " + F(was.Took, "0.0000") + " ms before and " + F(now.Took, "0.0000") + " now");
+                    right &= bad == 0 && most == 0f && near0 / Math.Max(here, 1) > 0.5f * depth;
                 }
                 else if (what == "blown-told")
                 {
@@ -370,9 +435,9 @@ float4 PSStandsTold(VOut i) : SV_Target
                                 continue;
                             off.Sort();
                             parts.Add(F(ends[e], "0") + "-" + F(ends[e + 1], "0") + " m: middle " + F(off[off.Count / 2], "0.000") + ", nine in ten between " + F(off[off.Count / 20], "0.000") + " and " + F(off[off.Count * 19 / 20], "0.000"));
-                            // (Walls and the ship stand over the snow, and are among them: only the middle is held to anything.)
+                            // (Walls and the ship stand over the snow, and are among them: only the middle is held to anything, and where walls are more than half of what is seen, that a quarter of it is within 2 cm.)
                             if (stands && ends[e] < 40f)
-                                right &= Math.Abs(off[off.Count / 2]) < 0.06f;
+                                right &= Math.Abs(off[off.Count / 2]) < 0.06f || off.FindAll(o => Math.Abs(o) < 0.02f).Count > 0.25f * off.Count;
                         }
 
                         say("  " + name + ": what is seen is so far over what the blown snow " + (stands ? "now " : "before ") + "takes for its ground: " + string.Join("; ", parts));

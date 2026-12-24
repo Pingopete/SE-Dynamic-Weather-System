@@ -41,7 +41,7 @@ namespace WeatherSurfaces
     internal static class SnowDeepStands
     {
         internal const int Slot = 61, NumbersSlot = 3;
-        private const int Cells = 256, Slices = 3, Asks = 2, Turns = 4;
+        private const int Cells = 160, Slices = 3, Asks = 2, Turns = 4;
         private static float Cell(int k) => 0.125f * (1 << (2 * k));
 
         [StructLayout(LayoutKind.Sequential)]
@@ -105,7 +105,7 @@ namespace WeatherSurfaces
             var part = new Part { Wind = new Vector4(wind, 0f, 0f), Low0 = low[0], Low1 = low[1], Low2 = low[2] };
             var read = new Read
             {
-                East = new Vector4(frame.East, SnowDeepDraw.Ends(frame) + 2f), North = new Vector4(frame.North, 0f), Up = new Vector4(frame.Up, 0f), Low0 = from[0], Low1 = from[1], Low2 = from[2],
+                East = new Vector4(frame.East, Math.Min(SnowDeepDraw.Ends(frame) + 2f, (0.5f * Cells - 2f) * Cell(Slices - 1))), North = new Vector4(frame.North, 0f), Up = new Vector4(frame.Up, 0f), Low0 = from[0], Low1 = from[1], Low2 = from[2],
             };
             context.UpdateSubresource(ref part, _part);
             context.UpdateSubresource(ref read, _read);
@@ -194,7 +194,7 @@ namespace WeatherSurfaces
             for (int n = 0; n < Asks; n++)
             {
                 Vector3 at = n == 0 ? frame.Eye : frame.In(feet);
-                bool close = Math.Max(Math.Abs(at.X - frame.Eye.X), Math.Abs(at.Y - frame.Eye.Y)) < 15f;
+                bool close = Math.Max(Math.Abs(at.X - frame.Eye.X), Math.Abs(at.Y - frame.Eye.Y)) < 9.5f;
                 float t = Cell(close ? 0 : 1);
                 Vector4I low = close ? near : wide;
                 int x = MathHelper.Clamp((int)Math.Floor(at.X / t) - low.X, 0, Cells - 1), y = MathHelper.Clamp((int)Math.Floor(at.Y / t) - low.Y, 0, Cells - 1);
