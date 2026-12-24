@@ -65,7 +65,7 @@ namespace WeatherSurfaces
                 Grids(@"LegacyContent\LargeShipRedQS1", 40000);
             }
 
-            if (Asked("one"))
+            if (Asked("one") && Environment.GetEnvironmentVariable("WS_PREFAB") != null)
             {
                 Blocks();
                 Grids(Environment.GetEnvironmentVariable("WS_PREFAB"), 60000);
@@ -544,9 +544,61 @@ namespace WeatherSurfaces
                 Expect(name + ", " + how + (huge ? " (huge: judged more mildly)" : ""), bare < 0.01 * of + 6 && off < (huge ? 0.15 : 0.05) * of + 10 && deep < (huge ? 0.04 : 0.02) * of + 8, of + " cells of " + F(cell * 100, "0.0") + " cm in its lowest 2 m: " + F(100.0 * bare / of, "0.00") + " % bare, " + F(100.0 * more / of, "0.00") + " % too many, " + F(100.0 * off / of, "0.00") + " % off by over 3 cm, " + F(100.0 * deep / of, "0.00") + " % higher by over 10 cm; on the average off by " + F(1000.0 * sum / Math.Max(of - bare, 1), "0.0") + " mm; lowest too low by " + F(worstLow * 100, "0.0") + " cm");
                 if (_pictures != null)
                     Picture(Path.Combine(_pictures, name + "-" + how.Split(' ')[0] + ".png"), full, skin, bottom);
+                if (how == "12 degrees over" && job.Of < 150000)
+                    Rays(name, pieces, full, skin, job, bottom);
             }
 
             Vector3 Tilted(double by, double round) => new Vector3((float)(Math.Sin(MathHelper.ToRadians(by)) * Math.Cos(MathHelper.ToRadians(round))), -(float)Math.Cos(MathHelper.ToRadians(by)), (float)(Math.Sin(MathHelper.ToRadians(by)) * Math.Sin(MathHelper.ToRadians(round))));
+        }
+
+        // The drawing from below is the same for both that are compared: so it is tried itself, by straight lines from below against each triangle of the whole model and of its underside.
+        private static void Rays(string name, List<SnowDeepCarve.SkinPiece> pieces, SnowDeepCarve.FromBelow full, SnowDeepCarve.FromBelow skin, SnowDeepCarve.SkinJob job, float bottom)
+        {
+            var all = new List<Vector3>();
+            foreach (SnowDeepCarve.SkinPiece piece in pieces)
+            {
+                var placed = new Vector3[piece.Model.Points.Length];
+                piece.Model.Placed(piece, placed);
+                for (int n = 0; n < piece.Model.Triangles * 3; n++)
+                    all.Add(placed[piece.Model.Corners[n]]);
+            }
+
+            var its = job.Corners.Select(c => job.Points[c]).ToList();
+            var random = new Random(5);
+            int looked = 0, wrong = 0, wrongSkin = 0;
+            for (int tries = 0; tries < 4000 && looked < 300; tries++)
+            {
+                int x = random.Next(full.Wide), y = random.Next(full.Deep), n = x + y * full.Wide;
+                if (full.High[n] > bottom + 2f)
+                    continue;
+                looked++;
+                Vector3 foot = full.X * (full.Left + (x + 0.5f) * full.Cell) + full.Y * (full.Front + (y + 0.5f) * full.Cell);
+                wrong += Math.Abs(Lowest(all, foot, full.Up) - full.High[n]) > 0.01f ? 1 : 0;
+                float mine = Lowest(its, foot, full.Up);
+                wrongSkin += mine == float.MaxValue || Math.Abs(mine - full.High[n]) > 0.03f ? 1 : 0;
+            }
+
+            Expect(name + ", by straight lines", looked >= 100 && wrong <= looked / 50 && wrongSkin <= looked / 20 + 2, looked + " lines from below: the drawing of the whole model is off by over 1 cm at " + wrong + ", the underside by over 3 cm at " + wrongSkin);
+
+            float Lowest(List<Vector3> of, Vector3 foot, Vector3 up)
+            {
+                float least = float.MaxValue;
+                for (int t = 0; t < of.Count; t += 3)
+                {
+                    Vector3 a = of[t] - foot, e = of[t + 1] - of[t], f = of[t + 2] - of[t], c = Vector3.Cross(up, f);
+                    float d = Vector3.Dot(e, c);
+                    if (Math.Abs(d) < 1e-12f)
+                        continue;
+                    float u = -Vector3.Dot(a, c) / d;
+                    Vector3 q = Vector3.Cross(-a, e);
+                    float v = Vector3.Dot(up, q) / d;
+                    if (u >= 0f && v >= 0f && u + v <= 1f)
+                        least = Math.Min(least, Vector3.Dot(f, q) / d + 0f);
+                }
+
+                // (The foot lies in the plane through the middle of the thing's own metres.)
+                return least;
+            }
         }
 
         // Left the whole model, right its underside alone, both seen from below; lowest bright.
